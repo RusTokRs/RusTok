@@ -7,6 +7,7 @@
 - **Core Module Registration**: Exposes `CacheModule` implementing `RusToKModule` (slug `"cache"`, kind `ModuleKind::Core`) and `MigrationSource`.
 - **Cache Service & Backends**:
   - `CacheService` / `CacheBackendOptions` / `CacheLoadResult`
+  - `CacheRuntime` carries the host-owned service and deployment namespace
   - `DegradationAwareFallbackBackend` (feature `redis-cache`)
   - `RedisCacheStatus` / `CacheHealthReport`
 - **Atomic Operations & Leases**:

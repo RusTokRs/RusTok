@@ -40,7 +40,7 @@ export function BlogModerationPanel({
   gqlOpts: GqlOpts;
 }) {
   const t = useTranslations('blog');
-  const { token, tenantSlug, tenantId } = gqlOpts;
+  const { expectedSessionId, tenantSlug, tenantId } = gqlOpts;
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<BlogModerationPage | null>(null);
@@ -53,7 +53,7 @@ export function BlogModerationPanel({
     setLoading(true);
     setLoadError(null);
     listBlogModerationComments(postId, locale, page, PER_PAGE, {
-      token,
+      expectedSessionId,
       tenantSlug,
       tenantId
     })
@@ -76,14 +76,14 @@ export function BlogModerationPanel({
     return () => {
       active = false;
     };
-  }, [postId, locale, page, revision, token, tenantSlug, tenantId]);
+  }, [postId, locale, page, revision, expectedSessionId, tenantSlug, tenantId]);
 
   const moderate = async (commentId: string, status: BlogModerationStatus) => {
     if (pendingId) return;
     setPendingId(commentId);
     try {
       await moderateBlogComment(commentId, status, locale, {
-        token,
+        expectedSessionId,
         tenantSlug,
         tenantId
       });

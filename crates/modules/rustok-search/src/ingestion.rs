@@ -334,7 +334,16 @@ impl EventHandler for SearchIngestionHandler {
     }
 
     fn handles_contract(&self, payload: &ContractEventPayload) -> bool {
-        matches!(payload, ContractEventPayload::InventoryReservation(_))
+        match payload {
+            ContractEventPayload::InventoryReservation(_) => true,
+            ContractEventPayload::LocalizedIndexRefresh(event) => self
+                .additional_drivers
+                .get(event.module_slug.as_str())
+                .is_some_and(|driver| {
+                    driver.localized_refresh_entity_type() == Some(event.entity_type.as_str())
+                }),
+            _ => false,
+        }
     }
 
     async fn handle_contract(&self, envelope: &ContractEventEnvelope) -> HandlerResult {
@@ -342,6 +351,25 @@ impl EventHandler for SearchIngestionHandler {
             .payload()
             .map_err(|error| Error::Validation(error.to_string()))?;
         match payload {
+            ContractEventPayload::LocalizedIndexRefresh(event) => {
+                let driver = self
+                    .additional_drivers
+                    .get(event.module_slug.as_str())
+                    .filter(|driver| {
+                        driver.localized_refresh_entity_type() == Some(event.entity_type.as_str())
+                    })
+                    .ok_or_else(|| {
+                        Error::Validation("Search localized refresh has no matching source".into())
+                    })?;
+                driver
+                    .refresh_localized_entity(
+                        envelope.tenant_id(),
+                        &event.entity_type,
+                        event.record_id,
+                        event.source_version,
+                    )
+                    .await
+            }
             ContractEventPayload::InventoryReservation(InventoryReservationEvent::Changed {
                 product_id,
                 ..
@@ -356,7 +384,7 @@ impl EventHandler for SearchIngestionHandler {
                     )).await
             }
             _ => Err(Error::Validation(
-                "Search reservation listener received another sealed family".to_owned(),
+                "Search listener received an unsupported sealed family".to_owned(),
             )),
         }
     }

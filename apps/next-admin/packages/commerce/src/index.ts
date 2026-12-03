@@ -56,3 +56,6 @@ export {
   FulfillmentsTable,
   FULFILLMENT_STATUS_OPTIONS
 } from './components/fulfillments-table';
+
+export { OrdersList, FulfillmentsList, RefundsList, PaymentsList } from './pages/commerce-lists';
+export { OrderDetail } from './pages/order-detail';

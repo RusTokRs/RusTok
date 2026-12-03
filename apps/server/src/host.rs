@@ -1,5 +1,7 @@
 //! Pure Axum executable host composition.
 
+mod transport;
+
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -21,8 +23,8 @@ use crate::{
     services::{
         app_lifecycle::shutdown_runtime_workers,
         server_bootstrap::{
-            bootstrap_application_router, check_production_environment,
-            initialize_server_context, known_placeholder_fragment,
+            bootstrap_application_router, check_production_environment, initialize_server_context,
+            known_placeholder_fragment,
         },
         server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext},
     },
@@ -143,7 +145,8 @@ pub async fn run() -> Result<()> {
     let mut shutdown_signal = Box::pin(wait_for_shutdown_signal());
     let config = tokio::select! {
         biased;
-        _ = &mut shutdown_signal => {
+        signal = &mut shutdown_signal => {
+            signal?;
             tracing::info!("Shutdown signal received before server startup");
             return Ok(());
         }
@@ -151,6 +154,9 @@ pub async fn run() -> Result<()> {
     };
 
     let mut config = config;
+    // Reject invalid endpoint configuration before any persistent startup work.
+    let (binding, port) = resolve_server_endpoint(&config.server)?;
+    let transport_policy = transport::TransportPolicy::from_env()?;
     apply_auth_environment_overrides(&mut config)?;
     apply_database_environment_overrides(&mut config.database)?;
     let database_url = read_optional_env("DATABASE_URL")?;
@@ -165,7 +171,11 @@ pub async fn run() -> Result<()> {
     // applying migrations, so a bad issuer/secret cannot mutate persistent state.
     let rustok_settings = RustokSettings::from_settings(&Some(config.settings.clone()))
         .map_err(|error| Error::BadRequest(format!("Invalid rustok settings: {error}")))?;
-    let prepared = prepare_jwt_bootstrap(&config, production).await?;
+    let prepared = tokio::select! {
+        biased;
+        signal = &mut shutdown_signal => return signal,
+        result = prepare_jwt_bootstrap(&config, production) => result?,
+    };
     let PreparedJwtBootstrap {
         generation,
         auth_config,
@@ -183,7 +193,7 @@ pub async fn run() -> Result<()> {
     let independent_fence = match authority {
         Some(authority) => Some(tokio::select! {
             biased;
-            _ = &mut shutdown_signal => return Ok(()),
+            signal = &mut shutdown_signal => return signal,
             result = authority.open_for(&auth_config) => result.map_err(crate::auth::auth_err)?,
         }),
         None if !production => None,
@@ -196,7 +206,8 @@ pub async fn run() -> Result<()> {
 
     let db = tokio::select! {
         biased;
-        _ = &mut shutdown_signal => {
+        signal = &mut shutdown_signal => {
+            signal?;
             tracing::info!("Shutdown signal received before database connection");
             return Ok(());
         }
@@ -214,9 +225,17 @@ pub async fn run() -> Result<()> {
                 result?;
                 false
             }
-            _ = &mut shutdown_signal => {
-                tracing::info!("Shutdown signal received during database migration; waiting for migration to finish");
-                migration.await?;
+            signal = &mut shutdown_signal => {
+                tracing::info!("Shutdown requested during database migration; waiting for migration to finish");
+                let migrated = migration.await;
+                if signal.is_err() && migrated.is_err() {
+                    tracing::error!(
+                        failure_code = "host_migration_failed_after_signal_failure",
+                        "Database migration also failed after shutdown signal handling failed"
+                    );
+                }
+                signal?;
+                migrated?;
                 true
             }
         }
@@ -229,7 +248,7 @@ pub async fn run() -> Result<()> {
     // It never borrows from the domain pool while a transaction holds locks.
     tokio::select! {
         biased;
-        _ = &mut shutdown_signal => return Ok(()),
+        signal = &mut shutdown_signal => return signal,
         result = rustok_auth::application_clock::configure_late_observation_store(&db, &database_uri) => {
             result.map_err(Error::Database)?;
         }
@@ -241,7 +260,7 @@ pub async fn run() -> Result<()> {
     loop {
         let admission = tokio::select! {
             biased;
-            _ = &mut shutdown_signal => return Ok(()),
+            signal = &mut shutdown_signal => return signal,
             result = fence.admit(generation, &auth_config) => result.map_err(crate::auth::auth_err)?,
         };
         if admission == rustok_auth::JwtAdmission::Admitted {
@@ -249,7 +268,7 @@ pub async fn run() -> Result<()> {
         }
         tokio::select! {
             biased;
-            _ = &mut shutdown_signal => return Ok(()),
+            signal = &mut shutdown_signal => return signal,
             _ = tokio::time::sleep(JWT_RELOAD_INTERVAL) => {}
         }
     }
@@ -264,17 +283,24 @@ pub async fn run() -> Result<()> {
         publisher,
         fence,
     };
-    if !supervisor
-        .fence
-        .renew(&supervisor.publisher)
-        .await
-        .map_err(crate::auth::auth_err)?
-    {
+    // No request can use this publisher yet. Cancellation drops the supervisor,
+    // revoking local authority; a committed grant retains its durable horizon.
+    let granted = tokio::select! {
+        biased;
+        signal = &mut shutdown_signal => return signal,
+        result = supervisor.fence.renew(&supervisor.publisher) => {
+            result.map_err(crate::auth::auth_err)?
+        }
+    };
+    if !granted {
         return Err(Error::Message("JWT cluster lease denied at startup".into()));
     }
     tracing::info!(generation, "JWT keyring runtime initialized");
 
-    let runtime_ctx = ServerRuntimeContext::new(db, rustok_settings.clone());
+    let runtime_ctx = ServerRuntimeContext::new(db, rustok_settings);
+    // Bind the original validated host document before any consumer can
+    // construct an HTTP surface using a different snapshot.
+    runtime_ctx.bind_router_settings_snapshot(config.settings.clone())?;
     runtime_ctx.shared_insert(
         supervisor
             .publisher
@@ -294,20 +320,23 @@ pub async fn run() -> Result<()> {
             initialize_server_context(&runtime_ctx, &config.auth.jwt.mac_root, &database_uri)
                 .await?;
 
-            let router =
-                application_router(rustok_settings.runtime.host_mode, &rustok_settings).with_state(
-                    ServerAuthRuntime::new(runtime_ctx.clone(), auth_config.clone()),
-                );
+            let router = application_router(
+                runtime_ctx.settings().runtime.host_mode,
+                runtime_ctx.settings(),
+            )
+            .with_state(ServerAuthRuntime::new(
+                runtime_ctx.clone(),
+                auth_config.clone(),
+            ));
             let router = bootstrap_application_router(
                 router,
                 runtime_ctx.clone(),
                 auth_config,
                 config.settings,
-                rustok_settings,
+                runtime_ctx.settings().clone(),
             )
             .await?;
 
-            let (binding, port) = resolve_server_endpoint(&config.server)?;
             let listener = tokio::net::TcpListener::bind((binding.as_str(), port)).await?;
             let address = listener.local_addr()?;
             tracing::info!(%address, "RusTok Axum host listening");
@@ -316,7 +345,8 @@ pub async fn run() -> Result<()> {
 
         let (listener, router) = tokio::select! {
             biased;
-            _ = &mut shutdown_signal => {
+            signal = &mut shutdown_signal => {
+                signal?;
                 tracing::info!("Shutdown signal received during server bootstrap");
                 return Ok(());
             }
@@ -324,27 +354,60 @@ pub async fn run() -> Result<()> {
             result = &mut supervisor => return result,
         };
 
-        let serve = async {
-            axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(shutdown_signal)
-            .await
-            .map_err(Error::Io)
-        };
-        // The supervisor covers bootstrap and serving. Dropping it revokes
-        // local JWT authority; the DB deadline still conservatively drains.
-        tokio::select! {
-            result = serve => result,
-            result = &mut supervisor => result,
-        }
+        let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
+        let serve = transport::serve(listener, router, http_shutdown.clone(), transport_policy);
+        serve_with_supervisor(&http_shutdown, serve, shutdown_signal, &mut supervisor).await
     })
     .await;
     if result.is_ok() {
         tracing::info!("RusTok Axum host shut down cleanly");
     }
     result
+}
+
+/// Keep ownership of the transport drain even if JWT supervision terminates.
+/// The transport owns and bounds its connection tasks.
+async fn serve_with_supervisor(
+    http_shutdown: &crate::services::stop_handle::HttpShutdown,
+    serve: impl std::future::Future<Output = Result<()>>,
+    shutdown_signal: impl std::future::Future<Output = Result<()>>,
+    supervisor: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    tokio::pin!(serve, shutdown_signal, supervisor);
+    let (primary, supervisor_finished) = tokio::select! {
+        biased;
+        result = &mut supervisor => (result, true),
+        result = &mut shutdown_signal => (result, false),
+        result = &mut serve => return result,
+    };
+    http_shutdown.begin().await;
+    let drained = if supervisor_finished {
+        serve.await
+    } else {
+        // Keep renewing JWT authority while accepted requests drain. If
+        // supervision fails, the transport still owns its bounded drain.
+        tokio::select! {
+            biased;
+            result = &mut supervisor => {
+                let drained = serve.await;
+                if result.is_err() && drained.is_err() {
+                    tracing::warn!(
+                        failure_code = "host_http_drain_failed",
+                        "HTTP drain failed after JWT supervision terminated"
+                    );
+                }
+                result.and(drained)
+            }
+            result = &mut serve => result,
+        }
+    };
+    if primary.is_err() && drained.is_err() {
+        tracing::warn!(
+            failure_code = "host_shutdown_secondary_failure",
+            "HTTP drain or JWT supervision also failed after the initial shutdown failure"
+        );
+    }
+    primary.and(drained)
 }
 
 // Once initialization can spawn work, every ordinary result path must drain
@@ -355,9 +418,18 @@ async fn with_runtime_shutdown<T>(
 ) -> Result<T> {
     let mut shutdown_on_drop = RuntimeShutdownOnDrop::new(ctx.clone());
     let result = run.await;
-    shutdown_runtime_workers(ctx).await;
+    let drained = shutdown_runtime_workers(ctx).await;
     shutdown_on_drop.disarm();
-    result
+    if result.is_err() && drained.is_err() {
+        tracing::error!(
+            failure_code = "runtime_shutdown_secondary_failure",
+            "Runtime shutdown also failed after the host terminated with an error"
+        );
+    }
+    match result {
+        Ok(value) => drained.map(|()| value),
+        Err(error) => Err(error),
+    }
 }
 
 /// Schedules worker shutdown if the host lifecycle future is cancelled or unwinds.
@@ -389,7 +461,12 @@ impl Drop for RuntimeShutdownOnDrop {
                     tracing::warn!(
                         "Host lifecycle was cancelled or unwound; scheduling runtime worker shutdown"
                     );
-                    shutdown_runtime_workers(&ctx).await;
+                    if shutdown_runtime_workers(&ctx).await.is_err() {
+                        tracing::error!(
+                            failure_code = "runtime_shutdown_incomplete",
+                            "Runtime drain after lifecycle cancellation did not complete cleanly"
+                        );
+                    }
                 });
             }
             Err(_error) => tracing::error!(
@@ -439,7 +516,7 @@ fn validate_oauth_metadata_issuer(
         return Ok(());
     }
 
-    crate::controllers::oauth_metadata::parse_metadata_issuer(&config.issuer)
+    crate::controllers::oauth_metadata::parse_metadata_issuer(config.issuer())
         .map_err(|error| Error::BadRequest(error.to_string()))?;
 
     Ok(())
@@ -450,17 +527,17 @@ fn validate_auth_deployment(config: &crate::auth::AuthConfig, production: bool) 
         return Ok(());
     }
 
-    let parsed_issuer = url::Url::parse(&config.issuer).ok();
+    let parsed_issuer = url::Url::parse(config.issuer()).ok();
     let issuer_is_valid_https_url = parsed_issuer.as_ref().is_some_and(|issuer| {
         issuer.scheme() == "https"
             && issuer.host_str().is_some_and(|host| !host.is_empty())
             && issuer.username().is_empty()
             && issuer.password().is_none()
     });
-    if config.issuer == DEFAULT_JWT_ISSUER
+    if config.issuer() == DEFAULT_JWT_ISSUER
         || !issuer_is_valid_https_url
-        || config.issuer.trim().len() <= 8
-        || config.issuer.chars().any(char::is_whitespace)
+        || config.issuer().trim().len() <= 8
+        || config.issuer().chars().any(char::is_whitespace)
     {
         return Err(Error::BadRequest(
             "Production JWT issuer must be an explicit HTTPS identifier, contain a valid host, contain no whitespace, and must not use the `rustok` default"
@@ -468,9 +545,9 @@ fn validate_auth_deployment(config: &crate::auth::AuthConfig, production: bool) 
         ));
     }
 
-    if config.audience == DEFAULT_JWT_AUDIENCE
-        || config.audience.len() < 8
-        || config.audience.chars().any(char::is_whitespace)
+    if config.audience() == DEFAULT_JWT_AUDIENCE
+        || config.audience().len() < 8
+        || config.audience().chars().any(char::is_whitespace)
     {
         return Err(Error::BadRequest(
             "Production JWT audience must be explicit, contain at least 8 characters, contain no whitespace, and must not use the `rustok-admin` default"
@@ -478,19 +555,19 @@ fn validate_auth_deployment(config: &crate::auth::AuthConfig, production: bool) 
         ));
     }
 
-    if config.access_expiration == 0 {
+    if config.access_expiration() == 0 {
         return Err(Error::BadRequest(
             "Production JWT access_expiration must be greater than zero".to_string(),
         ));
     }
 
-    if config.refresh_expiration == 0 {
+    if config.refresh_expiration() == 0 {
         return Err(Error::BadRequest(
             "Production JWT refresh_expiration must be greater than zero".to_string(),
         ));
     }
 
-    if config.min_password_length < 8 {
+    if config.min_password_length() < 8 {
         return Err(Error::BadRequest(
             "Production min_password_length must be at least 8 characters".to_string(),
         ));
@@ -561,28 +638,66 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
     let uses_placeholder_credentials = known_placeholder_fragment(&username).is_some()
         || known_placeholder_fragment(&password).is_some();
 
-    let host = parsed
+    // PostgreSQL also accepts `host` in the query string. Inspect both URL authority
+    // and query-parameter hosts so a hostless URI cannot silently fall back to a
+    // local socket/default endpoint, and an override cannot bypass this check.
+    let authority_host = parsed
         .host_str()
-        .unwrap_or_default()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    let host_is_local = host == "localhost"
-        || host == "localhost.localdomain"
-        || host.ends_with(".localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback() || address.is_unspecified());
-    let host_is_placeholder = matches!(
-        host.as_str(),
-        "example.com" | "example.net" | "example.org"
-    ) || host.ends_with(".example.com")
-        || host.ends_with(".example.net")
-        || host.ends_with(".example.org")
-        || host.ends_with(".example")
-        || host.ends_with(".invalid")
-        || host.ends_with(".test");
+        .filter(|host| !host.trim().is_empty())
+        .ok_or_else(|| {
+            Error::BadRequest(
+                "Production database URI must specify an explicit host in its authority"
+                    .to_string(),
+            )
+        })?;
+    let mut configured_hosts = vec![authority_host.to_owned()];
+    configured_hosts.extend(
+        parsed.query_pairs().filter_map(|(key, value)| {
+            key.eq_ignore_ascii_case("host").then(|| value.into_owned())
+        }),
+    );
+    if configured_hosts.iter().any(|host| host.trim().is_empty()) {
+        return Err(Error::BadRequest(
+            "Production database URI contains an invalid host".to_string(),
+        ));
+    }
+
+    let hosts = configured_hosts
+        .iter()
+        .flat_map(|host| host.split(','))
+        .map(|host| {
+            host.trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+        })
+        .collect::<Vec<_>>();
+    if hosts.is_empty() || hosts.iter().any(String::is_empty) {
+        return Err(Error::BadRequest(
+            "Production database URI contains an invalid host".to_string(),
+        ));
+    }
+
+    let host_is_local = hosts.iter().any(|host| {
+        host.starts_with('/')
+            || host.starts_with("unix:")
+            || host == "localhost"
+            || host == "localhost.localdomain"
+            || host.ends_with(".localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback() || address.is_unspecified())
+    });
+    let host_is_placeholder = hosts.iter().any(|host| {
+        matches!(host.as_str(), "example.com" | "example.net" | "example.org")
+            || host.ends_with(".example.com")
+            || host.ends_with(".example.net")
+            || host.ends_with(".example.org")
+            || host.ends_with(".example")
+            || host.ends_with(".invalid")
+            || host.ends_with(".test")
+    });
     let database_name = decode_percent_encoded_component(parsed.path().trim_matches('/'))
         .ok_or_else(|| {
             Error::BadRequest(
@@ -651,9 +766,9 @@ fn read_optional_env(name: &str) -> Result<Option<String>> {
     match std::env::var(name) {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(Error::BadRequest(format!(
-            "{name} must be valid UTF-8"
-        ))),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(Error::BadRequest(format!("{name} must be valid UTF-8")))
+        }
     }
 }
 
@@ -662,15 +777,28 @@ where
     T: std::str::FromStr,
     T::Err: std::fmt::Display,
 {
-    value.trim().parse().map_err(|error| {
-        Error::BadRequest(format!("Invalid {name} value: {error}"))
-    })
+    value
+        .trim()
+        .parse()
+        .map_err(|error| Error::BadRequest(format!("Invalid {name} value: {error}")))
+}
+
+fn validate_server_port(name: &str, port: u16) -> Result<u16> {
+    if port == 0 {
+        return Err(Error::BadRequest(format!(
+            "Invalid port '0' in {name}: port must be between 1 and 65535"
+        )));
+    }
+
+    Ok(port)
 }
 
 fn parse_server_port(name: &str, value: &str) -> Result<u16> {
-    value.trim().parse::<u16>().map_err(|error| {
-        Error::BadRequest(format!("Invalid port '{value}' in {name}: {error}"))
-    })
+    let port = value
+        .trim()
+        .parse::<u16>()
+        .map_err(|error| Error::BadRequest(format!("Invalid port '{value}' in {name}: {error}")))?;
+    validate_server_port(name, port)
 }
 
 fn parse_env_bool(name: &str, value: &str) -> Result<bool> {
@@ -716,13 +844,17 @@ fn apply_auth_environment_overrides(config: &mut HostConfig) -> Result<()> {
             config.settings = serde_json::Value::Object(serde_json::Map::new());
         }
         let settings = config.settings.as_object_mut().ok_or_else(|| {
-            Error::BadRequest("Server settings must be an object for auth environment overrides".into())
+            Error::BadRequest(
+                "Server settings must be an object for auth environment overrides".into(),
+            )
         })?;
         let auth = settings
             .entry("auth".to_string())
             .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
         let auth = auth.as_object_mut().ok_or_else(|| {
-            Error::BadRequest("settings.auth must be an object for auth environment overrides".into())
+            Error::BadRequest(
+                "settings.auth must be an object for auth environment overrides".into(),
+            )
         })?;
         auth.extend(overrides);
     }
@@ -769,10 +901,7 @@ fn database_idle_timeout(config: &DatabaseConfig) -> Option<Duration> {
     (config.idle_timeout > 0).then(|| Duration::from_millis(config.idle_timeout))
 }
 
-fn validate_database_runtime_policy(
-    config: &DatabaseConfig,
-    production: bool,
-) -> Result<()> {
+fn validate_database_runtime_policy(config: &DatabaseConfig, production: bool) -> Result<()> {
     validate_database_connection_settings(config)?;
 
     if production && config.auto_migrate {
@@ -1067,10 +1196,20 @@ async fn load_config() -> Result<HostConfig> {
             path.display()
         ))
     })?;
-    serde_yaml::from_str(&raw).map_err(|error| {
+    parse_host_config(&raw, &path)
+}
+
+fn parse_host_config(raw: &str, path: &Path) -> Result<HostConfig> {
+    serde_yaml::from_str(raw).map_err(|error| {
+        // Serde diagnostics can quote malformed scalar values, including secrets.
+        // Preserve only the source location, never the raw parser message.
+        let location = error.location().map_or_else(String::new, |location| {
+            format!(" (line {}, column {})", location.line(), location.column())
+        });
         Error::Message(format!(
-            "failed to parse configuration file at '{}': {error}",
-            path.display()
+            "failed to parse configuration file at '{}'{}",
+            path.display(),
+            location
         ))
     })
 }
@@ -1095,56 +1234,42 @@ fn resolve_server_endpoint(config: &ServerConfig) -> Result<(String, u16)> {
             None => config.port,
         },
     };
+    let port = validate_server_port("server.port", port)?;
     Ok((binding, port))
 }
 
-async fn wait_for_shutdown_signal() {
+async fn wait_for_shutdown_signal() -> Result<()> {
     #[cfg(unix)]
     {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                tokio::select! {
-                    result = tokio::signal::ctrl_c() => {
-                        if let Err(_error) = result {
-                            tracing::warn!(
-                                failure_code = "host_ctrl_c_signal_failed",
-                                "Failed to receive Ctrl-C shutdown signal"
-                            );
-                        } else {
-                            tracing::info!("RusTok Axum host received Ctrl-C");
-                        }
-                    }
-                    _ = terminate.recv() => {
-                        tracing::info!("RusTok Axum host received SIGTERM");
-                    }
-                }
+        use tokio::signal::unix::{SignalKind, signal};
+
+        // Register both handlers before startup advances. A failed
+        // registration or closed stream is not a successful OS shutdown.
+        let mut terminate = signal(SignalKind::terminate())
+            .map_err(|_| Error::Message("Failed to register SIGTERM shutdown handler".into()))?;
+        let mut interrupt = signal(SignalKind::interrupt())
+            .map_err(|_| Error::Message("Failed to register SIGINT shutdown handler".into()))?;
+        tokio::select! {
+            received = interrupt.recv() => {
+                received.ok_or_else(|| Error::Message("SIGINT shutdown signal stream closed".into()))?;
+                tracing::info!("RusTok Axum host received Ctrl-C");
             }
-            Err(_error) => {
-                tracing::warn!(
-                    failure_code = "host_sigterm_handler_registration_failed",
-                    "Failed to register SIGTERM handler; falling back to Ctrl-C shutdown handling"
-                );
-                if let Err(_error) = tokio::signal::ctrl_c().await {
-                    tracing::warn!(
-                        failure_code = "host_shutdown_signal_failed",
-                        "Failed to receive shutdown signal"
-                    );
-                } else {
-                    tracing::info!("RusTok Axum host received Ctrl-C");
-                }
+            received = terminate.recv() => {
+                received.ok_or_else(|| Error::Message("SIGTERM shutdown signal stream closed".into()))?;
+                tracing::info!("RusTok Axum host received SIGTERM");
             }
         }
     }
 
     #[cfg(not(unix))]
-    if let Err(_error) = tokio::signal::ctrl_c().await {
-        tracing::warn!(
-            failure_code = "host_shutdown_signal_failed",
-            "Failed to receive shutdown signal"
-        );
-    } else {
+    {
+        tokio::signal::ctrl_c()
+            .await
+            .map_err(|_| Error::Message("Failed to receive Ctrl-C shutdown signal".into()))?;
         tracing::info!("RusTok Axum host received Ctrl-C");
     }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1231,6 +1356,107 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn supervisor_failure_signals_and_awaits_http_drain() {
+        use crate::services::stop_handle::{HttpShutdown, StopHandle};
+
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let shutdown = HttpShutdown::ensure(&ctx);
+        let signal = shutdown.clone();
+        let workers = StopHandle::ensure(&ctx);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let serve = async move {
+            signal.wait().await;
+            started_tx.send(()).expect("drain started");
+            release_rx.await.expect("drain released");
+            Err(crate::error::Error::Message("secondary drain error".into()))
+        };
+        let runner = tokio::spawn(async move {
+            super::serve_with_supervisor(&shutdown, serve, std::future::pending(), async {
+                Err(crate::error::Error::Message("supervisor failure".into()))
+            })
+            .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(1), started_rx)
+            .await
+            .expect("supervisor failure signals transport")
+            .expect("drain started");
+        assert!(!runner.is_finished());
+        assert!(!workers.is_stopping());
+        release_tx.send(()).expect("release drain");
+        let error = runner.await.expect("join").expect_err("original failure");
+        assert!(error.to_string().contains("supervisor failure"));
+    }
+
+    #[tokio::test]
+    async fn signal_failure_drains_http_and_preserves_the_original_error() {
+        use crate::services::stop_handle::{HttpShutdown, StopHandle};
+
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let shutdown = HttpShutdown::ensure(&ctx);
+        let workers = StopHandle::ensure(&ctx);
+        let signal = shutdown.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let runner = tokio::spawn(async move {
+            super::serve_with_supervisor(
+                &shutdown,
+                async move {
+                    signal.wait().await;
+                    started_tx.send(()).expect("HTTP drain started");
+                    release_rx.await.expect("release drain");
+                    Err(crate::error::Error::Message(
+                        "secondary HTTP failure".into(),
+                    ))
+                },
+                async {
+                    Err(crate::error::Error::Message(
+                        "shutdown signal failed".into(),
+                    ))
+                },
+                std::future::pending(),
+            )
+            .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(1), started_rx)
+            .await
+            .expect("signal failure starts HTTP drain")
+            .expect("HTTP drain started");
+        assert!(!runner.is_finished());
+        assert!(!workers.is_stopping());
+        release_tx.send(()).expect("release drain");
+        let error = runner.await.expect("join").expect_err("signal failure");
+        assert!(error.to_string().contains("shutdown signal failed"));
+    }
+
+    #[tokio::test]
+    async fn successful_os_signal_preserves_successful_http_drain() {
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&ctx);
+        let signal = shutdown.clone();
+        super::serve_with_supervisor(
+            &shutdown,
+            async move {
+                signal.wait().await;
+                Ok(())
+            },
+            async { Ok(()) },
+            std::future::pending(),
+        )
+        .await
+        .expect("ordinary shutdown remains successful");
+    }
+
+    #[tokio::test]
     async fn host_shutdown_runs_after_success_and_preserves_startup_error() {
         use crate::common::settings::RustokSettings;
         use crate::services::app_lifecycle::{ModuleWorkSchedulerHandle, StopHandle};
@@ -1270,6 +1496,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_reports_worker_shutdown_failure_without_replacing_primary_error() {
+        use crate::services::app_lifecycle::ModuleWorkSchedulerHandle;
+
+        for primary_failure in [false, true] {
+            let ctx = super::ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                Default::default(),
+            );
+            ctx.shared_insert(ModuleWorkSchedulerHandle::new(tokio::spawn(async {
+                panic!("test worker failure");
+            })));
+            let result = super::with_runtime_shutdown(&ctx, async {
+                if primary_failure {
+                    Err(crate::error::Error::Message("primary host failure".into()))
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+            .expect_err("host must not report successful shutdown");
+            if primary_failure {
+                assert!(result.to_string().contains("primary host failure"));
+            } else {
+                assert!(result.to_string().contains("Module work scheduler"));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn host_shutdown_is_scheduled_when_lifecycle_future_is_cancelled() {
         use crate::common::settings::RustokSettings;
         use crate::services::app_lifecycle::{ModuleWorkSchedulerHandle, StopHandle};
@@ -1303,6 +1558,9 @@ mod tests {
             .await
             .expect("cancellation must schedule shutdown")
             .expect("tracked worker must receive shutdown");
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("runtime-owned shutdown completes");
         assert!(!ctx.shared_contains::<ModuleWorkSchedulerHandle>());
     }
 
@@ -1344,6 +1602,9 @@ mod tests {
             .await
             .expect("unwind must schedule shutdown")
             .expect("tracked worker must receive shutdown");
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("runtime-owned shutdown completes");
         assert!(!ctx.shared_contains::<ModuleWorkSchedulerHandle>());
     }
 
@@ -1490,7 +1751,7 @@ mod tests {
             let config = test_auth_config(
                 "development-secret-value-with-more-than-thirty-two-bytes".to_string(),
             )
-            .with_issuer(issuer);
+            .with_issuer(issuer).expect("valid test issuer policy");
             validate_oauth_metadata_issuer(&config, true).unwrap_or_else(|error| {
                 panic!("supported issuer must be accepted ({issuer}): {error}")
             });
@@ -1518,7 +1779,7 @@ mod tests {
             let config = test_auth_config(
                 "development-secret-value-with-more-than-thirty-two-bytes".to_string(),
             )
-            .with_issuer(issuer);
+            .with_issuer(issuer).expect("valid test issuer policy");
             assert!(
                 validate_oauth_metadata_issuer(&config, true).is_err(),
                 "unsupported issuer must be rejected: {issuer}"
@@ -1531,7 +1792,7 @@ mod tests {
         let config = test_auth_config(
             "development-secret-value-with-more-than-thirty-two-bytes".to_string(),
         )
-        .with_issuer("https://api.example.com/issuer");
+        .with_issuer("https://api.example.com/issuer").expect("valid test issuer policy");
 
         validate_oauth_metadata_issuer(&config, false)
             .expect("JWT-only deployments do not publish OAuth discovery metadata");
@@ -1548,8 +1809,8 @@ mod tests {
     #[test]
     fn production_rejects_short_mac_root() {
         let config = test_auth_config("aB3!".repeat(10))
-            .with_issuer("https://api.example.com")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://api.example.com").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error = validate_auth_deployment(&config, true)
             .expect_err("production MAC root needs a stronger secret floor");
         assert!(error.to_string().contains("at least 64 bytes"));
@@ -1558,8 +1819,8 @@ mod tests {
     #[test]
     fn production_accepts_explicit_rsa_and_strong_mac_policy() {
         let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://api.example.com")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://api.example.com").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         validate_auth_deployment(&config, true)
             .expect("explicit claims and a high-entropy secret satisfy production policy");
     }
@@ -1623,6 +1884,47 @@ mod tests {
                 .expect_err("unspecified addresses are not production database endpoints");
             assert!(error.to_string().contains("local placeholders"));
         }
+    }
+
+    #[test]
+    fn production_rejects_database_uris_without_an_explicit_host() {
+        for uri in [
+            "postgres:///rustok_prod",
+            "postgres:///rustok_prod?application_name=rustok",
+            "postgres:///rustok_prod?host=prod-db.internal",
+        ] {
+            let error = super::validate_database_deployment(uri, true).expect_err(
+                "hostless production database URIs must not use implicit local defaults",
+            );
+            assert!(error.to_string().contains("explicit host"));
+        }
+    }
+
+    #[test]
+    fn production_validates_libpq_host_query_parameters() {
+        for uri in [
+            "postgres://app:secret@prod-db.internal/rustok_prod?host=localhost",
+            "postgres://app:secret@prod-db.internal/rustok_prod?host=%2Fvar%2Frun%2Fpostgresql",
+            "postgres://app:secret@prod-db.internal/rustok_prod?host=db.example.com",
+            "postgres://app:secret@prod-db.internal/rustok_prod?host=prod-db.internal,localhost",
+        ] {
+            let error = super::validate_database_deployment(uri, true)
+                .expect_err("local, placeholder, or mixed host targets must fail closed");
+            assert!(error.to_string().contains("local placeholders"));
+        }
+
+        super::validate_database_deployment(
+            "postgres://app:secret@prod-db.internal/rustok_prod?host=other-prod.internal",
+            true,
+        )
+        .expect("explicit remote URI and query hosts are valid production targets");
+
+        let error = super::validate_database_deployment(
+            "postgres:///rustok_prod?host=prod-db.internal",
+            true,
+        )
+        .expect_err("a query-only host must not replace the URI authority");
+        assert!(error.to_string().contains("explicit host"));
     }
 
     #[test]
@@ -1895,7 +2197,10 @@ mod tests {
         for (name, source) in [
             ("development", include_str!("../config/development.yaml")),
             ("test", include_str!("../config/test.yaml")),
-            ("browser-smoke", include_str!("../config/browser-smoke.yaml")),
+            (
+                "browser-smoke",
+                include_str!("../config/browser-smoke.yaml"),
+            ),
             (
                 "production.redis.example",
                 include_str!("../config/production.redis.example.yaml"),
@@ -1904,6 +2209,28 @@ mod tests {
             serde_yaml::from_str::<HostConfig>(source)
                 .unwrap_or_else(|error| panic!("{name} host config is invalid: {error}"));
         }
+    }
+
+    #[test]
+    fn host_config_parse_failure_does_not_disclose_malformed_secret_values() {
+        let raw = r#"
+server:
+  binding: 127.0.0.1
+  port: 5150
+database:
+  uri: 'sqlite::memory:'
+auth:
+  jwt:
+    secret: test-secret
+    expiration: sensitive-value-in-wrong-field
+"#;
+        let error = super::parse_host_config(raw, std::path::Path::new("production.yaml"))
+            .expect_err("invalid expiration must fail")
+            .to_string();
+        assert!(error.contains("production.yaml"));
+        assert!(error.contains("line"));
+        assert!(!error.contains("sensitive-value-in-wrong-field"));
+        assert!(!error.contains("test-secret"));
     }
 
     #[test]
@@ -1924,10 +2251,8 @@ auth:
             .expect_err("unknown top-level logger settings must fail");
         assert!(logger_error.to_string().contains("logger"));
 
-        let with_server_host = valid.replace(
-            "  port: 5150",
-            "  port: 5150\n  host: http://localhost",
-        );
+        let with_server_host =
+            valid.replace("  port: 5150", "  port: 5150\n  host: http://localhost");
         let host_error = serde_yaml::from_str::<HostConfig>(&with_server_host)
             .expect_err("unsupported server.host must fail");
         assert!(host_error.to_string().contains("host"));
@@ -2009,6 +2334,26 @@ auth:
         assert!(error.to_string().contains("Invalid port"));
     }
 
+    #[test]
+    fn parse_server_port_rejects_zero() {
+        let error = super::parse_server_port("PORT", "0")
+            .expect_err("port zero must not select an ephemeral listener");
+        assert!(error.to_string().contains("between 1 and 65535"));
+    }
+
+    #[test]
+    fn resolve_server_endpoint_rejects_zero_configured_port() {
+        let _env = EnvGuard::new(&["PORT", "RUSTOK_PORT", "HOST", "RUSTOK_BINDING"]);
+        let config = super::ServerConfig {
+            binding: "127.0.0.1".to_string(),
+            port: 0,
+        };
+        let error = super::resolve_server_endpoint(&config)
+            .expect_err("configured port zero must not select an ephemeral listener");
+        assert!(error.to_string().contains("server.port"));
+        assert!(error.to_string().contains("between 1 and 65535"));
+    }
+
     #[tokio::test]
     async fn connect_database_rejects_min_connections_exceeding_max() {
         let config = super::DatabaseConfig {
@@ -2029,41 +2374,26 @@ auth:
     #[test]
     fn validate_auth_deployment_rejects_empty_or_whitespace_issuer() {
         let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error =
             validate_auth_deployment(&config, true).expect_err("issuer without host must fail");
         assert!(error.to_string().contains("issuer"));
 
         let config_ws = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://api .example.com")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://api .example.com").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error_ws = validate_auth_deployment(&config_ws, true)
             .expect_err("issuer with whitespace must fail");
         assert!(error_ws.to_string().contains("issuer"));
     }
 
     #[test]
-    fn validate_auth_deployment_rejects_zero_expiration_and_short_password() {
-        let mut config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://api.example.com")
-            .with_audience("rustok-production-admin");
-        config.access_expiration = 0;
-        let error = validate_auth_deployment(&config, true)
-            .expect_err("access_expiration of zero must fail");
-        assert!(error.to_string().contains("access_expiration"));
-
-        config.access_expiration = 900;
-        config.refresh_expiration = 0;
-        let error_refresh = validate_auth_deployment(&config, true)
-            .expect_err("refresh_expiration of zero must fail");
-        assert!(error_refresh.to_string().contains("refresh_expiration"));
-
-        config.refresh_expiration = 604800;
-        config.min_password_length = 6;
-        let error_pwd = validate_auth_deployment(&config, true)
-            .expect_err("min_password_length < 8 must fail in production");
-        assert!(error_pwd.to_string().contains("min_password_length"));
+    fn auth_config_builders_reject_zero_expiration_and_short_password() {
+        let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5));
+        assert!(config.clone().with_expiration(0, 604_800).is_err());
+        assert!(config.clone().with_expiration(900, 0).is_err());
+        assert!(config.with_min_password_length(6).is_err());
     }
 
     fn database_config_for_validation() -> super::DatabaseConfig {
@@ -2081,8 +2411,8 @@ auth:
     #[test]
     fn validate_auth_deployment_rejects_https_issuer_without_a_host() {
         let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://?")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://?").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error = validate_auth_deployment(&config, true)
             .expect_err("an HTTPS issuer without a host must fail");
         assert!(error.to_string().contains("issuer"));

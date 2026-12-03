@@ -81,6 +81,8 @@ pub fn start_notification_fanout_worker_if_ready(ctx: &ServerRuntimeContext) -> 
         return Ok(());
     }
 
+    ctx.require_runtime_worker::<NotificationFanoutWorkerHandle>();
+
     let extensions = ctx
         .shared_get::<Arc<ModuleRuntimeExtensions>>()
         .ok_or_else(|| Error::Message("module runtime extensions are unavailable".to_string()))?;

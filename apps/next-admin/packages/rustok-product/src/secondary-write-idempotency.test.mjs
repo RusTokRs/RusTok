@@ -374,8 +374,8 @@ test('API and server actions forward the caller intent key', () => {
   );
 
   const actions = read(
-    '../../../src/app/dashboard/product/actions.ts'
-  );
+    './transport/editor-commands.ts'
+  ).replace(/^  /gm, '');
   assert.equal(
     (actions.match(/idempotencyKey\?: string/g) ?? []).length,
     3,
@@ -389,8 +389,8 @@ test('API and server actions forward the caller intent key', () => {
     'addImageAction must forward the durable request key to the API layer'
   );
   const imageActions = actions.slice(
-    actions.indexOf('export async function addImageAction('),
-    actions.indexOf('export async function fetchEffectiveFormAction(')
+    actions.indexOf('async function addImageAction('),
+    actions.indexOf('async function fetchEffectiveFormAction(')
   );
   assert.equal(
     (imageActions.match(/getProductWriteAuthOpts\(request.scope, idempotencyKey\)/g) ?? []).length,
@@ -409,7 +409,7 @@ test('API and server actions forward the caller intent key', () => {
 
 test('host pages forward the intent key from the dialogs to the actions', () => {
   const editorHost = read(
-    '../../../src/app/dashboard/product/[productId]/page.tsx'
+    './pages/product-editor-workspace.tsx'
   );
   assert.ok(
     editorHost.includes('onAddImage={addImageAction}'),
@@ -430,23 +430,23 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
     'editor host must forward the bundle intent key past the locale slot'
   );
   assert.ok(
-    editorHost.includes('addBundleItemAction(productId, input, idempotencyKey)'),
+    editorHost.includes('addBundleItemAction(input, idempotencyKey)'),
     'editor host must forward the bundle item intent key'
   );
 
   const relationsHost = read(
-    '../../../src/app/dashboard/product-relations/page.tsx'
+    './pages/product-relations.tsx'
   );
   assert.ok(
-    relationsHost.includes('addProductRelationAction(input, idempotencyKey)'),
+    relationsHost.includes('addProductRelation(graphqlScope, input, idempotencyKey)'),
     'relations host must forward the intent key'
   );
 
   const bundlesHost = read(
-    '../../../src/app/dashboard/product/bundles/page.tsx'
+    './pages/bundles-page.tsx'
   );
   assert.ok(
-    bundlesHost.includes('createBundleAction(input, undefined, idempotencyKey)'),
+    bundlesHost.includes('createBundle(scope, input, locale, idempotencyKey)'),
     'bundles host must forward the intent key past the locale slot'
   );
 
@@ -475,7 +475,7 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
 
   const bundlesPage = read('./pages/bundles-page.tsx');
   assert.ok(
-    bundlesPage.includes('onCreateBundle(input, idempotencyKey)'),
+    bundlesPage.includes('createBundle(scope, input, locale, idempotencyKey)'),
     'bundles page must forward the intent key'
   );
 });

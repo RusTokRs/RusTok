@@ -166,6 +166,26 @@ The obsolete host-UI mount helpers and their three helper-only tests were remove
 they had no runtime caller and contradicted the accepted unmounted-draft contract.
 Current tests exercise the actual planner, registration and rollback boundaries.
 
+### Blog structure extraction
+
+The persisted record integration suite now follows the reference suite's thin
+entrypoint. `tests/record/main.rs` declares lifecycle, rollback, migration fixtures
+and capability scenarios. Each case still executes through the same `record`
+Cargo target. The optional PostgreSQL case is selected as
+`lifecycle::postgres_localized_publication_reaches_search`.
+
+The [Blog file review](../../crates/modules/rustok-blog/docs/implementation-plan.md#file-by-file-structure-review-2026-12-01)
+records the reference findings and remaining behavior gates. The scaffold source
+inventory checked all 113 current generator files, including all 86 templates.
+Each template has a renderer reference. The headless profile retains its minimal
+runtime and adds files when an actual responsibility requires them.
+
+`cargo test -p xtask --locked --offline` passed 259 tests with four ignored.
+The persisted admin scaffold applied in an isolated source copy and passed the
+shared architecture lint and publish metadata checks. The generated `record`
+test build reached the same existing SeaORM errors in
+`rustok-modules/src/security_epoch.rs` as the Blog library test build.
+
 ## Ordered work and acceptance gates
 
 Complete each gate with retained commands/results before promoting its status.
@@ -235,8 +255,28 @@ Owner: platform tooling with server/distribution composition owners.
   and dual CLI previews produced identical bytes and passed `git apply --check`.
   Each reported SHA-256 matched its current registration file. The preview
   left source files and scaffold control state untouched.
-- [ ] Extend negative tests to every registration surface, name/path collision,
-  malformed input, requested UI mode and `--skip-server-wire` behavior.
+- Preview and apply now reject occupied native crate, Next Admin package and
+  mounted dashboard route directories and report missing parents. A dual draft
+  still allows an existing dashboard route because it generates no route files
+  there. The transaction rechecks directory prerequisites and claims directories
+  exclusively to protect changes made after planning.
+- Linux evidence. `cargo test -p xtask --locked --offline` passed 257 tests
+  with four ignored. The mounted admin fixture rejects each missing
+  registration input even with `--skip-validate`, and applies and rolls back
+  the full generated plan with byte-for-byte recovery of host files.
+  The `--skip-server-wire` fixture verifies all four UI selections without
+  server or distribution registration inputs. Repeated CLI previews were
+  byte-identical and passed `git apply --check` for all four UI selections and
+  the mounted record admin profile. `xtask validate-manifest` passed for all 65
+  module manifests.
+- Next Admin TypeScript registration now inserts both aliases into the parsed
+  `compilerOptions.paths` object and preserves the surrounding source bytes.
+  Linux regression tests cover an unrelated `paths` object, empty and compact
+  objects, CRLF, both alias collisions, duplicate fields and invalid mappings.
+  `cargo test -p xtask --locked --offline` passed 259 tests with four ignored.
+  The mounted Next Admin CLI preview was repeatable and passed `git apply --check`.
+- [ ] Finish negative coverage for conflicting identities and malformed content
+  across the registration files.
 
 Exit: either every requested registration is present exactly once and matches
 the owner identity, or planning fails without modifying repository files.
@@ -317,7 +357,7 @@ reference. The compact profile keeps its existing identity and selected
 capabilities.
 
 The owner list query is implemented in the persisted profile. It authorizes
-`List`, applies literal title search across stored translations and publication
+`List`, applies Search-owned title matching across stored translations and publication
 filters before pagination, and returns the count and localized rows from one
 database snapshot. The manifest declares `admin_page_size`; the owner reads
 its tenant value through the platform settings-reader port when the request
@@ -329,6 +369,31 @@ list scenario tests multiple pages, literal `%`, Cyrillic title matching,
 fallback display, tenant and permission scope, and default page size changes
 through a test implementation of the settings port. The settings write flow
 and both mounted admin hosts remain to be exercised.
+
+The generated `scaffold_search_table_proof` compiled with GraphQL and ran the
+owner list scenario on SQLite and PostgreSQL 18.6. This also exercised the
+standalone Outbox and owner migrations on a fresh PostgreSQL database. The
+list scenario ran independently of the generated full `record` suite, whose
+`rustok-modules` test dependency failed to compile in `security_epoch.rs`.
+
+### Executable storefront reference
+
+A persisted `--ui storefront` generates both public UI packages and their
+host registrations. With `--admin-resource`, `--ui dual` mounts all four
+packages. The public route is `/{locale}/modules/<segment>` in both hosts. It
+uses real GET navigation with independent ranked Search pages and Index cursors.
+The module-owned native and GraphQL adapters share the public record reader and
+its tenant, publication, discovery and Channel checks. Selecting a result loads
+the current record. The module renderer emits one pair of public GraphQL
+documents and projects the Leptos message keys into the Next catalogs.
+
+The scaffold matrix now builds the persisted storefront with the admin package
+and includes the public GraphQL scenario in the PostgreSQL publication test.
+The generated dual workspace passed native layout and manifest validation,
+Leptos SSR package tests, Next type checking, and the PostgreSQL publication and
+public Search scenario. The PostgreSQL case exercises the generated operation
+documents with a fixture Channel port that allows one channel and denies the
+others. Full browser sessions through both deployed hosts remain separate.
 
 The persisted profile can now publish the authenticated admin GraphQL
 contribution with `--admin-resource <Variant>`. The generator checks the
@@ -441,6 +506,22 @@ Actual host build scripts generated the Leptos Admin binding and excluded the
 draft packages and the admin-only module from Storefront. The scaffold rollback
 test covers the generated route and TypeScript alias file in addition to both
 packages and the catalog.
+
+The scaffold derives the Leptos manifest child pages, Next Admin navigation
+entries and Next Fluent navigation keys from one page list. Module availability
+controls both sidebars, and the settings operation checks `modules:manage`
+against the current principal. The generated Leptos package separates route
+dispatch, the record workspace and the shared-grid binding, following the Blog
+layout. Generated source comments show how to add a sidebar page, a display
+column and a typed settings field across both clients.
+
+On Linux, `scaffold_admin_probe` passed native layout verification and its
+generated Leptos package checked with `--lib --features ssr`. The Next Admin
+registry and navigation hook displayed all three generated entries for the
+enabled module and removed the group when disabled. This used controlled
+tenant availability and session inputs. All 16 generated Next TypeScript
+files parsed. Authenticated browser interaction and hydration-independent
+Leptos actions remain separate verification gates.
 
 Both generated settings forms now edit `public_discovery_enabled` together
 with the page-size default, using the shared revision-checked settings route.
@@ -573,11 +654,242 @@ status and the typed query changes for search and pagination.
 
 The standalone Leptos SSR shell uses progressive enhancement under the
 [standalone admin delivery ADR](../../DECISIONS/2026-11-13-standalone-admin-editor-delivery.md).
-The generated workspace still needs a browser action binding for that
-profile. The CSR and hydrate profiles already provide the Leptos event
-bindings, with GraphQL and native transports respectively. A standalone
-SSR render verifies the initial document. Readiness for standalone SSR also
-requires exercising its actions in the browser.
+The standalone host selects the owner GraphQL transport for module availability
+and generated record and settings reads. Generated routes provide ordinary
+links, GET filters and POST forms for standalone navigation and mutations.
+They require a verified cookie session and same-origin browser metadata for
+mutations. The owner still checks permissions and current revisions. CSR and
+hydrate keep the GraphQL and embedded native paths respectively. The mounted
+browser scenario remains the acceptance gate for standalone SSR. A fresh
+generated Leptos admin package passed 16 SSR tests, including rendered form
+values, actions, publication controls and revision fields without hydration.
+Chromium sign-in against a backend configured for slug routing exposed an Auth
+header mismatch and a nested-route render panic. The Auth transport now sends
+the slug header for sign-in and refresh. The standalone host uses Tokio's local
+runtime and waits for the module policy before rendering the shell.
+
+`--with-public-cache` enables the bounded host Cache service for detail reads
+on both storefronts. The common reader checks live tenant discovery, Channel
+and record revision before cache lookup. The generated GraphQL and direct
+reader scenario verified a shared cache hit and denied a foreign channel.
+The generated owner scenario passed against PostgreSQL 18 as well as SQLite.
+
+The Next Admin workspace uses the host's GraphQL BFF for list, detail, settings
+and edits after the Auth.js session stops exposing an access token. Reads and
+writes bind tenant and session lineage, and the route guard consumes the same
+effective module policy as the sidebar. The focused host policy tests and
+Next Storefront type check passed. The full Next Admin type check still finds
+existing callers outside the generated module using the removed browser token
+or the removed auth API module.
+In a disposable PostgreSQL-backed browser run, the Next Admin owner signed in,
+saw the module's sidebar entries, saved settings, created a draft and published
+it. Both storefronts displayed the record in the Index listing and in ranked
+Search and opened its detail. The Index inbox settled as applied with the
+owner's current revision. That run applied the owner migrations directly. A
+separate fresh scaffold added exactly
+one owner migration after all 711 entries in the exported base inventory.
+The composed `rustok-migrate up` applied the resulting plan to an empty
+PostgreSQL 18 database and created the record and translation tables.
+A separate Chromium run with JavaScript disabled exercised standalone Leptos
+sign-in with slug resolution, expanded the module in the sidebar, saved its
+settings, filtered the record table and withdrew the published record. Both
+storefronts then hid it from Index browsing, Search results and the detail
+route.
+
+The `--local-records` profile generates a headless persisted owner. It reuses
+the localized record schema templates, tenant and permission checks, revision
+update and locale resolution. The generator selects publication code and
+dependencies before writing the files. The local profile contributes the owner
+migration and embedded create/read/edit service and has no publication
+columns, transport/UI package, settings declaration or projection adapter.
+A fresh compact owner passed architecture lint, publish validation and its
+generated SQLite tests. The same owner scenario ran on a disposable PostgreSQL
+18 database and verified that the schema contains both owner tables without a
+publication field. The full profile's generated SQLite tests and PostgreSQL
+publication and Search scenario passed after the shared template changes.
+
+The optional `--fba-resource <Resource>` profile adds a contract-only ports
+package and the owner's feature-gated service. Its consumer binds the same
+`RecordPort` to `RecordDeployment::Embedded` or `RecordDeployment::Grpc`.
+The remote profile never resolves the local database callback on failure.
+The owner checks the configured actor and tenant, enforces a deadline and
+completes its operation receipt in the same transaction as create or edit.
+The standalone process checks schema prerequisites before listening.
+
+The generated fixture exercises both providers against separate empty
+PostgreSQL databases. Set `RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL` and
+`RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL` to dedicated disposable databases
+before running the ignored test:
+
+```sh
+cargo test -p rustok-scaffold-fba-checked --features service,grpc-client --test fba -- \
+  --ignored --exact separate_process_and_embedded_share_the_record_contract
+```
+
+The generated `scaffold_fba_checked` passed strict FBA lint, the standalone-only
+build, the embedded SQLite contract and the separate-process PostgreSQL 18.6
+contract. PostgreSQL evidence covers nonmatching credentials and tenants,
+revision and request-key conflicts, forced row-lock timeout, explicit outage
+and replay of the original write after a process restart. The resolved ports
+graphs for contracts-only and gRPC client exclude the owner, host, SeaORM and
+SQLx. Freshly generated publication regression tests passed on SQLite and
+PostgreSQL after extracting the shared transactional write methods.
+
+With `--fba-resource` and no `--local-records`, the headless publication owner
+adds publish, withdrawal, published detail and exact batch admission. The
+standalone owner depends on the event and receipt storage libraries. Search,
+Index and Cache runtimes are composed on the host's side. The generated
+`scaffold_publication_checked` passed strict FBA lint, SQLite and the same
+two-database PostgreSQL 18.6 fixture. That version emitted separate Search
+and Index refresh events. The fixture verified that publish, published edit
+and withdrawal committed both events and that duplicate commands did not
+append a second pair. The real Outbox relay drained the six envelopes from
+the owner database into a recording transport. The shared refresh contract
+described below supersedes that event pair for standalone owners.
+Batch admission rejects a draft, a stale revision, a missing locale and a
+withdrawn record, before projection refresh. Published detail is denied
+after withdrawal.
+
+The standalone publication owner now also exposes exact Index replay for
+live refresh and recovery. Distribution selects its gRPC reader through
+the owner runtime registration. The generated `scaffold_index_replay`
+passed SQLite and the two-database PostgreSQL fixture for credential
+separation, tenant scoping, locale cursors, exact batch reads, current
+revisions and withdrawal tombstones.
+
+A scoped Distribution run used separate PostgreSQL databases for the owner
+and Index. The real Outbox relay retained the event while the owner process
+was unavailable. On its scheduled retry, the Index consumer persisted
+both exact locale copies. Replay returned two cursor pages. Subsequent
+edit and withdrawal events advanced both copies, and public Index queries
+returned an empty page and count with discovery explicitly enabled.
+The embedded PostgreSQL scenario also passed with the same replay reader,
+including a partial delivery recovered through the Outbox retry schedule.
+
+The standalone publication profile now contributes public GraphQL browse
+and detail. Browse selects exact-locale candidates from the host Index and
+confirms matching revisions with the owner. Detail reads the current exact
+copy directly. Both enforce tenant and Channel policy. A scoped encrypted
+cursor can continue after a bounded window of stale candidates. Generic Index
+queries still exclude remote rows.
+
+The generated `scaffold_public_remote` GraphQL schema passed against
+PostgreSQL 18 with the owner and Index in separate databases and a standalone
+owner process. The fixture covered publication via Outbox, exact locale,
+inactive Channel, tenant opt-out, cross-Channel and cross-locale cursor
+rejection, two result pages and continuation after 256 stale entries. It also
+verified that detail reflected edits and withdrawals before Index refresh and
+that an owner outage failed the public query.
+
+The optional `--ui storefront` profile now mounts the generated Leptos and
+Next.js routes. The Leptos native server function and the public GraphQL fields
+share one reader. Browse, detail and continuation use the same request scope
+and page contract. The generated package passed SSR tests and CSR/hydrate
+checks. The generated Next.js application passed type checking and a focused
+continuation and transport test. A two-database PostgreSQL fixture exercised
+the Leptos server-function HTTP endpoint beside GraphQL. Both returned the
+published French copy, hid the absent German copy and hid the record after
+withdrawal.
+
+The standalone profile now projects ranked Search from the sealed localized
+refresh fact. Search acquires its host-side write scope before reading the
+owner and requires at least the revision carried by the event. The public
+reader checks current tenant and Channel policy and only admits exact
+owner-confirmed copies. The final ranked query binds those copies across
+results, totals and facets. Next.js and Leptos use matching Search page
+parameters.
+
+The generated `scaffold_remote_search` passed a two-database PostgreSQL 18
+run with an independent gRPC owner, the real Outbox relay and acknowledged
+in-process dispatch. The shared event stayed pending during an outage and
+updated both projections after the owner started. The generated owner test
+also verified on PostgreSQL that publish, edit and withdrawal each commit one
+sealed event, duplicate writes append no events and the relay drains all
+three. GraphQL and the native Leptos HTTP handler returned exact French
+results and empty lists for the
+second page, an inactive Channel and a withdrawn record. GraphQL also rejected
+the previous title before refresh and returned the new title after delivery.
+Next.js passed type checking and a focused test for GraphQL variables and
+Search page links. Browser navigation and deployment through a separate
+broker remain unverified.
+
+The standalone storefront's `--with-public-cache` binding caches titles in
+the host's Cache runtime and asks the owner for the current published revision
+before lookup. The owner reads one exact locale through the dedicated gRPC
+replay credential. A fill checks that revision again when it reads the
+payload. Edits and withdrawals take effect before the next Outbox delivery.
+Browse and ranked Search keep their normal owner admission paths.
+
+The generated `scaffold_remote_cache` passed FBA layout and publish metadata
+checks. The generated owner scenario passed on SQLite and with separate
+PostgreSQL 18 databases, covering draft, exact locale, credential and tenant
+denial, revision changes and withdrawal. A separate two-database fixture used
+the standalone owner process and the host's in-memory Cache backend. It
+verified a GraphQL hit on a title filled by the Leptos HTTP handler, direct
+reads when the cache runtime is absent, Channel isolation and tenant opt-out.
+It also checked edited and withdrawn records before projection refresh and
+rejected a warm-cache request during an owner outage. Distribution tests
+cover cross-tenant, Channel and locale key isolation and a revision change
+between probe and fill. The fixture did not exercise Redis.
+
+### Delegated administration for the standalone owner
+
+The owner list now uses the same repository query in both deployment
+profiles. `rustok_core::table_search::TableSearch` shares the ranked engine's
+PostgreSQL text query syntax without importing the Search runtime into the
+owner. The list requires tenant-wide `List`, checks current owner rows
+including drafts, and reads the total, page and localized views from one
+snapshot. The compact profile omits this capability.
+
+Generated `scaffold_fba_list` passed native and FBA layout checks. The same
+list contract passed for the generated embedded owner on SQLite and for the
+standalone owner package on SQLite and PostgreSQL. It exercised draft and
+publication filtering, literal punctuation, PostgreSQL full-text matching,
+distinct records across translations, locale fallback, tenant isolation and
+separate Read and List permissions.
+
+The generated `RecordAdminPort` now serves list, detail, create, edit and
+publication in the embedded provider and through the standalone
+`ExecuteAdmin` RPC. The optional gateway credential is separate from the
+service and replay credentials. The owner narrows the request to one exact
+permission on its configured resource, checks its tenant allowlist before
+admission or receipt replay and scopes the receipt key to the user. Outbox
+facts carry that user's UUID. A retryable failure after confirmed rollback
+releases the original receipt without freeing the operation key for new
+input. See the [scaffold decision](../../DECISIONS/2026-11-26-executable-native-module-scaffolding.md#context-dimensions)
+for the trusted gateway and cross-database revocation semantics.
+
+The generated `scaffold_rbac_delegate` passed strict FBA layout and the
+embedded SQLite and separate-process PostgreSQL 18 fixtures. The fixtures
+cover list and detail scope, create and edit, publish, duplicate command
+replay, command-key separation by actor, mismatched permission, foreign
+tenant, credential isolation and user attribution in Outbox. SQLite also
+forced an Outbox write failure and verified both rollback and a successful
+retry with the original operation UUID. The compact standalone fixture
+continued to pass its service-to-service scenario.
+
+The generated FBA administration profile mounts the existing table, editor,
+settings and navigation packages for Leptos and Next.js. The GraphQL and
+native Leptos adapters share the owner gateway. It uses the resolved tenant,
+principal and locale, checks current module enablement and revalidates the
+original credential and tenant-wide permission through the
+[host request scope](../../apps/server/src/services/rbac_request_scope.rs).
+The host resolves the embedded or gRPC provider at startup. Interactive write
+clients retry an uncertain call once with the same operation UUID. The
+selected provider remains authoritative through failure. Verify real
+credentials, revocation and uncertain-response recovery through the mounted
+hosts before promoting the profile.
+
+The generated dual profile passed strict FBA layout and 20 scoped Rust
+tests. The native HTTP fixture exercised module and tenant admission, list
+and detail, settings, writes and receipt replay. A two-database PostgreSQL
+fixture drove the generated GraphQL create mutation through the selected
+gRPC owner. It verified one owner write across an exact replay, no host
+database write and denial of the same retry after the fixture authority was
+revoked. Both fixtures used test authority providers. The focused Next.js
+transport tests covered an exact replay and a terminal permission denial.
+The full server check is blocked by the Media receipt transaction mismatch.
+The full Next Admin type check still reports unrelated auth migration errors.
 
 - [ ] Retain live Blog reference execution before certifying it for propagation.
   The current source-layout, admin and storefront boundaries, Next GraphQL client

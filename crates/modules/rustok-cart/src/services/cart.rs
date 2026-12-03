@@ -184,6 +184,31 @@ impl CartService {
         })
     }
 
+    /// Reads the variant/quantity binding for one line item scoped to a tenant-owned cart.
+    pub async fn get_line_item_binding(
+        &self,
+        tenant_id: Uuid,
+        cart_id: Uuid,
+        line_item_id: Uuid,
+    ) -> CartResult<Option<crate::dto::CartLineItemBindingSnapshot>> {
+        if tenant_id.is_nil() || cart_id.is_nil() || line_item_id.is_nil() {
+            return Err(CartError::Validation(
+                "tenant_id, cart_id, and line_item_id must not be nil UUIDs".to_string(),
+            ));
+        }
+        let cart = load_cart(&self.db, tenant_id, cart_id).await?;
+        let line = entities::cart_line_item::Entity::find_by_id(line_item_id)
+            .filter(entities::cart_line_item::Column::CartId.eq(cart.id))
+            .one(&self.db)
+            .await?;
+        Ok(line.map(|line| crate::dto::CartLineItemBindingSnapshot {
+            id: line.id,
+            cart_id: line.cart_id,
+            variant_id: line.variant_id,
+            quantity: line.quantity,
+        }))
+    }
+
     pub async fn add_line_item(
         &self,
         tenant_id: Uuid,

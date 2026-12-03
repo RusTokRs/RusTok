@@ -180,8 +180,9 @@ export async function listBlogCategories(
       tenantId: opts.tenantId,
       filter: Object.keys(filter).length > 0 ? filter : undefined
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.blogCategories;
 }
@@ -215,8 +216,9 @@ export async function getBlogCategory(
   >(
     BLOG_CATEGORY_QUERY,
     { tenantId: opts.tenantId, id },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.blogCategory;
 }
@@ -231,8 +233,9 @@ export async function createBlogCategory(
   >(
     CREATE_BLOG_CATEGORY_MUTATION,
     { tenantId: opts.tenantId, input },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.createBlogCategory;
 }
@@ -248,8 +251,9 @@ export async function updateBlogCategory(
   >(
     UPDATE_BLOG_CATEGORY_MUTATION,
     { id, tenantId: opts.tenantId, input },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.updateBlogCategory;
 }
@@ -264,8 +268,9 @@ export async function deleteBlogCategory(
   >(
     DELETE_BLOG_CATEGORY_MUTATION,
     { id, tenantId: opts.tenantId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.deleteBlogCategory)
     throw new Error('Category delete rejected by the owner');
@@ -285,8 +290,9 @@ export async function listBlogTags(
       tenantId: opts.tenantId,
       filter: Object.keys(filter).length > 0 ? filter : undefined
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.blogTags;
 }

@@ -37,6 +37,8 @@ contract:
   same database, the owner invokes the Outbox acknowledgement port in the same
   transaction as its receipt. A failure rolls back both.
 - Acknowledgements are idempotent and scoped by consumer key and event ID.
+  For decoded sealed envelopes, the owner ACK also verifies the source tenant,
+  exact event type, and complete canonical payload against the locked source row.
 - Multiple consumers may require the same event type; every registered
   consumer must acknowledge before the event can be pruned.
 - The generic Outbox schema and retention code do not read consumer-owned
@@ -110,8 +112,13 @@ those event producers.
   Retirement preserves terminal receipts for the same consumer identity.
 - ACK takes the registry SHARE lock with NOWAIT and locks the source and
   subscription rows through the owner transaction on PostgreSQL. SQLite
-  reserves its writer. Contention requires owner rollback and retry. Only
-  trusted startup backfill of terminal receipts may accept an absent event.
+  reserves its writer. Contention requires owner rollback and retry. Live
+  new-effect ACK requires an existing source event; decoded contract ACK
+  additionally verifies tenant, event type, and canonical payload. A separate
+  terminal-receipt backfill may accept an absent event only after the caller
+  proves a durable terminal owner/poison receipt. This covers startup sweeps
+  before retention and post-commit cursor retries; absence alone never authorizes
+  a new effect or broker cursor commit.
 - Receipt and acknowledgement are committed in one owner transaction.
 - Duplicate workers may race to acknowledge the same event; the unique key
   makes the operation idempotent.
@@ -188,7 +195,138 @@ PostgreSQL consumer ACK reserves the source event row exclusively with NOWAIT
 and reads its subscription with NOWAIT under the registry SHARE fence. This
 serializes canonical ACK writers for one event without waiting while holding
 owner locks. Contention requires rollback and retry of the owner transaction.
-Trusted backfill may skip a missing event only for a currently registered
-consumer. Live ACK still requires an existing event and exact event type.
+Trusted terminal-receipt backfill may skip a missing event only for a currently
+registered exact consumer/event-type subscription and an already-durable terminal
+owner/poison receipt. Live new-effect ACK still requires an existing event and
+exact event type; decoded contract ACK also verifies the source tenant and complete
+canonical payload.
 Source regressions are unrun; PostgreSQL multi-connection contention,
 compilation and runtime verification remain open.
+
+## Transaction-bound consumer effect admission (source only)
+
+Notifications intake serializes terminal acceptance and rejection on the
+canonical source row before reading either owner outcome. PostgreSQL uses
+READ COMMITTED and FOR UPDATE NOWAIT; SQLite reserves its writer before
+reading. Decode uses the locked source snapshot. Acceptance writes run in
+a savepoint, rolled back before a permanent rejection is persisted; retryable
+errors abort the whole transaction. An existing terminal outcome is replayed
+without another owner write. A legacy contradictory accepted/rejected pair
+fails closed and requires reviewed reconciliation. The terminal owner
+outcome, source inbox and generic retention ACK commit together. No broker
+or external I/O is allowed in this transaction.
+
+OutboxConsumer::reserve_effect_in_transaction exposes the existing exact
+consumer/event receipt insertion result as a transaction-local admission:
+true means a new receipt, false means an exact prior committed receipt
+(or one inserted earlier in the same transaction). Perform the SQL owner
+effect only on true and commit receipt and effect together; roll back on
+any error. It is not a reservation that can be committed separately and
+does not cover external effects, broker replay after event retention, or
+unregistered consumers. Existing late ACK/backfill semantics remain intact.
+This does not automatically make arbitrary module handlers idempotent.
+SQLite and PostgreSQL regression sources are authored, not executed.
+
+Direct intake also checks the decoder's explicit claimed event types and
+requires a decoded source event type to equal the locked canonical event type.
+A mismatched decoder result is a conflict, never a terminal ACK or rejection.
+
+## Durable consumer registry and ACK integrity (2026-11-28; source only)
+
+Migration `m20261128_000210_fence_outbox_consumer_receipts` and standalone
+schema setup share the same PostgreSQL and SQLite installer. Registry rows
+are immutable; deletion requires a drained event type and matching receipts
+for every extant source event. Consumer receipts require the exact source
+event and active subscription on insertion, cannot be updated, and can be
+deleted only after their parent is gone. PostgreSQL TRUNCATE is rejected.
+SQLite exact-key duplicate INSERT/REPLACE preserves the original fact;
+conflicting rowid replacement is rejected even with recursive triggers off.
+Migration validates existing identity and source linkage and fails closed on
+inconsistent history; previously retired subscriptions need not be recreated.
+
+Canonical registration and fresh ACK require one affected row and exact
+readback under the existing registry/source locks. An exact prior ACK is
+recognized before INSERT; a suppressed new INSERT cannot masquerade as a
+prior effect. Retirement also verifies the affected count. PostgreSQL direct
+receipt insertion uses registry SHARE NOWAIT, source FOR UPDATE NOWAIT and
+subscription FOR SHARE NOWAIT; registry retirement requires READ COMMITTED
+and the event-table SHARE NOWAIT fence. SQLite serializes writers.
+Stop/drain writers before migration and reconcile any rejected legacy data
+offline; no automatic rewriting or deletion of ACK history.
+
+A structurally correct ACK remains a trusted assertion by the owner. A role
+with arbitrary INSERT access can fabricate a matching ACK without performing
+the effect; generic Outbox cannot inspect another owner's private tables.
+The caller must commit the owner effect and ACK together or roll back both.
+External effects, credential isolation, event identity after retention and
+consumer recovery remain separate boundaries. SQLite/PostgreSQL regression
+sources are authored; compilation, migrations and contention tests are unrun.
+
+## Retention event-row admission (source only)
+
+Delivered and explicitly enabled failed-event pruning select the bounded batch
+under the durable retention policy and consumer registry fences, using PostgreSQL
+`FOR UPDATE SKIP LOCKED` (SQLite holds its writer reservation). Both paths
+share the selection/delete protocol, retain the initial SQL-clock horizon, and
+recheck SQL time and eligibility after event-row admission. Busy rows are left
+for a later sweep; a short batch does not prove the eligible queue is empty.
+Before candidate selection PostgreSQL reserves the registry SHARE, parent and
+cascade ROW EXCLUSIVE, and identity/clock ACCESS SHARE relation modes with
+NOWAIT under the retention policy fence. After locking the bounded parent
+batch, it prelocks the exact attempts, checkpoints and consumer receipts with
+FOR UPDATE NOWAIT in a fresh READ COMMITTED snapshot. A busy child or relation
+aborts the current event-delete transaction before any cascade; the caller
+can retry. Busy parent rows are still skipped. This does not bound independent
+clock/policy admission, arbitrary external triggers or privileged maintenance.
+PostgreSQL regression source covers locked oldest rows, child rows and relation
+write admission; compilation and runtime verification remain pending.
+
+## Late owner and consumer table-lock admission (source only)
+
+PostgreSQL row `NOWAIT` does not make implicit relation-lock acquisition
+nonblocking. Transaction-bound consumer ACK now reserves the registry SHARE,
+source ROW SHARE and consumer receipt ROW EXCLUSIVE table modes with NOWAIT,
+then reserves clock ACCESS SHARE before a new receipt's time sample. Owner
+receipt acquisition reserves its table in ROW EXCLUSIVE mode with NOWAIT
+before locking the exact lease row and reserves clock ACCESS SHARE before
+sampling. These modes do not serialize ordinary independent receipt writers.
+A conflicting maintenance/table lock is an admission error: roll back the
+whole owner transaction and retry. This does not fence arbitrary external
+locks, pool waits or owner-domain SQL. SQLite keeps its existing writer
+reservation. PostgreSQL regression source covers conflicting table locks,
+rollback and successful combined ACK/owner completion; runtime checks pending.
+
+### Direct event deletion lock fence (source only)
+
+Forward platform migration `m20261201_000217_fence_outbox_delete_locks`
+and standalone owner migration install an additive PostgreSQL BEFORE DELETE
+trigger ahead of the existing retention, identity and history guards. Direct
+SQL already holds the parent row, so the trigger admits the policy relation
+and row, registry, cascade write relations and identity/clock read relations
+with NOWAIT, then prelocks only that event's FK children with FOR UPDATE
+NOWAIT. A conflict aborts the DELETE; all existing eligibility guards remain
+in force. The runtime keeps its batch preflight. SQLite writer serialization
+is unchanged. This fences late locks, not the initial direct DELETE parent
+relation/row acquisition or arbitrary external triggers. Drain writers for
+installation; rollback removes only the additive fence. PostgreSQL regression
+sources cover incremental reinstallation, direct child and relation contention,
+and successful retry; execution evidence remains pending.
+
+### Direct child and identity relation-lock admission (source only)
+
+Forward platform migration `m20261201_000219_fence_outbox_relation_locks`
+and standalone owner migration install additive PostgreSQL preflight triggers
+before the existing integrity guards. Direct attempt and checkpoint writes
+reserve the parent ROW SHARE and, where needed, sibling ACCESS SHARE modes
+with NOWAIT. Consumer receipt insertion reserves registry SHARE and parent
+ROW SHARE; retirement reserves the event SHARE and receipt ACCESS SHARE
+modes. Child deletion reserves parent ACCESS SHARE. Permanent identity
+insertion reserves parent ROW SHARE, and source insertion reserves identity
+ROW EXCLUSIVE before the existing AFTER INSERT reservation. All late relation
+admissions use NOWAIT; existing row ownership, FK, immutable history and
+identity checks remain authoritative. Ordinary independent writers remain
+compatible. This does not fence initial DML locks, arbitrary external triggers
+or all unique-index waits. SQLite is unchanged. Drain writers before migration;
+rollback removes only these additive triggers. PostgreSQL regression source
+covers direct inserts, updates, deletes, retirement, source insertion rollback,
+reinstallation and successful retry; execution evidence remains pending.

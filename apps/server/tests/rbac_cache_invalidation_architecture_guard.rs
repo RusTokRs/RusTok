@@ -108,6 +108,7 @@ fn rbac_invalidation_uses_one_transactionally_reserved_generation_sequence() {
         "read_rbac_invalidation_generation",
         "RbacInvalidationGenerationState",
         "durable_state.observe_applied(generation)",
+        "contiguous_reused_generation_clears_actual_subject",
         "RBAC_PERMISSION_RECONCILE_INTERVAL",
         "RBAC_PERMISSION_INVALIDATE_ALL_KEY",
         "RbacInvalidationTarget::All",
@@ -155,6 +156,9 @@ fn rbac_invalidation_uses_one_transactionally_reserved_generation_sequence() {
         );
     }
     assert!(exports.contains("reserve_permission_invalidation_generation"));
+    assert!(exports.contains("flush_static_relation_invalidation_generation"));
+    assert!(generation.contains("rustok_rbac::flush_static_relation_invalidation_generation(db)"));
+    assert!(!committed.contains("reserve_rbac_invalidation_generation(&tx)"));
     assert!(exports.contains("read_permission_invalidation_generation"));
 
     assert!(!rbac.contains("bump_cache_backend_generation"));
@@ -163,10 +167,15 @@ fn rbac_invalidation_uses_one_transactionally_reserved_generation_sequence() {
     assert!(rbac.contains("DurableCacheInvalidationRecord::new("));
     assert!(rbac.contains("            generation,"));
 
-    for mutation in [&committed, &admin, &repair] {
+    for (mutation, watermark) in [
+        (&committed, "flush_rbac_static_relation_generation(&tx)"),
+        (&admin, "flush_rbac_static_relation_generation(&tx)"),
+        (&admin, "reserve_rbac_invalidation_generation(&tx)"),
+        (&repair, "reserve_rbac_invalidation_generation(&tx)"),
+    ] {
         let reserve = mutation
-            .find("reserve_rbac_invalidation_generation(&tx)")
-            .expect("committed RBAC mutation must reserve durable generation");
+            .find(watermark)
+            .expect("committed RBAC mutation must establish a durable generation");
         let commit = mutation[reserve..]
             .find("tx.commit()")
             .map(|offset| reserve + offset)
@@ -315,9 +324,7 @@ fn invalidated_request_scope_blocks_unscoped_fallbacks() {
         .next()
         .unwrap();
     assert!(
-        request_resolver
-            .find("checked_permissions_for")
-            .unwrap()
+        request_resolver.find("checked_permissions_for").unwrap()
             < request_resolver
                 .find("self.runtime.resolve_permissions")
                 .unwrap()
@@ -376,7 +383,9 @@ fn graphql_root_authority_gate_precedes_followup_resolvers_and_membership_lookup
     assert!(resolve.contains("SelectedMutationOperation"));
     assert!(resolve.contains("info.path_node.to_string_vec()"));
     assert!(security.contains("attached_scope_requires_matching_live_task_authority"));
-    assert!(security.contains("invalidated_query_blocks_nested_read_even_with_immutable_auth_context"));
+    assert!(
+        security.contains("invalidated_query_blocks_nested_read_even_with_immutable_auth_context")
+    );
     assert!(security.contains("invalidated_scope_blocks_later_root_but_keeps_committed_receipt"));
     assert!(security.contains("unrelated_invalidation_does_not_block_later_root"));
     let invalidation = host
@@ -412,15 +421,18 @@ fn graphql_grant_replacement_reserves_generation_before_commit_and_notifies_afte
     let grant_write = update
         .find("DELETE FROM role_permissions WHERE role_id = ?")
         .unwrap();
-    let reserve = update
-        .find("crate::reserve_permission_invalidation_generation(&tx)")
+    let flush = update
+        .find("crate::flush_static_relation_invalidation_generation(&tx)")
         .unwrap();
+    let compare = update.find("if current_grants == desired").unwrap();
     let commit = update.find("tx.commit()").unwrap();
     let notify = update
         .find(".role_permissions_committed(&tenant.id, &role_id, generation)")
         .unwrap();
-    assert!(grant_write < reserve && reserve < commit && commit < notify);
+    assert!(compare < grant_write && grant_write < flush && flush < commit && commit < notify);
     assert!(update.contains("if permissions_updated"));
+    assert!(update.contains("parsed_update_permissions.is_some() && unchanged_grants.is_none()"));
+    assert!(!update.contains("crate::reserve_permission_invalidation_generation(&tx)"));
     assert!(runtime.contains("self.invalidate_role_users(tenant_id, role_id).await"));
     let notify_host = host
         .split("    async fn role_permissions_committed(")
@@ -441,6 +453,7 @@ fn graphql_grant_replacement_reserves_generation_before_commit_and_notifies_afte
         "role_grant_edit_commits_generation_and_notifies_after_commit",
         "role_grant_edit_rolls_back_if_generation_is_missing_or_exhausted",
         "role_grant_write_failure_rolls_back_without_advancing_generation",
+        "suppressed_role_grant_insert_or_delete_rolls_back",
         "role_grant_edit_callback_failure_does_not_undo_commit",
         "generation_callback_defaults_to_legacy_membership_hook",
     ] {

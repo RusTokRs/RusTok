@@ -34,12 +34,18 @@ Every non-debug `apps/server` binary enforces production-grade host security gat
 | :--- | :--- | :--- | :--- |
 | `server.binding` | `RUSTOK_BINDING`, `HOST` | `127.0.0.1` | Network interface address to bind (`0.0.0.0` in Docker/production). |
 | `server.port` | `PORT`, `RUSTOK_PORT` | `5150` | TCP port for HTTP and GraphQL API listener. |
+| — | `RUSTOK_HTTP_MAX_CONNECTIONS` | `1024` | Per-host accepted TCP sockets, including upgraded HTTP/1 sockets; range 1–16384. Saturation leaves connections in the OS listen backlog. |
+| — | `RUSTOK_HTTP_HEADER_TIMEOUT_SECONDS` | `15` | First complete request deadline (including protocol detection) and HTTP/1 header timeout; range 1–120 seconds. |
+| — | `RUSTOK_HTTP_SHUTDOWN_GRACE_SECONDS` | `30` | Shared HTTP connection and Hyper executor graceful drain budget; range 1–3600 seconds, followed on expiry by a two-second abort-join grace. Separate from worker and WebSocket drains. Set appropriately for long accepted uploads. |
 | — | `RUSTOK_CONFIG_DIR` | adjacent `config/` or compiled `apps/server/config/` | Directory containing `{RUSTOK_ENV}.yaml`; the path is read as an OS path, not restricted to UTF-8. |
 | — | `RUSTOK_ENV`, `RUST_ENV`, `APP_ENV` | `development` in debug builds; `production` in release builds | Selects the configuration filename. If multiple aliases are set, their normalized values must agree. |
 | — | `RUSTOK_HOST`, `APP_HOST` | unset | Development-only CORS bind-host hints; never browser-origin grants in production. Listener binding uses `RUSTOK_BINDING` or `HOST`. |
 | Host authority credentials (host-only) | `RUSTOK_HOST_AUTHORITY_CREDENTIALS` | unset | JSON array of host operator credentials (`actor_id`, `authority` set to `read` or `manage`, and a SHA-256 `token_sha256`); present the raw credential in `X-RusTok-Host-Token`. `manage` is required for process-wide MCP scaffold filesystem writes. |
 | `RUSTOK_HTTPS` | `RUSTOK_HTTPS` | `false` | When `true`, enables HSTS and marks session cookies as `Secure`. Mandatory in production. |
 
+
+The three transport limit overrides above are validated before startup side effects;
+explicit malformed, non-Unicode, zero or out-of-range values fail startup.
 
 The executable has no separate `server.host` or `RUSTOK_BASE_URL` setting. The public JWT/OAuth issuer is configured by `settings.auth.issuer`; TLS termination and public routing belong to the reverse proxy.
 
@@ -113,11 +119,12 @@ selector. See [FBA scope](../backend/module-backend-architecture.md#fba-contract
 | Key | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `settings.rustok.rate_limit.enabled` | `RATE_LIMIT_ENABLED` | `true` | Global toggle for ingress rate limiting. |
-| `settings.rustok.rate_limit.backend` | `RATE_LIMIT_BACKEND` | `memory` | Rate limit storage backend: `memory` (in-process) or `redis`. |
-| `settings.rustok.rate_limit.requests_per_minute` | — | `60` | General API request quota per tenant/IP window. |
+| `settings.rustok.rate_limit.backend` | `RATE_LIMIT_BACKEND` | `memory` | Rate limit storage backend: `memory` (in-process, 100,000 live keys per namespace; new keys receive 503 at capacity) or `redis` (distributed; prevent eviction of unexpired counters, preferably dedicated noeviction Redis; ACL must permit SET NX PX, PTTL, GET, INCR, PEXPIRE and Lua script execution). |
+| `settings.rustok.rate_limit.requests_per_minute` | — | `60` | General API request quota per IP window, shared by HTTP and GraphQL WebSocket operation starts. Optional verified tenant/app scope is additional, never replaces IP. |
 | `settings.rustok.rate_limit.burst` | — | `10` | Allowable burst capacity for standard requests. |
 | `settings.rustok.rate_limit.auth_requests_per_minute` | — | `20` | Shared IP-only quota for REST and GraphQL credential operations (including password change and logout), verification, reset, invite, and GraphQL WebSocket authentication endpoints. Trusted bearer dimensions do not partition this budget. |
-| `settings.rustok.rate_limit.oauth_requests_per_minute` | — | `30` | Quota for OAuth token, authorization, consent, revocation, and browser-session flows. |
+| `settings.rustok.rate_limit.oauth_requests_per_minute` | — | `30` | Quota for OAuth token, authorization, consent, revocation, and browser-session flows; always charged per IP. |
+| `settings.rustok.rate_limit.trusted_auth_dimensions` | — | `true` | Add a verified bearer-derived IP+tenant/app counter to the mandatory IP counter outside the Auth namespace. Does not increase IP quota; WebSocket operations remain IP-only. |
 
 ---
 

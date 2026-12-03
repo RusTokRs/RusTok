@@ -31,7 +31,7 @@ const COUNT_STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '1000ms'";
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
-struct RequiredSchemaContract {
+pub(super) struct RequiredSchemaContract {
     reference: SchemaRef,
     fingerprint: String,
     schema_json: JsonValue,
@@ -116,9 +116,9 @@ impl PostgresIndexQueryPort {
         Ok(())
     }
 
-    async fn configure_snapshot_and_verify(
+    pub(super) async fn configure_snapshot_and_verify(
         transaction: &DatabaseTransaction,
-        query: &IndexQuery,
+        tenant_id: Uuid,
         required_schemas: &[RequiredSchemaContract],
     ) -> Result<(), IndexQueryExecutionError> {
         transaction
@@ -131,7 +131,7 @@ impl PostgresIndexQueryPort {
             .execute_unprepared(PAGE_STATEMENT_TIMEOUT)
             .await
             .map_err(|error| IndexQueryExecutionError::storage("configure page budget", error))?;
-        verify_persisted_schemas(transaction, query, required_schemas).await
+        verify_persisted_schemas(transaction, tenant_id, required_schemas).await
     }
 
     async fn execute_in_transaction(
@@ -142,7 +142,8 @@ impl PostgresIndexQueryPort {
         compiled: &CompiledPostgresQuery,
         required_schemas: &[RequiredSchemaContract],
     ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
-        Self::configure_snapshot_and_verify(transaction, query, required_schemas).await?;
+        Self::configure_snapshot_and_verify(transaction, query.scope.tenant_id, required_schemas)
+            .await?;
 
         let page_rows = execute_page_rows(transaction, compiled).await?;
         let exact_count_row = match compiled.exact_count.as_ref() {
@@ -162,7 +163,12 @@ impl PostgresIndexQueryPort {
         page_query: &CompiledPostgresLocalizedPageQuery,
         required_schemas: &[RequiredSchemaContract],
     ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
-        Self::configure_snapshot_and_verify(transaction, &query.query, required_schemas).await?;
+        Self::configure_snapshot_and_verify(
+            transaction,
+            query.query.scope.tenant_id,
+            required_schemas,
+        )
+        .await?;
 
         let compiled = page_query.compiled();
         let page_rows = execute_page_rows(transaction, compiled).await?;
@@ -265,29 +271,35 @@ fn required_schema_contracts(
 
     references
         .into_iter()
-        .map(|reference| {
-            let registered = registry.get(&reference).ok_or_else(|| {
-                IndexQueryExecutionError::SchemaNotReady {
-                    reference: reference.clone(),
-                    reason: PersistedSchemaReadinessFailure::Missing,
-                }
-            })?;
-            let canonical = registered.schema.canonical();
-            let schema_json = serde_json::to_value(&canonical).map_err(|error| {
-                IndexQueryExecutionError::contract_preparation(reference.clone(), error)
-            })?;
-            Ok(RequiredSchemaContract {
-                reference,
-                fingerprint: registered.fingerprint.to_string(),
-                schema_json,
-            })
-        })
+        .map(|reference| required_schema_contract(registry, reference))
         .collect()
+}
+
+pub(super) fn required_schema_contract(
+    registry: &SchemaRegistry,
+    reference: SchemaRef,
+) -> Result<RequiredSchemaContract, IndexQueryExecutionError> {
+    let registered =
+        registry
+            .get(&reference)
+            .ok_or_else(|| IndexQueryExecutionError::SchemaNotReady {
+                reference: reference.clone(),
+                reason: PersistedSchemaReadinessFailure::Missing,
+            })?;
+    let canonical = registered.schema.canonical();
+    let schema_json = serde_json::to_value(&canonical).map_err(|error| {
+        IndexQueryExecutionError::contract_preparation(reference.clone(), error)
+    })?;
+    Ok(RequiredSchemaContract {
+        reference,
+        fingerprint: registered.fingerprint.to_string(),
+        schema_json,
+    })
 }
 
 async fn verify_persisted_schemas(
     transaction: &DatabaseTransaction,
-    query: &IndexQuery,
+    tenant_id: Uuid,
     required_schemas: &[RequiredSchemaContract],
 ) -> Result<(), IndexQueryExecutionError> {
     for required in required_schemas {
@@ -296,7 +308,7 @@ async fn verify_persisted_schemas(
                 DbBackend::Postgres,
                 SELECT_SCHEMA_READINESS_SQL,
                 vec![
-                    query.scope.tenant_id.into(),
+                    tenant_id.into(),
                     required.reference.module.as_str().to_owned().into(),
                     required.reference.entity.as_str().to_owned().into(),
                     i64::from(required.reference.version.get()).into(),

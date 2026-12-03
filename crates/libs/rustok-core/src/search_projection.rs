@@ -79,6 +79,22 @@ pub trait SearchProjectionSource: Send + Sync {
         None
     }
 
+    fn localized_refresh_entity_type(&self) -> Option<&'static str> {
+        None
+    }
+
+    async fn load_localized_refresh(
+        &self,
+        _tenant_id: Uuid,
+        _entity_type: &str,
+        _entity_id: Uuid,
+        _minimum_revision: u64,
+    ) -> Result<Vec<SearchProjectionDocument>> {
+        Err(Error::Validation(
+            "Source does not consume localized refresh events".into(),
+        ))
+    }
+
     /// Scope Search must replace when one entity of this source changes.
     ///
     /// The default replaces the changed entity; a source whose entities aggregate

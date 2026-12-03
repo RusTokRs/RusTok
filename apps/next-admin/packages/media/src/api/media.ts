@@ -2,6 +2,7 @@ import { graphqlRequest } from '@/lib/graphql';
 
 export interface GqlOpts {
   token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
@@ -85,7 +86,8 @@ export async function listMedia(
     MEDIA_LIST_QUERY,
     { tenantId, pagination: { offset: (page - 1) * limit, limit } },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId }
   );
   return data.media;
 }
@@ -95,7 +97,7 @@ export async function mediaUsage(opts: GqlOpts = {}): Promise<MediaUsage> {
   const data = await graphqlRequest<
     { tenantId: string },
     { mediaUsage: MediaUsage }
-  >(MEDIA_USAGE_QUERY, { tenantId }, opts.token, opts.tenantSlug);
+  >(MEDIA_USAGE_QUERY, { tenantId }, opts.token, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.mediaUsage;
 }
 
@@ -107,6 +109,6 @@ export async function deleteMedia(
   const data = await graphqlRequest<
     { tenantId: string; id: string },
     { deleteMedia: boolean }
-  >(DELETE_MEDIA_MUTATION, { tenantId, id }, opts.token, opts.tenantSlug);
+  >(DELETE_MEDIA_MUTATION, { tenantId, id }, opts.token, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.deleteMedia;
 }

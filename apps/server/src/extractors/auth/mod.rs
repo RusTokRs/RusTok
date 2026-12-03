@@ -7,6 +7,7 @@ use crate::models::{
     sessions::Entity as Sessions,
     users::{self, Entity as Users},
 };
+use crate::services::rbac_module_availability::RequestModulePolicyAuthority;
 use crate::services::rbac_service::RbacService;
 use axum::{
     extract::{FromRef, FromRequestParts},
@@ -29,7 +30,7 @@ use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeCo
 const AUTHORIZATION_CODE_GRANT_TYPE: &str = "authorization_code";
 const CLIENT_CREDENTIALS_GRANT_TYPE: &str = "client_credentials";
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CurrentUser {
     pub user: users::Model,
     pub session_id: uuid::Uuid,
@@ -45,9 +46,11 @@ pub struct CurrentUser {
     /// Process-local RBAC epoch sampled before resolving persisted authority.
     pub(crate) rbac_epoch: u64,
     /// Original coherent membership and role-grant revisions for human principals.
-    pub(crate) static_authority_revision: Option<std::sync::Arc<rustok_rbac::StaticActorAuthorityRevision>>,
+    pub(crate) static_authority_revision:
+        Option<std::sync::Arc<rustok_rbac::StaticActorAuthorityRevision>>,
     pub(crate) oauth_credential:
         Option<crate::services::rbac_request_scope::OAuthCredentialEvidence>,
+    pub(crate) module_policy_authority: Option<std::sync::Arc<RequestModulePolicyAuthority>>,
 }
 
 impl CurrentUser {
@@ -63,6 +66,36 @@ impl CurrentUser {
                 self.permissions.iter().copied(),
             ),
         }
+    }
+}
+
+/// A request-local admission is not a cache or a new credential. Only the
+/// host middleware publishes it, after its route-specific principal checks.
+#[derive(Clone)]
+pub(crate) enum HttpUserAdmission {
+    Anonymous,
+    Authenticated {
+        user: std::sync::Arc<CurrentUser>,
+        authorization_digest: [u8; 32],
+        tenant_context_id: Option<uuid::Uuid>,
+    },
+}
+
+fn authorization_digest(parts: &Parts) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    parts
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .map(|value| Sha256::digest(value.as_bytes()).into())
+}
+
+impl HttpUserAdmission {
+    pub(crate) fn authenticated(parts: &Parts, user: CurrentUser) -> Option<Self> {
+        Some(Self::Authenticated {
+            user: std::sync::Arc::new(user),
+            authorization_digest: authorization_digest(parts)?,
+            tenant_context_id: parts.tenant_context().map(|tenant| tenant.id),
+        })
     }
 }
 
@@ -171,9 +204,14 @@ impl WebSocketAuthLease {
         }
         let lookup_timeout = remaining.min(std::time::Duration::from_secs(5));
         let user = tokio::time::timeout(lookup_timeout, async {
-            resolve_current_user_from_access_token(auth_runtime, self.tenant_id, &self.access_token)
-                .await
-                .map_err(|_| ())
+            resolve_current_user_from_access_token_with_policy(
+                auth_runtime,
+                self.tenant_id,
+                &self.access_token,
+                false,
+            )
+            .await
+            .map_err(|_| ())
         })
         .await
         .map_err(|_| {
@@ -259,8 +297,15 @@ pub(crate) async fn validate_active_user_consent(
         .ok_or((StatusCode::UNAUTHORIZED, "OAuth consent revoked or missing"))?;
     if token_consent_granted_at != Some(consent.granted_at)
         || !OAuthConsents::matches_consumed_code_generation(
-            db, authorization_code_id, consent.id, app.id, user_id, tenant_id,
-        ).await.map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?
+            db,
+            authorization_code_id,
+            consent.id,
+            app.id,
+            user_id,
+            tenant_id,
+        )
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?
     {
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -314,7 +359,35 @@ async fn validate_oauth_access_token_registration(
                 "Application database clock unavailable",
             )
         })?;
-    let row = OAuthTokens::find_by_id(jti)
+    read_live_oauth_registration(
+        db,
+        app_id,
+        tenant_id,
+        grant_type,
+        jti,
+        &token_hash,
+        expected_user_id,
+        expected_scopes,
+        now,
+    )
+    .await
+}
+
+/// Shared storage predicate for initial JWT admission and subsequent
+/// request-scope checks. The latter retains only the admitted digest.
+#[allow(clippy::too_many_arguments)]
+async fn read_live_oauth_registration(
+    db: &DatabaseConnection,
+    app_id: uuid::Uuid,
+    tenant_id: uuid::Uuid,
+    grant_type: &str,
+    registration_id: uuid::Uuid,
+    token_hash: &str,
+    expected_user_id: Option<uuid::Uuid>,
+    expected_scopes: &[String],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<oauth_tokens::Model, (StatusCode, &'static str)> {
+    let row = OAuthTokens::find_by_id(registration_id)
         .filter(oauth_tokens::Column::TokenHash.eq(token_hash))
         .filter(oauth_tokens::Column::AppId.eq(app_id))
         .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
@@ -390,10 +463,17 @@ async fn active_permissions_for_tenant(
     tenant_id: uuid::Uuid,
     principal_id: uuid::Uuid,
     permissions: Vec<Permission>,
-) -> Result<Vec<Permission>, (StatusCode, &'static str)> {
-    let availability =
+    initialize: bool,
+) -> Result<
+    (
+        Vec<Permission>,
+        Option<std::sync::Arc<RequestModulePolicyAuthority>>,
+    ),
+    (StatusCode, &'static str),
+> {
+    let authority =
         crate::services::rbac_module_availability::authoritative_permission_availability_for(
-            ctx, tenant_id,
+            ctx, tenant_id, initialize,
         )
         .await
         .map_err(|error| {
@@ -408,7 +488,13 @@ async fn active_permissions_for_tenant(
                 "Module policy unavailable",
             )
         })?;
-    Ok(filter_available_permissions(permissions, availability))
+    let active = filter_available_permissions(
+        permissions,
+        authority
+            .as_ref()
+            .map(|policy| policy.availability().clone()),
+    );
+    Ok((active, authority))
 }
 
 async fn resolve_service_token_permissions(
@@ -420,12 +506,14 @@ async fn resolve_service_token_permissions(
     token_scopes: &[String],
     access_token: &str,
     jti: Option<uuid::Uuid>,
+    initialize_policy: bool,
 ) -> Result<
     (
         Vec<Permission>,
         UserRole,
         chrono::DateTime<chrono::Utc>,
         crate::services::rbac_request_scope::OAuthCredentialEvidence,
+        Option<std::sync::Arc<RequestModulePolicyAuthority>>,
     ),
     (StatusCode, &'static str),
 > {
@@ -465,8 +553,14 @@ async fn resolve_service_token_permissions(
         )
     })?;
     let effective_permissions = restrict_permissions_to_scopes(&granted_permissions, token_scopes);
-    let effective_permissions =
-        active_permissions_for_tenant(ctx, tenant_id, client_id, effective_permissions).await?;
+    let (effective_permissions, module_policy_authority) = active_permissions_for_tenant(
+        ctx,
+        tenant_id,
+        client_id,
+        effective_permissions,
+        initialize_policy,
+    )
+    .await?;
     let inferred_role = infer_user_role_from_permissions(&effective_permissions);
     if claimed_role != &inferred_role {
         RbacService::record_claim_role_mismatch();
@@ -488,6 +582,7 @@ async fn resolve_service_token_permissions(
             client_id,
             token_scopes,
         ),
+        module_policy_authority,
     ))
 }
 
@@ -515,6 +610,23 @@ where
     }
     let auth_runtime = ServerAuthRuntime::from_ref(state);
 
+    if let Some(admission) = parts.extensions.get::<HttpUserAdmission>().cloned() {
+        return resolve_admitted_http_user(parts, state, &auth_runtime, admission).await;
+    }
+    // A partially lost middleware publication must not fall through to a
+    // fresh credential resolution. Standalone extractors retain their old
+    // contract when no host admission marker was ever installed.
+    if parts
+        .extensions
+        .get::<crate::middleware::auth_context::AdmittedHttpRbacScope>()
+        .is_some()
+    {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Request authority is temporarily unavailable",
+        ));
+    }
+
     let tenant_id = parts
         .tenant_context()
         .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Tenant context missing"))?
@@ -528,10 +640,145 @@ where
     resolve_current_user_from_access_token(&auth_runtime, tenant_id, bearer.token()).await
 }
 
+/// The canonical native server-function route must never use standalone
+/// extractor fallback. Module functions may read AuthContext directly, so
+/// bind and revalidate the original admission before dispatching any of them.
+pub(crate) async fn validate_native_http_admission(
+    parts: &mut Parts,
+    runtime: &ServerAuthRuntime,
+) -> Result<bool, (StatusCode, &'static str)> {
+    use crate::middleware::auth_context::AdmittedHttpRbacScope;
+    use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
+
+    let unavailable = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Request authority is temporarily unavailable",
+    );
+    match parts.extensions.get::<HttpUserAdmission>() {
+        Some(HttpUserAdmission::Authenticated { .. }) => {
+            resolve_current_user(parts, runtime).await?;
+            Ok(true)
+        }
+        Some(HttpUserAdmission::Anonymous) => {
+            if parts
+                .headers
+                .contains_key(axum::http::header::AUTHORIZATION)
+                || parts.extensions.get::<AdmittedHttpRbacScope>().is_some()
+                || parts.extensions.get::<AuthContextExtension>().is_some()
+                || parts
+                    .extensions
+                    .get::<AuthPrincipalContextExtension>()
+                    .is_some()
+            {
+                return Err((StatusCode::UNAUTHORIZED, "Request credentials changed"));
+            }
+            Ok(false)
+        }
+        None => Err(unavailable),
+    }
+}
+
+async fn resolve_admitted_http_user<S>(
+    parts: &mut Parts,
+    state: &S,
+    auth_runtime: &ServerAuthRuntime,
+    admission: HttpUserAdmission,
+) -> Result<CurrentUser, (StatusCode, &'static str)>
+where
+    S: Send + Sync,
+{
+    use crate::middleware::auth_context::AdmittedHttpRbacScope;
+    use crate::services::rbac_request_scope::{
+        RbacRequestScope, ensure_http_graphql_scope_binding, ensure_scope_authority,
+    };
+    use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
+
+    let unavailable = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Request authority is temporarily unavailable",
+    );
+    let HttpUserAdmission::Authenticated {
+        user,
+        authorization_digest: digest,
+        tenant_context_id,
+    } = admission
+    else {
+        return Err((StatusCode::UNAUTHORIZED, "Authentication required"));
+    };
+    if authorization_digest(parts) != Some(digest) {
+        return Err((StatusCode::UNAUTHORIZED, "Request credentials changed"));
+    }
+    if parts.tenant_context().map(|tenant| tenant.id) != tenant_context_id
+        || tenant_context_id.is_some_and(|id| id != user.user.tenant_id)
+    {
+        return Err((StatusCode::FORBIDDEN, "Request tenant changed"));
+    }
+    let scope = parts
+        .extensions
+        .get::<AdmittedHttpRbacScope>()
+        .ok_or(unavailable)?
+        .0
+        .clone();
+    let auth = parts
+        .extensions
+        .get::<AuthContextExtension>()
+        .ok_or(unavailable)?
+        .0
+        .clone();
+    let principal = parts
+        .extensions
+        .get::<AuthPrincipalContextExtension>()
+        .ok_or(unavailable)?
+        .0
+        .kind;
+    if scope != RbacRequestScope::authenticated(&user, user.access_token_expires_at)
+        || principal != user.principal_kind
+    {
+        return Err(unavailable);
+    }
+    ensure_http_graphql_scope_binding(&scope, &auth, principal).map_err(|_| unavailable)?;
+
+    // Preserve the fresh extractor's clock and signing-authority checks
+    // without replacing the originally admitted user/grant snapshot.
+    let TypedHeader(Authorization(bearer)) =
+        TypedHeader::<Authorization<Bearer>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "Missing or invalid token"))?;
+    let config = auth_runtime.auth_config().ok_or(unavailable)?;
+    let db = auth_runtime.runtime_ctx().db();
+    rustok_auth::application_clock::admit_now(db)
+        .await
+        .map_err(|_| unavailable)?;
+    let verify_signer = || {
+        config.credential_now().map_err(|_| unavailable)?;
+        decode_access_token(config, bearer.token())
+            .map(|_| ())
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid token signature"))
+    };
+    verify_signer()?;
+    ensure_scope_authority(Some(db), &scope.tenant_id, &scope.actor_id)
+        .await
+        .map_err(|_| unavailable)?;
+    verify_signer()?;
+    ensure_http_graphql_scope_binding(&scope, &auth, principal).map_err(|_| unavailable)?;
+    Ok((*user).clone())
+}
+
 pub async fn resolve_current_user_from_access_token(
     ctx: &ServerAuthRuntime,
     tenant_id: uuid::Uuid,
     access_token: &str,
+) -> Result<CurrentUser, (StatusCode, &'static str)> {
+    resolve_current_user_from_access_token_with_policy(ctx, tenant_id, access_token, true).await
+}
+
+/// An existing WebSocket lease must not bootstrap missing composition while
+/// attempting to revalidate its original authority.
+async fn resolve_current_user_from_access_token_with_policy(
+    ctx: &ServerAuthRuntime,
+    tenant_id: uuid::Uuid,
+    access_token: &str,
+    initialize_policy: bool,
 ) -> Result<CurrentUser, (StatusCode, &'static str)> {
     let auth_config = ctx.auth_config().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -666,101 +913,121 @@ pub async fn resolve_current_user_from_access_token(
         .await?;
     }
 
-    let (user, permissions, inferred_role, session_id, actor_kind) = match principal_kind {
-        AuthPrincipalKind::DirectUser | AuthPrincipalKind::DelegatedUser => {
-            let user = Users::find_by_id(claims.sub)
-                .filter(users::Column::TenantId.eq(tenant_id))
-                .one(db)
-                .await
-                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?
-                .ok_or((StatusCode::UNAUTHORIZED, "User not found"))?;
+    let (user, permissions, inferred_role, session_id, actor_kind, module_policy_authority) =
+        match principal_kind {
+            AuthPrincipalKind::DirectUser | AuthPrincipalKind::DelegatedUser => {
+                let user = Users::find_by_id(claims.sub)
+                    .filter(users::Column::TenantId.eq(tenant_id))
+                    .one(db)
+                    .await
+                    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?
+                    .ok_or((StatusCode::UNAUTHORIZED, "User not found"))?;
 
-            // INVARIANT: In-memory verification confirming database-scoped user tenant identity.
-            if user.tenant_id != tenant_id {
-                return Err((StatusCode::FORBIDDEN, "User belongs to another tenant"));
-            }
-
-            if !user.is_active() {
-                return Err((StatusCode::FORBIDDEN, "User is inactive"));
-            }
-            if ctx.runtime_ctx().settings().features.email_verification && !user.is_email_verified()
-            {
-                return Err((StatusCode::FORBIDDEN, "Email verification required"));
-            }
-
-            if principal_kind == AuthPrincipalKind::DelegatedUser {
-                let issued_at = delegated_credential_issued_at.ok_or((
-                    StatusCode::UNAUTHORIZED,
-                    "OAuth access token is not registered",
-                ))?;
-                if user.rejects_delegated_token_issued_at(issued_at) {
-                    return Err((
-                        StatusCode::UNAUTHORIZED,
-                        "OAuth token predates the current credential state",
-                    ));
+                // INVARIANT: In-memory verification confirming database-scoped user tenant identity.
+                if user.tenant_id != tenant_id {
+                    return Err((StatusCode::FORBIDDEN, "User belongs to another tenant"));
                 }
-            }
 
-            static_authority_revision =
-                Some(read_static_authority_revision(db, tenant_id, user.id).await?);
-            let granted_permissions =
-                RbacService::get_user_permissions_authoritative(db, &tenant_id, &user.id)
+                if !user.is_active() {
+                    return Err((StatusCode::FORBIDDEN, "User is inactive"));
+                }
+                if ctx.runtime_ctx().settings().features.email_verification
+                    && !user.is_email_verified()
+                {
+                    return Err((StatusCode::FORBIDDEN, "Email verification required"));
+                }
+
+                if principal_kind == AuthPrincipalKind::DelegatedUser {
+                    let issued_at = delegated_credential_issued_at.ok_or((
+                        StatusCode::UNAUTHORIZED,
+                        "OAuth access token is not registered",
+                    ))?;
+                    if user.rejects_delegated_token_issued_at(issued_at) {
+                        return Err((
+                            StatusCode::UNAUTHORIZED,
+                            "OAuth token predates the current credential state",
+                        ));
+                    }
+                }
+
+                static_authority_revision =
+                    Some(read_static_authority_revision(db, tenant_id, user.id).await?);
+                let granted_permissions =
+                    RbacService::get_user_permissions_authoritative(db, &tenant_id, &user.id)
+                        .await
+                        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
+
+                // Dormant grants — permissions owned by modules disabled for
+                // this tenant — never enter the request snapshot. Disabling a
+                // module therefore revokes its capabilities immediately and
+                // everywhere, while the persisted role grants remain intact and
+                // reactivate when the module is enabled again. Availability
+                // resolution failures fail closed, like role resolution above.
+                let (granted_permissions, module_policy_authority) = active_permissions_for_tenant(
+                    ctx.runtime_ctx(),
+                    tenant_id,
+                    user.id,
+                    granted_permissions,
+                    initialize_policy,
+                )
+                .await?;
+
+                let effective_permissions = if principal_kind == AuthPrincipalKind::DelegatedUser {
+                    restrict_permissions_to_scopes(&granted_permissions, &claims.scopes)
+                } else {
+                    granted_permissions
+                };
+                // The JWT role is only a persisted-state hint. Compare it with
+                // the raw persisted label for diagnostics, but admit the request
+                // using the same module- and scope-filtered permissions that will
+                // be placed in the request snapshot.
+                let persisted_role =
+                    crate::services::auth_lifecycle::AuthLifecycleService::resolve_effective_role(
+                        db, tenant_id, user.id,
+                    )
                     .await
                     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
-
-            // Dormant grants — permissions owned by modules disabled for
-            // this tenant — never enter the request snapshot. Disabling a
-            // module therefore revokes its capabilities immediately and
-            // everywhere, while the persisted role grants remain intact and
-            // reactivate when the module is enabled again. Availability
-            // resolution failures fail closed, like role resolution above.
-            let granted_permissions = active_permissions_for_tenant(
-                ctx.runtime_ctx(),
-                tenant_id,
-                user.id,
-                granted_permissions,
-            )
-            .await?;
-
-            let effective_permissions = if principal_kind == AuthPrincipalKind::DelegatedUser {
-                restrict_permissions_to_scopes(&granted_permissions, &claims.scopes)
-            } else {
-                granted_permissions
-            };
-            // Authoritative role resolution must not silently degrade to a
-            // permission-derived heuristic on database failure.
-            let effective_role =
-                crate::services::auth_lifecycle::AuthLifecycleService::resolve_effective_role(
-                    db, tenant_id, user.id,
+                let effective_role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                    db,
+                    tenant_id,
+                    user.id,
+                    &effective_permissions,
                 )
                 .await
                 .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
-            if claims.role != effective_role {
-                RbacService::record_claim_role_mismatch();
-                warn!(
-                    user_id = %user.id,
-                    tenant_id = %tenant_id,
-                    claimed_role = %claims.role,
-                    effective_role = %effective_role,
-                    "rbac_claim_role_mismatch"
-                );
-            }
+                if claims.role != persisted_role {
+                    RbacService::record_claim_role_mismatch();
+                    warn!(
+                        user_id = %user.id,
+                        tenant_id = %tenant_id,
+                        claimed_role = %claims.role,
+                        persisted_role = %persisted_role,
+                        effective_role = %effective_role,
+                        "rbac_claim_role_mismatch"
+                    );
+                }
 
-            (
-                user,
-                effective_permissions,
-                effective_role,
-                claims.session_id,
-                SecurityActorKind::User,
-            )
-        }
-        AuthPrincipalKind::Service => {
-            let client_id = claims.client_id.ok_or((
-                StatusCode::UNAUTHORIZED,
-                "OAuth service token is missing client_id",
-            ))?;
-            let (permissions, inferred_role, registration_expires_at, registration) =
-                resolve_service_token_permissions(
+                (
+                    user,
+                    effective_permissions,
+                    effective_role,
+                    claims.session_id,
+                    SecurityActorKind::User,
+                    module_policy_authority,
+                )
+            }
+            AuthPrincipalKind::Service => {
+                let client_id = claims.client_id.ok_or((
+                    StatusCode::UNAUTHORIZED,
+                    "OAuth service token is missing client_id",
+                ))?;
+                let (
+                    permissions,
+                    inferred_role,
+                    registration_expires_at,
+                    registration,
+                    module_policy_authority,
+                ) = resolve_service_token_permissions(
                     ctx.runtime_ctx(),
                     tenant_id,
                     claims.sub,
@@ -769,20 +1036,22 @@ pub async fn resolve_current_user_from_access_token(
                     &claims.scopes,
                     access_token,
                     claims.jti,
+                    initialize_policy,
                 )
                 .await?;
-            durable_credential_expires_at = registration_expires_at;
-            oauth_credential = Some(registration);
+                durable_credential_expires_at = registration_expires_at;
+                oauth_credential = Some(registration);
 
-            (
-                users::Model::default_service_user(claims.sub, tenant_id),
-                permissions,
-                inferred_role,
-                uuid::Uuid::nil(),
-                SecurityActorKind::Service,
-            )
-        }
-    };
+                (
+                    users::Model::default_service_user(claims.sub, tenant_id),
+                    permissions,
+                    inferred_role,
+                    uuid::Uuid::nil(),
+                    SecurityActorKind::Service,
+                    module_policy_authority,
+                )
+            }
+        };
 
     // Storage and policy resolution may outlast either credential fence.
     // The signed JWT cannot extend the observed session (including its
@@ -842,7 +1111,7 @@ pub async fn resolve_current_user_from_access_token(
     // asynchronous authority resolution and the independent clock commit.
     // Check the live owner state again; a shortened deadline never extends
     // or silently changes the admitted snapshot.
-    revalidate_admitted_authority(
+    let live_module_policy_authority = revalidate_admitted_authority(
         ctx,
         tenant_id,
         &claims,
@@ -857,6 +1126,16 @@ pub async fn resolve_current_user_from_access_token(
         static_authority_revision.as_ref(),
     )
     .await?;
+
+    // Do not bind a different policy observation to an earlier grant read,
+    // even when the permissions happen to be equal.
+    if live_module_policy_authority != module_policy_authority
+        || module_policy_authority
+            .as_ref()
+            .is_some_and(|policy| !policy.covers(&permissions))
+    {
+        return Err(authority_changed);
+    }
 
     // A healthy replacement keyring need not retain the original key.
     decode_access_token(auth_config, access_token)
@@ -913,6 +1192,7 @@ pub async fn resolve_current_user_from_access_token(
         rbac_epoch,
         static_authority_revision: static_authority_revision.map(std::sync::Arc::new),
         oauth_credential,
+        module_policy_authority,
     })
 }
 
@@ -940,16 +1220,16 @@ async fn revalidate_admitted_authority(
     durable_deadline: chrono::DateTime<chrono::Utc>,
     admitted_at: chrono::DateTime<chrono::Utc>,
     static_revision: Option<&rustok_rbac::StaticActorAuthorityRevision>,
-) -> Result<(), (StatusCode, &'static str)> {
+) -> Result<Option<std::sync::Arc<RequestModulePolicyAuthority>>, (StatusCode, &'static str)> {
     let db = ctx.runtime_ctx().db();
     let changed = (
         StatusCode::UNAUTHORIZED,
         "Credential authority changed during admission",
     );
     let database_error = (StatusCode::INTERNAL_SERVER_ERROR, "Database error");
-    if principal_kind == AuthPrincipalKind::Service {
+    let current_policy = if principal_kind == AuthPrincipalKind::Service {
         let client_id = claims.client_id.ok_or(changed)?;
-        let (current_permissions, current_role, current_deadline, _) =
+        let (current_permissions, current_role, current_deadline, _, current_policy) =
             resolve_service_token_permissions(
                 ctx.runtime_ctx(),
                 tenant_id,
@@ -959,6 +1239,7 @@ async fn revalidate_admitted_authority(
                 &claims.scopes,
                 access_token,
                 claims.jti,
+                false,
             )
             .await?;
         if &current_role != role
@@ -969,6 +1250,7 @@ async fn revalidate_admitted_authority(
         {
             return Err(changed);
         }
+        current_policy
     } else {
         let current_user = Users::find_by_id(original_user.id)
             .filter(users::Column::TenantId.eq(tenant_id))
@@ -978,7 +1260,8 @@ async fn revalidate_admitted_authority(
             .ok_or(changed)?;
         if !current_user.is_active()
             || current_user.recovery_revision != original_user.recovery_revision
-            || (ctx.runtime_ctx().settings().features.email_verification
+            || ((original_user.is_email_verified()
+                || ctx.runtime_ctx().settings().features.email_verification)
                 && !current_user.is_email_verified())
         {
             return Err(changed);
@@ -1045,11 +1328,12 @@ async fn revalidate_admitted_authority(
             }
             AuthPrincipalKind::Service => return Err(changed),
         }
-        let active = active_permissions_for_tenant(
+        let (active, current_policy) = active_permissions_for_tenant(
             ctx.runtime_ctx(),
             tenant_id,
             original_user.id,
             permissions.to_vec(),
+            false,
         )
         .await?;
         if permissions
@@ -1058,12 +1342,21 @@ async fn revalidate_admitted_authority(
         {
             return Err(changed);
         }
-        let current_revision =
-            read_static_authority_revision(db, tenant_id, original_user.id).await?;
-        if static_revision != Some(&current_revision) {
+        let revision = static_revision.ok_or(changed)?;
+        if !rustok_rbac::static_actor_authority_covers_on(
+            db,
+            &tenant_id,
+            &original_user.id,
+            permissions,
+            revision,
+        )
+        .await
+        .map_err(|_| database_error)?
+        {
             return Err(changed);
         }
-    }
+        current_policy
+    };
     let tenant = crate::models::tenants::Entity::find_by_id(tenant_id)
         .one(db)
         .await
@@ -1071,6 +1364,149 @@ async fn revalidate_admitted_authority(
         .ok_or(changed)?;
     if !tenant.is_active {
         return Err((StatusCode::FORBIDDEN, "Tenant is unavailable"));
+    }
+    Ok(current_policy)
+}
+
+/// Revalidate admitted credential evidence at an asynchronous request
+/// boundary without retaining the bearer token or expanding its grants.
+/// This is a storage observation, not a transaction/credential-key fence.
+/// The caller rechecks the local deadline and latches invalidation on error.
+pub(crate) async fn revalidate_request_credential(
+    db: &DatabaseConnection,
+    tenant_id: uuid::Uuid,
+    actor_id: uuid::Uuid,
+    credential: &crate::services::rbac_request_scope::RequestCredentialAuthority,
+    original_permissions: &[Permission],
+    email_verified_at_admission: bool,
+) -> Result<(), (StatusCode, &'static str)> {
+    let changed = (
+        StatusCode::UNAUTHORIZED,
+        "Request credential authority changed",
+    );
+    let database_error = (StatusCode::INTERNAL_SERVER_ERROR, "Database error");
+    let now = rustok_auth::application_clock::local_now().map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Application clock unavailable",
+        )
+    })?;
+    if now >= credential.expires_at || credential.typed().is_none() {
+        return Err(changed);
+    }
+
+    let tenant = crate::models::tenants::Entity::find_by_id(tenant_id)
+        .one(db)
+        .await
+        .map_err(|_| database_error)?
+        .ok_or(changed)?;
+    if !tenant.is_active {
+        return Err(changed);
+    }
+
+    let user = if credential.principal_kind.is_human_user() {
+        let user = Users::find_by_id(actor_id)
+            .filter(users::Column::TenantId.eq(tenant_id))
+            .one(db)
+            .await
+            .map_err(|_| database_error)?
+            .ok_or(changed)?;
+        if !user.is_active()
+            || credential.recovery_revision < 0
+            || user.recovery_revision != credential.recovery_revision
+            || (email_verified_at_admission && !user.is_email_verified())
+        {
+            return Err(changed);
+        }
+        Some(user)
+    } else {
+        None
+    };
+
+    if credential.principal_kind == AuthPrincipalKind::DirectUser {
+        let session = Sessions::find_by_id(credential.session_id)
+            .filter(crate::models::sessions::Column::TenantId.eq(tenant_id))
+            .one(db)
+            .await
+            .map_err(|_| database_error)?
+            .ok_or(changed)?;
+        if session.user_id != actor_id
+            || !session.is_active_at(now)
+            || session
+                .expires_at
+                .with_timezone(&chrono::Utc)
+                .min(session.absolute_deadline())
+                < credential.expires_at
+        {
+            return Err(changed);
+        }
+        return Ok(());
+    }
+
+    if !credential.session_id.is_nil() {
+        return Err(changed);
+    }
+    let evidence = credential.oauth.as_ref().ok_or(changed)?;
+    let (grant_type, subject) = match credential.principal_kind {
+        AuthPrincipalKind::DelegatedUser => (AUTHORIZATION_CODE_GRANT_TYPE, Some(actor_id)),
+        AuthPrincipalKind::Service => (CLIENT_CREDENTIALS_GRANT_TYPE, None),
+        AuthPrincipalKind::DirectUser => return Err(changed),
+    };
+    let app = resolve_active_oauth_app(
+        db,
+        tenant_id,
+        evidence.client_id,
+        grant_type,
+        &evidence.scopes,
+    )
+    .await?;
+    if app.id != evidence.app_id || (subject.is_none() && app.id != actor_id) {
+        return Err(changed);
+    }
+    let row = read_live_oauth_registration(
+        db,
+        app.id,
+        tenant_id,
+        grant_type,
+        evidence.registration_id,
+        &evidence.token_hash,
+        subject,
+        &evidence.scopes,
+        now,
+    )
+    .await?;
+    if row.created_at.with_timezone(&chrono::Utc) != evidence.issued_at
+        || row.consent_granted_at != evidence.consent_granted_at
+        || row.expires_at.with_timezone(&chrono::Utc) < credential.expires_at
+    {
+        return Err(changed);
+    }
+    if let Some(user) = user {
+        if user.rejects_delegated_token_issued_at(evidence.issued_at) {
+            return Err(changed);
+        }
+        validate_active_user_consent(
+            db,
+            &app,
+            tenant_id,
+            actor_id,
+            &evidence.scopes,
+            row.consent_granted_at,
+            row.authorization_code_id,
+        )
+        .await?;
+    } else {
+        if row.consent_granted_at.is_some() || row.authorization_code_id.is_some() {
+            return Err(changed);
+        }
+        let grants = app.parsed_granted_permissions().map_err(|_| changed)?;
+        let effective = restrict_permissions_to_scopes(&grants, &evidence.scopes);
+        if original_permissions
+            .iter()
+            .any(|permission| !rustok_api::has_effective_permission(&effective, permission))
+        {
+            return Err(changed);
+        }
     }
     Ok(())
 }
@@ -1108,11 +1544,22 @@ where
     type Rejection = (StatusCode, &'static str);
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        if parts
+        if !parts
             .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .is_none()
+            .contains_key(axum::http::header::AUTHORIZATION)
         {
+            // Removing a credential after admission is not an anonymous
+            // request. A partial admission must also fail closed.
+            if matches!(
+                parts.extensions.get::<HttpUserAdmission>(),
+                Some(HttpUserAdmission::Authenticated { .. })
+            ) || parts
+                .extensions
+                .get::<crate::middleware::auth_context::AdmittedHttpRbacScope>()
+                .is_some()
+            {
+                return Err((StatusCode::UNAUTHORIZED, "Request credentials changed"));
+            }
             return Ok(Self(None));
         }
 

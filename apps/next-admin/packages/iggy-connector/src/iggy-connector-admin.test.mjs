@@ -16,9 +16,12 @@ import { compileFunction } from 'node:vm';
 
 import {
   CONNECTOR_MODES,
+  bundledInput,
+  bundledState,
   isKnownMode,
   parseAddresses,
-  formatSaveOutcome
+  readinessKey,
+  saveOutcomeKey
 } from './components/iggy-connector-model.ts';
 
 // Load api/iggy-connector.ts with mock graphqlRequest
@@ -70,9 +73,7 @@ test('iggyConnectorNavItems specifies admin access and dashboard iggy-connector 
 });
 
 test('CONNECTOR_MODES contains bundled and external modes', () => {
-  assert.equal(CONNECTOR_MODES.length, 2);
-  assert.equal(CONNECTOR_MODES[0].mode, 'bundled');
-  assert.equal(CONNECTOR_MODES[1].mode, 'external');
+  assert.deepEqual(CONNECTOR_MODES, ['bundled', 'external']);
 });
 
 test('isKnownMode identifies valid modes', () => {
@@ -96,30 +97,47 @@ test('parseAddresses handles empty strings, commas, newlines, and whitespace', (
   );
 });
 
-test('formatSaveOutcome formats user-facing message based on restartRequired', () => {
-  assert.equal(
-    formatSaveOutcome(true),
-    'Saved. Restart the server to activate this connector mode.'
-  );
-  assert.equal(
-    formatSaveOutcome(false),
-    'Saved. This connector mode is already active.'
-  );
+test('configured settings only report readiness after runtime activation', () => {
+  const configured = { configured: true, activeMode: 'inactive', restartRequired: false };
+  assert.equal(readinessKey(configured), 'inactive');
+  assert.equal(readinessKey({ ...configured, activeMode: 'bundled' }), 'ready');
+  assert.equal(readinessKey({ ...configured, activeMode: 'external', restartRequired: true }), 'restart.required');
+  assert.equal(saveOutcomeKey('inactive', false), 'saved.inactive');
+  assert.equal(saveOutcomeKey('external', true), 'saved.restart');
 });
 
-test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with token and tenantSlug', async () => {
+test('local broker distinguishes a missing artifact, disabled runtime and activation', () => {
+  const configuration = {
+    bundledSupported: true,
+    bundledAvailable: true,
+    activeMode: 'inactive',
+    desiredMode: 'bundled',
+    restartRequired: false
+  };
+  assert.equal(bundledState({ ...configuration, bundledSupported: false }), 'unsupported');
+  assert.equal(bundledState({ ...configuration, bundledAvailable: false }), 'missing');
+  assert.equal(bundledState(configuration), 'disabled');
+  assert.equal(bundledState({ ...configuration, activeMode: 'external', restartRequired: true }), 'pending');
+  assert.equal(bundledState({ ...configuration, activeMode: 'bundled' }), 'enabled');
+  assert.equal(bundledInput().mode, 'bundled');
+  assert.equal(bundledInput().passwordKey, '');
+});
+
+test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with session scope and tenantSlug', async () => {
   let capturedQuery = null;
-  let capturedToken = null;
+  let capturedSession = null;
   let capturedTenant = null;
 
-  const mockGraphql = async (query, vars, token, tenantSlug) => {
+  const mockGraphql = async (query, vars, bearer, tenantSlug, options) => {
     capturedQuery = query;
-    capturedToken = token;
+    assert.equal(bearer, undefined);
+    capturedSession = options.expectedSessionId;
     capturedTenant = tenantSlug;
     return {
       iggyConnectorConfiguration: {
         activeMode: 'bundled',
         desiredMode: 'bundled',
+        bundledSupported: true,
         bundledAvailable: true,
         externalAddresses: ['127.0.0.1:8090'],
         externalUsername: 'iggy',
@@ -138,12 +156,12 @@ test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with token and 
   const { getIggyConnectorConfiguration, CONFIGURATION_QUERY } =
     createApiModule(mockGraphql);
   const result = await getIggyConnectorConfiguration({
-    token: 'jwt-123',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'tenant-demo'
   });
 
   assert.equal(capturedQuery, CONFIGURATION_QUERY);
-  assert.equal(capturedToken, 'jwt-123');
+  assert.equal(capturedSession, '11111111-1111-4111-8111-111111111111');
   assert.equal(capturedTenant, 'tenant-demo');
   assert.equal(result.activeMode, 'bundled');
   assert.equal(result.configured, true);
@@ -178,7 +196,7 @@ test('saveIggyConnectorConfiguration executes UPDATE_MUTATION with payload', asy
   };
 
   const outcome = await saveIggyConnectorConfiguration(input, {
-    token: 'jwt-456'
+    expectedSessionId: '11111111-1111-4111-8111-111111111111'
   });
 
   assert.equal(capturedMutation, UPDATE_MUTATION);

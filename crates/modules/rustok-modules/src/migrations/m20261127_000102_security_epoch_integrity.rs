@@ -68,14 +68,18 @@ impl MigrationTrait for Migration {
         let backend = SupportedBackend::new(manager.get_database_backend())?;
         let (integer_guard, guards) = match backend {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_security_epoch IN SHARE ROW EXCLUSIVE MODE")
-                    .await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_security_epoch IN SHARE ROW EXCLUSIVE MODE",
+                )
+                .await?;
                 ("", POSTGRES)
             }
             SupportedBackend::Sqlite => {
                 // Reserve the writer before validating the preexisting singleton.
-                db.execute_unprepared("UPDATE module_security_epoch SET epoch = epoch WHERE singleton_id = 1")
-                    .await?;
+                db.execute_unprepared(
+                    "UPDATE module_security_epoch SET epoch = epoch WHERE singleton_id = 1",
+                )
+                .await?;
                 (" AND typeof(epoch) = 'integer'", SQLITE)
             }
         };
@@ -114,9 +118,11 @@ mod tests {
             .up(manager)
             .await
             .unwrap();
-        manager.get_connection().execute_unprepared(
-            "UPDATE module_security_epoch SET epoch = 7 WHERE singleton_id = 1"
-        ).await.unwrap();
+        manager
+            .get_connection()
+            .execute_unprepared("UPDATE module_security_epoch SET epoch = 7 WHERE singleton_id = 1")
+            .await
+            .unwrap();
     }
 
     const INVALID_WRITES: &[&str] = &[
@@ -134,7 +140,9 @@ mod tests {
         let manager = SchemaManager::new(&db);
         seed(&manager).await;
         Migration.up(&manager).await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         for sql in INVALID_WRITES.iter().copied().chain([
             "UPDATE module_security_epoch SET epoch = 7.5",
             "INSERT OR REPLACE INTO module_security_epoch VALUES (1, 1, 'reset', '1970-01-01T00:00:00+00:00')",
@@ -144,15 +152,32 @@ mod tests {
         }
 
         let tx = db.begin().await.unwrap();
-        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.unwrap();
+        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&tx)
+            .await
+            .unwrap();
         assert_eq!(snapshot.current_epoch(), GlobalSecurityEpoch(7));
-        assert_eq!(SeaOrmSecurityEpochStore::advance(&tx, "rollback", Utc::now()).await.unwrap(), GlobalSecurityEpoch(8));
+        assert_eq!(
+            SeaOrmSecurityEpochStore::advance(&tx, "rollback", Utc::now())
+                .await
+                .unwrap(),
+            GlobalSecurityEpoch(8)
+        );
         tx.rollback().await.unwrap();
-        assert_eq!(SeaOrmSecurityEpochStore::current(&db).await.unwrap(), GlobalSecurityEpoch(7));
+        assert_eq!(
+            SeaOrmSecurityEpochStore::current(&db).await.unwrap(),
+            GlobalSecurityEpoch(7)
+        );
 
         let tx = db.begin().await.unwrap();
-        SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.unwrap();
-        assert_eq!(SeaOrmSecurityEpochStore::advance(&tx, "revoked", Utc::now()).await.unwrap(), GlobalSecurityEpoch(8));
+        SeaOrmSecurityEpochStore::lock_for_advance(&tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            SeaOrmSecurityEpochStore::advance(&tx, "revoked", Utc::now())
+                .await
+                .unwrap(),
+            GlobalSecurityEpoch(8)
+        );
         tx.commit().await.unwrap();
         let current = SeaOrmSecurityEpochStore::load_registry(&db).await.unwrap();
         assert!(current.validate_epoch(snapshot.current_epoch()).is_err());
@@ -170,14 +195,19 @@ mod tests {
             seed(&manager).await;
             db.execute_unprepared(sql).await.unwrap();
             let tx = db.begin().await.unwrap();
-            assert!(Migration.up(&SchemaManager::new(&tx)).await.is_err(), "{sql}");
+            assert!(
+                Migration.up(&SchemaManager::new(&tx)).await.is_err(),
+                "{sql}"
+            );
             tx.rollback().await.unwrap();
         }
     }
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
@@ -186,23 +216,32 @@ mod tests {
     async fn postgres_epoch_integrity_rejects_resets_and_preserves_commit_fence() {
         use std::time::Duration;
         let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("security_epoch_integrity_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = transaction(&db, &schema).await;
         seed(&SchemaManager::new(&setup)).await;
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
-        for sql in INVALID_WRITES.iter().copied().chain(["TRUNCATE module_security_epoch"]) {
+        for sql in INVALID_WRITES
+            .iter()
+            .copied()
+            .chain(["TRUNCATE module_security_epoch"])
+        {
             let tx = transaction(&db, &schema).await;
             assert!(tx.execute_unprepared(sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
 
         let reader = transaction(&db, &schema).await;
-        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&reader).await.unwrap();
+        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&reader)
+            .await
+            .unwrap();
         assert_eq!(snapshot.current_epoch(), GlobalSecurityEpoch(7));
         let writer_db = db.clone();
         let writer_schema = schema.clone();
@@ -210,19 +249,37 @@ mod tests {
         let mut writer = tokio::spawn(async move {
             let tx = transaction(&writer_db, &writer_schema).await;
             ready_tx.send(()).unwrap();
-            SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.unwrap();
-            let next = SeaOrmSecurityEpochStore::advance(&tx, "revoked", Utc::now()).await.unwrap();
+            SeaOrmSecurityEpochStore::lock_for_advance(&tx)
+                .await
+                .unwrap();
+            let next = SeaOrmSecurityEpochStore::advance(&tx, "revoked", Utc::now())
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             next
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut writer).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut writer)
+                .await
+                .is_err()
+        );
         reader.commit().await.unwrap();
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), writer).await.unwrap().unwrap(), GlobalSecurityEpoch(8));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), writer)
+                .await
+                .unwrap()
+                .unwrap(),
+            GlobalSecurityEpoch(8)
+        );
         let check = transaction(&db, &schema).await;
-        let current = SeaOrmSecurityEpochStore::load_registry_for_commit(&check).await.unwrap();
+        let current = SeaOrmSecurityEpochStore::load_registry_for_commit(&check)
+            .await
+            .unwrap();
         assert!(current.validate_epoch(snapshot.current_epoch()).is_err());
         check.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

@@ -13,7 +13,7 @@ pub use backpressure::{
     BackpressureConfig, BackpressureController, BackpressureError, BackpressureMetrics,
     BackpressureOwnership, BackpressureState,
 };
-pub use bus::{EventBus, EventBusStats};
+pub use bus::{EventBus, EventBusStats, PrimaryEventReceiver};
 pub use consumer::EventConsumerRuntime;
 pub use handler::{
     DispatcherConfig, EventDispatcher, EventHandler, HandlerBuilder, HandlerResult,
@@ -21,7 +21,10 @@ pub use handler::{
 };
 pub use memory::MemoryTransport;
 pub use schema::{EVENT_SCHEMAS, EventSchema, FieldSchema, event_schema};
-pub use transport::{EventTransport, ReliabilityLevel, TransactionalEventWriter};
+pub use transport::{
+    EventDispatchFence, EventTransport, ReliabilityLevel, TransactionalEventWriter,
+    check_event_dispatch, with_event_dispatch_fence,
+};
 pub use types::{DomainEvent, EventEnvelope};
 // The public handler trait uses these canonical sealed types; expose the same types, not wrappers.
 pub use rustok_events::{ContractEventEnvelope, ContractEventPayload};

@@ -130,6 +130,18 @@ pub struct ServerRuntimeContext {
     shared_values: ServerSharedValues,
 }
 
+/// The raw host document contains additional adapter configuration (such as
+/// CORS origins) not represented by the effective RustokSettings type.
+/// Bind it once per runtime rather than allowing router recomposition to
+/// substitute a different document.
+#[derive(Clone)]
+struct RouterSettingsSnapshot(Arc<serde_json::Value>);
+
+/// A composition decision is independent of task ownership. Once elected,
+/// a durable worker remains required for this runtime generation even if
+/// startup fails, its task exits, or shutdown takes its handle.
+struct RequiredRuntimeWorker<T>(PhantomData<fn() -> T>);
+
 /// A single-process worker startup claim. It is held across all fallible
 /// preparation (including async database bootstrap), and released automatically
 /// if the startup future is cancelled or returns an error. Once a handle is
@@ -220,6 +232,61 @@ impl ServerRuntimeContext {
 
     pub fn settings(&self) -> &RustokSettings {
         &self.settings
+    }
+
+    pub(crate) fn settings_arc(&self) -> Arc<RustokSettings> {
+        Arc::clone(&self.settings)
+    }
+
+    pub(crate) fn same_runtime(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared_values.values, &other.shared_values.values)
+    }
+
+    /// Keep the legacy explicit settings argument as a consistency assertion,
+    /// never as a second configuration authority. The effective settings are
+    /// already normalized by the owner; do not reparse environment variables.
+    pub(crate) fn require_matching_settings(
+        &self,
+        supplied: &RustokSettings,
+    ) -> crate::error::Result<()> {
+        if std::ptr::eq(self.settings(), supplied) {
+            return Ok(());
+        }
+        // Compare serialized settings in memory only. They may include
+        // credentials: do not log values or serialization diagnostics.
+        let encode = |settings: &RustokSettings| {
+            serde_json::to_value(settings).map_err(|_| {
+                crate::error::Error::Message("Unable to compare runtime bootstrap settings".into())
+            })
+        };
+        if encode(self.settings())? != encode(supplied)? {
+            return Err(crate::error::Error::BadRequest(
+                "Router bootstrap settings do not match the runtime context".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bind_router_settings_snapshot(
+        &self,
+        supplied: serde_json::Value,
+    ) -> crate::error::Result<Arc<serde_json::Value>> {
+        let snapshot =
+            self.shared_get_or_insert_with(|| RouterSettingsSnapshot(Arc::new(supplied.clone())));
+        if snapshot.0.as_ref() != &supplied {
+            return Err(crate::error::Error::BadRequest(
+                "Router settings snapshot does not match the runtime context".into(),
+            ));
+        }
+        Ok(snapshot.0)
+    }
+
+    pub(crate) fn require_runtime_worker<T: 'static>(&self) {
+        self.shared_insert_if_absent(RequiredRuntimeWorker::<T>(PhantomData));
+    }
+
+    pub(crate) fn runtime_worker_required<T: 'static>(&self) -> bool {
+        self.shared_contains::<RequiredRuntimeWorker<T>>()
     }
 
     pub fn shared_get<T>(&self) -> Option<T>
@@ -600,6 +667,53 @@ mod tests {
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
         );
         assert!(authed.require_auth_config().is_ok());
+    }
+
+    #[test]
+    fn runtime_settings_identity_and_snapshot_are_stable_across_clones() {
+        let ctx =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        let clone = ctx.clone();
+        let other =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        assert!(ctx.same_runtime(&clone));
+        assert!(!ctx.same_runtime(&other));
+        assert!(std::sync::Arc::ptr_eq(
+            &ctx.settings_arc(),
+            &clone.settings_arc()
+        ));
+
+        let raw =
+            serde_json::json!({"rustok": {"cors": {"allowed_origins": ["https://first.example"]}}});
+        let first = ctx.bind_router_settings_snapshot(raw.clone()).unwrap();
+        let repeated = clone.bind_router_settings_snapshot(raw).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &repeated));
+        let changed =
+            serde_json::json!({"rustok": {"cors": {"allowed_origins": ["https://other.example"]}}});
+        assert!(
+            clone
+                .bind_router_settings_snapshot(changed.clone())
+                .is_err()
+        );
+        assert!(other.bind_router_settings_snapshot(changed).is_ok());
+    }
+
+    #[test]
+    fn mismatching_effective_settings_are_rejected_without_exposing_values() {
+        let settings = RustokSettings::default();
+        let ctx = ServerRuntimeContext::new(DatabaseConnection::default(), settings.clone());
+        assert!(ctx.require_matching_settings(&settings).is_ok());
+        let mut changed = settings.clone();
+        changed.runtime.host_mode = crate::common::settings::RuntimeHostMode::RegistryOnly;
+        assert!(ctx.require_matching_settings(&changed).is_err());
+        let mut changed = settings;
+        changed.email.smtp.password = "sensitive-bootstrap-test-secret".into();
+        let error = ctx
+            .require_matching_settings(&changed)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("do not match"));
+        assert!(!error.contains("sensitive-bootstrap-test-secret"));
     }
 
     #[test]

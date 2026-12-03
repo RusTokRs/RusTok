@@ -9,7 +9,9 @@
  */
 
 #[cfg(all(feature = "ssr", not(any(feature = "csr", feature = "hydrate"))))]
-#[tokio::main]
+// Leptos can schedule local tasks while rendering nested admin routes. The
+// standalone host runs those tasks on the same runtime as its Axum requests.
+#[tokio::main(flavor = "local")]
 async fn main() {
     use axum::{
         Extension, Json, Router,
@@ -363,6 +365,7 @@ async fn main() {
                     .map(|parts| request_auth_snapshot(&parts))
                     .unwrap_or_default();
                 provide_server_auth_snapshot(snapshot);
+                provide_context(rustok_ui_transport::UiTransportPath::Graphql);
                 provide_context(index_upstream.clone());
                 if let Some(nonce) = request_csp_nonce() {
                     // Module surfaces cannot name the Axum-side nonce type. They read the UI

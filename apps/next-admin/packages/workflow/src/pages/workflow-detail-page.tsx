@@ -1,5 +1,9 @@
+'use client';
+
+import { useCallback } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import Link from 'next/link';
-import type { GqlOpts } from '../api/workflows';
 import {
   getWorkflow,
   listWorkflowExecutions,
@@ -9,33 +13,32 @@ import { WorkflowStepEditor } from '../components/workflow-step-editor';
 import { ExecutionHistory } from '../components/execution-history';
 import { VersionHistory } from '../components/version-history';
 
-interface WorkflowDetailPageProps {
-  id: string;
-  token?: string | null;
-  tenantSlug?: string | null;
-  tenantId?: string | null;
-}
+export default function WorkflowDetailPage({ id }: { id: string }) {
+  const { graphqlScope: opts } = useDashboardSessionScope();
+  const load = useCallback(async () => {
+    if (!opts) throw new Error('Sign in to view workflows.');
+    const workflow = await getWorkflow(id, opts);
+    if (!workflow) return null;
+    const [executions, versions] = await Promise.all([
+      listWorkflowExecutions(id, opts),
+      listWorkflowVersions(id, opts)
+    ]);
+    return { workflow, executions, versions };
+  }, [id, opts]);
+  const { result } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading workflow…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  const details = result.data;
 
-export default async function WorkflowDetailPage({
-  id,
-  token,
-  tenantSlug,
-  tenantId
-}: WorkflowDetailPageProps) {
-  const opts: GqlOpts = { token, tenantSlug, tenantId };
-  const [workflow, executions, versions] = await Promise.all([
-    getWorkflow(id, opts),
-    listWorkflowExecutions(id, opts),
-    listWorkflowVersions(id, opts).catch(() => [])
-  ]);
-
-  if (!workflow) {
+  if (!details || !opts) {
     return (
       <div className='text-muted-foreground py-16 text-center'>
         Workflow not found.
       </div>
     );
   }
+
+  const { workflow, executions, versions } = details;
 
   return (
     <div className='space-y-6'>

@@ -3,7 +3,6 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { moveForumTopicReplyRange } from '../api/topic-reply-range';
@@ -17,18 +16,19 @@ import {
 import en from './reply-range/locales/en.json';
 import ru from './reply-range/locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug'>;
+type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
 
 export function ForumTopicReplyRange({
   topics,
-  gqlOpts = {}
+  gqlOpts = {},
+  onChanged
 }: {
   topics: ForumTopicSummary[];
   gqlOpts?: ClientGqlOpts;
+  onChanged: () => void;
 }) {
   const activeLocale = useLocale();
   const copy = activeLocale.toLowerCase().startsWith('ru') ? ru : en;
-  const router = useRouter();
   const [sourceTopicId, setSourceTopicId] = useState('');
   const [targetTopicId, setTargetTopicId] = useState('');
   const [startPosition, setStartPosition] = useState('1');
@@ -78,7 +78,7 @@ export function ForumTopicReplyRange({
       setEndPosition('1');
       setReason('');
       setIdentity(newForumReplyRangeMoveIdentity());
-      router.refresh();
+      onChanged();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : copy.failure);
     } finally {

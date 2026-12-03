@@ -1,0 +1,14 @@
+import { StorefrontRecords } from '@rustok/__ROUTE__-frontend';
+import { getStorefrontTenantSlug } from '@/shared/api/modules';
+import { storefrontGraphql } from '@/shared/lib/graphql';
+
+export default async function Page({
+  params, searchParams,
+}: {
+  params: Promise<{ locale: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { locale } = await params;
+  return <StorefrontRecords graphql={storefrontGraphql} locale={locale}
+    tenant={getStorefrontTenantSlug()} searchParams={await searchParams} />;
+}

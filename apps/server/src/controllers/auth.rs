@@ -15,17 +15,13 @@ use axum::{
 use rustok_api::Permission;
 use rustok_telemetry::metrics;
 use rustok_web::json_response;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use std::net::SocketAddr;
 
 use crate::auth::encode_email_verification_token;
 use crate::common::{RequestContext, RustokSettings};
 use crate::context::TenantContextExt;
 use crate::extractors::{auth::CurrentUser, tenant::CurrentTenant};
-use crate::models::{
-    sessions,
-    users::{self, Entity as Users},
-};
+use crate::models::users::{self, Entity as Users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, AuthTokens};
 use crate::services::email::{
     EMAIL_VERIFICATION_TOKEN_TTL_SECS, email_service_from_ctx, spawn_email_verification,
@@ -126,7 +122,8 @@ async fn register(
     }
 
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
@@ -188,7 +185,8 @@ async fn login(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
@@ -253,7 +251,8 @@ async fn refresh(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
@@ -294,10 +293,10 @@ async fn logout(
 // theft with a long-lived lineage. These endpoints keep the refresh
 // token in an HttpOnly, path-scoped, SameSite=Lax cookie and return
 // only the short-lived access token in the JSON body, which the
-// client holds in memory. The cookie-authenticated state changers
-// (refresh/logout) additionally require a custom request header as a
-// CSRF barrier: cross-site forms cannot set it, and SameSite=Lax
-// already withholds the cookie on cross-site POSTs.
+// client holds in memory. All cookie-session mutations require the
+// custom request header as a CSRF barrier, including login/register
+// (which can establish or replace an ambient session). Cross-site forms
+// cannot set it; cross-origin scripted requests require CORS admission.
 
 const SESSION_COOKIE_NAME: &str = "rustok-session";
 const SESSION_COOKIE_PATH: &str = "/api/auth/session";
@@ -442,6 +441,7 @@ async fn session_login(
 ) -> Result<Response> {
     let email = params.email.trim();
     tracing::debug!("auth::session_login entry");
+    require_session_request_header(&headers)?;
     let seed = rustok_auth::AuthRefreshCookie::generate_seed().map_err(AuthLifecycleError::from)?;
     let user_agent = headers
         .get(USER_AGENT)
@@ -469,7 +469,8 @@ async fn session_login(
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &credential.cookie_value(),
@@ -491,6 +492,7 @@ async fn session_register(
 ) -> Result<Response> {
     let email = params.email.trim();
     tracing::debug!("auth::session_register entry");
+    require_session_request_header(&headers)?;
     ensure_registration_enabled(ctx.runtime_ctx().settings())?;
     let seed = rustok_auth::AuthRefreshCookie::generate_seed().map_err(AuthLifecycleError::from)?;
 
@@ -517,7 +519,8 @@ async fn session_register(
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &credential.cookie_value(),
@@ -566,7 +569,8 @@ async fn session_refresh(
         .rotated(&tokens.refresh_token)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &rotated.cookie_value(),
@@ -939,11 +943,11 @@ async fn list_sessions(
     let data = rows
         .into_iter()
         .map(|item| SessionItem {
+            expires_at: item.effective_expires_at(),
             id: item.id,
             ip_address: item.ip_address,
             user_agent: item.user_agent,
             last_used_at: item.last_used_at.map(|value| value.into()),
-            expires_at: item.expires_at.into(),
             created_at: item.created_at.into(),
             current: item.id == current.session_id,
         })
@@ -959,11 +963,12 @@ async fn revoke_all_sessions(
     current: CurrentUser,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::revoke_all_sessions entry");
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     AuthLifecycleService::revoke_all_other_sessions_runtime(
         ctx.runtime_ctx(),
         tenant.id,
         current.user.id,
-        current.session_id,
+        authority,
     )
     .await
     .map_err(|error: AuthLifecycleError| Error::from(error))?;
@@ -979,6 +984,7 @@ async fn change_password(
     Json(params): Json<ChangePasswordParams>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::change_password entry");
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let runtime_ctx = ctx.runtime_ctx();
     let config = ctx
         .auth_config()
@@ -988,15 +994,32 @@ async fn change_password(
         runtime_ctx,
         tenant.id,
         current.user.id,
-        current.session_id,
+        authority,
         &params.current_password,
         &params.new_password,
-        config.min_password_length,
+        config.min_password_length(),
     )
     .await
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     Ok(json_response(GenericStatusResponse { status: "ok" }))
+}
+
+/// Bind self-service commands to the direct credential admitted by the extractor.
+fn direct_self_service_authority(
+    current: &CurrentUser,
+    tenant_id: uuid::Uuid,
+) -> Result<rustok_auth::CredentialAuthority> {
+    if current.principal_kind != rustok_api::AuthPrincipalKind::DirectUser
+        || current.user.tenant_id != tenant_id
+    {
+        return Err(Error::from(AuthLifecycleError::InvalidCredentials));
+    }
+    Ok(rustok_auth::CredentialAuthority::DirectSession {
+        session_id: current.session_id,
+        expires_at: current.access_token_expires_at,
+        recovery_revision: current.user.recovery_revision,
+    })
 }
 
 #[utoipa::path(post, path = "/api/auth/profile", tag = "auth", security(("bearer_auth" = [])), request_body = UpdateProfileParams,
@@ -1008,11 +1031,13 @@ async fn update_profile(
     Json(params): Json<UpdateProfileParams>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::update_profile entry");
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let runtime_ctx = ctx.runtime_ctx();
     let user = AuthLifecycleService::update_profile_runtime(
         runtime_ctx,
         tenant.id,
         current.user.id,
+        authority,
         params.name,
     )
     .await
@@ -1040,13 +1065,14 @@ async fn login_history(
     let requested_limit = params.limit;
     let limit = clamp_session_limit(params.limit);
 
-    let rows = sessions::Entity::find()
-        .filter(sessions::Column::TenantId.eq(tenant.id))
-        .filter(sessions::Column::UserId.eq(current.user.id))
-        .order_by_desc(sessions::Column::CreatedAt)
-        .limit(limit)
-        .all(ctx.runtime_ctx().db())
-        .await?;
+    let rows = AuthLifecycleService::login_history_runtime(
+        ctx.runtime_ctx(),
+        tenant.id,
+        current.user.id,
+        limit,
+    )
+    .await
+    .map_err(Error::from)?;
 
     metrics::record_read_path_budget(
         "http",
@@ -1059,11 +1085,11 @@ async fn login_history(
     let data = rows
         .into_iter()
         .map(|item| SessionItem {
+            expires_at: item.effective_expires_at(),
             id: item.id,
             ip_address: item.ip_address,
             user_agent: item.user_agent,
             last_used_at: item.last_used_at.map(|value| value.into()),
-            expires_at: item.expires_at.into(),
             created_at: item.created_at.into(),
             current: item.id == current.session_id,
         })
@@ -1085,11 +1111,13 @@ async fn revoke_session(
     Path(session_id): Path<uuid::Uuid>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, %session_id, "auth::revoke_session entry");
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let runtime_ctx = ctx.runtime_ctx();
     let revoked = AuthLifecycleService::revoke_session_runtime(
         runtime_ctx,
         tenant.id,
         current.user.id,
+        authority,
         session_id,
     )
     .await

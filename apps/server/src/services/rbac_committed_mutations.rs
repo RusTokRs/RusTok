@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use crate::error::{Error, Result};
 
 use super::rbac_cache_invalidation::publish_user_rbac_invalidation;
-use super::rbac_invalidation_generation::reserve_rbac_invalidation_generation;
+use super::rbac_invalidation_generation::flush_rbac_static_relation_generation;
 use super::rbac_persistence::replace_user_role_via_store;
 use super::rbac_service::RbacService;
 
@@ -27,7 +27,8 @@ impl RbacService {
     }
 
     /// Replace a role outside an enclosing transaction and invalidate the
-    /// authorization snapshot only after commit, locally and across replicas.
+    /// authorization snapshot after confirmed commit, locally and across replicas.
+    /// An unconfirmed commit expires local authority without fan-out or retry.
     ///
     /// The target user and the tenant's built-in super-admin role row are
     /// locked before continuity is checked. Concurrent role changes for one
@@ -49,20 +50,33 @@ impl RbacService {
             // Recompute the locked target and continuity facts on each attempt.
             let result = async {
                 let changed = rustok_rbac::replace_persisted_user_role_on(
-                    &tx, *tenant_id, *user_id, role.clone(),
+                    &tx,
+                    *tenant_id,
+                    *user_id,
+                    role.clone(),
                 )
                 .await
                 .map_err(role_persistence_error)?;
                 if !changed {
                     return Ok(None);
                 }
-                reserve_rbac_invalidation_generation(&tx).await.map(Some)
+                flush_rbac_static_relation_generation(&tx).await.map(Some)
             }
             .await;
             match result {
                 Ok(Some(generation)) => {
-                    // A failed commit may have succeeded remotely. Never retry it.
-                    tx.commit().await?;
+                    // A failed commit may have succeeded remotely. Never expose
+                    // a retryable driver conflict or publish an unconfirmed marker.
+                    let settlement = tx.commit().await.map_err(|_| {
+                        tracing::error!(
+                            operation = "replace_user_role_committed",
+                            error_code = "rbac_commit_unconfirmed",
+                            "RBAC transaction commit was not confirmed"
+                        );
+                        Error::Message("RBAC transaction commit was not confirmed".into())
+                    });
+                    fence_unconfirmed_user_rbac_commit(settlement, tenant_id, user_id, true)
+                        .await?;
                     break generation;
                 }
                 Ok(None) => {
@@ -72,7 +86,9 @@ impl RbacService {
                 Err(Error::Database(error)) => {
                     if rustok_core::resilience::retry::rollback_for_transaction_retry(
                         tx, &error, attempt,
-                    ).await? {
+                    )
+                    .await?
+                    {
                         attempt += 1;
                         continue;
                     }
@@ -113,9 +129,28 @@ impl RbacService {
     }
 }
 
+/// An outer commit error does not establish rollback. Expire the affected
+/// local cache and matching request scopes, without acknowledging a generation
+/// or dispatching a notification. A confirmed settlement follows the normal
+/// post-commit notification path. Never retry a mutation here.
+pub(crate) async fn fence_unconfirmed_user_rbac_commit(
+    settlement: Result<()>,
+    tenant_id: &uuid::Uuid,
+    user_id: &uuid::Uuid,
+    changes_authority: bool,
+) -> Result<()> {
+    if settlement.is_err() && changes_authority {
+        RbacService::invalidate_user_rbac_caches(tenant_id, user_id).await;
+    }
+    settlement
+}
+
 fn role_persistence_error(error: rustok_rbac::RbacRolePersistenceError) -> Error {
     match error {
-        rustok_rbac::RbacRolePersistenceError::Database(error) => Error::Database(error),
+        rustok_rbac::RbacRolePersistenceError::Database(error)
+        | rustok_rbac::RbacRolePersistenceError::Assignment(
+            rustok_rbac::RbacRoleAssignmentError::Statement(error),
+        ) => Error::Database(error),
         rustok_rbac::RbacRolePersistenceError::TargetNotFound => Error::NotFound,
         rustok_rbac::RbacRolePersistenceError::Policy(policy) => {
             Error::BadRequest(policy.to_string())
@@ -186,6 +221,51 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
+    async fn uncertain_settlement_expires_only_authority_changing_local_snapshot() {
+        use super::fence_unconfirmed_user_rbac_commit;
+        use crate::services::rbac_request_scope::{
+            RbacRequestScope, ensure_scope_not_invalidated, with_rbac_request_scope,
+        };
+        use crate::services::rbac_runtime::MokaPermissionCache;
+        use rustok_rbac::PermissionCache;
+
+        let tenant = uuid::Uuid::new_v4();
+        let user = uuid::Uuid::new_v4();
+        let cache = MokaPermissionCache;
+        for changes_authority in [false, true] {
+            cache
+                .insert(&tenant, &user, vec![Permission::USERS_MANAGE])
+                .await;
+            let scope = RbacRequestScope::new(
+                tenant,
+                user,
+                vec![Permission::USERS_MANAGE],
+                UserRole::Admin,
+            );
+            with_rbac_request_scope(Some(scope), async {
+                let error = fence_unconfirmed_user_rbac_commit(
+                    Err(Error::Message("unconfirmed commit".into())),
+                    &tenant,
+                    &user,
+                    changes_authority,
+                )
+                .await
+                .unwrap_err();
+                assert!(
+                    matches!(error, Error::Message(message) if message == "unconfirmed commit")
+                );
+                assert_eq!(
+                    ensure_scope_not_invalidated(&tenant, &user).is_err(),
+                    changes_authority
+                );
+                assert_eq!(cache.get(&tenant, &user).await.is_none(), changes_authority);
+            })
+            .await;
+        }
+    }
+
+    #[tokio::test]
     async fn committed_role_replacement_invalidates_primed_permission_cache() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let cache_service = CacheService::from_url(None);
@@ -205,7 +285,7 @@ mod tests {
                 .await
                 .expect("admin permission lookup should succeed")
         );
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        let baseline = read_rbac_invalidation_generation(&db).await.unwrap();
 
         RbacService::replace_user_role_committed(
             &db,
@@ -217,7 +297,7 @@ mod tests {
         .await
         .expect("committed demotion should succeed");
 
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 1);
+        assert!(read_rbac_invalidation_generation(&db).await.unwrap() >= baseline + 2);
         assert!(
             !RbacService::has_permission(&db, &tenant_id, &user_id, &Permission::SETTINGS_MANAGE,)
                 .await
@@ -244,6 +324,7 @@ mod tests {
             .await
             .unwrap();
 
+        let baseline = read_rbac_invalidation_generation(&db).await.unwrap();
         RbacService::replace_user_role_committed(
             &db,
             &cache_service,
@@ -254,7 +335,10 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline
+        );
     }
 
     #[tokio::test]
@@ -274,6 +358,7 @@ mod tests {
             .await
             .unwrap();
 
+        let baseline = read_rbac_invalidation_generation(&db).await.unwrap();
         RbacService::replace_user_role_committed(
             &db,
             &cache_service,
@@ -284,7 +369,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 1);
+        assert!(read_rbac_invalidation_generation(&db).await.unwrap() > baseline);
         assert!(
             !RbacService::has_permission(&db, &tenant_id, &user_id, &Permission::PRODUCTS_CREATE,)
                 .await
@@ -311,7 +396,7 @@ mod tests {
                 .await
                 .expect("super-admin permission lookup should succeed")
         );
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        let baseline = read_rbac_invalidation_generation(&db).await.unwrap();
 
         let error = RbacService::replace_user_role_committed(
             &db,
@@ -323,7 +408,10 @@ mod tests {
         .await
         .expect_err("last active super-admin demotion must be rejected");
         assert!(matches!(error, Error::BadRequest(_)));
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline
+        );
 
         let authoritative =
             RbacService::get_user_permissions_authoritative(&db, &tenant_id, &user_id)

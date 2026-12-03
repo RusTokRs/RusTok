@@ -6,21 +6,134 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use reqwest::{Client, Method};
-use sea_orm::DatabaseConnection;
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, Statement, TransactionTrait, Value as SqlValue,
+};
 use serde_json::{Value, json};
 use url::Url;
 
 use rustok_sandbox::{
     CapabilityBroker, CapabilityCall, CapabilityGrant, CapabilityName, CapabilityResponse,
-    SandboxError, SandboxResult,
+    SandboxError, SandboxResult, SandboxSubject,
 };
 
 use crate::artifact_capability_router::{
     ArtifactCapabilityBrokerResolver, ArtifactCapabilityExecution,
+    begin_artifact_capability_effect, commit_artifact_capability_effect,
     resolve_granted_artifact_capability,
 };
+use crate::backend::SupportedBackend;
+use uuid::Uuid;
 
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024; // 10 MB
+pub const DEFAULT_MAX_REQUEST_BYTES: usize = 1024 * 1024; // 1 MB
+
+#[derive(Clone)]
+struct HttpEffectReceiptKey {
+    tenant_id: Uuid,
+    installation_id: Uuid,
+    execution_idempotency_key: Uuid,
+    request_idempotency_key: Uuid,
+    request_digest: String,
+}
+
+fn http_effect_receipt_key(
+    call: &CapabilityCall,
+    input: &serde_json::Map<String, Value>,
+) -> SandboxResult<HttpEffectReceiptKey> {
+    let tenant_id = call
+        .context
+        .tenant_id
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| SandboxError::CapabilityDenied(call.capability.clone()))?;
+    let execution_idempotency_key = call
+        .context
+        .idempotency_key
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| SandboxError::CapabilityConstraintDenied {
+            capability: call.capability.clone(),
+            reason: "mutating HTTP calls require a stable execution idempotency key".to_string(),
+        })?;
+    let installation_id = match &call.subject {
+        SandboxSubject::ModuleArtifact {
+            installation_id, ..
+        } if !installation_id.is_nil() => *installation_id,
+        _ => return Err(SandboxError::CapabilityDenied(call.capability.clone())),
+    };
+    let request_digest =
+        crate::idempotency::semantic_request_digest(&call.input).map_err(|_| {
+            SandboxError::InvalidRequest("HTTP request could not be fingerprinted".to_string())
+        })?;
+    let request_idempotency_key = match input.get("idempotency_key") {
+        None => deterministic_http_request_key(&request_digest).ok_or_else(|| {
+            SandboxError::InvalidRequest("HTTP request identity could not be derived".to_string())
+        })?,
+        Some(Value::String(value)) => Uuid::parse_str(value)
+            .ok()
+            .filter(|id| !id.is_nil())
+            .ok_or_else(|| SandboxError::CapabilityConstraintDenied {
+                capability: call.capability.clone(),
+                reason: "HTTP idempotency_key must be a non-nil UUID".to_string(),
+            })?,
+        Some(_) => {
+            return Err(SandboxError::CapabilityConstraintDenied {
+                capability: call.capability.clone(),
+                reason: "HTTP idempotency_key must be a UUID string".to_string(),
+            });
+        }
+    };
+    Ok(HttpEffectReceiptKey {
+        tenant_id,
+        installation_id,
+        execution_idempotency_key,
+        request_idempotency_key,
+        request_digest,
+    })
+}
+
+fn deterministic_http_request_key(request_digest: &str) -> Option<Uuid> {
+    let digest_prefix = request_digest
+        .strip_prefix("sha256:")
+        .and_then(|digest| digest.get(..32))
+        .and_then(|digest| u128::from_str_radix(digest, 16).ok())?;
+    let mut bytes = digest_prefix.to_be_bytes();
+    // Mark the deterministic value as an RFC 4122 name-based UUID.
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Some(Uuid::from_bytes(bytes))
+}
+
+fn http_receipt_identity_values(
+    key: &HttpEffectReceiptKey,
+    backend: SupportedBackend,
+) -> Vec<sea_orm::Value> {
+    vec![
+        backend.uuid_value(key.tenant_id),
+        backend.uuid_value(key.installation_id),
+        backend.uuid_value(key.execution_idempotency_key),
+        backend.uuid_value(key.request_idempotency_key),
+        key.request_digest.clone().into(),
+    ]
+}
+
+fn http_receipt_scope_values(
+    key: &HttpEffectReceiptKey,
+    backend: SupportedBackend,
+) -> Vec<sea_orm::Value> {
+    vec![
+        backend.uuid_value(key.tenant_id),
+        backend.uuid_value(key.installation_id),
+        backend.uuid_value(key.execution_idempotency_key),
+        backend.uuid_value(key.request_idempotency_key),
+    ]
+}
+
+fn http_host_error(call: &CapabilityCall, message: &str) -> SandboxError {
+    SandboxError::HostCapability {
+        capability: call.capability.clone(),
+        message: message.to_string(),
+    }
+}
 
 /// Production broker for the `platform.http` sandbox capability.
 ///
@@ -31,6 +144,9 @@ pub struct ArtifactHttpCapabilityBroker {
     client: Client,
     timeout: Duration,
     max_response_bytes: usize,
+    max_request_bytes: usize,
+    db: Option<DatabaseConnection>,
+    effect_authorizer: Option<Arc<dyn crate::ArtifactSqlEffectAuthorizer>>,
 }
 
 impl ArtifactHttpCapabilityBroker {
@@ -51,8 +167,6 @@ impl ArtifactHttpCapabilityBroker {
                 "HTTP capability timeout and response limit must be positive".to_string(),
             ));
         }
-        // Process/system proxies must not redirect a DNS-pinned request through
-        // a proxy that performs its own destination lookup.
         let capability = CapabilityName::new("platform.http")?;
         let client = restricted_http_client_builder(timeout)
             .build()
@@ -64,7 +178,223 @@ impl ArtifactHttpCapabilityBroker {
             client,
             timeout,
             max_response_bytes,
+            max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
+            db: None,
+            effect_authorizer: None,
         })
+    }
+
+    fn with_database(db: DatabaseConnection, timeout: Duration) -> SandboxResult<Self> {
+        let mut broker = Self::with_timeout(timeout)?;
+        broker.db = Some(db);
+        Ok(broker)
+    }
+
+    fn effect_dependencies(
+        &self,
+        call: &CapabilityCall,
+    ) -> SandboxResult<(&DatabaseConnection, &dyn crate::ArtifactSqlEffectAuthorizer)> {
+        let db = self
+            .db
+            .as_ref()
+            .ok_or_else(|| SandboxError::CapabilityDenied(call.capability.clone()))?;
+        let authorizer = self
+            .effect_authorizer
+            .as_deref()
+            .ok_or_else(|| SandboxError::CapabilityDenied(call.capability.clone()))?;
+        Ok((db, authorizer))
+    }
+
+    async fn authorize_dispatch(&self, call: &CapabilityCall) -> SandboxResult<()> {
+        let (db, authorizer) = self.effect_dependencies(call)?;
+        let (transaction, guard) = begin_artifact_capability_effect(db, call, authorizer).await?;
+        commit_artifact_capability_effect(transaction, guard, &call.capability).await
+    }
+
+    async fn claim_effect_receipt(
+        &self,
+        call: &CapabilityCall,
+        key: &HttpEffectReceiptKey,
+    ) -> SandboxResult<Option<Value>> {
+        let (db, authorizer) = self.effect_dependencies(call)?;
+        let (transaction, guard) = begin_artifact_capability_effect(db, call, authorizer).await?;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(|_| http_host_error(call, "HTTP receipt backend is unavailable"))?;
+        let inserted = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_http_effect_receipts
+                     (tenant_id, installation_id, execution_idempotency_key,
+                      request_idempotency_key, request_digest, status, created_at, updated_at)
+                     VALUES ({}, {}, {}, {}, {}, 'dispatching', {}, {})
+                     ON CONFLICT (tenant_id, installation_id, execution_idempotency_key,
+                                  request_idempotency_key) DO NOTHING",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
+                    backend.placeholder(5),
+                    backend.now_sql(),
+                    backend.now_sql(),
+                ),
+                http_receipt_identity_values(key, backend),
+            ))
+            .await
+            .map_err(|_| http_host_error(call, "HTTP effect receipt could not be claimed"))?;
+        if inserted.rows_affected() == 1 {
+            commit_artifact_capability_effect(transaction, guard, &call.capability).await?;
+            return Ok(None);
+        }
+
+        let row = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT request_digest, status, CAST(response AS TEXT) AS response
+                     FROM module_artifact_http_effect_receipts
+                     WHERE tenant_id = {} AND installation_id = {}
+                       AND execution_idempotency_key = {} AND request_idempotency_key = {}",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
+                ),
+                http_receipt_scope_values(key, backend),
+            ))
+            .await
+            .map_err(|_| http_host_error(call, "HTTP effect receipt could not be read"))?;
+        commit_artifact_capability_effect(transaction, guard, &call.capability).await?;
+        let row = row.ok_or_else(|| {
+            http_host_error(
+                call,
+                "HTTP effect receipt disappeared during idempotency claim",
+            )
+        })?;
+        let stored_digest: String = row
+            .try_get("", "request_digest")
+            .map_err(|_| http_host_error(call, "HTTP effect receipt is invalid"))?;
+        if stored_digest != key.request_digest {
+            return Err(SandboxError::CapabilityConstraintDenied {
+                capability: call.capability.clone(),
+                reason: "HTTP idempotency key was reused for a different request".to_string(),
+            });
+        }
+        let status: String = row
+            .try_get("", "status")
+            .map_err(|_| http_host_error(call, "HTTP effect receipt is invalid"))?;
+        if status == "completed" {
+            let response: String = row
+                .try_get("", "response")
+                .map_err(|_| http_host_error(call, "HTTP replay response is unavailable"))?;
+            let output = serde_json::from_str(&response)
+                .map_err(|_| http_host_error(call, "HTTP replay response is invalid"))?;
+            return Ok(Some(output));
+        }
+        Err(http_host_error(
+            call,
+            "the previous HTTP request outcome is unresolved; automatic replay is disabled",
+        ))
+    }
+
+    async fn complete_effect_receipt(
+        &self,
+        call: &CapabilityCall,
+        key: &HttpEffectReceiptKey,
+        output: &Value,
+    ) -> SandboxResult<()> {
+        let (db, authorizer) = self.effect_dependencies(call)?;
+        let (transaction, guard) = begin_artifact_capability_effect(db, call, authorizer).await?;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(|_| http_host_error(call, "HTTP receipt backend is unavailable"))?;
+        let completed = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE module_artifact_http_effect_receipts
+                     SET status = 'completed', response = {}, updated_at = {}, completed_at = {}
+                     WHERE tenant_id = {} AND installation_id = {}
+                       AND execution_idempotency_key = {} AND request_idempotency_key = {}
+                       AND request_digest = {} AND status = 'dispatching'",
+                    backend.placeholder(1),
+                    backend.now_sql(),
+                    backend.now_sql(),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
+                    backend.placeholder(5),
+                    backend.placeholder(6),
+                ),
+                vec![
+                    SqlValue::Json(Some(Box::new(output.clone()))),
+                    backend.uuid_value(key.tenant_id),
+                    backend.uuid_value(key.installation_id),
+                    backend.uuid_value(key.execution_idempotency_key),
+                    backend.uuid_value(key.request_idempotency_key),
+                    key.request_digest.clone().into(),
+                ],
+            ))
+            .await
+            .map_err(|_| http_host_error(call, "HTTP effect receipt could not be completed"))?;
+        if completed.rows_affected() != 1 {
+            return Err(http_host_error(
+                call,
+                "HTTP effect receipt is no longer dispatchable",
+            ));
+        }
+        commit_artifact_capability_effect(transaction, guard, &call.capability).await
+    }
+
+    async fn mark_effect_receipt_ambiguous(
+        &self,
+        call: &CapabilityCall,
+        key: &HttpEffectReceiptKey,
+    ) {
+        let Ok((db, authorizer)) = self.effect_dependencies(call) else {
+            return;
+        };
+        let Ok((transaction, guard)) = begin_artifact_capability_effect(db, call, authorizer).await
+        else {
+            return;
+        };
+        let Ok(backend) = SupportedBackend::new(transaction.get_database_backend()) else {
+            return;
+        };
+        let result = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE module_artifact_http_effect_receipts
+                     SET status = 'ambiguous', updated_at = {}
+                     WHERE tenant_id = {} AND installation_id = {}
+                       AND execution_idempotency_key = {} AND request_idempotency_key = {}
+                       AND request_digest = {} AND status = 'dispatching'",
+                    backend.now_sql(),
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
+                    backend.placeholder(5),
+                ),
+                vec![
+                    backend.uuid_value(key.tenant_id),
+                    backend.uuid_value(key.installation_id),
+                    backend.uuid_value(key.execution_idempotency_key),
+                    backend.uuid_value(key.request_idempotency_key),
+                    key.request_digest.clone().into(),
+                ],
+            ))
+            .await;
+        if result.is_ok()
+            && let Err(error) =
+                commit_artifact_capability_effect(transaction, guard, &call.capability).await
+        {
+            tracing::warn!(
+                %error,
+                capability = %call.capability,
+                "failed to commit ambiguous HTTP capability effect receipt"
+            );
+        }
     }
 }
 
@@ -198,9 +528,7 @@ fn remaining_request_timeout(
 }
 
 fn response_body_len_within_limit(current: usize, chunk: usize, limit: usize) -> bool {
-    current
-        .checked_add(chunk)
-        .is_some_and(|next| next <= limit)
+    current.checked_add(chunk).is_some_and(|next| next <= limit)
 }
 
 /// Validates the destination and, for hostnames, resolves it exactly once so
@@ -271,32 +599,33 @@ impl CapabilityBroker for ArtifactHttpCapabilityBroker {
     async fn invoke(
         &self,
         call: &CapabilityCall,
-        _grant: &CapabilityGrant,
+        grant: &CapabilityGrant,
     ) -> SandboxResult<CapabilityResponse> {
+        if grant.name != call.capability
+            || call.capability.as_str() != "platform.http"
+            || call.operation != "request"
+        {
+            return Err(SandboxError::CapabilityDenied(call.capability.clone()));
+        }
         let input = call
             .input
             .as_object()
             .ok_or_else(|| SandboxError::InvalidRequest("HTTP input must be an object".into()))?;
-
         let method_str = input
             .get("method")
             .and_then(Value::as_str)
             .ok_or_else(|| SandboxError::InvalidRequest("HTTP method is required".into()))?;
-
         let url_str = input
             .get("url")
             .and_then(Value::as_str)
             .ok_or_else(|| SandboxError::InvalidRequest("HTTP url is required".into()))?;
-
         let parsed_url = Url::parse(url_str)
-            .map_err(|err| SandboxError::InvalidRequest(format!("HTTP url is invalid: {err}")))?;
+            .map_err(|_| SandboxError::InvalidRequest("HTTP url is invalid".into()))?;
         if !matches!(parsed_url.scheme(), "http" | "https") {
-            return Err(SandboxError::InvalidRequest(format!(
-                "HTTP url scheme `{}` is not supported",
-                parsed_url.scheme()
-            )));
+            return Err(SandboxError::InvalidRequest(
+                "HTTP url scheme is not supported".to_string(),
+            ));
         }
-
         let method = match method_str.to_ascii_uppercase().as_str() {
             "GET" => Method::GET,
             "POST" => Method::POST,
@@ -305,41 +634,62 @@ impl CapabilityBroker for ArtifactHttpCapabilityBroker {
             "DELETE" => Method::DELETE,
             "HEAD" => Method::HEAD,
             "OPTIONS" => Method::OPTIONS,
-            other => {
-                return Err(SandboxError::InvalidRequest(format!(
-                    "unsupported HTTP method `{other}`"
-                )));
+            _ => {
+                return Err(SandboxError::InvalidRequest(
+                    "HTTP method is unsupported".into(),
+                ));
             }
         };
+        let mutating = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+        let receipt_key = if mutating {
+            Some(http_effect_receipt_key(call, input)?)
+        } else {
+            None
+        };
 
-        // DNS resolution and the HTTP exchange share one deadline. The
-        // request receives only the time left after the bounded DNS lookup.
+        // DNS resolution and the HTTP exchange share one deadline. Build the
+        // complete request before claiming a durable receipt, so malformed
+        // headers or body encoding never leave a false dispatch in progress.
         let started_at = Instant::now();
-        let target =
-            resolve_public_target(&parsed_url, &call.capability, self.timeout).await?;
+        let target = resolve_public_target(&parsed_url, &call.capability, self.timeout).await?;
         let remaining_timeout =
             remaining_request_timeout(started_at, self.timeout, &call.capability)?;
-
-        // Pin hostname destinations to the address validated above so the
-        // connection cannot be rebound to a different (private) address by
-        // a second DNS answer. Both clients use the same no-proxy policy.
         let client = match target {
             Some((host, addr)) => restricted_http_client_builder(remaining_timeout)
                 .resolve(&host, addr)
                 .build()
-                .map_err(|error| SandboxError::HostCapability {
-                    capability: call.capability.clone(),
-                    message: format!("failed to construct pinned HTTP client: {error}"),
+                .map_err(|_| {
+                    http_host_error(call, "pinned HTTP client could not be constructed")
                 })?,
             None => self.client.clone(),
         };
-
-        let mut request_builder = client.request(method, url_str).timeout(remaining_timeout);
-
-        if let Some(headers_obj) = input.get("headers").and_then(Value::as_object) {
-            for (key, val) in headers_obj {
-                // Hop-by-hop and framing headers are owned by the HTTP
-                // client; a guest must not override Host or body framing.
+        let body = input.get("body").filter(|body| !body.is_null());
+        if let Some(body) = body {
+            let body_size = match body.as_str() {
+                Some(body) => body.len(),
+                None => serde_json::to_vec(body)
+                    .map_err(|_| {
+                        SandboxError::InvalidRequest(
+                            "HTTP request body could not be encoded".into(),
+                        )
+                    })?
+                    .len(),
+            };
+            if body_size > self.max_request_bytes {
+                return Err(http_host_error(
+                    call,
+                    "HTTP request body exceeds the configured limit",
+                ));
+            }
+        }
+        let mut request_builder = client
+            .request(method.clone(), url_str)
+            .timeout(remaining_timeout);
+        if let Some(headers_obj) = input.get("headers") {
+            let headers = headers_obj.as_object().ok_or_else(|| {
+                SandboxError::InvalidRequest("HTTP headers must be an object".to_string())
+            })?;
+            for (key, value) in headers {
                 if matches!(
                     key.to_ascii_lowercase().as_str(),
                     "host"
@@ -351,95 +701,110 @@ impl CapabilityBroker for ArtifactHttpCapabilityBroker {
                         | "te"
                         | "trailer"
                         | "upgrade"
+                        | "idempotency-key"
                 ) {
                     return Err(SandboxError::InvalidRequest(format!(
                         "HTTP header `{key}` is managed by the platform and must not be set"
                     )));
                 }
-                if let Some(val_str) = val.as_str() {
-                    request_builder = request_builder.header(key.as_str(), val_str);
-                }
+                let value = value.as_str().ok_or_else(|| {
+                    SandboxError::InvalidRequest("HTTP header values must be strings".to_string())
+                })?;
+                request_builder = request_builder.header(key.as_str(), value);
             }
         }
-
-        if let Some(body_val) = input.get("body") {
+        if let Some(key) = receipt_key.as_ref() {
+            let remote_key = format!(
+                "{}:{}",
+                key.execution_idempotency_key, key.request_idempotency_key
+            );
+            request_builder = request_builder.header("Idempotency-Key", remote_key);
+        }
+        if let Some(body_val) = body {
             if let Some(body_str) = body_val.as_str() {
                 request_builder = request_builder.body(body_str.to_string());
-            } else if !body_val.is_null() {
+            } else {
                 request_builder = request_builder.json(body_val);
             }
         }
+        let request = request_builder
+            .build()
+            .map_err(|_| SandboxError::InvalidRequest("HTTP request could not be built".into()))?;
 
-        let mut response =
-            request_builder
-                .send()
-                .await
-                .map_err(|err| SandboxError::HostCapability {
-                    capability: call.capability.clone(),
-                    message: format!("HTTP request failed: {err}"),
-                })?;
+        if let Some(key) = receipt_key.as_ref() {
+            if let Some(output) = self.claim_effect_receipt(call, key).await? {
+                return Ok(CapabilityResponse { output });
+            }
+        } else {
+            self.authorize_dispatch(call).await?;
+        }
 
+        let mut response = match client.execute(request).await {
+            Ok(response) => response,
+            Err(_) => {
+                if let Some(key) = receipt_key.as_ref() {
+                    self.mark_effect_receipt_ambiguous(call, key).await;
+                }
+                return Err(http_host_error(
+                    call,
+                    "HTTP request failed; its remote outcome may be ambiguous",
+                ));
+            }
+        };
         let status = response.status().as_u16();
-
         if response
             .content_length()
-            .is_some_and(|len| len > self.max_response_bytes as u64)
+            .is_some_and(|length| length > self.max_response_bytes as u64)
         {
-            let content_length = response.content_length().unwrap_or_default();
-            return Err(SandboxError::HostCapability {
-                capability: call.capability.clone(),
-                message: format!(
-                    "HTTP response content length ({content_length} bytes) exceeds limit of {} bytes",
-                    self.max_response_bytes
-                ),
-            });
+            if let Some(key) = receipt_key.as_ref() {
+                self.mark_effect_receipt_ambiguous(call, key).await;
+            }
+            return Err(http_host_error(
+                call,
+                "HTTP response content length exceeds the configured limit",
+            ));
         }
-
         let mut response_headers = HashMap::new();
-        for (key, val) in response.headers() {
-            if let Ok(val_str) = val.to_str() {
-                response_headers.insert(key.as_str().to_string(), val_str.to_string());
+        for (key, value) in response.headers() {
+            if let Ok(value) = value.to_str() {
+                response_headers.insert(key.as_str().to_string(), value.to_string());
             }
         }
-
-        // Stream the body so the size cap bounds memory during the read;
-        // a chunked response without Content-Length must not be buffered
-        // in full before the limit is checked.
         let mut bytes = Vec::new();
-        while let Some(chunk) =
-            response
-                .chunk()
-                .await
-                .map_err(|err| SandboxError::HostCapability {
-                    capability: call.capability.clone(),
-                    message: format!("reading HTTP response body failed: {err}"),
-                })?
-        {
-            if !response_body_len_within_limit(
-                bytes.len(),
-                chunk.len(),
-                self.max_response_bytes,
-            ) {
-                return Err(SandboxError::HostCapability {
-                    capability: call.capability.clone(),
-                    message: format!(
-                        "HTTP response body size exceeds limit of {} bytes",
-                        self.max_response_bytes
-                    ),
-                });
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(_) => {
+                    if let Some(key) = receipt_key.as_ref() {
+                        self.mark_effect_receipt_ambiguous(call, key).await;
+                    }
+                    return Err(http_host_error(
+                        call,
+                        "reading the HTTP response failed; its remote outcome is ambiguous",
+                    ));
+                }
+            };
+            if !response_body_len_within_limit(bytes.len(), chunk.len(), self.max_response_bytes) {
+                if let Some(key) = receipt_key.as_ref() {
+                    self.mark_effect_receipt_ambiguous(call, key).await;
+                }
+                return Err(http_host_error(
+                    call,
+                    "HTTP response body exceeds the configured limit",
+                ));
             }
             bytes.extend_from_slice(&chunk);
         }
-
-        let body_text = String::from_utf8_lossy(&bytes).to_string();
-
-        Ok(CapabilityResponse {
-            output: json!({
-                "status": status,
-                "headers": response_headers,
-                "body": body_text,
-            }),
-        })
+        let output = json!({
+            "status": status,
+            "headers": response_headers,
+            "body": String::from_utf8_lossy(&bytes).to_string(),
+        });
+        if let Some(key) = receipt_key.as_ref() {
+            self.complete_effect_receipt(call, key, &output).await?;
+        }
+        Ok(CapabilityResponse { output })
     }
 }
 
@@ -452,17 +817,30 @@ pub struct SeaOrmArtifactHttpCapabilityBrokerResolver {
 
 impl SeaOrmArtifactHttpCapabilityBrokerResolver {
     pub fn new(db: DatabaseConnection) -> SandboxResult<Self> {
+        let broker =
+            ArtifactHttpCapabilityBroker::with_database(db.clone(), Duration::from_secs(10))?;
         Ok(Self {
             db,
-            broker: Arc::new(ArtifactHttpCapabilityBroker::new()?),
+            broker: Arc::new(broker),
         })
     }
 
     pub fn with_timeout(db: DatabaseConnection, timeout: Duration) -> SandboxResult<Self> {
+        let broker = ArtifactHttpCapabilityBroker::with_database(db.clone(), timeout)?;
         Ok(Self {
             db,
-            broker: Arc::new(ArtifactHttpCapabilityBroker::with_timeout(timeout)?),
+            broker: Arc::new(broker),
         })
+    }
+
+    pub fn with_sql_effect_authorizer(
+        mut self,
+        authorizer: Arc<dyn crate::ArtifactSqlEffectAuthorizer>,
+    ) -> Self {
+        let mut broker = (*self.broker).clone();
+        broker.effect_authorizer = Some(authorizer);
+        self.broker = Arc::new(broker);
+        self
     }
 }
 
@@ -519,8 +897,7 @@ mod tests {
     fn dns_and_request_share_one_nonzero_deadline() {
         let capability = CapabilityName::new("platform.http").expect("capability");
         assert!(
-            remaining_request_timeout(Instant::now(), Duration::from_secs(1), &capability)
-                .is_ok()
+            remaining_request_timeout(Instant::now(), Duration::from_secs(1), &capability).is_ok()
         );
         let expired = Instant::now() - Duration::from_secs(2);
         assert!(matches!(
@@ -535,6 +912,181 @@ mod tests {
         assert!(response_body_len_within_limit(8, 2, 10));
         assert!(!response_body_len_within_limit(8, 3, 10));
         assert!(!response_body_len_within_limit(usize::MAX, 1, usize::MAX));
+    }
+
+    #[derive(Clone)]
+    struct AllowHttpEffectAuthorizer;
+
+    struct AllowHttpEffectFence;
+
+    struct AllowHttpEffectGuard;
+
+    #[async_trait]
+    impl crate::ArtifactSqlEffectAuthorizer for AllowHttpEffectAuthorizer {
+        async fn prepare(
+            &self,
+            _call: &CapabilityCall,
+        ) -> SandboxResult<Box<dyn crate::ArtifactSqlEffectFence>> {
+            Ok(Box::new(AllowHttpEffectFence))
+        }
+    }
+
+    #[async_trait]
+    impl crate::ArtifactSqlEffectFence for AllowHttpEffectFence {
+        async fn lock_on(
+            &self,
+            _tx: &sea_orm::DatabaseTransaction,
+        ) -> SandboxResult<Box<dyn crate::ArtifactSqlEffectCommitGuard>> {
+            Ok(Box::new(AllowHttpEffectGuard))
+        }
+    }
+
+    #[async_trait]
+    impl crate::ArtifactSqlEffectCommitGuard for AllowHttpEffectGuard {
+        async fn check_before_commit(
+            &self,
+            _tx: &sea_orm::DatabaseTransaction,
+        ) -> SandboxResult<()> {
+            Ok(())
+        }
+    }
+
+    async fn http_receipt_fixture() -> (DatabaseConnection, ArtifactHttpCapabilityBroker) {
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("SQLite database");
+        db.execute_unprepared(
+            "CREATE TABLE module_artifact_http_effect_receipts (
+                tenant_id TEXT NOT NULL,
+                installation_id TEXT NOT NULL,
+                execution_idempotency_key TEXT NOT NULL,
+                request_idempotency_key TEXT NOT NULL,
+                request_digest TEXT NOT NULL,
+                status TEXT NOT NULL,
+                response TEXT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT NULL,
+                PRIMARY KEY (tenant_id, installation_id, execution_idempotency_key, request_idempotency_key)
+            )",
+        )
+        .await
+        .expect("HTTP receipt table");
+        let mut broker =
+            ArtifactHttpCapabilityBroker::with_database(db.clone(), Duration::from_secs(1))
+                .expect("HTTP broker");
+        broker.effect_authorizer = Some(Arc::new(AllowHttpEffectAuthorizer));
+        (db, broker)
+    }
+
+    fn receipt_test_call(
+        tenant_id: Uuid,
+        installation_id: Uuid,
+        execution_key: Uuid,
+        request_key: Option<Uuid>,
+        body: &str,
+    ) -> CapabilityCall {
+        let mut input = json!({
+            "method": "POST",
+            "url": "https://api.example.test/v1/items",
+            "headers": {},
+            "body": body,
+        });
+        if let Some(request_key) = request_key {
+            input["idempotency_key"] = json!(request_key.to_string());
+        }
+        CapabilityCall {
+            execution_id: Uuid::new_v4(),
+            subject: SandboxSubject::ModuleArtifact {
+                installation_id,
+                slug: "http-receipt-test".to_string(),
+                version: "1.0.0".to_string(),
+                digest: "sha256:test".to_string(),
+            },
+            context: rustok_sandbox::CapabilityCallContext {
+                phase: rustok_sandbox::ExecutionPhase::Event,
+                tenant_id: Some(tenant_id),
+                actor_id: None,
+                trace_id: None,
+                idempotency_key: Some(execution_key),
+            },
+            capability: CapabilityName::new("platform.http").expect("capability"),
+            operation: "request".to_string(),
+            input,
+        }
+    }
+
+    #[tokio::test]
+    async fn mutating_http_receipts_never_replay_an_unresolved_dispatch() {
+        let (_db, broker) = http_receipt_fixture().await;
+        let call = receipt_test_call(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            None,
+            "payload",
+        );
+        let key = http_effect_receipt_key(&call, call.input.as_object().expect("input"))
+            .expect("receipt key");
+        assert!(
+            broker
+                .claim_effect_receipt(&call, &key)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(broker.claim_effect_receipt(&call, &key).await.is_err());
+        broker.mark_effect_receipt_ambiguous(&call, &key).await;
+        assert!(broker.claim_effect_receipt(&call, &key).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn completed_http_receipt_replays_response_and_rejects_key_reuse() {
+        let (_db, broker) = http_receipt_fixture().await;
+        let tenant_id = Uuid::new_v4();
+        let installation_id = Uuid::new_v4();
+        let execution_key = Uuid::new_v4();
+        let request_key = Uuid::new_v4();
+        let call = receipt_test_call(
+            tenant_id,
+            installation_id,
+            execution_key,
+            Some(request_key),
+            "first",
+        );
+        let key = http_effect_receipt_key(&call, call.input.as_object().expect("input"))
+            .expect("receipt key");
+        assert!(
+            broker
+                .claim_effect_receipt(&call, &key)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let response = json!({ "status": 201, "headers": {}, "body": "created" });
+        broker
+            .complete_effect_receipt(&call, &key, &response)
+            .await
+            .expect("complete receipt");
+        assert_eq!(
+            broker.claim_effect_receipt(&call, &key).await.unwrap(),
+            Some(response)
+        );
+
+        let changed = receipt_test_call(
+            tenant_id,
+            installation_id,
+            execution_key,
+            Some(request_key),
+            "different",
+        );
+        let changed_key =
+            http_effect_receipt_key(&changed, changed.input.as_object().expect("input"))
+                .expect("changed receipt key");
+        assert!(matches!(
+            broker.claim_effect_receipt(&changed, &changed_key).await,
+            Err(SandboxError::CapabilityConstraintDenied { .. })
+        ));
     }
 
     #[test]

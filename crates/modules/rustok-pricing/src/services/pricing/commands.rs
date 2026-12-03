@@ -19,7 +19,6 @@ use super::types::*;
 
 mod entities {
     pub(crate) use crate::entities::{price, price_list, price_list_translation};
-    pub use rustok_commerce_foundation::entities::product_variant;
 }
 
 /// An existing row must supply a truthful predecessor for PriceUpdated.
@@ -642,7 +641,7 @@ impl PricingService {
             ));
         }
         let currency_code = normalize_resolution_currency(currency_code)?;
-        let variant = load_variant_for_update_in_tx(txn, tenant_id, variant_id).await?;
+        let variant_product_id = load_variant_for_update_in_tx(txn, tenant_id, variant_id).await?;
 
         let normalized_channel_slug = normalize_channel_slug(channel_slug.as_deref());
 
@@ -798,7 +797,7 @@ impl PricingService {
 
         let event = DomainEvent::PriceUpdated {
             variant_id,
-            product_id: variant.product_id,
+            product_id: variant_product_id,
             currency: currency_code,
             old_amount: old_cents,
             new_amount: new_cents,
@@ -821,7 +820,7 @@ impl PricingService {
             record_catalog_price_revision(
                 txn,
                 tenant_id,
-                variant.product_id,
+                variant_product_id,
                 variant_id,
                 price_event_id,
             )
@@ -848,7 +847,7 @@ impl PricingService {
             ));
         }
         let txn = self.db.begin().await?;
-        let variant = load_variant_for_update_in_tx(&txn, tenant_id, variant_id).await?;
+        let variant_product_id = load_variant_for_update_in_tx(&txn, tenant_id, variant_id).await?;
 
         // Admit the complete batch before writing any row or event.
         let mut seen = HashSet::new();
@@ -964,7 +963,7 @@ impl PricingService {
 
             let event = DomainEvent::PriceUpdated {
                 variant_id,
-                product_id: variant.product_id,
+                product_id: variant_product_id,
                 currency: normalized_currency,
                 old_amount: old_cents,
                 new_amount: new_cents,
@@ -991,7 +990,7 @@ impl PricingService {
             record_catalog_price_revision(
                 &txn,
                 tenant_id,
-                variant.product_id,
+                variant_product_id,
                 variant_id,
                 price_event_id,
             )
@@ -1035,12 +1034,16 @@ impl PricingService {
                 "tenant_id and variant_id must not be nil UUIDs".to_string(),
             ));
         }
-        entities::product_variant::Entity::find_by_id(variant_id)
-            .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
-            .map(|_| ())
-            .ok_or(CommerceError::VariantNotFound(variant_id))
+        if !rustok_product::services::catalog_references::variant_exists_in_conn(
+            &self.db,
+            tenant_id,
+            variant_id,
+        )
+        .await?
+        {
+            return Err(CommerceError::VariantNotFound(variant_id));
+        }
+        Ok(())
     }
 }
 

@@ -26,13 +26,6 @@ const coreNavItems: NavItem[] = [
         i18nKey: 'users',
         shortcut: ['u', 'u'],
         access: { role: 'manager' }
-      },
-      {
-        title: 'Roles',
-        url: '/dashboard/roles',
-        i18nKey: 'roles',
-        shortcut: ['r', 'p'],
-        access: { role: 'admin' }
       }
     ]
   },

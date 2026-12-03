@@ -1,9 +1,9 @@
-import { notFound } from 'next/navigation';
-import { auth } from '@/auth';
-import { fetchEnabledModules } from '@/shared/api/modules';
-import { ModulePolicyError } from './module-policy-error';
+'use client';
 
-export async function ModuleGuard({
+import { notFound } from 'next/navigation';
+import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
+
+export function ModuleGuard({
   slug,
   children,
   fallback
@@ -12,19 +12,7 @@ export async function ModuleGuard({
   children: React.ReactNode;
   fallback?: React.ReactNode;
 }) {
-  const session = await auth();
-  const token = session?.user?.rustokToken ?? null;
-  const tenantSlug = session?.user?.tenantSlug ?? null;
-  if (!token || !tenantSlug) return <ModulePolicyError />;
-
-  let enabledModules: string[];
-  try {
-    enabledModules = await fetchEnabledModules({ token, tenantSlug });
-  } catch (error) {
-    console.error('Failed to fetch module availability', error);
-    return <ModulePolicyError />;
-  }
-
+  const { enabledModules } = useEnabledModulesContext();
   if (!enabledModules.includes(slug)) {
     if (fallback) {
       return <>{fallback}</>;

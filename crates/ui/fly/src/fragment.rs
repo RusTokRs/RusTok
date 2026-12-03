@@ -138,11 +138,7 @@ impl ProjectFragment {
             crate::style_rule::remap_component_style_rule(style, &mapping);
         }
         crate::id_reference::remap_runtime_catalogs(&mut self.extensions, &mapping);
-        remap_fragment_runtime_catalog_entry_ids(
-            &mut self.extensions,
-            generator,
-            &mut reserved,
-        )?;
+        remap_fragment_runtime_catalog_entry_ids(&mut self.extensions, generator, &mut reserved)?;
         Ok(mapping)
     }
 
@@ -166,6 +162,13 @@ impl ProjectFragment {
                 collect_component_asset_ids(root, &mut existing_asset_references);
             }
         }
+        for (_, entry) in crate::symbol::SymbolDescriptor::entries_from_document(staged.document())
+        {
+            if let Some(symbol) = crate::symbol::SymbolDescriptor::from_value(&entry) {
+                existing_asset_references
+                    .extend(crate::symbol::symbol_asset_dangling_references(&symbol));
+            }
+        }
         remap_fragment_asset_ids(
             &mut self.assets,
             &mut self.components,
@@ -182,9 +185,9 @@ impl ProjectFragment {
             if let Some(id) = component.id() {
                 inserted_ids.push(id.to_string());
             }
-            let insertion_index = index.checked_add(offset).ok_or_else(|| {
-                FlyError::Decode("fragment insertion index overflow".to_string())
-            })?;
+            let insertion_index = index
+                .checked_add(offset)
+                .ok_or_else(|| FlyError::Decode("fragment insertion index overflow".to_string()))?;
             commands.push(EditorCommand::Insert {
                 parent_id: parent_id.clone(),
                 index: insertion_index,
@@ -208,34 +211,52 @@ impl ProjectFragment {
     }
 }
 
-fn remap_fragment_asset_ids(
+pub(crate) fn remap_fragment_asset_ids(
     assets: &mut [Value],
     components: &mut [ComponentNode],
     existing_assets: &[Value],
     existing_asset_references: &BTreeSet<String>,
     generator: &mut impl IdGenerator,
-) -> FlyResult<()> {
+) -> FlyResult<BTreeMap<String, String>> {
     let mut existing_by_id = BTreeMap::new();
     for raw in existing_assets {
         if let Some(asset) = AssetDescriptor::from_value(raw.clone()) {
-            existing_by_id.entry(asset.id).or_insert_with(|| raw.clone());
+            existing_by_id
+                .entry(asset.id)
+                .or_insert_with(|| raw.clone());
         }
     }
 
     let mut reserved = existing_by_id.keys().cloned().collect::<BTreeSet<_>>();
     reserved.extend(existing_asset_references.iter().cloned());
-    let mut seen = BTreeSet::new();
+
+    // A remapped id must not capture a different, currently unresolved reference
+    // inside the fragment itself. This matters when a deterministic generator
+    // happens to emit the same id as a dangling reference in the source subtree.
+    let mut source_asset_ids = BTreeSet::new();
+    for raw in assets.iter() {
+        if let Some(asset) = AssetDescriptor::from_value(raw.clone()) {
+            if !source_asset_ids.insert(asset.id.clone()) {
+                return Err(FlyError::InvalidAssetReference(format!(
+                    "fragment contains duplicate asset id `{}`",
+                    asset.id
+                )));
+            }
+        }
+    }
+    reserved.extend(source_asset_ids.iter().cloned());
+    let mut dangling_source_references = BTreeSet::new();
+    for component in components.iter() {
+        collect_component_asset_ids(component, &mut dangling_source_references);
+    }
+    dangling_source_references.retain(|id| !source_asset_ids.contains(id));
+    reserved.extend(dangling_source_references);
+
     let mut mapping = BTreeMap::new();
     for raw in assets {
         let Some(asset) = AssetDescriptor::from_value(raw.clone()) else {
             continue;
         };
-        if !seen.insert(asset.id.clone()) {
-            return Err(FlyError::InvalidAssetReference(format!(
-                "fragment contains duplicate asset id `{}`",
-                asset.id
-            )));
-        }
         reserved.insert(asset.id.clone());
         let conflicts_with_existing_record = existing_by_id
             .get(&asset.id)
@@ -255,21 +276,36 @@ fn remap_fragment_asset_ids(
             remap_component_asset_references(component, &mapping);
         }
     }
+    Ok(mapping)
+}
+
+pub(crate) fn apply_fragment_asset_id_mapping(
+    assets: &mut [Value],
+    components: &mut [ComponentNode],
+    mapping: &BTreeMap<String, String>,
+) -> FlyResult<()> {
+    for raw in assets {
+        if let Some(asset) = AssetDescriptor::from_value(raw.clone())
+            && let Some(replacement) = mapping.get(&asset.id)
+        {
+            set_asset_identity(raw, replacement)?;
+        }
+    }
+    if !mapping.is_empty() {
+        for component in components {
+            remap_component_asset_references(component, mapping);
+        }
+    }
     Ok(())
 }
 
-fn collect_component_asset_ids(
+pub(crate) fn collect_component_asset_ids(
     component: &ComponentNode,
     asset_ids: &mut BTreeSet<String>,
 ) {
     match component {
         ComponentNode::Object(object) => {
-            if let Some(Value::String(asset_id)) =
-                object.attributes.get("data-fly-asset-id")
-                && !asset_id.trim().is_empty()
-            {
-                asset_ids.insert(asset_id.clone());
-            }
+            collect_asset_id_attribute_references(&object.attributes, asset_ids);
             match &object.components {
                 ComponentChildren::Nodes(children) => {
                     for child in children {
@@ -283,6 +319,20 @@ fn collect_component_asset_ids(
     }
 }
 
+fn collect_asset_id_attribute_references(
+    attributes: &Map<String, Value>,
+    asset_ids: &mut BTreeSet<String>,
+) {
+    for (name, value) in attributes {
+        if name.eq_ignore_ascii_case("data-fly-asset-id")
+            && let Some(asset_id) = value.as_str()
+            && !asset_id.trim().is_empty()
+        {
+            asset_ids.insert(asset_id.to_string());
+        }
+    }
+}
+
 fn collect_opaque_asset_ids(raw: &Value, asset_ids: &mut BTreeSet<String>) {
     match raw {
         Value::Array(children) => {
@@ -291,13 +341,8 @@ fn collect_opaque_asset_ids(raw: &Value, asset_ids: &mut BTreeSet<String>) {
             }
         }
         Value::Object(object) => {
-            if let Some(attributes) = object.get("attributes").and_then(Value::as_object)
-                && let Some(asset_id) = attributes
-                    .get("data-fly-asset-id")
-                    .and_then(Value::as_str)
-                && !asset_id.trim().is_empty()
-            {
-                asset_ids.insert(asset_id.to_string());
+            if let Some(attributes) = object.get("attributes").and_then(Value::as_object) {
+                collect_asset_id_attribute_references(attributes, asset_ids);
             }
             if let Some(children) = object.get("components") {
                 collect_opaque_asset_ids(children, asset_ids);
@@ -365,15 +410,14 @@ fn remap_opaque_asset_references(raw: &mut Value, mapping: &BTreeMap<String, Str
     }
 }
 
-fn remap_asset_attribute(
-    attributes: &mut Map<String, Value>,
-    mapping: &BTreeMap<String, String>,
-) {
-    let Some(Value::String(asset_id)) = attributes.get_mut("data-fly-asset-id") else {
-        return;
-    };
-    if let Some(replacement) = mapping.get(asset_id) {
-        *asset_id = replacement.clone();
+fn remap_asset_attribute(attributes: &mut Map<String, Value>, mapping: &BTreeMap<String, String>) {
+    for (name, value) in attributes {
+        if name.eq_ignore_ascii_case("data-fly-asset-id")
+            && let Value::String(asset_id) = value
+            && let Some(replacement) = mapping.get(asset_id)
+        {
+            *asset_id = replacement.clone();
+        }
     }
 }
 
@@ -505,8 +549,10 @@ fn fragment_runtime_catalog_commands(
     let mut commands = Vec::new();
     if let Some(Value::Array(entries)) = extensions.get(crate::FLY_RUNTIME_BINDINGS_FIELD) {
         for entry in entries {
-            let binding = serde_json::from_value::<RuntimeBinding>(entry.clone())
-                .map_err(|error| FlyError::Decode(format!("invalid fragment runtime binding: {error}")))?;
+            let binding =
+                serde_json::from_value::<RuntimeBinding>(entry.clone()).map_err(|error| {
+                    FlyError::Decode(format!("invalid fragment runtime binding: {error}"))
+                })?;
             commands.push(EditorCommand::Binding {
                 command: BindingCommand::Upsert {
                     binding: Box::new(binding),
@@ -516,8 +562,10 @@ fn fragment_runtime_catalog_commands(
     }
     if let Some(Value::Array(entries)) = extensions.get(crate::FLY_RUNTIME_CONDITIONS_FIELD) {
         for entry in entries {
-            let condition = serde_json::from_value::<RuntimeCondition>(entry.clone())
-                .map_err(|error| FlyError::Decode(format!("invalid fragment runtime condition: {error}")))?;
+            let condition =
+                serde_json::from_value::<RuntimeCondition>(entry.clone()).map_err(|error| {
+                    FlyError::Decode(format!("invalid fragment runtime condition: {error}"))
+                })?;
             commands.push(EditorCommand::Dynamic {
                 command: DynamicCommand::UpsertCondition { condition },
             });
@@ -525,8 +573,10 @@ fn fragment_runtime_catalog_commands(
     }
     if let Some(Value::Array(entries)) = extensions.get(crate::FLY_RUNTIME_REPEATERS_FIELD) {
         for entry in entries {
-            let repeater = serde_json::from_value::<RuntimeRepeater>(entry.clone())
-                .map_err(|error| FlyError::Decode(format!("invalid fragment runtime repeater: {error}")))?;
+            let repeater =
+                serde_json::from_value::<RuntimeRepeater>(entry.clone()).map_err(|error| {
+                    FlyError::Decode(format!("invalid fragment runtime repeater: {error}"))
+                })?;
             commands.push(EditorCommand::Dynamic {
                 command: DynamicCommand::UpsertRepeater { repeater },
             });
@@ -578,10 +628,7 @@ fn collect_opaque_provider_requirements(raw: &Value, requirements: &mut BTreeSet
     }
 }
 
-fn collect_node_asset_references(
-    component: &ComponentNode,
-    references: &mut BTreeSet<String>,
-) {
+fn collect_node_asset_references(component: &ComponentNode, references: &mut BTreeSet<String>) {
     match component {
         ComponentNode::Object(object) => {
             collect_component_asset_references(object, references);
@@ -630,14 +677,31 @@ fn collect_asset_attribute_references(
     attributes: &Map<String, Value>,
     references: &mut BTreeSet<String>,
 ) {
-    for key in [
-        "data-fly-asset-id",
-        "data-fly-provider-asset-id",
-        "src",
-        "poster",
-        "href",
-    ] {
-        if let Some(value) = attributes.get(key).and_then(Value::as_str) {
+    for (name, raw_value) in attributes {
+        let Some(value) = raw_value.as_str() else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("srcset") {
+            let mut candidates = BTreeSet::new();
+            let valid = crate::safe_url::validate_srcset_candidates(value, 16, |url| {
+                candidates.insert(url.to_string());
+                true
+            });
+            if valid {
+                references.extend(candidates);
+            }
+            continue;
+        }
+        if [
+            "data-fly-asset-id",
+            "data-fly-provider-asset-id",
+            "src",
+            "poster",
+            "href",
+        ]
+        .iter()
+        .any(|key| name.eq_ignore_ascii_case(key))
+        {
             references.insert(value.to_string());
         }
     }
@@ -847,6 +911,172 @@ mod tests {
     }
 
     #[test]
+    fn fragment_copy_and_paste_preserve_case_insensitive_asset_attributes() {
+        let source = GrapesJsCodec::decode_value(json!({
+            "assets": [{ "id": "shared", "src": "/source.webp" }],
+            "pages": [{
+                "component": {
+                    "id": "source-root",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": "hero",
+                        "type": "image",
+                        "attributes": {
+                            "DATA-FLY-ASSET-ID": "shared",
+                            "SRC": "/source.webp"
+                        }
+                    }]
+                }
+            }]
+        }))
+        .expect("source");
+        let mut fragment = ProjectFragment::from_component(&source, "hero").expect("fragment");
+        assert_eq!(fragment.assets.len(), 1);
+
+        let target = GrapesJsCodec::decode_value(json!({
+            "pages": [{
+                "component": {
+                    "id": "target-root",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": "existing",
+                        "type": "section",
+                        "attributes": { "DATA-FLY-ASSET-ID": "shared" }
+                    }]
+                }
+            }]
+        }))
+        .expect("target");
+        let mut editor = FlyEditor::new(target, RegistrySet::with_builtins());
+        let inserted = fragment
+            .insert(&mut editor, Some("target-root".to_string()), 1)
+            .expect("paste");
+
+        let existing = editor.document().component("existing").expect("existing");
+        assert_eq!(existing.attributes["DATA-FLY-ASSET-ID"], "shared");
+        let pasted = editor.document().component(&inserted[0]).expect("pasted");
+        let pasted_asset_id = pasted.attributes["DATA-FLY-ASSET-ID"]
+            .as_str()
+            .expect("asset id");
+        assert_ne!(pasted_asset_id, "shared");
+        assert_eq!(pasted.attributes["SRC"], "/source.webp");
+        assert!(
+            editor
+                .document()
+                .project()
+                .assets
+                .iter()
+                .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+                .any(|asset| asset.id == pasted_asset_id && asset.source == "/source.webp")
+        );
+    }
+
+    #[test]
+    fn fragment_paste_does_not_capture_dangling_symbol_asset_references() {
+        let source = GrapesJsCodec::decode_value(json!({
+            "assets": [{ "id": "shared", "src": "/pasted.webp" }],
+            "pages": [{
+                "component": {
+                    "id": "source-root",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": "pasted-image",
+                        "type": "image",
+                        "attributes": {
+                            "data-fly-asset-id": "shared",
+                            "src": "/pasted.webp"
+                        }
+                    }]
+                }
+            }]
+        }))
+        .expect("source");
+        let fragment = ProjectFragment::from_component(&source, "pasted-image").expect("fragment");
+        let target = GrapesJsCodec::decode_value(json!({
+            "pages": [{
+                "component": {
+                    "id": "target-root",
+                    "type": "wrapper",
+                    "components": []
+                }
+            }],
+            "flySymbols": [{
+                "id": "existing-symbol",
+                "components": [{
+                    "id": "symbol-image",
+                    "type": "image",
+                    "attributes": { "data-fly-asset-id": "shared" }
+                }],
+                "assets": []
+            }]
+        }))
+        .expect("target");
+        let mut editor = FlyEditor::new(target, RegistrySet::with_builtins());
+
+        let inserted = fragment
+            .insert(&mut editor, Some("target-root".to_string()), 0)
+            .expect("paste");
+        let pasted = editor.document().component(&inserted[0]).expect("pasted");
+        let pasted_asset_id = pasted.attributes["data-fly-asset-id"]
+            .as_str()
+            .expect("pasted asset id");
+        assert_ne!(pasted_asset_id, "shared");
+        assert_eq!(
+            editor.document().project().extensions["flySymbols"][0]["components"][0]["attributes"]
+                ["data-fly-asset-id"],
+            "shared"
+        );
+        assert!(
+            editor
+                .document()
+                .project()
+                .assets
+                .iter()
+                .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+                .any(|asset| asset.id == pasted_asset_id && asset.source == "/pasted.webp")
+        );
+    }
+
+    #[test]
+    fn fragment_copy_carries_assets_referenced_only_by_srcset_candidates() {
+        let source = GrapesJsCodec::decode_value(json!({
+            "assets": [
+                { "id": "small", "src": "/small.webp" },
+                { "id": "large", "src": "/large.webp" },
+                { "id": "unused", "src": "/unused.webp" }
+            ],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": "responsive-image",
+                        "type": "image",
+                        "attributes": {
+                            "SRCSET": "/small.webp 1x, /large.webp 2x"
+                        }
+                    }]
+                }
+            }]
+        }))
+        .expect("source");
+
+        let fragment =
+            ProjectFragment::from_component(&source, "responsive-image").expect("fragment");
+        let ids = fragment
+            .assets
+            .iter()
+            .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+            .map(|asset| asset.id)
+            .collect::<BTreeSet<_>>();
+
+        assert_eq!(
+            ids,
+            BTreeSet::from(["large".to_string(), "small".to_string()])
+        );
+    }
+
+    #[test]
     fn pasting_asset_id_collisions_does_not_replace_destination_assets() {
         let source = GrapesJsCodec::decode_value(json!({
             "assets": [{ "id": "shared", "src": "/source.webp", "name": "source" }],
@@ -885,11 +1115,18 @@ mod tests {
             .expect("paste");
 
         let catalog = AssetDescriptor::from_value;
-        let assets = editor.document().project().assets.iter()
+        let assets = editor
+            .document()
+            .project()
+            .assets
+            .iter()
             .filter_map(|raw| catalog(raw.clone()))
             .collect::<Vec<_>>();
         assert_eq!(
-            assets.iter().find(|asset| asset.id == "shared").map(|asset| asset.source.as_str()),
+            assets
+                .iter()
+                .find(|asset| asset.id == "shared")
+                .map(|asset| asset.source.as_str()),
             Some("/target.webp")
         );
         let inserted_component = editor.document().component(&inserted[0]).expect("inserted");
@@ -898,12 +1135,134 @@ mod tests {
             .expect("asset id");
         assert_ne!(pasted_asset_id, "shared");
         assert_eq!(
-            assets.iter().find(|asset| asset.id == pasted_asset_id).map(|asset| asset.source.as_str()),
+            assets
+                .iter()
+                .find(|asset| asset.id == pasted_asset_id)
+                .map(|asset| asset.source.as_str()),
             Some("/source.webp")
         );
+        assert_eq!(inserted_component.attributes["src"], "/source.webp");
+    }
+
+    #[test]
+    fn remapped_assets_do_not_capture_dangling_references_inside_the_fragment() {
+        let mut assets = vec![json!({
+            "id": "shared",
+            "src": "/source.webp"
+        })];
+        let mut components = vec![
+            serde_json::from_value(json!({
+                "id": "source-image",
+                "type": "image",
+                "attributes": {
+                    "data-fly-asset-id": "shared"
+                }
+            }))
+            .expect("source image"),
+            serde_json::from_value(json!({
+                "id": "legacy-image",
+                "type": "image",
+                "attributes": {
+                    "data-fly-asset-id": "fly-symbol-asset-asset-1"
+                }
+            }))
+            .expect("legacy image"),
+        ];
+        let existing_assets = vec![json!({
+            "id": "shared",
+            "src": "/target.webp"
+        })];
+        let mut generator = crate::SequentialIdGenerator::new("fly-symbol-asset");
+
+        let mapping = remap_fragment_asset_ids(
+            &mut assets,
+            &mut components,
+            &existing_assets,
+            &BTreeSet::new(),
+            &mut generator,
+        )
+        .expect("remap colliding source asset");
+
         assert_eq!(
-            inserted_component.attributes["src"],
-            "/source.webp"
+            mapping.get("shared").map(String::as_str),
+            Some("fly-symbol-asset-asset-2")
+        );
+        assert_eq!(
+            components[0].as_object().expect("source image").attributes["data-fly-asset-id"],
+            "fly-symbol-asset-asset-2"
+        );
+        assert_eq!(
+            components[1].as_object().expect("legacy image").attributes["data-fly-asset-id"],
+            "fly-symbol-asset-asset-1"
+        );
+        assert_eq!(assets[0]["id"], "fly-symbol-asset-asset-2");
+    }
+
+    #[test]
+    fn remapped_assets_do_not_capture_later_source_asset_ids() {
+        let mut assets = vec![
+            json!({
+                "id": "shared",
+                "src": "/source-a.webp"
+            }),
+            json!({
+                "id": "fly-symbol-asset-asset-1",
+                "src": "/source-b.webp"
+            }),
+        ];
+        let mut components = vec![
+            serde_json::from_value(json!({
+                "id": "source-a",
+                "type": "image",
+                "attributes": {
+                    "data-fly-asset-id": "shared"
+                }
+            }))
+            .expect("source image a"),
+            serde_json::from_value(json!({
+                "id": "source-b",
+                "type": "image",
+                "attributes": {
+                    "data-fly-asset-id": "fly-symbol-asset-asset-1"
+                }
+            }))
+            .expect("source image b"),
+        ];
+        let existing_assets = vec![json!({
+            "id": "shared",
+            "src": "/target.webp"
+        })];
+        let mut generator = crate::SequentialIdGenerator::new("fly-symbol-asset");
+
+        let mapping = remap_fragment_asset_ids(
+            &mut assets,
+            &mut components,
+            &existing_assets,
+            &BTreeSet::new(),
+            &mut generator,
+        )
+        .expect("remap colliding source asset");
+
+        assert_eq!(
+            mapping.get("shared").map(String::as_str),
+            Some("fly-symbol-asset-asset-2")
+        );
+        assert_eq!(assets[0]["id"], "fly-symbol-asset-asset-2");
+        assert_eq!(assets[1]["id"], "fly-symbol-asset-asset-1");
+        assert_ne!(assets[0]["id"], assets[1]["id"]);
+        assert_eq!(
+            components[0]
+                .as_object()
+                .expect("source image a")
+                .attributes["data-fly-asset-id"],
+            "fly-symbol-asset-asset-2"
+        );
+        assert_eq!(
+            components[1]
+                .as_object()
+                .expect("source image b")
+                .attributes["data-fly-asset-id"],
+            "fly-symbol-asset-asset-1"
         );
     }
 
@@ -1003,9 +1362,18 @@ mod tests {
         }))
         .expect("source");
         let fragment = ProjectFragment::from_component(&source, "hero").expect("fragment");
-        assert_eq!(fragment.extensions["flyRuntimeBindings"][0]["component_id"], "hero");
-        assert_eq!(fragment.extensions["flyRuntimeConditions"][0]["component_id"], "hero");
-        assert_eq!(fragment.extensions["flyRuntimeRepeaters"][0]["component_id"], "hero");
+        assert_eq!(
+            fragment.extensions["flyRuntimeBindings"][0]["component_id"],
+            "hero"
+        );
+        assert_eq!(
+            fragment.extensions["flyRuntimeConditions"][0]["component_id"],
+            "hero"
+        );
+        assert_eq!(
+            fragment.extensions["flyRuntimeRepeaters"][0]["component_id"],
+            "hero"
+        );
 
         let target = GrapesJsCodec::decode_value(json!({
             "flyRuntimeBindings": [{

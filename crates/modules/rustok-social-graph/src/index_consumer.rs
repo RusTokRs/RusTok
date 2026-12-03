@@ -11,7 +11,8 @@ use rustok_index::{
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRegistrationError,
     SchemaRegistry, SchemaRegistryError,
 };
-use sea_orm::DatabaseConnection;
+use rustok_outbox::OutboxConsumer;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -29,6 +30,8 @@ use crate::index_dlq_receipt::{
 pub const SOCIAL_GRAPH_INDEX_TOPIC: &str = "domain";
 /// Dedicated durable cursor identity for the Social Graph relation projection.
 pub const SOCIAL_GRAPH_INDEX_CONSUMER_GROUP: &str = "rustok-social-graph-index";
+/// Canonical source event type whose retention is protected by this consumer.
+pub const SOCIAL_GRAPH_INDEX_EVENT_TYPE: &str = "social_graph.relation.state_changed";
 /// Stable Index inbox source identity for relation-event deliveries.
 pub const SOCIAL_GRAPH_INDEX_SOURCE: &str = "social_graph.relation.state_changed.v1";
 /// Stable bounded outcome code used when a durable DLQ receipt is recovered on redelivery.
@@ -36,6 +39,7 @@ pub const SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE: &str =
     "social_graph.index.dlq_receipt_recovered";
 /// A crashed publisher may be reclaimed after this bounded durable lease.
 pub const SOCIAL_GRAPH_INDEX_DLQ_PUBLISH_LEASE: Duration = Duration::from_secs(30);
+const OUTBOX_BACKFILL_PAGE_SIZE: usize = 500;
 
 #[derive(Debug, Error)]
 pub enum SocialGraphIndexConsumerError {
@@ -55,6 +59,8 @@ pub enum SocialGraphIndexConsumerError {
     SchemaPersistence(#[from] SchemaRegistrationError),
     #[error(transparent)]
     Storage(#[from] MutationStorageError),
+    #[error("Social Graph Index Outbox retention operation failed")]
+    Outbox(String),
 }
 
 impl SocialGraphIndexConsumerError {
@@ -69,13 +75,14 @@ impl SocialGraphIndexConsumerError {
             Self::Registry(_) => "social_graph.index.registry_invalid",
             Self::SchemaPersistence(_) => "social_graph.index.schema_persistence_failed",
             Self::Storage(_) => "social_graph.index.mutation_persistence_failed",
+            Self::Outbox(_) => "social_graph.index.outbox_retention_ack_failed",
         }
     }
 
     /// Only transient transport/storage ownership failures are retried in-process.
     pub fn is_retryable(&self) -> bool {
         match self {
-            Self::Transport(_) | Self::DlqPublishInProgress => true,
+            Self::Transport(_) | Self::DlqPublishInProgress | Self::Outbox(_) => true,
             Self::DlqReceipt(error) => error.is_retryable(),
             Self::Envelope(_) | Self::Projection(_) | Self::Registry(_) => false,
             Self::SchemaPersistence(error) => {
@@ -123,6 +130,7 @@ pub fn social_graph_index_delivery_from_envelope(
 
 /// Transport-neutral durable projector used by live and replay-oriented consumers.
 pub struct SocialGraphIndexProjector {
+    db: DatabaseConnection,
     schema: IndexSchema,
     schema_store: PostgresSchemaRegistrationStore,
     store: PostgresMutationStore,
@@ -135,6 +143,7 @@ impl SocialGraphIndexProjector {
         let mut registry = SchemaRegistry::new();
         registry.register(schema.clone())?;
         Ok(Self {
+            db: db.clone(),
             schema,
             schema_store: PostgresSchemaRegistrationStore::new(db.clone()),
             store: PostgresMutationStore::new(db),
@@ -144,6 +153,53 @@ impl SocialGraphIndexProjector {
 
     pub fn registry(&self) -> &SchemaRegistry {
         &self.registry
+    }
+
+    /// Backfill Outbox receipts from already-terminal Index inbox rows before
+    /// the broker group opens and before the host starts Outbox retention.
+    async fn backfill_outbox_acknowledgements(
+        &self,
+        outbox: &OutboxConsumer,
+    ) -> Result<u64, SocialGraphIndexConsumerError> {
+        let mut cursor: Option<(Uuid, String)> = None;
+        let mut inserted = 0_u64;
+        loop {
+            let page = self
+                .store
+                .terminal_delivery_identities_after(
+                    SOCIAL_GRAPH_INDEX_SOURCE,
+                    cursor.clone(),
+                    OUTBOX_BACKFILL_PAGE_SIZE,
+                )
+                .await?;
+            if page.is_empty() {
+                break;
+            }
+            for (tenant_id, delivery_id) in &page {
+                let event_id = Uuid::parse_str(delivery_id).map_err(|error| {
+                    SocialGraphIndexConsumerError::Outbox(format!(
+                        "terminal Index inbox delivery ID is not a UUID: {error}"
+                    ))
+                })?;
+                if outbox
+                    .backfill_contract_acknowledgement(
+                        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                        event_id,
+                        *tenant_id,
+                        SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                    )
+                    .await
+                    .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?
+                {
+                    inserted = inserted.saturating_add(1);
+                }
+            }
+            cursor = page.last().cloned();
+            if page.len() < OUTBOX_BACKFILL_PAGE_SIZE {
+                break;
+            }
+        }
+        Ok(inserted)
     }
 
     pub async fn apply_envelope(
@@ -158,8 +214,124 @@ impl SocialGraphIndexProjector {
         self.schema_store
             .register(envelope.tenant_id(), &self.schema)
             .await?;
-        let outcome = self.store.apply(&self.registry, &delivery).await?;
+        let transaction = self
+            .db
+            .begin()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+        let outcome = match self
+            .store
+            .apply_in_transaction(&transaction, &self.registry, &delivery)
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                transaction
+                    .rollback()
+                    .await
+                    .map_err(|rollback_error| {
+                        SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+                    })?;
+                return Err(error.into());
+            }
+        };
+        if let Err(error) =
+            Self::acknowledge_outbox_envelope_in_transaction(&transaction, envelope).await
+        {
+            let terminal_duplicate = matches!(&outcome, MutationApplyOutcome::Duplicate { .. })
+                && matches!(&error, sea_orm::DbErr::RecordNotFound(_));
+            transaction
+                .rollback()
+                .await
+                .map_err(|rollback_error| {
+                    SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+                })?;
+            if terminal_duplicate {
+                // A duplicate outcome proves the exact owner inbox receipt was
+                // already durable before this delivery. Backfill its terminal ACK
+                // after releasing the failed source-row transaction.
+                self.acknowledge_outbox_event(envelope).await?;
+                return Ok(SocialGraphIndexProcessOutcome::Projected(outcome));
+            }
+            return Err(SocialGraphIndexConsumerError::Outbox(error.to_string()));
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
         Ok(SocialGraphIndexProcessOutcome::Projected(outcome))
+    }
+
+    async fn acknowledge_outbox_envelope_in_transaction(
+        transaction: &DatabaseTransaction,
+        envelope: &ContractEventEnvelope,
+    ) -> std::result::Result<(), sea_orm::DbErr> {
+        if envelope.event_type() != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            return Ok(());
+        }
+        OutboxConsumer::acknowledge_contract_envelope_in_transaction(
+            transaction,
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            envelope,
+        )
+        .await
+    }
+
+    /// Checks the exact durable Index inbox receipt before a missing source may be
+    /// accepted by the terminal ACK backfill path.
+    async fn has_terminal_receipt(
+        &self,
+        envelope: &ContractEventEnvelope,
+    ) -> Result<bool, SocialGraphIndexConsumerError> {
+        let Some(delivery) = social_graph_index_delivery_from_envelope(envelope)? else {
+            return Ok(false);
+        };
+        self.store
+            .has_terminal_delivery(&delivery)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Backfills the Outbox receipt only after a durable terminal owner receipt exists.
+    async fn acknowledge_outbox_event(
+        &self,
+        envelope: &ContractEventEnvelope,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        if envelope.event_type() != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            return Ok(());
+        }
+        OutboxConsumer::new(self.db.clone())
+            .backfill_contract_envelope_acknowledgement(
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                envelope,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
+    }
+
+    /// Backfills a schema-validation poison ACK after the neutral poison receipt is durable.
+    async fn acknowledge_outbox_payload(
+        &self,
+        event_id: Uuid,
+        tenant_id: Uuid,
+        event_type: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        if event_type != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            return Ok(());
+        }
+        OutboxConsumer::new(self.db.clone())
+            .backfill_payload_acknowledgement(
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                event_id,
+                tenant_id,
+                event_type,
+                payload,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
     }
 }
 
@@ -169,6 +341,45 @@ impl SocialGraphIndexProjector {
 /// and one owner-side DLQ receipt store. A durable DLQ receipt is checked before
 /// projection so a redelivery cannot cross from an already chosen DLQ terminal result
 /// back into Index mutation work.
+async fn backfill_terminal_dlq_outbox_acknowledgements(
+    receipts: &SocialGraphIndexDlqReceiptStore,
+    outbox: &OutboxConsumer,
+) -> Result<u64, SocialGraphIndexConsumerError> {
+    let mut cursor: Option<(Uuid, Uuid)> = None;
+    let mut inserted = 0_u64;
+    loop {
+        let page = receipts
+            .terminal_identities_after(
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                cursor,
+                OUTBOX_BACKFILL_PAGE_SIZE,
+            )
+            .await?;
+        if page.is_empty() {
+            break;
+        }
+        for (tenant_id, event_id) in &page {
+            if outbox
+                .backfill_contract_acknowledgement(
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    *event_id,
+                    *tenant_id,
+                    SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                )
+                .await
+                .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?
+            {
+                inserted = inserted.saturating_add(1);
+            }
+        }
+        cursor = page.last().copied();
+        if page.len() < OUTBOX_BACKFILL_PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(inserted)
+}
+
 pub struct SocialGraphIndexConsumer {
     transport: Arc<IggyTransport>,
     group: PersistentContractConsumerGroup,
@@ -182,6 +393,24 @@ impl SocialGraphIndexConsumer {
         transport: Arc<IggyTransport>,
         db: DatabaseConnection,
     ) -> Result<Self, SocialGraphIndexConsumerError> {
+        let event_types = [SOCIAL_GRAPH_INDEX_EVENT_TYPE.to_string()];
+        let outbox = OutboxConsumer::new(db.clone());
+        outbox
+            .register_required_event_types(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &event_types)
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+
+        let projector = SocialGraphIndexProjector::new(db.clone())?;
+        let dlq_receipts = SocialGraphIndexDlqReceiptStore::new(db.clone());
+        let index_backfilled = projector.backfill_outbox_acknowledgements(&outbox).await?;
+        let dlq_backfilled =
+            backfill_terminal_dlq_outbox_acknowledgements(&dlq_receipts, &outbox).await?;
+        tracing::info!(
+            index_receipts_backfilled = index_backfilled,
+            dlq_receipts_backfilled = dlq_backfilled,
+            "Social Graph Index terminal Outbox receipts backfilled before retention startup"
+        );
+
         let group = transport
             .open_persistent_contract_consumer_group(
                 SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
@@ -192,14 +421,22 @@ impl SocialGraphIndexConsumer {
         Ok(Self {
             transport,
             group,
-            projector: SocialGraphIndexProjector::new(db.clone())?,
-            dlq_receipts: SocialGraphIndexDlqReceiptStore::new(db),
+            projector,
+            dlq_receipts,
             dlq_publisher_id: Uuid::new_v4(),
         })
     }
 
     pub fn projector(&self) -> &SocialGraphIndexProjector {
         &self.projector
+    }
+
+    /// Leaves the broker group without acknowledging the outstanding delivery.
+    pub async fn shutdown(&self) -> Result<(), SocialGraphIndexConsumerError> {
+        self.group
+            .shutdown()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
     }
 
     /// Receives either a validated contract event or an exact-byte decode failure.
@@ -263,18 +500,57 @@ impl SocialGraphIndexConsumer {
         &self,
         consumed: &ConsumedContractEvent,
     ) -> Result<(), SocialGraphIndexConsumerError> {
+        // A missing Outbox source may be accepted only when a durable terminal
+        // Index inbox or owner DLQ receipt proves this exact delivery was handled.
+        let dlq_identity = if consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            Some(self.dlq_identity(consumed)?)
+        } else {
+            None
+        };
+        let dlq_receipt = match dlq_identity.as_ref() {
+            Some(identity) => self.dlq_receipts.find(identity).await?,
+            None => None,
+        };
+        let dlq_terminal = match dlq_receipt.as_ref().map(|receipt| &receipt.state) {
+            Some(
+                SocialGraphIndexDlqReceiptState::Published
+                | SocialGraphIndexDlqReceiptState::Acknowledged,
+            ) => true,
+            Some(
+                SocialGraphIndexDlqReceiptState::Reserved
+                | SocialGraphIndexDlqReceiptState::Publishing,
+            ) => return Err(SocialGraphIndexConsumerError::DlqPublishInProgress),
+            None => false,
+        };
+        let index_terminal = if !dlq_terminal
+            && consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE
+        {
+            self.projector
+                .has_terminal_receipt(&consumed.envelope)
+                .await?
+        } else {
+            false
+        };
+        if consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE
+            && !dlq_terminal
+            && !index_terminal
+        {
+            return Err(SocialGraphIndexConsumerError::Outbox(
+                "terminal owner receipt is missing before broker cursor acknowledgement".into(),
+            ));
+        }
+        if dlq_terminal || index_terminal {
+            self.projector
+                .acknowledge_outbox_event(&consumed.envelope)
+                .await?;
+        }
         self.group
             .acknowledge(consumed)
             .await
             .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
-        if let Ok(identity) = self.dlq_identity(consumed)
-            && let Ok(Some(receipt)) = self.dlq_receipts.find(&identity).await
-            && matches!(
-                receipt.state,
-                SocialGraphIndexDlqReceiptState::Published
-                    | SocialGraphIndexDlqReceiptState::Acknowledged
-            )
-            && let Err(error) = self.dlq_receipts.mark_acknowledged(&identity).await
+        if dlq_terminal
+            && let Some(identity) = dlq_identity.as_ref()
+            && let Err(error) = self.dlq_receipts.mark_acknowledged(identity).await
         {
             tracing::warn!(
                 event_id = %consumed.envelope.id(),
@@ -291,6 +567,15 @@ impl SocialGraphIndexConsumer {
         &self,
         consumed: &ConsumedContractDecodeFailure,
     ) -> Result<(), SocialGraphIndexConsumerError> {
+        // Only schema-validation failures retain a candidate envelope. Its
+        // exact payload is checked against sys_events before releasing retention.
+        if let Some((event_id, tenant_id, event_type, payload)) =
+            consumed.candidate_envelope_identity()
+        {
+            self.projector
+                .acknowledge_outbox_payload(event_id, tenant_id, event_type, payload)
+                .await?;
+        }
         self.group
             .acknowledge_decode_failure(consumed)
             .await
@@ -373,7 +658,12 @@ impl SocialGraphIndexConsumer {
             return Err(SocialGraphIndexConsumerError::Transport(error.to_string()));
         }
         self.dlq_receipts
-            .mark_published(&identity, self.dlq_publisher_id)
+            .mark_published_and_acknowledge_outbox(
+                &identity,
+                self.dlq_publisher_id,
+                &consumed.envelope,
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            )
             .await?;
         Ok(SocialGraphIndexDlqPublishOutcome::Published)
     }
@@ -444,8 +734,9 @@ mod tests {
     use rustok_core::MigrationSource;
     use rustok_events::{ContractEventEnvelope, DomainEvent, SocialGraphRelationEvent};
     use rustok_index::{IndexModule, IndexMutation};
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
-    use sea_orm_migration::SchemaManager;
+    use rustok_outbox::{OutboxConsumer, OutboxTransport, SysEventsMigration};
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
 
     use super::*;
@@ -471,7 +762,9 @@ mod tests {
         .unwrap()
     }
 
-    async fn projector_fixture() -> (DatabaseConnection, SocialGraphIndexProjector, Uuid) {
+    async fn projector_fixture(
+        register_consumer: bool,
+    ) -> (DatabaseConnection, SocialGraphIndexProjector, Uuid) {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("PRAGMA foreign_keys = ON")
             .await
@@ -484,11 +777,30 @@ mod tests {
             .await
             .unwrap();
         let manager = SchemaManager::new(&db);
+        SysEventsMigration.up(&manager).await.unwrap();
         for migration in IndexModule.migrations() {
             migration.up(&manager).await.unwrap();
         }
+        if register_consumer {
+            OutboxConsumer::new(db.clone())
+                .register_required_event_types(
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    &[SOCIAL_GRAPH_INDEX_EVENT_TYPE.to_string()],
+                )
+                .await
+                .unwrap();
+        }
         let projector = SocialGraphIndexProjector::new(db.clone()).unwrap();
         (db, projector, tenant_id)
+    }
+
+    async fn publish_outbox_event(db: &DatabaseConnection, envelope: &ContractEventEnvelope) {
+        let transaction = db.begin().await.unwrap();
+        OutboxTransport::new(db.clone())
+            .write_contract_to_outbox(&transaction, envelope.clone())
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
     }
 
     async fn scalar_i64(db: &DatabaseConnection, sql: &str) -> i64 {
@@ -558,9 +870,10 @@ mod tests {
 
     #[tokio::test]
     async fn projector_persists_schema_before_result_first_mutation_apply() {
-        let (db, projector, tenant_id) = projector_fixture().await;
+        let (db, projector, tenant_id) = projector_fixture(true).await;
         let relation_id = Uuid::from_u128(2);
         let first = relation_event(tenant_id, relation_id, true, 1);
+        publish_outbox_event(&db, &first).await;
         assert_eq!(
             projector.apply_envelope(&first).await.unwrap(),
             SocialGraphIndexProcessOutcome::Projected(MutationApplyOutcome::Applied {
@@ -574,6 +887,7 @@ mod tests {
             })
         );
         let second = relation_event(tenant_id, relation_id, false, 2);
+        publish_outbox_event(&db, &second).await;
         assert_eq!(
             projector.apply_envelope(&second).await.unwrap(),
             SocialGraphIndexProcessOutcome::Projected(MutationApplyOutcome::Applied {
@@ -591,6 +905,141 @@ mod tests {
             )
             .await,
             1
+        );
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts").await,
+            2,
+            "each exact source event has one terminal retention receipt"
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_terminal_index_receipt_allows_missing_source_backfill() {
+        let (_db, projector, tenant_id) = projector_fixture(true).await;
+        let envelope = relation_event(tenant_id, Uuid::from_u128(889), true, 1);
+        let delivery = social_graph_index_delivery_from_envelope(&envelope)
+            .unwrap()
+            .expect("Social Graph event delivery");
+        assert!(matches!(
+            projector
+                .store
+                .apply(&projector.registry, &delivery)
+                .await
+                .unwrap(),
+            MutationApplyOutcome::Applied { .. }
+        ));
+
+        let outcome = projector.apply_envelope(&envelope).await.unwrap();
+        assert!(matches!(
+            outcome,
+            SocialGraphIndexProcessOutcome::Projected(MutationApplyOutcome::Duplicate { .. })
+        ));
+        assert!(
+            projector.has_terminal_receipt(&envelope).await.unwrap(),
+            "the exact terminal Index inbox receipt authorizes a missing-source ACK backfill"
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_backfill_reconciles_terminal_index_inbox_receipts_before_retention() {
+        let (db, projector, tenant_id) = projector_fixture(true).await;
+        let first = relation_event(tenant_id, Uuid::from_u128(890), true, 1);
+        let second = relation_event(tenant_id, Uuid::from_u128(891), true, 1);
+        publish_outbox_event(&db, &first).await;
+        publish_outbox_event(&db, &second).await;
+        projector.apply_envelope(&first).await.unwrap();
+        projector.apply_envelope(&second).await.unwrap();
+
+        db.execute_unprepared(&format!(
+            "DELETE FROM sys_event_consumer_receipts WHERE consumer_key = '{}' AND outbox_event_id = '{}'",
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            first.id()
+        ))
+        .await
+        .unwrap();
+
+        let inserted = projector
+            .backfill_outbox_acknowledgements(&OutboxConsumer::new(db.clone()))
+            .await
+            .unwrap();
+        assert_eq!(inserted, 1);
+        assert_eq!(
+            scalar_i64(
+                &db,
+                &format!(
+                    "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts WHERE consumer_key = '{}' AND outbox_event_id = '{}'",
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    first.id()
+                )
+            )
+            .await,
+            1,
+            "the durable Index inbox receipt must backfill its missing Outbox ACK"
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_backfill_reconciles_terminal_dlq_receipts_before_retention() {
+        let (db, _projector, tenant_id) = projector_fixture(true).await;
+        let envelope = relation_event(tenant_id, Uuid::from_u128(892), true, 1);
+        publish_outbox_event(&db, &envelope).await;
+        db.execute_unprepared(
+            "CREATE TABLE social_graph_index_dlq_receipts (tenant_id TEXT NOT NULL, event_id TEXT NOT NULL, consumer_group TEXT NOT NULL, state TEXT NOT NULL)",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO social_graph_index_dlq_receipts (tenant_id, event_id, consumer_group, state) VALUES ('{}', '{}', '{}', 'published')",
+            tenant_id,
+            envelope.id(),
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP
+        ))
+        .await
+        .unwrap();
+
+        let inserted = backfill_terminal_dlq_outbox_acknowledgements(
+            &SocialGraphIndexDlqReceiptStore::new(db.clone()),
+            &OutboxConsumer::new(db.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(inserted, 1);
+        assert_eq!(
+            scalar_i64(
+                &db,
+                &format!(
+                    "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts WHERE consumer_key = '{}' AND outbox_event_id = '{}'",
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    envelope.id()
+                )
+            )
+            .await,
+            1,
+            "a published owner DLQ receipt must backfill its Outbox retention ACK"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_outbox_ack_authority_rolls_back_index_effect() {
+        let (db, projector, tenant_id) = projector_fixture(false).await;
+        let envelope = relation_event(tenant_id, Uuid::from_u128(90), true, 1);
+        publish_outbox_event(&db, &envelope).await;
+
+        assert!(
+            matches!(
+                projector.apply_envelope(&envelope).await,
+                Err(SocialGraphIndexConsumerError::Outbox(_))
+            ),
+            "projection must fail closed if the Outbox consumer is not registered"
+        );
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM index_inbox").await,
+            0,
+            "Index inbox and projection must roll back with a failed source ACK"
+        );
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM index_entities").await,
+            0
         );
     }
 }

@@ -6,15 +6,9 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
-import { auth } from '@/auth';
-import { graphqlRequest } from '@/shared/api/graphql';
+import { Suspense } from 'react';
 import { PageContainer } from '@/widgets/app-shell';
-import {
-  fetchBundles,
-  BundlesPage,
-  type BundleListResponse
-} from '@rustok/product-admin';
-import { createBundleAction, deleteBundleAction } from '../actions';
+import { BundlesPage } from '@rustok/product-admin';
 
 export const metadata = {
   title: 'RusTok Admin: Product Bundles'
@@ -31,59 +25,17 @@ type PageProps = {
 
 export default async function ProductBundlesRoute({ searchParams }: PageProps) {
   const { search, status, bundleType, page } = await searchParams;
-  const session = await auth();
-
-  const opts = {
-    graphql: graphqlRequest,
-    token: session?.user?.rustokToken ?? null,
-    tenantSlug: session?.user?.tenantSlug ?? null,
-    tenantId: session?.user?.tenantId ?? null
-  };
-
-  const currentPage = parseInt(page || '1', 10) || 1;
-  const perPage = 20;
-
-  let bundlesData: BundleListResponse = {
-    items: [],
-    total: 0,
-    page: 1,
-    perPage
-  };
-  try {
-    bundlesData = await fetchBundles(
-      opts,
-      {
-        search: search || undefined,
-        status: status || undefined,
-        bundleType: bundleType || undefined,
-        page: currentPage,
-        perPage
-      },
-      'en'
-    );
-  } catch (err) {
-    console.error('Failed to load bundles for admin directory:', err);
-  }
+  const requestedPage = Number(page);
+  const currentPage = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
 
   return (
     <PageContainer
       pageTitle='Product Bundles & Kits'
       pageDescription='Manage fixed product bundles, configurable kits, and package discounts across the catalog.'
     >
-      <BundlesPage
-        initialBundles={bundlesData.items}
-        total={bundlesData.total}
-        page={bundlesData.page}
-        perPage={bundlesData.perPage}
-        onCreateBundle={async (input, idempotencyKey) => {
-          'use server';
-          await createBundleAction(input, undefined, idempotencyKey);
-        }}
-        onDeleteBundle={async (id) => {
-          'use server';
-          await deleteBundleAction(id);
-        }}
-      />
+      <Suspense fallback={<p role='status'>Loading bundles…</p>}>
+        <BundlesPage search={search} status={status} bundleType={bundleType} page={currentPage} />
+      </Suspense>
     </PageContainer>
   );
 }

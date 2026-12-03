@@ -24,7 +24,7 @@ The tool provides one stable entry point for repository maintenance tasks that a
 Run commands from the repository root:
 
 ```powershell
-cargo xtask module new <slug> [--title <title>] [--description <desc>] [--category <cat>] [--with-db --entity <name>] [--ui <dual|admin|storefront|none>]
+cargo xtask module new <slug> [--title <title>] [--description <desc>] [--category <cat>] [--with-db --entity <name> [--local-records]] [--ui <dual|admin|storefront|none>]
 cargo xtask module lint <slug>
 cargo xtask validate-manifest
 cargo xtask module validate
@@ -69,17 +69,18 @@ review, remaining production blockers, owners and ordered acceptance gates.
 `cargo xtask scaffold <slug>` (or `cargo xtask module new <slug>`) **improves the existing native module scaffolding**. The default creates a draft native runtime identity, not a production-ready FBA/FFA implementation. The target contract is in [Backend Module Implementation Guide](../docs/backend/module-backend-implementation.md#scaffold-profiles-and-generation-contract).
 
 The command:
-- By default creates a **headless, no-DB native runtime identity**. Select the localized record contract with `--with-db --entity <name>`. `--ui admin|storefront|dual` selects module-owned UI packages. `--ui admin` together with an explicit `--admin-resource` mounts the persisted record workspace in both admin hosts. Profiles with draft surfaces use `future_ui`. Use `--dry-run` to preview without writing.
+- By default creates a **headless, no-DB native runtime identity**. Select the localized record contract with `--with-db --entity <name>`. `--ui admin|storefront|dual` selects module-owned surfaces in both frameworks. Admin needs an explicit `--admin-resource`. Identity-only UI drafts use `future_ui`. Use `--dry-run` to preview without writing.
 - Accepts `--profile native` (default); `--profile support` and `--profile wasi` fail explicitly because support crates and standalone Component Model guests have different owners and templates.
 - Rejects unknown or repeated CLI options, missing option values and conflicting `--title`/`--name` aliases before writing anything. Free-form title, description and category metadata must be single-line text without control characters or Markdown table `|` delimiters, since the generator publishes them in module documentation and the central registry.
 - Generates the baseline backend facade, runtime registration, and contract tests. The localized record additionally ships tenant-scoped migrations, locale-aware reads and revision-checked writes, and a migrated integration fixture.
-- The `admin/` and `storefront/` templates contain `core/mod.rs`, `model.rs`, a dual-path `transport/` facade, the `ui/leptos/mod.rs` render adapter, a thin `lib.rs`, i18n bundles, contract docs and tests. Both transport adapters report an unavailable owner contract until they are bound to real operations. Next.js packages are owned by their hosts.
+- The `admin/` and `storefront/` templates contain `core/mod.rs`, `model.rs`, a dual-path `transport/` facade, the `ui/leptos/mod.rs` render adapter, a thin `lib.rs`, i18n bundles, contract docs and tests. Identity-only draft adapters report an unavailable owner contract. Persisted profiles supply live operations and corresponding Next.js packages in the host.
 - Includes docs.rs metadata (`[package.metadata.docs.rs]` with `all-features = true`) and crate doc headers.
 - Automatically registers the new module in:
   - `Cargo.toml` (`[workspace.dependencies]` and any members not already covered by workspace paths or globs);
   - `modules.toml` (`[modules.<slug>]`);
   - `apps/server/Cargo.toml` (`mod-<slug>` feature and dependency wiring);
   - `crates/modules/rustok-distribution/Cargo.toml` & `src/lib.rs` (`build_registry()` wiring);
+  - `crates/utils/rustok-migrations/Cargo.toml` & `src/lib.rs` for a wired persisted owner. The new migration follows the latest dated migration in the workspace and enters the canonical CLI and server plan.
   - Central docs: `docs/modules/registry.md`, `docs/modules/_index.md`, and `docs/modules/UI_PACKAGES_INDEX.md`.
   - Owner plans: `docs/modules/implementation-plans-registry.md`; generated plans
     include FFA/FBA and release/data readiness, with `data boundary: none` and
@@ -91,9 +92,15 @@ source/registration plan before writing. `--dry-run` prints unified diffs for
 all planned files, including complete content for newly created files. Updates
 show the SHA-256 of the original bytes and creates require an absent path.
 The preview leaves workspace source and registration files untouched.
+Both preview and apply reject occupied directories for the native crate and any
+Next package or route the selected profile creates. Each new
+directory requires an existing parent directory.
 TOML edits resolve exact keys and preserve existing comments, order, whitespace
 and line endings. Planning rejects occupied dependency and feature keys,
 conflicting module identities and excluded workspace paths.
+Next Admin alias edits resolve the parsed `compilerOptions.paths` object in
+`tsconfig.json`, preserve the surrounding bytes, and reject existing aliases or
+malformed path mappings.
 Markdown entries go into the parsed tables and lists for their owning sections.
 The distribution entry is placed before the parsed promotion call in
 `build_registry`. Planning checks occupied identities and verifies each entry
@@ -103,13 +110,13 @@ even with `--skip-validate`. A live run holds one workspace lock from recovery
 and planning through validation and commit. It saves original registration bytes
 and complete payloads before publishing any workspace changes. Recovery can
 resume after process termination and preserves changed targets and foreign files.
-`--skip-server-wire` leaves the server and distribution manifests and registry
+`--skip-server-wire` leaves the server, distribution and composed migration registration
 unchanged, while the workspace, module manifest and docs are still registered.
 `--skip-validate` explicitly leaves the module registered but unverified.
 Passing lint and metadata validation still does not prove compilation, behavior,
-FBA runtime readiness or functional FFA/Next.js parity. The generated UI crates
-remain *draft, unmounted* and their adapters fail explicitly until owner
-operations are implemented. Golden plan-tree and renderer snapshots run in
+FBA runtime readiness or functional FFA/Next.js parity. Identity-only UI crates
+are unmounted drafts. Persisted UI packages mount the selected routes and use
+the owner operations. Golden plan-tree and renderer snapshots run in
 `cargo test -p xtask`. The dedicated
 `scripts/ci/verify-scaffold-matrix.sh` workflow generates headless, admin,
 storefront and dual modules, runs the scaffold's lint/metadata validation,
@@ -123,6 +130,105 @@ separate evidence.
 
 ### Generate a localized record owner
 
+For a compact, headless owner, use the embedded localized record profile:
+
+```powershell
+cargo xtask scaffold warehouse_notes --with-db --entity note --local-records
+cargo test -p rustok-warehouse-notes --lib --test record
+```
+
+It generates the schema, a service with typed permissions, localized create,
+read and title edits, and a migrated test fixture. The owner uses revision
+checks and the platform locale fallback. The profile omits publication,
+Outbox, public Search and Index, Cache, GraphQL and UI packages. Connect a
+capability when the owner has a consumer for it.
+
+Add `--fba-resource Posts` to generate the separate-process record capability.
+The selected resource grants the configured service actor read, create and
+update operations in the explicitly configured tenants. The ports package
+offers a contract-only and a `grpc-client` build. An embedding consumer binds
+`RecordDeployment::Embedded` or `RecordDeployment::Grpc` at startup.
+
+```sh
+cargo xtask scaffold warehouse_notes --with-db --entity note --local-records --fba-resource Posts
+cargo xtask module lint warehouse_notes --fba
+cargo run -p rustok-warehouse-notes --bin rustok-warehouse-notes-service --features service
+```
+
+Before starting the service, apply the migration plan to its PostgreSQL
+database. Set `WAREHOUSE_NOTES_DATABASE_URL`, `WAREHOUSE_NOTES_GRPC_BIND`,
+`WAREHOUSE_NOTES_GRPC_ACTOR` (non-nil UUID), `WAREHOUSE_NOTES_GRPC_TENANTS`
+(allowed UUIDs separated by commas), and `WAREHOUSE_NOTES_GRPC_TOKEN`
+(dedicated high-entropy bearer). Configure `WAREHOUSE_NOTES_TLS_CERT` and
+`WAREHOUSE_NOTES_TLS_KEY`. Local fixtures can set
+`WAREHOUSE_NOTES_ALLOW_INSECURE_LOOPBACK=true` with a loopback address.
+The module uses durable operation receipts for port writes.
+
+Omit `--local-records` to generate a standalone publication owner:
+
+```sh
+cargo xtask scaffold knowledge_base --with-db --entity article --fba-resource Posts --ui storefront
+```
+
+The service adds publish and withdrawal commands, published detail, and exact
+publication checks for batches of up to 128 record/locale/revision keys.
+Publication and edits to published records commit a sealed refresh event in
+the owner database. Run the platform Outbox relay on that database. The host
+acknowledges delivery after Search and Index update their projections.
+
+For a split deployment, enable the module in the host build. Set
+`KNOWLEDGE_BASE_INDEX_TOKEN` on both the owner and the host to a dedicated
+high-entropy credential distinct from `KNOWLEDGE_BASE_GRPC_TOKEN`.
+On the host set `KNOWLEDGE_BASE_INDEX_PROVIDER=grpc`,
+`KNOWLEDGE_BASE_INDEX_ENDPOINT` to the owner's HTTPS origin, and
+`KNOWLEDGE_BASE_GRPC_ACTOR` to the owner's configured actor UUID.
+The owner limits replay to `KNOWLEDGE_BASE_GRPC_TENANTS`. A local fixture
+can enable `KNOWLEDGE_BASE_INDEX_ALLOW_INSECURE_LOOPBACK=true` on the host
+alongside the owner's loopback setting. The host uses the remote reader for
+live Index refresh and replay. An unset provider selects embedded replay.
+
+The host exposes `storefrontKnowledgeBaseRecords` and
+`storefrontKnowledgeBaseRecord` for the remote profile. Enable the module
+and its `public_discovery_enabled` setting for the tenant, allow it on the
+resolved Channel, and configure the host's Index continuation keyring for
+pagination. [Keyring configuration](../crates/modules/rustok-index/docs/m6-source-continuation-server-keyring.md)
+Request up to 256 items per page. Keep following `nextCursor` on an empty
+page when `hasMore` is true.
+The owner checks the exact locale and publication revision before a list
+item is returned. Generic Index queries keep remote rows hidden.
+The optional `--ui storefront` registers the module route in Leptos and
+Next.js. Leptos uses the native reader when mounted in `apps/server`. Next.js
+uses the generated GraphQL documents, which are also used by the Leptos CSR
+adapter. Search consumes the owner Outbox events and verifies publication
+against the same read-only owner endpoint. The storefront search form uses
+numbered Search pages. Browse uses Index cursors.
+
+The standalone publication owner provides an administrative list with
+tenant-wide `List` permission. It searches live drafts and published records
+through the shared table predicate. A trusted gateway can use the separate
+`RecordAdminPort` and its `ExecuteAdmin` RPC for list, detail, create, edit
+and publication. Configure `KNOWLEDGE_BASE_ADMIN_TOKEN` on the owner only
+when such a gateway is deployed. Use an independent secret for administration,
+Index replay and service operations. The gateway must check live Auth and RBAC
+for every delegated call or retry. Pass an exact permission, actor UUID and,
+for writes, a non-nil operation UUID. The generated platform admin routes
+use the same gateway for GraphQL and Leptos native requests. Generate both
+admin packages with `--admin-resource Posts --ui admin` or `--ui dual`
+alongside `--fba-resource Posts`. The resources must match. The host selects
+the embedded owner by default. For an independent owner, the host uses the
+same `KNOWLEDGE_BASE_INDEX_PROVIDER` and `KNOWLEDGE_BASE_INDEX_ENDPOINT`
+as replay and uses `KNOWLEDGE_BASE_ADMIN_TOKEN` for the gateway credential.
+Plaintext requires the explicit loopback fixture setting on both ends.
+Each write sends an operation UUID and both interactive clients
+reuse it for one retry when the response outcome is uncertain.
+
+Add `--with-public-cache` to this standalone storefront to cache public detail
+on the host. Each lookup first checks publication and the exact-locale revision
+through the dedicated read-only gRPC port. A miss fetches the title from the
+owner. Edits and withdrawals take effect even before the next Outbox delivery.
+If Cache is unavailable, the reader uses the owner directly. This flag adds no
+Cache runtime dependency to the standalone service.
+
 ```powershell
 cargo xtask scaffold knowledge_base --with-db --entity article --no-ui
 cargo test -p rustok-knowledge-base --lib --test record
@@ -135,20 +241,28 @@ creates drafts and writes Search refresh requests to the platform Outbox in
 the same transaction as publication, edits to published copy, and withdrawal.
 The module registers the localized Search projection through the neutral owner
 source contract. Storefront corpus admission belongs to the host.
-Hosts can also attach the platform cache with `with_public_cache`. The
-published reader checks the live owner revision before cache lookup, so edits
-and withdrawal take effect even if previous cache entries remain until expiry.
-The admin list combines literal search across translations, publication filters
-and stable sorting before paging. An embedding host can attach the platform
+For the embedded profile, add `--with-public-cache` to a mounted storefront to cache record
+details through the host's Cache service. Native and GraphQL use the same
+reader. It checks Channel, tenant discovery and the live owner revision before
+lookup. Missing cache infrastructure or a failed cache read falls back to the
+owner repository. Embedded callers may use `with_public_cache` to supply a
+backend explicitly.
+The admin list uses `rustok_core::table_search::TableSearch` over the current owner titles,
+including drafts and all translations. PostgreSQL supports the platform's
+full-text syntax and literal substrings. SQLite supports literal substrings.
+Publication filters, a distinct record count and stable sorting apply before
+paging. An embedding host can attach the platform
 settings reader to apply the tenant's `admin_page_size`.
 
-The generated test applies the platform and owner migrations, checks permissions
-and transaction rollback, and on PostgreSQL replays the persisted events through
+The generated `tests/record/main.rs` suite declares separate fixtures, lifecycle,
+rollback, list, Search and settings modules. Its tests apply the platform and
+owner migrations, check permissions and transaction rollback, and on PostgreSQL
+replay persisted events through
 the Search listener and queries the resulting index through explicit storefront
 audience admission.
 Set `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a dedicated PostgreSQL test instance
 and run `cargo test -p rustok-knowledge-base --test record
-postgres_localized_publication_reaches_search -- --ignored --exact`. The test
+lifecycle::postgres_localized_publication_reaches_search -- --ignored --exact`. The test
 creates and drops its private database.
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
@@ -182,6 +296,20 @@ cargo xtask scaffold knowledge_base --with-db --entity article --admin-resource 
 cargo test -p rustok-knowledge-base-admin --features ssr --lib
 ```
 
+Select `--ui storefront` for public Leptos and Next.js pages, or `--ui dual`
+with `--admin-resource` to register all four packages. Both storefront hosts
+serve `/{locale}/modules/<route>` for an enabled tenant module. The same owner
+operations serve the published Index feed, ranked Search and the record view
+selected by `?id=<uuid>`. A GET search form stores `q` and `page` in the URL.
+Ordinary browsing uses the opaque `after` cursor. The public Index and ranked
+Search reference use PostgreSQL. Channel admission and the tenant discovery
+setting apply to the feed, Search and record reads.
+
+```powershell
+cargo xtask scaffold knowledge_base --with-db --entity article --admin-resource Posts --ui dual
+cargo test -p rustok-knowledge-base-storefront --features ssr --lib
+```
+
 The generated editor creates drafts, opens and saves a translation, and
 publishes or withdraws a record. It shows read fallback separately and
 requires a fresh record read after a revision conflict.
@@ -193,6 +321,11 @@ workspace, a settings index and a record settings form. The generator
 registers the sidebar entries and both hosts use their existing enabled-module
 gate. The settings form updates the default record page size and public
 discovery flag using the platform's revision-checked settings operation.
+The same generated page list supplies both sidebar registrations. The module
+group appears when the current tenant enables the module. Settings reads and
+writes are subject to the platform's `modules:manage` permission. The
+manifest, route and navigation entrypoints, grid column definitions and
+settings save commands contain commented examples for extending the workspace.
 The owner requires an explicitly enabled tenant and a true discovery flag
 before a public read, including a cache hit. Search installs a gated audience
 from the same owner contribution and checks that policy and current publication

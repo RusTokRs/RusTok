@@ -1,7 +1,7 @@
 import { graphqlRequest } from '@/lib/graphql';
 
 export interface GqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
@@ -59,8 +59,9 @@ export async function listFormSubmissions(
         perPage: filter.perPage ?? 20
       }
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.formSubmissions;
 }
@@ -76,8 +77,9 @@ export async function updateFormSubmissionState(
   >(
     UPDATE_FORM_SUBMISSION_STATE_MUTATION,
     { id, input: { state } },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.updateFormSubmissionState;
 }

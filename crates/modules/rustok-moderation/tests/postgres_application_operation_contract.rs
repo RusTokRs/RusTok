@@ -38,9 +38,12 @@ struct TestDatabase {
 impl TestDatabase {
     async fn setup() -> TestResult<Option<Self>> {
         let Some(database_url) = database_url() else {
-            eprintln!(
-                "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Moderation PostgreSQL application-operation contract"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Moderation PostgreSQL application-operation contract"
+                );
+            }
             return Ok(None);
         };
 

@@ -208,8 +208,9 @@ where
             .map_err(storage_error)?;
         commit_artifact_data_effect(transaction, guard).await?;
         let row = row.ok_or(ArtifactDataError::NamespacePurged)?;
-        let expected_revision: Option<i64> =
-            row.try_get("", "expected_revision").map_err(storage_error)?;
+        let expected_revision: Option<i64> = row
+            .try_get("", "expected_revision")
+            .map_err(storage_error)?;
         Ok(StoredArtifactDataObjectUploadSession {
             name: row.try_get("", "object_name").map_err(storage_error)?,
             content_type: row.try_get("", "content_type").map_err(storage_error)?,
@@ -261,8 +262,9 @@ where
             .map_err(storage_error)?;
         commit_artifact_data_effect(transaction, guard).await?;
         let row = row.ok_or(ArtifactDataError::NamespacePurged)?;
-        let expected_revision: Option<i64> =
-            row.try_get("", "expected_revision").map_err(storage_error)?;
+        let expected_revision: Option<i64> = row
+            .try_get("", "expected_revision")
+            .map_err(storage_error)?;
         Ok(StoredArtifactDataObjectUploadSession {
             name: row.try_get("", "object_name").map_err(storage_error)?,
             content_type: row.try_get("", "content_type").map_err(storage_error)?,
@@ -312,19 +314,23 @@ where
         let status: String = row.try_get("", "status").map_err(storage_error)?;
         let idempotency_key = uuid_from_row(&row, "idempotency_key", backend)?;
         if status == "completed" {
-            let completed_revision: Option<i64> =
-                row.try_get("", "completed_revision").map_err(storage_error)?;
+            let completed_revision: Option<i64> = row
+                .try_get("", "completed_revision")
+                .map_err(storage_error)?;
             let completed_revision = completed_revision
                 .map(|value| u64::try_from(value).map_err(|_| ArtifactDataError::ObjectIntegrity))
                 .transpose()?
                 .ok_or(ArtifactDataError::ObjectIntegrity)?;
-            let expected_revision: Option<i64> =
-                row.try_get("", "expected_revision").map_err(storage_error)?;
+            let expected_revision: Option<i64> = row
+                .try_get("", "expected_revision")
+                .map_err(storage_error)?;
             let session = StoredArtifactDataObjectUploadSession {
                 name,
                 content_type: row.try_get("", "content_type").map_err(storage_error)?,
                 expected_revision: expected_revision
-                    .map(|value| u64::try_from(value).map_err(|_| ArtifactDataError::RevisionConflict))
+                    .map(|value| {
+                        u64::try_from(value).map_err(|_| ArtifactDataError::RevisionConflict)
+                    })
                     .transpose()?,
                 idempotency_key,
             };
@@ -402,7 +408,6 @@ where
                 ArtifactDataError::Storage("completed upload result is unavailable".to_string())
             })
     }
-
 }
 
 pub(crate) struct StoredArtifactDataObjectUploadSession {

@@ -15,15 +15,25 @@
 - `pub struct IggyTransport` (implements `EventTransport`)
 - `pub enum IggyMode { Bundled, External }`
 - `pub struct BundledConfig`, `ExternalConfig`, `IggyConfig`
+- `pub enum TopicDurability { Replicated, Persisted }` and `pub struct TopicTopologyOptions` describe per-topic message/offset durability and retention.
+- `IggyConfig::validate()` rejects invalid topology and retention values before connecting; `IggyConfig::topic_options()` materializes the broker policy for `domain`, `system`, `module_build`, and `dlq`.
+- `IggyConfig::outbox_route_fingerprint()` includes replication, retention, and durability policy as well as endpoint/topology identity.
+- `IggyTransport::committed_group_offsets()` reads stored offsets on the transport's admitted broker connection. Keys are one-based partition numbers. An unstored offset is omitted.
+- `producer::event_topic` resolves the same topic for publication and consumer registration.
 - `pub trait EventSerializer` + `JsonSerializer`, `MessagePackSerializer`
 - `EventSerializer::{serialize, deserialize}` for established root envelopes
 - `EventSerializer::{serialize_contract, deserialize_contract}` for sealed typed-family envelopes
-- `pub struct TopologyManager`, `ConsumedEvent`, `PersistentConsumerGroup`
+- `pub struct TopologyManager`, `ConsumedEvent`, `PersistentConsumerGroup`,
+  `PersistentEventDelivery { Event, DecodeFailure }`, `ConsumedEventDecodeFailure`,
+  `RootDecodeFailureKind`
 - `pub struct ConsumedContractEvent`, `PersistentContractConsumerGroup`
 - `pub enum PersistentContractDelivery { Event, DecodeFailure }`
 - `pub struct ConsumedContractDecodeFailure`, `pub enum ContractDecodeFailureKind`
 - `PersistentContractConsumerGroup::receive_delivery()` exposes either one validated contract event or one exact-byte typed decode failure without committing the source offset.
 - `PersistentContractConsumerGroup::acknowledge_decode_failure(...)` commits only the exact cursor delivery and never chooses or publishes poison policy.
+- `PersistentConsumerGroup::receive_delivery()` exposes a validated root event or exact-byte root decode failure without committing the source offset.
+- `PersistentConsumerGroup::acknowledge_decode_failure(...)` commits only the exact root cursor delivery after the owner has persisted its terminal result.
+- `ConsumedEventDecodeFailure::{stable_error_code,delivery_id,to_dlq_entry}` exposes bounded root classification, deterministic connector delivery UUIDv8, and a lossless DLQ entry.
 - `ConsumedContractEvent::raw_payload()` exposes exact received JSON or MessagePack bytes for lossless owner-directed DLQ publication.
 - `ConsumedContractDecodeFailure::{stable_error_code,delivery_id,to_dlq_entry}` exposes bounded classification, a deterministic connector delivery UUIDv8, and a lossless DLQ entry without inventing tenant or decoded event facts.
 - `DlqEntry::with_broker_message_id(Uuid)` attaches a stable owner-derived Iggy message-header identity without changing the original event ID.
@@ -33,14 +43,22 @@
 - `ConsumerPositionSnapshot::{is_complete,total_lag,max_lag}` expose aggregate lag only when every partition is coherent.
 - `pub fn health_check(...) -> HealthCheckResult`
 
+## Broker topic policy
+- Topology setup applies message expiry and maximum topic size to existing/new topics rather than treating the configuration as observability-only.
+- Replication factor, message durability, and consumer-offset durability are set at topic creation and verified against broker metadata.
+- Persisted message and consumer-offset durability are the defaults. Existing topics with incompatible create-only replication/durability settings fail startup closed and require an explicit broker-topic migration.
+- Zero retention age means never expire; zero maximum size means unlimited. Domain/system/DLQ defaults are 30/7/365 days; the domain topic defaults to a 10 GiB cap; module-build has no age/size cap.
+- Observed topic incarnation includes the effective broker policy, so policy drift invalidates the admitted route.
+
 ## Events
 - Publishes root `EventEnvelope` and sealed `ContractEventEnvelope` values into Iggy stream/topics.
 - Preserves the configured JSON or MessagePack serialization profile for both envelope types.
 - JSON timestamps use RFC 3339; MessagePack timestamps use UTC microseconds while decoding to the same envelope field.
 - Root consumers use `PersistentConsumerGroup`; bounded-family consumers use `PersistentContractConsumerGroup`.
+- Root poison-aware consumers use `PersistentConsumerGroup::receive_delivery()`; a valid sealed family is refused and must use the contract cursor.
 - A successfully decoded `ConsumedContractEvent` retains exact original broker bytes alongside the canonical envelope and connector metadata.
-- A deserialization or registered-schema failure returned by `receive_delivery()` retains exact bytes, stream/topic/partition/offset, and the opaque acknowledgement token without exposing an untrusted tenant or event id.
-- The compatibility `receive()` path maps a typed decode failure to a bounded validation error and leaves the offset uncommitted.
+- A deserialization or registered-schema failure returned by `receive_delivery()` retains exact bytes, stream/topic/partition/offset, and the opaque acknowledgement token. Only a schema-validation failure whose envelope decoded carries candidate tenant/UUID/type/canonical payload facts; they are not trusted until all fields match the canonical Outbox source row.
+- The compatibility `receive()` paths map typed decode failures to bounded validation errors and leave the offset uncommitted. Poison-aware callers must use the corresponding `receive_delivery()` method from the first read.
 - Supports DLQ movement and entry-based retry without silently interpreting family events as `DomainEvent`.
 - Replay remains unavailable until bounded broker reads, republish, durable progress, and real-broker evidence exist.
 
@@ -48,10 +66,10 @@
 - Decode failure kinds are limited to `Deserialize` and `SchemaValidation`, with stable codes `iggy.contract.decode_invalid` and `iggy.contract.schema_invalid`.
 - Connector metadata is validated before deserialization; a stream/topic mismatch remains a transport failure rather than poison policy.
 - A decode failure requires an exact source offset. Missing position is not converted into a synthetic terminal result.
-- The connector delivery UUIDv8 uses length-framed SHA-256 over a versioned domain, stream, topic, partition, offset, and exact payload.
+- The connector delivery UUIDv8 uses length-framed SHA-256 over the established raw-delivery domain, stream, topic, partition, offset, and exact payload. Root and contract readers derive the same identity for the same physical delivery.
 - Error kind, retry count, time, process identity, credentials, acknowledgement token, connector message id, and random values are excluded from that identity.
 - `to_dlq_entry()` uses the connector delivery UUID in the transport-required event-shaped field and as the explicit broker message ID. It does not claim that the UUID is a decoded domain event ID.
-- No tenant-scoped durable receipt can be selected before decoding establishes trusted tenant/event facts. Owners must choose a connector-level persistence/publication contract before acknowledging.
+- Pure deserialization failures still have no trusted tenant/event facts and cannot release an Outbox retention hold. Schema-validation failures may carry candidate envelope facts only because deserialization succeeded; owners must compare tenant, UUID, type, and canonical payload against the durable source row before acknowledging.
 - The new contract does not itself wire Social Graph or another worker to automatic raw-byte DLQ publication.
 - Acknowledge a decode failure before a connector-level terminal result exists.
 
@@ -132,3 +150,20 @@
 - Position observer exposes bounded stable codes for invalid configuration, connection unavailable, topic unavailable, and snapshot failure.
 - Failed consume/publish/position operations never acknowledge broker offsets implicitly.
 - `Bundled` manages the module-installed native `iggy-server`; extra publisher/observer clients only connect to that existing process.
+
+## Root raw decode-failure boundary
+
+- Root decode failures are limited to `Deserialize` and `SchemaValidation`,
+  with stable codes `iggy.root.decode_invalid` and `iggy.root.schema_invalid`.
+- The source stream/topic is validated before decoding; mismatched cursor
+  metadata remains a transport failure, not a DLQ decision.
+- A decode failure requires the exact source offset and retains the opaque
+  acknowledgement token and exact raw payload.
+- The UUIDv8 is length-framed SHA-256 over a versioned root-specific domain,
+  stream, topic, partition, offset and exact payload. It is not a domain event
+  identity.
+- `to_dlq_entry()` preserves the raw bytes and attaches that stable UUID as
+  the broker message ID. The owner chooses and persists the terminal result
+  before calling `acknowledge_decode_failure`.
+- A valid sealed contract is never classified as root poison; use the explicit
+  contract cursor for bounded families and mixed topics.

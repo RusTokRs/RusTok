@@ -5,7 +5,8 @@ import type { AdminGraphqlExecutor } from '@/lib/graphql';
 
 export type McpAdminPageProps = {
   graphql: AdminGraphqlExecutor;
-  token?: string | null;
+  expectedSessionId?: string | null;
+  tenantId?: string | null;
   tenantSlug?: string | null;
   graphqlUrl?: string;
 };
@@ -240,9 +241,9 @@ async function gql<TData, TVars = Record<string, never>>(
   return props.graphql<TVars, TData>(
     query,
     variables,
-    props.token,
+    undefined,
     props.tenantSlug,
-    { graphqlUrl: props.graphqlUrl }
+    { graphqlUrl: props.graphqlUrl, tenantId: props.tenantId, expectedSessionId: props.expectedSessionId }
   );
 }
 
@@ -330,7 +331,7 @@ export function McpAdminPage(props: McpAdminPageProps): React.JSX.Element {
     } finally {
       setLoading(false);
     }
-  }, [props.graphqlUrl, props.tenantSlug, props.token]);
+  }, [props.graphqlUrl, props.tenantSlug, props.tenantId, props.expectedSessionId]);
 
   React.useEffect(() => {
     void loadDrafts();
@@ -357,7 +358,7 @@ export function McpAdminPage(props: McpAdminPageProps): React.JSX.Element {
         });
       });
     },
-    [props.graphqlUrl, props.tenantSlug, props.token]
+    [props.graphqlUrl, props.tenantSlug, props.tenantId, props.expectedSessionId]
   );
 
   React.useEffect(() => {

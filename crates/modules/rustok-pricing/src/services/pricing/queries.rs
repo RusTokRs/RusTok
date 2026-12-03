@@ -497,16 +497,16 @@ impl PricingService {
         }
         let currency_code = normalize_resolution_currency(currency_code)?;
         let scope = if price_list_id.is_none() {
-            let variant =
-                rustok_commerce_foundation::entities::product_variant::Entity::find_by_id(
+            let variant_tenant_id =
+                rustok_product::services::catalog_references::variant_tenant_in_conn(
+                    &self.db,
                     variant_id,
                 )
-                .one(&self.db)
                 .await?
                 .ok_or(CommerceError::VariantNotFound(variant_id))?;
             let channel = super::scope::resolve_channel_identity(
                 &self.db,
-                variant.tenant_id,
+                variant_tenant_id,
                 channel_id,
                 channel_slug,
             )
@@ -621,7 +621,7 @@ pub(crate) async fn resolve_requested_price_list_id(
 
 /// Base price identity is the tenant-resolved Channel, not its wire spelling.
 pub(super) fn base_price_channel_filter(
-    channel: Option<&rustok_channel::entities::channel::Model>,
+    channel: Option<&rustok_channel::ChannelIdentity>,
 ) -> Condition {
     match channel {
         Some(channel) => Condition::any()

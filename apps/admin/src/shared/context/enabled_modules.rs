@@ -77,10 +77,11 @@ impl EnabledModulesContext {
 }
 
 #[component]
-pub fn EnabledModulesProvider(children: Children) -> impl IntoView {
+pub fn EnabledModulesProvider(children: ChildrenFn) -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let auth = use_auth();
+    let path = use_context::<rustok_ui_transport::UiTransportPath>();
     let source_auth = auth.clone();
     let refresh_generation = RwSignal::new(0_u64);
 
@@ -113,7 +114,7 @@ pub fn EnabledModulesProvider(children: Children) -> impl IntoView {
             {
                 Err("module availability scope is missing".to_string())
             } else {
-                transport::fetch_module_effective_policy(token_value, tenant_value)
+                transport::fetch_module_effective_policy(token_value, tenant_value, path)
                     .await
                     .map(|policy| policy.enabled_module_slugs())
                     .map_err(|error| error.to_string())
@@ -129,7 +130,23 @@ pub fn EnabledModulesProvider(children: Children) -> impl IntoView {
         auth,
     ));
 
-    children()
+    #[cfg(feature = "ssr")]
+    if path == Some(rustok_ui_transport::UiTransportPath::Graphql) {
+        // Subscribe to the resource directly before rendering the standalone
+        // shell. A memo first read outside Suspense cannot register the pending
+        // resource on behalf of a later nested reader.
+        return view! {
+            <Suspense fallback=|| ()>
+                {move || {
+                    let _policy = resource.get();
+                    children()
+                }}
+            </Suspense>
+        }
+        .into_any();
+    }
+
+    children().into_any()
 }
 
 #[derive(Clone)]

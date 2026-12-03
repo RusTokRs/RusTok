@@ -36,6 +36,7 @@ fn map_lifecycle_error(error: AuthLifecycleError) -> AuthLifecycleMutationError 
         AuthLifecycleError::EmailAlreadyExists => AuthLifecycleMutationError::EmailAlreadyExists,
         AuthLifecycleError::InvalidCredentials => AuthLifecycleMutationError::InvalidCredentials,
         AuthLifecycleError::UserInactive => AuthLifecycleMutationError::UserInactive,
+        AuthLifecycleError::TenantInactive => AuthLifecycleMutationError::TenantUnavailable,
         AuthLifecycleError::AccountLocked => AuthLifecycleMutationError::AccountLocked,
         AuthLifecycleError::EmailNotVerified => AuthLifecycleMutationError::EmailNotVerified,
         AuthLifecycleError::InvalidRefreshToken => AuthLifecycleMutationError::InvalidRefreshToken,
@@ -49,7 +50,7 @@ fn map_lifecycle_error(error: AuthLifecycleError) -> AuthLifecycleMutationError 
         AuthLifecycleError::UserNotFound => AuthLifecycleMutationError::UserNotFound,
         AuthLifecycleError::InvalidResetToken => AuthLifecycleMutationError::InvalidResetToken,
         AuthLifecycleError::InvalidVerificationToken => {
-            AuthLifecycleMutationError::Validation("Invalid verification token".to_string())
+            AuthLifecycleMutationError::InvalidVerificationToken
         }
         AuthLifecycleError::InvalidEmailChangeToken => {
             AuthLifecycleMutationError::InvalidEmailChangeToken
@@ -113,9 +114,11 @@ impl ServerAuthLifecycleProvider {
         // lifecycle service resolves it on the same transaction that
         // created the session, so a resolution failure aborts the
         // authentication before anything is persisted and no
-        // post-issuance compensation is needed here.
+        // post-issuance compensation is needed here. Observe the current
+        // committed session before disclosing the prepared credentials.
         tokens
-            .revalidate_for_publication(&self.auth_config)
+            .revalidate_persisted_for_publication(self.runtime_ctx.db(), &self.auth_config, &user)
+            .await
             .map_err(map_lifecycle_error)?;
         Ok(AuthTokenRecord {
             access_token: tokens.access_token,
@@ -148,6 +151,26 @@ impl ServerAuthLifecycleProvider {
             return Err(AuthLifecycleMutationError::Unauthorized);
         }
         Self::require_session_id(context)
+    }
+
+    fn require_direct_authority(
+        context: &AuthLifecycleContext,
+    ) -> Result<(uuid::Uuid, rustok_auth::CredentialAuthority), AuthLifecycleMutationError> {
+        let user_id = Self::require_direct_user_id(context)?;
+        let session_id = Self::require_direct_session_id(context)?;
+        let authority =
+            crate::services::rbac_request_scope::credential_for(&context.tenant_id, &user_id)
+                .flatten()
+                .and_then(|evidence| evidence.typed())
+                .filter(|authority| {
+                    matches!(
+                        authority,
+                        rustok_auth::CredentialAuthority::DirectSession { session_id: admitted, .. }
+                            if *admitted == session_id
+                    )
+                })
+                .ok_or(AuthLifecycleMutationError::Unauthorized)?;
+        Ok((user_id, authority))
     }
 
     fn require_user_id(
@@ -216,13 +239,13 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
             sessions
                 .into_iter()
                 .map(|session| AuthSessionRecord {
+                    expires_at: session.effective_expires_at(),
                     id: session.id,
                     ip_address: session.ip_address,
                     user_agent: session.user_agent,
                     last_used_at: session
                         .last_used_at
                         .map(|value| value.with_timezone(&chrono::Utc)),
-                    expires_at: session.expires_at.with_timezone(&chrono::Utc),
                     created_at: session.created_at.with_timezone(&chrono::Utc),
                 })
                 .collect()
@@ -322,11 +345,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         name: Option<String>,
     ) -> Result<AuthUserRecord, AuthLifecycleMutationError> {
-        let user_id = Self::require_direct_user_id(context)?;
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         let updated = AuthLifecycleService::update_profile_runtime(
             &self.runtime_ctx,
             context.tenant_id,
             user_id,
+            authority,
             name,
         )
         .await
@@ -356,11 +380,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         new_email: String,
         current_password: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::request_email_change_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
             &current_password,
             &new_email,
             context.locale.as_str(),
@@ -374,13 +399,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         token: String,
     ) -> Result<String, AuthLifecycleMutationError> {
-        let (user_id, session_id) = match context.principal_kind.as_ref() {
-            Some(&AuthPrincipalKind::DirectUser) => (
-                Some(Self::require_direct_user_id(context)?),
-                Some(Self::require_direct_session_id(context)?),
-            ),
+        let authenticated = match context.principal_kind.as_ref() {
+            Some(&AuthPrincipalKind::DirectUser) => Some(Self::require_direct_authority(context)?),
             Some(_) => return Err(AuthLifecycleMutationError::Unauthorized),
-            None if context.user_id.is_none() && context.session_id.is_none() => (None, None),
+            None if context.user_id.is_none() && context.session_id.is_none() => None,
             None => return Err(AuthLifecycleMutationError::Unauthorized),
         };
 
@@ -388,8 +410,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
             &self.runtime_ctx,
             context.tenant_id,
             &token,
-            user_id,
-            session_id,
+            authenticated,
             context.locale.as_str(),
         )
         .await
@@ -402,14 +423,15 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         current_password: String,
         new_password: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::change_password_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
             &current_password,
             &new_password,
-            self.auth_config.min_password_length,
+            self.auth_config.min_password_length(),
         )
         .await
         .map_err(map_lifecycle_error)
@@ -436,10 +458,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::logout_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
         )
         .await
         .map_err(map_lifecycle_error)
@@ -450,10 +474,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         session_id: uuid::Uuid,
     ) -> Result<bool, AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::revoke_session_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
+            user_id,
+            authority,
             session_id,
         )
         .await
@@ -464,11 +490,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
     ) -> Result<u64, AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::revoke_all_other_sessions_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
         )
         .await
         .map_err(map_lifecycle_error)
@@ -513,7 +540,8 @@ impl AuthUserBackfillReadPort for ServerAuthLifecycleProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::ServerAuthLifecycleProvider;
+    use super::{ServerAuthLifecycleProvider, map_lifecycle_error};
+    use crate::services::auth_lifecycle::AuthLifecycleError;
     use rustok_api::AuthPrincipalKind;
     use rustok_auth::{AuthLifecycleContext, AuthLifecycleMutationError};
 
@@ -529,10 +557,35 @@ mod tests {
     }
 
     #[test]
+    fn tenant_admission_failure_preserves_non_disclosing_transport_semantics() {
+        assert_eq!(
+            map_lifecycle_error(AuthLifecycleError::TenantInactive),
+            AuthLifecycleMutationError::TenantUnavailable,
+        );
+        assert!(matches!(
+            crate::error::Error::from(AuthLifecycleError::TenantInactive),
+            crate::error::Error::NotFound
+        ));
+    }
+
+    #[test]
+    fn invalid_verification_token_remains_a_credential_failure() {
+        assert_eq!(
+            map_lifecycle_error(AuthLifecycleError::InvalidVerificationToken),
+            AuthLifecycleMutationError::InvalidVerificationToken,
+        );
+    }
+
+    #[test]
     fn direct_self_service_requires_canonical_direct_user_principal() {
         let direct = context(Some(AuthPrincipalKind::DirectUser));
         assert!(ServerAuthLifecycleProvider::require_direct_user_id(&direct).is_ok());
         assert!(ServerAuthLifecycleProvider::require_direct_session_id(&direct).is_ok());
+        // A principal label and two UUIDs are not admitted credential evidence.
+        assert!(matches!(
+            ServerAuthLifecycleProvider::require_direct_authority(&direct),
+            Err(AuthLifecycleMutationError::Unauthorized)
+        ));
 
         for kind in [
             None,

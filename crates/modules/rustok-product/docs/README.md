@@ -67,6 +67,28 @@
   selecting a candidate. A tags-only edit with no submitted translations chooses the
   lexicographically first stored Product locale; supplied translation order retains
   precedence. This avoids unspecified database row order on both backends.
+- Product create, update, and attached-value metadata writes normalize authored channel slugs
+  using Unicode edge trimming, ASCII lowercasing, and deduplication. Invalid entries, slugs
+  longer than 100 UTF-8 bytes, and arrays exceeding 1024 entries are rejected. Only an absent
+  visibility key or an explicit empty allowlist is unrestricted. The strict decoder is shared
+  by native storefront and Index. PostgreSQL list, facet, and SEO queries share the validity
+  predicate used by the metadata write trigger. SQLite's query predicate implements the same
+  persisted-value contract.
+- Apply Product migration `m20261202_000050_enforce_product_channel_visibility` in a
+  maintenance window before deploying code that calls the PostgreSQL validator. The migration
+  replaces the lossy normalization trigger with validation on inserts and metadata updates.
+  It leaves existing rows intact. Historical invalid metadata fails public admission and can
+  be repaired by an explicit Product metadata write. Other column updates can proceed.
+  Earlier normalization may already have removed restrictions, so an empty allowlist alone
+  cannot establish the original intent. Use authoritative business records for recovery.
+- Product owner metadata (`tags`, `shipping_profile`, `shipping_profile_slug`,
+  `channel_visibility`) is excluded from effective Flex custom-field definitions in
+  embedded, projected, and port-selected schema reads. An attached-field command
+  cannot alter or delete these keys even when a conflicting definition exists.
+  Catalog metadata projections accept localized values only for currently active
+  localized custom fields; stale locale rows cannot override owner metadata or
+  suppress a valid fallback locale. Conflicting definitions and historical values
+  are not physically deleted by a read. Source regression coverage is unexecuted.
 - Product editorial revision refusal classification requires the complete owner
   message, not a matching substring in arbitrary validation text. The shared public
   error and command-port classifiers retain their existing codes for genuine conflicts.
@@ -124,9 +146,9 @@ and [native transaction contract](./product-lifecycle-collaboration.md#atomicity
 - Publish validation is performed in the owner-owned `ProductCatalogSchemaService`: required effective attributes must be filled before the product transitions to `Active`. Product document updates validate the persisted candidate category and translations inside their transaction whenever the resulting status is `Active`; typed product-value patches validate active-product completeness after applying all patches and before committing. Localized text-like values require an explicit non-empty translation row, option attributes require saved option relations, and create-with-publish is rejected for categories with required typed attributes.
 - Product document and typed-value writes acquire the shared tenant-scoped schema advisory fence before reading the effective form, definitions, and options. Schema-policy writers acquire the exclusive side of that fence and validate effective variant-axis policy impacts before committing. This serializes Product writes with Product-owned schema administration.
 - Native Product category reads use the strict Taxonomy owner projection on both pool and transaction connections: missing hierarchy placements and invalid parent scope fail closed rather than becoming synthetic roots. A missing provider returns dependency-unavailable for nonempty or unrestricted category reads; an explicit empty selection remains a no-op.
-- In the co-located native composition, Product writes and Taxonomy hierarchy writers now share the same tenant-scoped serialization point on PostgreSQL; SQLite also reserves its single writer before hierarchy reads. This closes the lock-namespace gap for that deployment, but Product effective-form ancestry and the category `path` projection still rely on retained Product path data that Taxonomy moves do not refresh. A move can therefore still leave inherited Product schema or displayed paths stale; this remains an integration blocker (see the implementation plan).
+- In the co-located native composition, Product writes and Taxonomy hierarchy writers share the same tenant-scoped serialization point on PostgreSQL; SQLite also reserves its single writer before hierarchy reads. Product effective-form inheritance, inherited group-label ancestry, and storefront/admin category subtree filters and facets now consume strict Taxonomy owner snapshots on all supported database engines; they no longer infer parents from Product's `path` projection or the legacy `parent_id` compatibility column. Missing owners, invalid scope/canonical identity, incomplete parent chains and cycles fail closed. Product `path` remains a navigation projection and still needs a reparenting refresh protocol; that remaining projection issue does not affect schema inheritance or category filtering.
 - Repeated owner publish/unpublish/archive commands targeting the current status are no-ops: they preserve editorial revision, timestamps, and lifecycle events. These state-level no-ops are not durable replay: lifecycle caller keys are currently validated but not persisted as receipts (see [write boundary](./write-boundary.md)).
-- Effective form loads localized options in a single bounded query by effective attribute ids; schema/category groups return a localized `group_label` by host locale, binding uses stable `group_code`, and the product admin groups fields by label/code, displays typed controls and sends only dirty patches after saving the product and its primary category.
+- Effective form loads localized options in a single bounded query by effective attribute ids. Group-label resolution follows the same root-to-leaf Taxonomy ancestry as schema inheritance: the nearest category-local label wins, and the nearest applicable schema label fills any remaining `group_code`; labels use the host locale. The product admin groups fields by label/code, displays typed controls and sends only dirty patches after saving the product and its primary category.
 - The former Product-to-Index projection has been removed with Index v1. Product and Search must not depend on an Index projection until the generic Index Engine publishes replacement owner contracts.
 - Search consumes Product's public transport contract for category and attribute options. The Product write model remains authoritative for schema inheritance and detached-value handling.
 - Visibility flags are computed with priority `global attribute defaults < schema/category overrides < channel settings`. Overrides are tri-state: a missing field inherits the previous value, explicit `false` disables the behavior. The resolver preserves overrides through live inheritance and clone snapshots.
@@ -162,10 +184,10 @@ Product validates and stores rules at category creation. The storefront category
 ## Search metadata
 
 - The Leptos product admin package exports `fetch_catalog_search_options` and neutral option DTOs. The helper requires the host effective locale, uses a current-tenant native `#[server]` endpoint with a parallel GraphQL selected path and is already connected in `apps/admin` through host-owned `SearchAdminComposition` without a direct dependency from search UI on `rustok-product`.
-- The Leptos product storefront package publishes a separate public-safe `fetch_catalog_search_options`: native `product/storefront/catalog-search-options` is the monolith/hydrate selected path and is built from `HostRuntimeContext` DB/event-bus handles, GraphQL `storefrontCatalogSearchOptions(locale: String!)` is the headless/CSR selected path. The payload contains only category ids/labels and filterable/sortable attribute codes/labels; `apps/storefront` connects it through `SearchStorefrontComposition` with host effective locale.
+- The Leptos product storefront package publishes a separate `fetch_catalog_search_options`. The native server function and `storefrontCatalogSearchOptions(locale: String!)` use the Product schema read port and the same Product-owned option projection. It returns structural category IDs and filterable attribute codes scoped to Product or Both, with labels for the requested locale. `apps/storefront` supplies its effective locale through `SearchStorefrontComposition`.
 - The Next storefront has a mirror product-owned helper `apps/next-frontend/packages/rustok-product::fetchCatalogSearchOptions` which reads the same public GraphQL contract and returns safe DTOs to the host search composition without a direct product dependency inside the search package.
 
-- The Next admin product package exposes owner-owned search metadata helpers: category options return `catalogCategories.id`, attribute options return filterable/sortable `productAttributes.code`, labels use the host effective locale, and the search UI consumes only host-provided options without importing product internals.
+- The Next admin product package reads structural category IDs from `catalogCategories` and filterable Product or Both attribute codes from `productAttributes`. The helpers request labels with the host effective locale. The host passes the resulting options to Search.
 
 ## SEO ownership
 

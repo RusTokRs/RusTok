@@ -33,6 +33,11 @@ operability signals.
 
 ## Backend factories and capacity
 
+HTTP hosts may publish `CacheRuntime` as a typed shared value for module
+adapters. It carries the host-owned `CacheService` and deployment environment
+for cache key namespaces. A consumer selects its own cache bounds and handles
+an absent runtime according to its contract.
+
 `CacheService::backend(prefix, ttl, max_capacity)` and
 `CacheService::memory_backend(ttl, max_capacity)` preserve the historical entry-count
 capacity contract.

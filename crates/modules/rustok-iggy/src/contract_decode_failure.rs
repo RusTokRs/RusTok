@@ -5,7 +5,10 @@ use uuid::Uuid;
 
 use crate::dlq::DlqEntry;
 
-const CONTRACT_DECODE_FAILURE_ID_DOMAIN: &[u8] =
+// Keep this legacy namespace stable and shared by root and contract readers:
+// one physical broker delivery must have one connector identity regardless
+// of which compatible consumer API classifies its bytes.
+pub(crate) const CONTRACT_DECODE_FAILURE_ID_DOMAIN: &[u8] =
     b"rustok.iggy.contract.decode_failure.delivery_id.v1";
 
 /// Stable connector-owned failure classification for raw contract deliveries that
@@ -26,7 +29,9 @@ impl ContractDecodeFailureKind {
 }
 
 /// Exact broker delivery retained when contract decoding or canonical schema
-/// validation fails before a domain event id or tenant id can be trusted.
+/// validation fails. A candidate envelope identity is carried only when
+/// deserialization succeeded but registered-schema validation failed; callers
+/// must still match its complete payload against the canonical Outbox source row.
 ///
 /// The connector delivery id is derived only from immutable source coordinates and
 /// exact broker bytes. It is suitable as a stable DLQ broker identity, but it is not
@@ -40,6 +45,10 @@ pub struct ConsumedContractDecodeFailure {
     connector_metadata: SubscriberMessageMetadata,
     raw_payload: Vec<u8>,
     kind: ContractDecodeFailureKind,
+    candidate_event_id: Option<Uuid>,
+    candidate_tenant_id: Option<Uuid>,
+    candidate_event_type: Option<String>,
+    candidate_envelope_payload: Option<serde_json::Value>,
 }
 
 impl ConsumedContractDecodeFailure {
@@ -63,6 +72,10 @@ impl ConsumedContractDecodeFailure {
             connector_metadata,
             raw_payload,
             kind,
+            candidate_event_id: None,
+            candidate_tenant_id: None,
+            candidate_event_type: None,
+            candidate_envelope_payload: None,
         };
         failure.validate_connector_metadata()?;
         Ok(failure)
@@ -102,6 +115,35 @@ impl ConsumedContractDecodeFailure {
 
     pub fn raw_payload(&self) -> &[u8] {
         &self.raw_payload
+    }
+
+    /// Attach the candidate identity and canonical JSON payload of an envelope
+    /// that decoded successfully but failed registered-schema validation.
+    pub(crate) fn with_candidate_envelope_identity(
+        mut self,
+        event_id: Uuid,
+        tenant_id: Uuid,
+        event_type: impl Into<String>,
+        payload: serde_json::Value,
+    ) -> Self {
+        self.candidate_event_id = Some(event_id);
+        self.candidate_tenant_id = Some(tenant_id);
+        self.candidate_event_type = Some(event_type.into());
+        self.candidate_envelope_payload = Some(payload);
+        self
+    }
+
+    /// Returns candidate facts only as a matched tuple. The caller must verify
+    /// them against the canonical source before treating the delivery as terminal.
+    pub fn candidate_envelope_identity(
+        &self,
+    ) -> Option<(Uuid, Uuid, &str, &serde_json::Value)> {
+        Some((
+            self.candidate_event_id?,
+            self.candidate_tenant_id?,
+            self.candidate_event_type.as_deref()?,
+            self.candidate_envelope_payload.as_ref()?,
+        ))
     }
 
     pub fn validate_connector_metadata(&self) -> Result<()> {
@@ -219,6 +261,37 @@ mod tests {
         assert_ne!(
             failure(vec![1, 2, 3], 42, ContractDecodeFailureKind::Deserialize).delivery_id(),
             failure(vec![1, 2, 3], 43, ContractDecodeFailureKind::Deserialize).delivery_id()
+        );
+    }
+
+    #[test]
+    fn candidate_envelope_identity_is_optional_and_does_not_change_delivery_id() {
+        let plain = failure(
+            vec![1, 2, 3],
+            42,
+            ContractDecodeFailureKind::SchemaValidation,
+        );
+        let event_id = Uuid::from_u128(7);
+        let event_type = "social_graph.relation.state_changed";
+        let payload = serde_json::json!({"event_type": event_type, "id": event_id});
+        let tenant_id = Uuid::from_u128(8);
+        let candidate = plain
+            .clone()
+            .with_candidate_envelope_identity(event_id, tenant_id, event_type, payload.clone());
+
+        let (stored_id, stored_tenant_id, stored_type, stored_payload) = candidate
+            .candidate_envelope_identity()
+            .expect("schema failure retains candidate envelope");
+        assert_eq!(stored_id, event_id);
+        assert_eq!(stored_tenant_id, tenant_id);
+        assert_eq!(stored_type, event_type);
+        assert_eq!(stored_payload, &payload);
+        assert_eq!(candidate.delivery_id(), plain.delivery_id());
+        assert!(
+            failure(vec![1, 2, 3], 42, ContractDecodeFailureKind::Deserialize)
+                .candidate_envelope_identity()
+                .is_none(),
+            "deserialization failures must not invent an event identity"
         );
     }
 

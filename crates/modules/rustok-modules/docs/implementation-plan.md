@@ -2239,13 +2239,30 @@ stored immutable descriptor and durable registration state so it can replay
 the owner request without consulting the registry. A reused
 key with changed context or request evidence fails closed.
 
+Permission registration and serving selection (source only): the installer
+now sends empty declarations to the RBAC admission/projection port as well.
+A successful zero-key registration is `registered`; legacy `not_required`
+remains a no-grants serving baseline and is not a seal witness. Fresh
+activation and direct-predecessor rollback re-read the target's durable
+permission registration under the serving fence and compare the observed
+status in the activation CAS. Pending or contradictory permission-bearing
+targets are rejected. Migration `m20261201_000224_require_sealed_permission_registration` conservatively resets old
+`registered` acknowledgements to `pending`; drain old writers and replay
+the original immutable admission commands to re-register from their stored
+descriptors. Existing active selections, grants, revisions and receipts are
+not rewritten. The status is still an owner-port acknowledgement, not
+independent proof of grant continuity. Actual stable grant carry and rollback
+reconciliation remain unimplemented; no old grant rows are copied by this
+change. Regression execution is pending.
+
 Admitted artifact permissions are represented by immutable localized
 label/description entries. The current installation path sends them through the
 shared `ArtifactPermissionRegistrationPort` after its durable installation
 commit and uses installation ID as idempotency identity. Its admission row
 and result expose `not_required`, `pending`, or `registered` for that
-projection; failure remains `pending` for a registry-free retry instead of
-turning the committed admission into an error. The release-safety
+projection; failure remains `pending` (or `not_required` for an empty
+baseline) for a registry-free retry instead of turning the committed admission
+into an error. The release-safety
 cutover replaces that ambiguous admission/install coupling: release admission
 atomically stores inert definitions keyed by exact
 release/module/definition digest and creates no scope or grant; scoped install
@@ -3704,13 +3721,27 @@ worker/restart and Outbox/Iggy failure recovery. See the [API](../CRATE_API.md#s
 
 - Security operation receipt ordering: new quarantine/revoke commands acquire
   the platform slug and exclusive security epoch before receipt reservation,
-  matching governed finalization. Completed exact receipts are read after the
+  matching governed finalization. Before the epoch row, PostgreSQL reserves
+  the eventual relation mode with NOWAIT (ROW EXCLUSIVE for writers, ROW SHARE
+  for commit readers). A conflicting maintenance relation lock fails early;
+  ordinary epoch row waits remain unchanged. Regression sources cover both
+  admission orders and rollback, unrun. Completed exact receipts are read after the
   slug fence without taking the epoch; authorization is still checked at
   commit. Missing receipts after unique-key conflict deny admission. An opt-in
   PostgreSQL regression observes actual waits on both earlier fences and
   probes the same receipt key from a separate transaction. No migration;
   compilation and runtime verification are pending, as is the remaining
   cross-owner receipt/FK and global generation lock audit.
+
+- Security receipt key admission: Migration 000106 adds a PostgreSQL nonwaiting transaction advisory gate for
+  each global artifact-security receipt UUID, including ordinary INSERT,
+  UPDATE and DELETE. New reservations take the receipt relation write mode
+  with NOWAIT after the epoch (if needed); replay reads take ACCESS SHARE
+  NOWAIT without taking the epoch. A busy key aborts the statement (55P03);
+  roll back the entire owner transaction before retrying. SQLite keeps its
+  serialized writer. This does not protect arbitrary explicit tuple locks,
+  privileged DDL or other receipt tables. Drain old writers for cutover;
+  source contention regressions are authored, not executed.
 
 - Registry authority witness integrity: migration 000101 rejects direct witness
   removal, identity changes and non-successor revisions; SQLite additionally
@@ -3723,6 +3754,9 @@ worker/restart and Outbox/Iggy failure recovery. See the [API](../CRATE_API.md#s
   contention evidence remain pending. Privileged DDL/restore and remaining
   cross-owner lock ordering are not covered by this change.
 
+- Registry witness effect integrity: migration `m20261201_000218_require_registry_witness_effect` verifies actual fence creation and witness advancement, rejects suppressed effects and incomplete PostgreSQL RLS visibility, and validates extant release witnesses at cutover without repair. SQLite and opt-in PostgreSQL regression sources cover suppressed insert/update/delete effects and successful replay of release lifecycle changes. Execution pending.
+
+- Activation scope fence ordering: migration `m20261201_000220_fence_all_activation_scopes` extends the platform advisory gate to raw tenant fence births/updates. Canonical UPSERT reserves ROW EXCLUSIVE and any existing row with NOWAIT; active RLS denies. Normal advisory serialization remains, SQLite unchanged. PostgreSQL source regression covers late relation/tuple contention and raw tenant fence birth/update; execution pending.
 - Durable security epoch integrity: migration 000102 validates the existing
   singleton under writer admission, rejects ordinary SQL reset/removal/reinsert,
   non-successor updates and metadata-only changes. Exact unchanged updates
@@ -3731,3 +3765,23 @@ worker/restart and Outbox/Iggy failure recovery. See the [API](../CRATE_API.md#s
   invalid baselines and concurrent commit admission; compilation and runtime
   checks remain unrun. Privileged restore and remaining global lock edges are
   not covered.
+
+### Lifecycle cursor continuity integrity
+
+The tenant `module.lifecycle` cursor is durable security authority, not
+disposable consumer progress. The Modules migration prevents ordinary DML
+from deleting, replacing, moving or resetting that cursor, including SQLite
+implicit REPLACE deletes through rowid or alternate UUID representations.
+New lifecycle cursors start at zero with no digest; existing legacy
+sequence-zero digests are preserved. An advance requires the exact next
+integer sequence and a different valid digest. Exact no-op writes remain
+legal. PostgreSQL TRUNCATE is rejected for the cursor table because it would
+bypass per-row history; other consumers retain normal row mutation semantics.
+Install with old writers drained, validate existing rows and reject
+inconsistent identity/sequence evidence rather than reconstruct history.
+Lifecycle cursors persist even after tenant removal; do not reuse tenant IDs.
+The owner cursor remains the source of truth. No new generation table.
+This does not couple direct tenant_modules edits to the cursor or prove that
+a manually supplied successor digest describes the current policy; the
+existing content observation remains necessary. Privileged DDL, restores
+and pre-cutover lost history are not covered. Source regressions unrun.

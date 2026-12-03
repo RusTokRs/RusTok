@@ -17,12 +17,14 @@ GraphQL, and server actions must perform their own access checks.
 
 ## Data Sources
 
-- User role comes from `next-auth` session: `session.user.role`.
+- Legacy role-filtered routes use `session.user.role`. RBAC inspection instead uses the owner-issued `rbacReadAllowed` decision via the browser GraphQL BFF, keyed to the current session/tenant and route observation.
 - Enabled modules are read via the host hook `useEnabledModules()`.
 - Module-owned navigation must come from the module/package entrypoint, not from
   a host-owned feature folder.
 - Starter-only routes like `billing`, `exclusive`, `workspaces`, and `workspaces/team`
   must not appear in RusTok's public navigation.
+
+The dashboard shell loads module availability through the same-origin browser BFF, not the removed Auth.js bearer projection. Explicit expected-session IDs constrain these requests; changing session or refreshing the dashboard invalidates the previous observation. A missing or failed policy never mounts the restricted shell.
 
 ## Filtering
 
@@ -32,6 +34,8 @@ GraphQL, and server actions must perform their own access checks.
    enabled modules list.
 2. If an item has `access.role`, the user's role must be at least the specified one
    in the hierarchy `customer < manager < admin < super_admin`.
+
+3. `access.capability: 'rbac.read'` requires an affirmative owner observation; loading, denied, unavailable or changed session scope hides the item. The RBAC module is the only registration for its route; direct route entry performs the same owner observation before loading data.
 
 `access.requireOrg` is currently considered a legacy starter field and hides the item. New
 items must not use `requireOrg`, `permission`, `plan`, or `feature` without

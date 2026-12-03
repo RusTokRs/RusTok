@@ -7,16 +7,16 @@ use crate::extractors::auth::CurrentUser;
 fn checked_scope_permissions(
     user: &CurrentUser,
 ) -> Result<Option<Vec<Permission>>, (StatusCode, String)> {
-    let unavailable = || (
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Request authority is temporarily unavailable".to_string(),
-    );
+    let unavailable = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Request authority is temporarily unavailable".to_string(),
+        )
+    };
     if !rustok_auth::application_clock::local_now()
         .is_ok_and(|now| now < user.access_token_expires_at)
-        || crate::services::rbac_runtime::request_authority_epoch(
-            user.user.tenant_id,
-            user.user.id,
-        ) != Some(user.rbac_epoch)
+        || crate::services::rbac_runtime::request_authority_epoch(user.user.tenant_id, user.user.id)
+            != Some(user.rbac_epoch)
     {
         return Err(unavailable());
     }
@@ -539,11 +539,9 @@ mod tests {
             .cloned()
             .collect();
 
-        let rbac_epoch = crate::services::rbac_runtime::request_authority_epoch(
-            user.tenant_id,
-            user.id,
-        )
-        .expect("fixture authority epoch");
+        let rbac_epoch =
+            crate::services::rbac_runtime::request_authority_epoch(user.tenant_id, user.id)
+                .expect("fixture authority epoch");
         CurrentUser {
             user,
             session_id: rustok_core::generate_id(),
@@ -558,6 +556,7 @@ mod tests {
             rbac_epoch,
             static_authority_revision: None,
             oauth_credential: None,
+            module_policy_authority: None,
         }
     }
 
@@ -640,17 +639,23 @@ mod tests {
         let mut admin = create_test_user(UserRole::SuperAdmin);
         admin.access_token_expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
         assert_eq!(
-            check_permission(&admin, Permission::USERS_DELETE).unwrap_err().0,
+            check_permission(&admin, Permission::USERS_DELETE)
+                .unwrap_err()
+                .0,
             StatusCode::SERVICE_UNAVAILABLE
         );
         admin.access_token_expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
         admin.rbac_epoch = 0; // Zero is never an admitted epoch.
         assert_eq!(
-            check_any_permission(&admin, &[Permission::USERS_DELETE]).unwrap_err().0,
+            check_any_permission(&admin, &[Permission::USERS_DELETE])
+                .unwrap_err()
+                .0,
             StatusCode::SERVICE_UNAVAILABLE
         );
         assert_eq!(
-            check_all_permissions(&admin, &[Permission::USERS_DELETE]).unwrap_err().0,
+            check_all_permissions(&admin, &[Permission::USERS_DELETE])
+                .unwrap_err()
+                .0,
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
@@ -673,23 +678,28 @@ mod tests {
         with_rbac_request_scope(Some(scope), async {
             assert!(check_permission(&admin, Permission::USERS_READ).is_ok());
             assert_eq!(
-                check_permission(&admin, Permission::USERS_DELETE).unwrap_err().0,
+                check_permission(&admin, Permission::USERS_DELETE)
+                    .unwrap_err()
+                    .0,
                 StatusCode::FORBIDDEN
             );
-            assert!(check_any_permission(
-                &admin,
-                &[Permission::USERS_DELETE, Permission::USERS_READ],
-            ).is_ok());
-            assert!(check_all_permissions(
-                &admin,
-                &[Permission::USERS_DELETE, Permission::USERS_READ],
-            ).is_err());
+            assert!(
+                check_any_permission(&admin, &[Permission::USERS_DELETE, Permission::USERS_READ],)
+                    .is_ok()
+            );
+            assert!(
+                check_all_permissions(&admin, &[Permission::USERS_DELETE, Permission::USERS_READ],)
+                    .is_err()
+            );
             invalidate_current_rbac_request_scope(&tenant, &actor);
             assert_eq!(
-                check_permission(&admin, Permission::USERS_READ).unwrap_err().0,
+                check_permission(&admin, Permission::USERS_READ)
+                    .unwrap_err()
+                    .0,
                 StatusCode::SERVICE_UNAVAILABLE
             );
-        }).await;
+        })
+        .await;
     }
 
     #[test]

@@ -52,6 +52,7 @@ const CHANNEL_CACHE_TTL: Duration = Duration::from_secs(60);
 const CHANNEL_NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(10);
 const CHANNEL_CACHE_MAX_WEIGHT_BYTES: u64 = 16 * 1024 * 1024;
 const CHANNEL_CACHE_MAX_TENANT_VERSIONS: usize = 16 * 1024;
+const CHANNEL_RESOLUTION_MAX_ATTEMPTS: usize = 3;
 
 // Keep transport selectors aligned with the authoritative `channels.slug` storage contract.
 // The bound is applied before the raw value can reach owner resolution or cached trace data.
@@ -364,10 +365,15 @@ pub async fn resolve(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve calling next"
     );
-    Ok(ARTIFACT_CHANNEL_REQUEST.scope(
-        ArtifactChannelRequest { facts, selected_channel_id },
-        next.run(req),
-    ).await)
+    Ok(ARTIFACT_CHANNEL_REQUEST
+        .scope(
+            ArtifactChannelRequest {
+                facts,
+                selected_channel_id,
+            },
+            next.run(req),
+        )
+        .await)
 }
 
 fn build_request_facts(
@@ -428,45 +434,70 @@ pub(crate) async fn resolve_channel_context_for_facts(
     let tenant_id = facts.tenant_id;
     let resolver = ChannelResolver::new(ctx.db_clone());
     let cache = channel_cache(ctx);
-    let cache_usable = channel_resolution_cache_usable(ctx);
-
-    // Two independent reasons to resolve without the cache: no version fence for
-    // the tenant yet, or a broken durable invalidation runtime. The uncached path
-    // is correct in both cases; only the cost differs.
-    let cached = match (cache_usable, cache.tenant_version(tenant_id)) {
-        (true, Some(version)) => {
-            let cache_key = channel_cache_key_from_facts(&facts, version);
-            cache
-                .cache
-                .try_get_with(cache_key, async move {
-                    resolver
-                        .resolve(&facts)
-                        .await
-                        .map(|decision| CachedChannelResolution::from_decision(decision, &facts))
-                        .map_err(|_error| {
-                            tracing::error!(
-                                error_code = "channel_resolution_cache_load_failed",
-                                "Channel resolution failed in cache loader"
-                            );
-                            axum::http::StatusCode::INTERNAL_SERVER_ERROR
-                        })
-                })
+    let facts = &facts;
+    let resolver = &resolver;
+    let cache = cache.as_ref();
+    let cached = resolve_at_current_channel_version(ctx, cache, tenant_id, |version| async move {
+        let load = async {
+            resolver
+                .resolve(facts)
                 .await
-                .map_err(|error| *error)?
+                .map(|decision| CachedChannelResolution::from_decision(decision, facts))
+                .map_err(|_error| {
+                    tracing::error!(
+                        error_code = "channel_resolution_failed",
+                        "Channel resolution failed"
+                    );
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR
+                })
+        };
+        match version {
+            Some(version) => cache
+                .cache
+                .try_get_with(channel_cache_key_from_facts(facts, version), load)
+                .await
+                .map_err(|error| *error),
+            None => load.await,
         }
-        _ => resolver
-            .resolve(&facts)
-            .await
-            .map(|decision| CachedChannelResolution::from_decision(decision, &facts))
-            .map_err(|_error| {
-                tracing::error!(
-                    error_code = "channel_resolution_failed",
-                    "Channel resolution failed"
-                );
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR
-            })?,
-    };
+    })
+    .await?;
 
+    channel_context_from_resolution(cached, tenant_id)
+}
+
+/// Durable snapshot for deferred, long-lived transports. A TTL cache entry
+/// cannot be paired with a newly read generation: resolve through the owner
+/// between two reads of its authoritative invalidation state.
+pub(crate) async fn resolve_durable_channel_context(
+    ctx: &ServerRuntimeContext,
+    facts: RequestFacts,
+) -> Result<(Option<ChannelContext>, u64), axum::http::StatusCode> {
+    let unavailable = axum::http::StatusCode::SERVICE_UNAVAILABLE;
+    let generation = rustok_channel::read_resolution_invalidation_generation(ctx.db())
+        .await
+        .map_err(|_| unavailable)?;
+    let decision = ChannelResolver::new(ctx.db_clone())
+        .resolve(&facts)
+        .await
+        .map_err(|_| unavailable)?;
+    if rustok_channel::read_resolution_invalidation_generation(ctx.db())
+        .await
+        .map_err(|_| unavailable)?
+        != generation
+    {
+        return Err(unavailable);
+    }
+    let context = channel_context_from_resolution(
+        CachedChannelResolution::from_decision(decision, &facts),
+        facts.tenant_id,
+    )?;
+    Ok((context, generation))
+}
+
+fn channel_context_from_resolution(
+    cached: CachedChannelResolution,
+    tenant_id: Uuid,
+) -> Result<Option<ChannelContext>, axum::http::StatusCode> {
     match cached {
         CachedChannelResolution::Found(context) if context.tenant_id == tenant_id => {
             Ok(Some(*context))
@@ -482,6 +513,37 @@ pub(crate) async fn resolve_channel_context_for_facts(
         }
         CachedChannelResolution::Missing => Ok(None),
     }
+}
+
+/// A generation-keyed cache prevents later requests from using old entries,
+/// but does not fence a request already awaiting an old entry or loader.
+/// Recheck after the await, including the uncached path and negative results.
+async fn resolve_at_current_channel_version<F, Fut>(
+    ctx: &ServerRuntimeContext,
+    cache: &ChannelResolutionCache,
+    tenant_id: Uuid,
+    mut resolve: F,
+) -> Result<CachedChannelResolution, axum::http::StatusCode>
+where
+    F: FnMut(Option<u64>) -> Fut,
+    Fut: std::future::Future<Output = Result<CachedChannelResolution, axum::http::StatusCode>>,
+{
+    for _ in 0..CHANNEL_RESOLUTION_MAX_ATTEMPTS {
+        let before = cache.tenant_version(tenant_id);
+        let cached_version = before.filter(|_| channel_resolution_cache_usable(ctx));
+        let result = resolve(cached_version).await;
+        if cache.tenant_version(tenant_id) != before
+            || (cached_version.is_some() && !channel_resolution_cache_usable(ctx))
+        {
+            continue;
+        }
+        return result;
+    }
+    tracing::warn!(
+        error_code = "channel_resolution_generation_changed",
+        "Channel resolution invalidation changed continuously; refusing stale context"
+    );
+    Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
 }
 
 /// Whether this process may serve channel resolution from its cache.
@@ -650,10 +712,18 @@ fn channel_slug_from_query(query: Option<&str>) -> Result<Option<String>, axum::
         return Ok(None);
     };
     let mut selected: Option<String> = None;
-    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+    for pair in query.split('&') {
+        // Use the canonical form parser for parameter names. Decode the
+        // selected value strictly: its lossy UTF-8/percent decoding would
+        // otherwise turn malformed input into a valid-but-unmatched selector.
+        let Some((key, _)) = url::form_urlencoded::parse(pair.as_bytes()).next() else {
+            continue;
+        };
         if key == "channel" {
-            let parsed = bounded_channel_selector(value.as_ref())
-                .ok_or(axum::http::StatusCode::BAD_REQUEST)?;
+            let raw = pair.split_once('=').map_or("", |(_, value)| value);
+            let value = decode_channel_query_value(raw)?;
+            let parsed =
+                bounded_channel_selector(&value).ok_or(axum::http::StatusCode::BAD_REQUEST)?;
             if let Some(existing) = &selected {
                 if *existing != parsed {
                     tracing::warn!(
@@ -670,6 +740,27 @@ fn channel_slug_from_query(query: Option<&str>) -> Result<Option<String>, axum::
     Ok(selected)
 }
 
+fn decode_channel_query_value(raw: &str) -> Result<String, axum::http::StatusCode> {
+    let bad_request = axum::http::StatusCode::BAD_REQUEST;
+    let mut bytes = raw.bytes();
+    let mut decoded = Vec::with_capacity(raw.len());
+    fn hex_digit(byte: u8) -> Option<u8> {
+        (byte as char).to_digit(16).map(|digit| digit as u8)
+    }
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'+' => decoded.push(b' '),
+            b'%' => {
+                let high = bytes.next().and_then(hex_digit).ok_or(bad_request)?;
+                let low = bytes.next().and_then(hex_digit).ok_or(bad_request)?;
+                decoded.push((high << 4) | low);
+            }
+            byte => decoded.push(byte),
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| bad_request)
+}
+
 pub async fn invalidate_tenant_channel_cache(ctx: &ServerRuntimeContext, tenant_id: Uuid) {
     channel_cache(ctx).invalidate_tenant(tenant_id).await;
 }
@@ -680,8 +771,66 @@ pub async fn invalidate_all_channel_cache(ctx: &ServerRuntimeContext) {
 
 #[cfg(test)]
 mod version_registry_tests {
-    use super::ChannelResolutionCache;
+    use super::{
+        CHANNEL_RESOLUTION_MAX_ATTEMPTS, CachedChannelResolution, ChannelResolutionCache,
+        resolve_at_current_channel_version,
+    };
+    use crate::services::server_runtime_context::ServerRuntimeContext;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn lookup_retries_after_invalidation_during_load() {
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
+        let cache = ChannelResolutionCache::new();
+        let tenant = Uuid::new_v4();
+        let old_version = cache.tenant_version(tenant);
+        let calls = AtomicUsize::new(0);
+        let cache_ref = &cache;
+        let calls_ref = &calls;
+        let result =
+            resolve_at_current_channel_version(&ctx, &cache, tenant, |version| async move {
+                if calls_ref.fetch_add(1, Ordering::SeqCst) == 0 {
+                    assert_eq!(version, old_version);
+                    cache_ref.invalidate_tenant(tenant).await;
+                    // Even a result from a successfully completed old lookup
+                    // must not be used. This includes negative resolutions.
+                    Ok(CachedChannelResolution::Missing)
+                } else {
+                    assert_ne!(version, old_version);
+                    Err(axum::http::StatusCode::NOT_FOUND)
+                }
+            })
+            .await;
+        assert!(matches!(result, Err(axum::http::StatusCode::NOT_FOUND)));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn continuously_invalidated_lookup_fails_closed_after_bounded_attempts() {
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
+        let cache = ChannelResolutionCache::new();
+        let tenant = Uuid::new_v4();
+        let calls = AtomicUsize::new(0);
+        let cache_ref = &cache;
+        let calls_ref = &calls;
+        let result = resolve_at_current_channel_version(&ctx, &cache, tenant, |_| async move {
+            calls_ref.fetch_add(1, Ordering::SeqCst);
+            cache_ref.invalidate_tenant(tenant).await;
+            Ok(CachedChannelResolution::Missing)
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
+        ));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            CHANNEL_RESOLUTION_MAX_ATTEMPTS
+        );
+    }
 
     #[tokio::test]
     async fn tenant_version_registry_rotates_without_reusing_stale_tokens() {

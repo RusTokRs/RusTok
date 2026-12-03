@@ -350,7 +350,12 @@ fn header_value<'a>(
             header_name: header_name.to_string(),
         })?
         .trim();
-    Ok((!value.is_empty()).then_some(value))
+    if value.is_empty() {
+        return Err(TenantResolutionError::InvalidHeaderValue {
+            header_name: header_name.to_string(),
+        });
+    }
+    Ok(Some(value))
 }
 
 fn resolve_host(
@@ -424,50 +429,78 @@ pub(crate) fn subdomain_identifier(
     host: &str,
     base_domains: &[String],
 ) -> Result<String, TenantResolutionError> {
+    // Select the most specific matching base before interpreting the tenant
+    // label. Typed runtime settings need not have passed through the JSON
+    // loader's length sort. An exact configured base must never be treated
+    // as a tenant under a shorter configured base.
+    let mut selected: Option<(&str, &String, usize)> = None;
     for base_domain in base_domains {
         let normalized_base = base_domain
             .trim()
             .strip_suffix('.')
             .unwrap_or(base_domain.trim());
-        if host.eq_ignore_ascii_case(normalized_base) {
-            return Err(TenantResolutionError::BaseDomainRequiresTenantSlug {
-                host: host.to_string(),
-                base_domain: base_domain.clone(),
-            });
-        }
-
-        let suffix = format!(".{normalized_base}");
-        // Never byte-slice an untrusted host at a potentially invalid UTF-8
-        // boundary. The normal host validator restricts production input,
-        // but this helper must remain safe even for a raw malformed string.
-        let Some(suffix_start) = host.len().checked_sub(suffix.len()) else {
-            continue;
-        };
-        let Some(tail) = host.get(suffix_start..) else {
-            continue;
-        };
-        if suffix_start > 0 && tail.eq_ignore_ascii_case(&suffix) {
-            let candidate = &host[..suffix_start];
-            if candidate.is_empty() || candidate.contains('.') {
-                return Err(TenantResolutionError::NestedSubdomain {
-                    host: host.to_string(),
-                    base_domain: base_domain.clone(),
-                });
+        let candidate = if host.eq_ignore_ascii_case(normalized_base) {
+            ""
+        } else {
+            let suffix = format!(".{normalized_base}");
+            // Check the UTF-8 boundary before slicing an untrusted host.
+            let Some(suffix_start) = host.len().checked_sub(suffix.len()) else {
+                continue;
+            };
+            let Some(tail) = host.get(suffix_start..) else {
+                continue;
+            };
+            if suffix_start == 0 || !tail.eq_ignore_ascii_case(&suffix) {
+                continue;
             }
-            return Ok(candidate.to_ascii_lowercase());
+            &host[..suffix_start]
+        };
+        if selected
+            .as_ref()
+            .is_none_or(|(_, _, length)| normalized_base.len() > *length)
+        {
+            selected = Some((candidate, base_domain, normalized_base.len()));
         }
     }
 
-    Err(TenantResolutionError::NoBaseDomainMatch {
-        host: host.to_string(),
-    })
+    let Some((candidate, base_domain, _)) = selected else {
+        return Err(TenantResolutionError::NoBaseDomainMatch {
+            host: host.to_string(),
+        });
+    };
+    if candidate.is_empty() {
+        return Err(TenantResolutionError::BaseDomainRequiresTenantSlug {
+            host: host.to_string(),
+            base_domain: base_domain.clone(),
+        });
+    }
+    if candidate.contains('.') {
+        return Err(TenantResolutionError::NestedSubdomain {
+            host: host.to_string(),
+            base_domain: base_domain.clone(),
+        });
+    }
+    Ok(candidate.to_ascii_lowercase())
 }
 
 pub(crate) fn resolve_explicit_slug(
     value: &str,
+    settings: &RustokSettings,
 ) -> Result<TenantResolution, TenantResolutionError> {
+    settings
+        .tenant
+        .validate()
+        .map_err(|error| TenantResolutionError::InvalidPolicy(error.to_string()))?;
+    let slug = validate_slug(value)?;
+    if settings.tenant.profile == TenantRuntimeProfile::SingleTenant {
+        return Ok(TenantResolution {
+            identifier: ResolvedTenantIdentifier::Uuid(settings.tenant.default_id),
+            source: TenantResolutionSource::SelfResolvingHandshake,
+            asserted_slug: Some(slug),
+        });
+    }
     Ok(TenantResolution {
-        identifier: ResolvedTenantIdentifier::Slug(validate_slug(value)?),
+        identifier: ResolvedTenantIdentifier::Slug(slug),
         source: TenantResolutionSource::SelfResolvingHandshake,
         asserted_slug: None,
     })
@@ -514,7 +547,8 @@ mod tests {
 
     #[test]
     fn explicit_slug_resolution_has_typed_handshake_source() {
-        let resolution = resolve_explicit_slug("demo").expect("explicit slug resolution");
+        let resolution = resolve_explicit_slug("demo", &RustokSettings::default())
+            .expect("explicit slug resolution");
         assert_eq!(
             resolution.identifier,
             ResolvedTenantIdentifier::Slug("demo".to_string())
@@ -564,6 +598,55 @@ mod tests {
             resolution.identifier,
             ResolvedTenantIdentifier::Uuid(settings.tenant.default_id)
         );
+    }
+
+    #[test]
+    fn blank_tenant_assertion_never_selects_fallback_or_other_header() {
+        let mut settings = RustokSettings::default();
+        settings.tenant.profile = TenantRuntimeProfile::Development;
+        settings.tenant.fallback_mode = TenantFallbackMode::DefaultTenant;
+        for (name, value) in [("X-Tenant-ID", ""), ("X-Tenant-Slug", "   ")] {
+            let req = Request::builder()
+                .uri("/api/users")
+                .header(name, value)
+                .body(Body::empty())
+                .unwrap();
+            assert!(matches!(
+                resolve_request(&req, &settings),
+                Err(TenantResolutionError::InvalidHeaderValue { .. })
+            ));
+        }
+        let req = Request::builder()
+            .uri("/api/users")
+            .header("X-Tenant-ID", " ")
+            .header("X-Tenant-Slug", "demo")
+            .body(Body::empty())
+            .unwrap();
+        assert!(matches!(
+            resolve_request(&req, &settings),
+            Err(TenantResolutionError::InvalidHeaderValue { .. })
+        ));
+    }
+
+    #[test]
+    fn websocket_slug_is_only_an_assertion_in_single_tenant_mode() {
+        let mut settings = RustokSettings::default();
+        settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
+        settings.tenant.enabled = false;
+        let resolved = resolve_explicit_slug("other", &settings).unwrap();
+        assert_eq!(
+            resolved.identifier,
+            ResolvedTenantIdentifier::Uuid(settings.tenant.default_id)
+        );
+        assert_eq!(resolved.asserted_slug.as_deref(), Some("other"));
+        assert!(resolved.validate_resolved_slug("default").is_err());
+        assert!(resolved.validate_resolved_slug("other").is_ok());
+        let multi = resolve_explicit_slug("other", &RustokSettings::default()).unwrap();
+        assert_eq!(
+            multi.identifier,
+            ResolvedTenantIdentifier::Slug("other".to_string())
+        );
+        assert_eq!(multi.asserted_slug, None);
     }
 
     #[test]
@@ -788,6 +871,43 @@ mod tests {
             subdomain_identifier("a.b.example.test", &domains),
             Err(TenantResolutionError::NestedSubdomain { .. })
         ));
+    }
+
+    #[test]
+    fn subdomain_resolution_selects_most_specific_base_independent_of_order() {
+        for domains in [
+            vec![
+                "example.test".to_string(),
+                "Division.Example.Test.".to_string(),
+            ],
+            vec![
+                "Division.Example.Test.".to_string(),
+                "example.test".to_string(),
+            ],
+        ] {
+            assert_eq!(
+                subdomain_identifier("store.division.example.test", &domains).unwrap(),
+                "store"
+            );
+            assert_eq!(
+                subdomain_identifier("store.example.test", &domains).unwrap(),
+                "store"
+            );
+            assert!(matches!(
+                subdomain_identifier("division.example.test", &domains),
+                Err(TenantResolutionError::BaseDomainRequiresTenantSlug { base_domain, .. })
+                    if base_domain == "Division.Example.Test."
+            ));
+            assert!(matches!(
+                subdomain_identifier("a.b.division.example.test", &domains),
+                Err(TenantResolutionError::NestedSubdomain { base_domain, .. })
+                    if base_domain == "Division.Example.Test."
+            ));
+            assert!(matches!(
+                subdomain_identifier("store.notexample.test", &domains),
+                Err(TenantResolutionError::NoBaseDomainMatch { .. })
+            ));
+        }
     }
 
     #[test]

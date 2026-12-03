@@ -2,6 +2,8 @@ import { registerAdminModule } from '@/modules/registry';
 
 const title = __TITLE__;
 
+// Keep id equal to [module].slug. The host filters this group and its children
+// by that slug for the current tenant. URLs use the manifest's route_segment.
 registerAdminModule({
   id: '__SLUG__',
   name: title,
@@ -11,23 +13,9 @@ registerAdminModule({
       url: '#',
       group: 'modulePlugins',
       items: [
-        {
-          title: 'Records',
-          i18nKey: '__ROUTE__-records-heading',
-          url: '/dashboard/__ROUTE__/records'
-        },
-        {
-          title: 'Settings',
-          i18nKey: '__ROUTE__-settings-heading',
-          url: '/dashboard/__ROUTE__/settings',
-          access: { role: 'admin' }
-        },
-        {
-          title: 'Record settings',
-          i18nKey: '__ROUTE__-settings-records-nav',
-          url: '/dashboard/__ROUTE__/settings/records',
-          access: { role: 'admin' }
-        }
+        // Add review-heading to the owner catalogs and mount the route in both hosts.
+        // { title: 'Review', i18nKey: '__ROUTE__-review-heading', url: '/dashboard/__ROUTE__/review' },
+        // __NAV_ITEMS__
       ]
     }
   ]

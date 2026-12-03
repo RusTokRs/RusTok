@@ -25,7 +25,7 @@ type SearchAdminTab = 'overview' | 'playground' | 'analytics' | 'dictionaries';
 
 export type SearchAdminPageProps = {
   graphql: AdminGraphqlExecutor;
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   graphqlUrl?: string;
   initialTab?: SearchAdminTab;
@@ -501,7 +501,7 @@ async function graphqlRequest<TData>(
   query: string,
   variables: unknown,
   opts: {
-    token?: string | null;
+    expectedSessionId?: string | null;
     tenantSlug?: string | null;
     graphqlUrl?: string;
     graphql: AdminGraphqlExecutor;
@@ -510,15 +510,15 @@ async function graphqlRequest<TData>(
   return opts.graphql<unknown, TData>(
     query,
     variables,
-    opts.token,
+    undefined,
     opts.tenantSlug,
-    { graphqlUrl: opts.graphqlUrl }
+    { graphqlUrl: opts.graphqlUrl, expectedSessionId: opts.expectedSessionId }
   );
 }
 
 export function SearchAdminPage({
   graphql,
-  token = null,
+  expectedSessionId = null,
   tenantSlug = null,
   graphqlUrl,
   initialTab = 'overview',
@@ -607,15 +607,18 @@ export function SearchAdminPage({
     null
   );
 
-  const runPreviewRequest = React.useEffectEvent(
+  const previewRequest = React.useRef(0);
+  const runPreviewRequest = React.useCallback(
     async (
       queryValue: string,
       filters: SearchPreviewFiltersInput,
       selectedRankingProfile: string,
       selectedPresetKey: string
     ) => {
-      if (!token || !tenantSlug) {
-        setPreviewError('Search preview requires token and tenant slug.');
+      const request = ++previewRequest.current;
+      if (!expectedSessionId || !tenantSlug) {
+        setPreviewBusy(false);
+        setPreviewError('Sign in to preview search results.');
         return;
       }
 
@@ -652,43 +655,53 @@ export function SearchAdminPage({
               sortDesc: filters.sortDesc || undefined
             }
           },
-          { token, tenantSlug, graphqlUrl, graphql }
+          { expectedSessionId, tenantSlug, graphqlUrl, graphql }
         );
 
-        setPreview(data.searchPreview);
+        if (request === previewRequest.current) setPreview(data.searchPreview);
       } catch (error: unknown) {
-        setPreviewError(errorMessage(error));
+        if (request === previewRequest.current) setPreviewError(errorMessage(error));
       } finally {
-        setPreviewBusy(false);
+        if (request === previewRequest.current) setPreviewBusy(false);
       }
-    }
+    },
+    [expectedSessionId, tenantSlug, graphqlUrl, graphql]
   );
 
-  React.useEffect(() => {
-    setQuery(initialQuery);
-    if (initialQuery.trim().length > 0) {
-      setActiveTab('playground');
-      void runPreviewRequest(
-        initialQuery,
-        {
-          channelId: undefined,
-          entityTypes: [],
-          sourceModules: [],
-          statuses: [],
-          categoryIds: [],
-          attributeFilters: [],
-          sortAttributeCode: undefined,
-          sortDesc: false
-        },
-        rankingProfile,
-        presetKey
-      );
+  const previewRouteQuery = React.useEffectEvent((value: string) => {
+    setQuery(value);
+    if (!value.trim()) {
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewBusy(false);
+      return;
     }
-  }, [initialQuery, presetKey, rankingProfile, runPreviewRequest]);
+    setActiveTab('playground');
+    void runPreviewRequest(
+      value,
+      {
+        channelId: undefined,
+        entityTypes: [],
+        sourceModules: [],
+        statuses: [],
+        categoryIds: [],
+        attributeFilters: [],
+        sortAttributeCode: undefined,
+        sortDesc: false
+      },
+      rankingProfile,
+      presetKey
+    );
+  });
+
+  React.useEffect(() => {
+    previewRouteQuery(initialQuery);
+    return () => { previewRequest.current += 1; };
+  }, [initialQuery, expectedSessionId, tenantSlug, graphqlUrl, graphql]);
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!token || !tenantSlug) {
+    if (!expectedSessionId || !tenantSlug) {
       setFilterPresets([]);
       setFilterPresetsError(null);
       setFilterPresetsLoading(false);
@@ -709,7 +722,7 @@ export function SearchAdminPage({
           surface: 'search_preview'
         }
       },
-      { token, tenantSlug, graphqlUrl, graphql }
+      { expectedSessionId, tenantSlug, graphqlUrl, graphql }
     )
       .then((data) => {
         if (!cancelled) {
@@ -730,11 +743,11 @@ export function SearchAdminPage({
     return () => {
       cancelled = true;
     };
-  }, [graphql, token, tenantSlug, graphqlUrl, refreshNonce]);
+  }, [graphql, expectedSessionId, tenantSlug, graphqlUrl, refreshNonce]);
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!token || !tenantSlug) {
+    if (!expectedSessionId || !tenantSlug) {
       setBootstrap(null);
       setBootstrapError(null);
       setBootstrapLoading(false);
@@ -749,7 +762,7 @@ export function SearchAdminPage({
     void graphqlRequest<SearchAdminBootstrap>(
       SEARCH_ADMIN_BOOTSTRAP_QUERY,
       undefined,
-      { token, tenantSlug, graphqlUrl, graphql }
+      { expectedSessionId, tenantSlug, graphqlUrl, graphql }
     )
       .then((data) => {
         if (!cancelled) {
@@ -807,11 +820,11 @@ export function SearchAdminPage({
     return () => {
       cancelled = true;
     };
-  }, [graphql, token, tenantSlug, graphqlUrl, refreshNonce]);
+  }, [graphql, expectedSessionId, tenantSlug, graphqlUrl, refreshNonce]);
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!token || !tenantSlug) {
+    if (!expectedSessionId || !tenantSlug) {
       setLaggingDocuments([]);
       setLaggingError(null);
       setLaggingLoading(false);
@@ -828,7 +841,7 @@ export function SearchAdminPage({
     }>(
       SEARCH_LAGGING_DOCUMENTS_QUERY,
       { limit: laggingLimit },
-      { token, tenantSlug, graphqlUrl, graphql }
+      { expectedSessionId, tenantSlug, graphqlUrl, graphql }
     )
       .then((data) => {
         if (!cancelled) setLaggingDocuments(data.searchLaggingDocuments);
@@ -843,12 +856,12 @@ export function SearchAdminPage({
     return () => {
       cancelled = true;
     };
-  }, [graphql, token, tenantSlug, graphqlUrl, laggingLimit, refreshNonce]);
+  }, [graphql, expectedSessionId, tenantSlug, graphqlUrl, laggingLimit, refreshNonce]);
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!token || !tenantSlug || activeTab !== 'analytics') {
-      if (!token || !tenantSlug) {
+    if (!expectedSessionId || !tenantSlug || activeTab !== 'analytics') {
+      if (!expectedSessionId || !tenantSlug) {
         setConsistencyIssues([]);
         setConsistencyError(null);
         setConsistencyLoading(false);
@@ -866,7 +879,7 @@ export function SearchAdminPage({
     }>(
       SEARCH_CONSISTENCY_ISSUES_QUERY,
       { limit: laggingLimit },
-      { token, tenantSlug, graphqlUrl, graphql }
+      { expectedSessionId, tenantSlug, graphqlUrl, graphql }
     )
       .then((data) => {
         if (!cancelled) setConsistencyIssues(data.searchConsistencyIssues);
@@ -884,7 +897,7 @@ export function SearchAdminPage({
   }, [
     activeTab,
     graphql,
-    token,
+    expectedSessionId,
     tenantSlug,
     graphqlUrl,
     laggingLimit,
@@ -893,8 +906,8 @@ export function SearchAdminPage({
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!token || !tenantSlug || activeTab !== 'analytics') {
-      if (!token || !tenantSlug) {
+    if (!expectedSessionId || !tenantSlug || activeTab !== 'analytics') {
+      if (!expectedSessionId || !tenantSlug) {
         setAnalytics(null);
         setAnalyticsError(null);
         setAnalyticsLoading(false);
@@ -910,7 +923,7 @@ export function SearchAdminPage({
     void graphqlRequest<{ searchAnalytics: SearchAnalyticsPayload }>(
       SEARCH_ANALYTICS_QUERY,
       { days: 7, limit: 10 },
-      { token, tenantSlug, graphqlUrl, graphql }
+      { expectedSessionId, tenantSlug, graphqlUrl, graphql }
     )
       .then((data) => {
         if (!cancelled) setAnalytics(data.searchAnalytics);
@@ -925,7 +938,7 @@ export function SearchAdminPage({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, graphql, token, tenantSlug, graphqlUrl, refreshNonce]);
+  }, [activeTab, graphql, expectedSessionId, tenantSlug, graphqlUrl, refreshNonce]);
 
   async function runPreview(
     event: React.FormEvent<HTMLFormElement>
@@ -961,8 +974,8 @@ export function SearchAdminPage({
   }
 
   async function queueRebuild(): Promise<void> {
-    if (!token || !tenantSlug) {
-      setRebuildFeedback('Scoped rebuild requires token and tenant slug.');
+    if (!expectedSessionId || !tenantSlug) {
+      setRebuildFeedback('Sign in to rebuild the search index.');
       return;
     }
 
@@ -980,7 +993,7 @@ export function SearchAdminPage({
             targetId: optionalText(rebuildTargetId)
           }
         },
-        { token, tenantSlug, graphqlUrl, graphql }
+        { expectedSessionId, tenantSlug, graphqlUrl, graphql }
       );
       const payload = data.triggerSearchRebuild;
       const suffix = payload.targetId ? ` for target ${payload.targetId}` : '';
@@ -998,8 +1011,8 @@ export function SearchAdminPage({
   }
 
   async function saveSettings(): Promise<void> {
-    if (!token || !tenantSlug) {
-      setSettingsFeedback('Saving settings requires token and tenant slug.');
+    if (!expectedSessionId || !tenantSlug) {
+      setSettingsFeedback('Sign in to save search settings.');
       return;
     }
 
@@ -1037,7 +1050,7 @@ export function SearchAdminPage({
             config: mergedConfig
           }
         },
-        { token, tenantSlug, graphqlUrl, graphql }
+        { expectedSessionId, tenantSlug, graphqlUrl, graphql }
       );
       const settings = data.updateSearchSettings.settings;
       setSettingsFeedback('Search settings saved.');
@@ -1106,10 +1119,10 @@ export function SearchAdminPage({
           ))}
         </div>
       </header>
-      {!token || !tenantSlug ? (
+      {!expectedSessionId || !tenantSlug ? (
         <EmptyPanel
           title='Search admin package is ready for host wiring'
-          body='Pass token and tenantSlug from the Next admin host to enable diagnostics, rebuilds, and FTS preview.'
+          body='Sign in to use search diagnostics, rebuilds, and full-text search preview.'
         />
       ) : bootstrapLoading ? (
         <LoadingPanel label='Loading search control plane...' />
@@ -1146,7 +1159,7 @@ export function SearchAdminPage({
           preview={preview}
           previewBusy={previewBusy}
           previewError={previewError}
-          token={token}
+          expectedSessionId={expectedSessionId}
           tenantSlug={tenantSlug}
           graphqlUrl={graphqlUrl}
           graphql={graphql}
@@ -1181,7 +1194,7 @@ export function SearchAdminPage({
         />
       ) : activeTab === 'dictionaries' ? (
         <DictionariesPanel
-          token={token}
+          expectedSessionId={expectedSessionId}
           tenantSlug={tenantSlug}
           graphqlUrl={graphqlUrl}
           graphql={graphql}
@@ -1550,7 +1563,7 @@ function PlaygroundPanel(props: {
   preview: SearchPreviewPayload | null;
   previewBusy: boolean;
   previewError: string | null;
-  token: string | null;
+  expectedSessionId: string | null;
   tenantSlug: string | null;
   graphqlUrl?: string;
   graphql: AdminGraphqlExecutor;
@@ -1758,7 +1771,7 @@ function PlaygroundPanel(props: {
       {props.preview ? (
         <PreviewPanel
           payload={props.preview}
-          token={props.token}
+          expectedSessionId={props.expectedSessionId}
           tenantSlug={props.tenantSlug}
           graphqlUrl={props.graphqlUrl}
           graphql={props.graphql}
@@ -1889,7 +1902,7 @@ function AnalyticsPanel(props: {
 }
 
 function DictionariesPanel(props: {
-  token: string | null;
+  expectedSessionId: string | null;
   tenantSlug: string | null;
   graphqlUrl?: string;
   graphql: AdminGraphqlExecutor;
@@ -1910,7 +1923,7 @@ function DictionariesPanel(props: {
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!props.token || !props.tenantSlug) {
+    if (!props.expectedSessionId || !props.tenantSlug) {
       setSnapshot(null);
       setError(null);
       setLoading(false);
@@ -1925,7 +1938,7 @@ function DictionariesPanel(props: {
     void graphqlRequest<{
       searchDictionarySnapshot: SearchDictionarySnapshotPayload;
     }>(SEARCH_DICTIONARY_SNAPSHOT_QUERY, undefined, {
-      token: props.token,
+      expectedSessionId: props.expectedSessionId,
       tenantSlug: props.tenantSlug,
       graphqlUrl: props.graphqlUrl,
       graphql: props.graphql
@@ -1945,7 +1958,7 @@ function DictionariesPanel(props: {
     };
   }, [
     props.graphql,
-    props.token,
+    props.expectedSessionId,
     props.tenantSlug,
     props.graphqlUrl,
     refreshNonce
@@ -1956,8 +1969,8 @@ function DictionariesPanel(props: {
     variables: unknown,
     successMessage: string
   ): Promise<void> {
-    if (!props.token || !props.tenantSlug) {
-      setFeedback('Dictionary actions require token and tenant slug.');
+    if (!props.expectedSessionId || !props.tenantSlug) {
+      setFeedback('Sign in to manage search dictionaries.');
       return;
     }
 
@@ -1966,7 +1979,7 @@ function DictionariesPanel(props: {
 
     try {
       await graphqlRequest<TData>(query, variables, {
-        token: props.token,
+        expectedSessionId: props.expectedSessionId,
         tenantSlug: props.tenantSlug,
         graphqlUrl: props.graphqlUrl,
         graphql: props.graphql
@@ -2466,13 +2479,13 @@ function CatalogOptionDatalist(props: {
 
 function PreviewPanel({
   payload,
-  token,
+  expectedSessionId,
   tenantSlug,
   graphqlUrl,
   graphql
 }: {
   payload: SearchPreviewPayload;
-  token: string | null;
+  expectedSessionId: string | null;
   tenantSlug: string | null;
   graphqlUrl?: string;
   graphql: AdminGraphqlExecutor;
@@ -2531,7 +2544,7 @@ function PreviewPanel({
                 className='mt-4 inline-flex text-sm font-medium text-teal-700 hover:underline'
                 href={item.url}
                 onClick={(event) => {
-                  if (!payload.queryLogId || !token || !tenantSlug) return;
+                  if (!payload.queryLogId || !expectedSessionId || !tenantSlug) return;
                   event.preventDefault();
                   void graphqlRequest<{
                     trackSearchClick: { success: boolean };
@@ -2545,7 +2558,7 @@ function PreviewPanel({
                         href: item.url
                       }
                     },
-                    { token, tenantSlug, graphqlUrl, graphql }
+                    { expectedSessionId, tenantSlug, graphqlUrl, graphql }
                   ).finally(() => {
                     window.location.href = item.url!;
                   });

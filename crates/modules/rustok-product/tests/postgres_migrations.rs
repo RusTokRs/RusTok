@@ -1,12 +1,19 @@
 use rust_decimal::Decimal;
+use rustok_product::{
+    entities::product, index_channel_visibility::decode_product_visibility,
+    services::catalog::helpers::product_channel_visibility_condition,
+};
 use rustok_test_utils::{
     assert_postgres_column_contract as assert_column_contract,
     assert_postgres_column_missing as assert_column_missing,
     assert_postgres_table_missing as assert_table_missing,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
-use sea_orm_migration::MigratorTrait;
-use serde_json::Value;
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, Statement,
+};
+use sea_orm_migration::{MigratorTrait, SchemaManager};
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 #[path = "support/postgres.rs"]
 mod postgres;
@@ -57,6 +64,178 @@ async fn run_target_schema_checks() -> Result<(), Box<dyn std::error::Error>> {
         assert_target_schema(&db).await
     })
     .await
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn channel_visibility_migration_rejects_invalid_writes_and_preserves_history() {
+    with_product_postgres_database("rustok_product_visibility", |db| async move {
+        let migration = ProductMigrator::migrations()
+            .into_iter()
+            .find(|migration| {
+                migration.name() == "m20261202_000050_enforce_product_channel_visibility"
+            })
+            .ok_or("Product channel visibility migration must be registered")?;
+        let manager = SchemaManager::new(&db);
+        migration.down(&manager).await?;
+
+        let tenant_id = Uuid::from_u128(1);
+        let product_id = Uuid::from_u128(0x101);
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await?;
+        let invalid =
+            json!({"channel_visibility": {"allowed_channel_slugs": ["web", "é".repeat(51)]}});
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO products (id, tenant_id, metadata) VALUES ($1, $2, $3)",
+            [product_id.into(), tenant_id.into(), invalid.into()],
+        ))
+        .await?;
+        let historical = product::Entity::find_by_id(product_id)
+            .one(&db)
+            .await?
+            .ok_or("Product must exist before migration")?
+            .metadata;
+        assert!(decode_product_visibility(&historical).is_err());
+
+        migration.up(&manager).await?;
+        assert_channel_visibility_storage(&db, product_id, &historical).await
+    })
+    .await
+    .expect("Product channel visibility migration checks");
+}
+
+async fn set_product_metadata(
+    db: &DatabaseConnection,
+    product_id: Uuid,
+    metadata: &Value,
+) -> Result<(), sea_orm::DbErr> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE products SET metadata = $1 WHERE id = $2",
+        [metadata.clone().into(), product_id.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn assert_channel_visibility_storage(
+    db: &DatabaseConnection,
+    product_id: Uuid,
+    historical: &Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for metadata in [
+        json!({}),
+        json!({"channel_visibility": {"allowed_channel_slugs": []}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", "Äshop"]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["é".repeat(50)]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": (0..1024).map(|i| format!("store-{i}")).collect::<Vec<_>>()}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": (0..1025).map(|i| format!("store-{i}")).collect::<Vec<_>>()}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", 42]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", " shop"]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", ""]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": "web"}}),
+        json!({"channel_visibility": {}}),
+        json!({"channel_visibility": null}),
+        json!([]),
+        json!(null),
+        historical.clone(),
+    ] {
+        let valid: bool = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT rustok_product_channel_visibility_valid($1) AS valid",
+                [metadata.clone().into()],
+            ))
+            .await?
+            .ok_or("visibility validator must return a row")?
+            .try_get("", "valid")?;
+        assert_eq!(
+            valid,
+            decode_product_visibility(&metadata).is_ok(),
+            "{metadata}"
+        );
+    }
+
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE products SET vendor = 'historical row updated' WHERE id = $1",
+        [product_id.into()],
+    ))
+    .await?;
+    let before = product::Entity::find_by_id(product_id)
+        .one(db)
+        .await?
+        .ok_or("historical Product must exist after migration")?;
+    assert_eq!(&before.metadata, historical);
+    assert_eq!(before.vendor.as_deref(), Some("historical row updated"));
+
+    let invalid = json!({"channel_visibility": {"allowed_channel_slugs": [42]}});
+    let rejected_update = set_product_metadata(db, product_id, &invalid)
+        .await
+        .expect_err("Product metadata update must reject an invalid allowlist");
+    assert!(
+        rejected_update
+            .to_string()
+            .contains("Invalid Product channel visibility metadata")
+    );
+    assert_eq!(
+        product::Entity::find_by_id(product_id).one(db).await?,
+        Some(before.clone())
+    );
+
+    let rejected_insert = db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO products (id, tenant_id, metadata) VALUES ($1, $2, $3)",
+            [
+                Uuid::from_u128(0x102).into(),
+                before.tenant_id.into(),
+                invalid.into(),
+            ],
+        ))
+        .await
+        .expect_err("Product insert must reject an invalid allowlist");
+    assert!(
+        rejected_insert
+            .to_string()
+            .contains("Invalid Product channel visibility metadata")
+    );
+
+    for channel in [None, Some("web")] {
+        let visible = product::Entity::find_by_id(product_id)
+            .filter(product_channel_visibility_condition(
+                DbBackend::Postgres,
+                channel,
+            ))
+            .one(db)
+            .await?;
+        assert!(
+            visible.is_none(),
+            "historical invalid metadata matched {channel:?}"
+        );
+    }
+
+    let repaired = json!({"channel_visibility": {"allowed_channel_slugs": ["web"]}});
+    set_product_metadata(db, product_id, &repaired).await?;
+    for (channel, expected) in [(None, false), (Some("web"), true), (Some("mobile"), false)] {
+        let visible = product::Entity::find_by_id(product_id)
+            .filter(product_channel_visibility_condition(
+                DbBackend::Postgres,
+                channel,
+            ))
+            .one(db)
+            .await?;
+        assert_eq!(visible.is_some(), expected, "channel {channel:?}");
+    }
+    Ok(())
 }
 
 async fn run_storefront_query_plan_checks() -> Result<(), Box<dyn std::error::Error>> {
@@ -319,8 +498,9 @@ FROM products
 WHERE tenant_id = md5('product-plan-tenant-1')::uuid
   AND status = 'active'::product_status_enum
   AND published_at IS NOT NULL
+  AND rustok_product_channel_visibility_valid(products.metadata)
   AND COALESCE(
-      metadata #> '{channel_visibility,allowed_channel_slugs}',
+      products.metadata #> '{channel_visibility,allowed_channel_slugs}',
       '[]'::jsonb
   ) = '[]'::jsonb
 ORDER BY published_at DESC, created_at DESC
@@ -342,8 +522,9 @@ FROM products
 WHERE tenant_id = md5('product-plan-tenant-1')::uuid
   AND status = 'active'::product_status_enum
   AND published_at IS NOT NULL
+  AND rustok_product_channel_visibility_valid(products.metadata)
   AND COALESCE(
-      metadata #> '{channel_visibility,allowed_channel_slugs}',
+      products.metadata #> '{channel_visibility,allowed_channel_slugs}',
       '[]'::jsonb
   ) = '[]'::jsonb
 "#,

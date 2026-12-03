@@ -236,7 +236,7 @@ async fn run_ack_restart_proof(
         .into());
     }
 
-    drop(first_group);
+    first_group.shutdown().await?;
     first_transport.shutdown().await?;
     drop(first_transport);
 
@@ -270,6 +270,17 @@ async fn run_ack_restart_proof(
                 "restart changed the exact typed-event broker payload bytes",
             )
             .into());
+        }
+
+        let stale_ack_error = restarted_group
+            .acknowledge(&first_delivery)
+            .await
+            .expect_err("a restarted cursor must reject the token from the earlier delivery");
+        if !stale_ack_error
+            .to_string()
+            .contains("ack token does not match the outstanding Iggy consumer-group delivery")
+        {
+            return Err(invalid_data("an earlier delivery token must fail the cursor fence").into());
         }
 
         ensure_durable_outcome(
@@ -349,8 +360,10 @@ async fn run_ack_restart_proof(
     }
     .await;
 
+    let close_group = restarted_group.shutdown().await;
     let shutdown = restarted_transport.shutdown().await;
     let scenario = restarted_proof?;
+    close_group?;
     shutdown?;
     Ok(scenario)
 }
@@ -544,6 +557,7 @@ fn external_test_config() -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name("stream"),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

@@ -1,0 +1,80 @@
+use crate::model::{Route, View};
+use leptos::prelude::*;
+
+#[server(name = Load__MODULE_STEM__PublicRecords, prefix = "/api", endpoint = "__SLUG__/storefront-records")]
+pub(super) async fn load_public_records(
+    route: Route,
+    locale: Option<String>,
+) -> Result<View, ServerFnError> {
+    use crate::{
+        core::PAGE_SIZE,
+        model::{Page, Record},
+    };
+    use __OWNER__::{PublicRecord, PublicRecordReader};
+    use rustok_api::{
+        HostRuntimeContext, RequestContext, TenantContext,
+        localized_index::{LocalizedPublicSearch, LocalizedSearchTransport},
+    };
+
+    let unavailable = || ServerFnError::new("Public records are temporarily unavailable");
+    let host = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(|_| unavailable())?;
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(|_| unavailable())?;
+    let reader = PublicRecordReader::from_runtime(&host);
+    let to_record = |record: PublicRecord| Record {
+        id: record.id,
+        title: record.title,
+    };
+    match route {
+        Route::Missing => Ok(View::Record(None)),
+        Route::Detail(id) => {
+            let record = reader
+                .get(&tenant, &request, locale.as_deref(), id)
+                .await
+                .map_err(|_| unavailable())?;
+            Ok(View::Record(record.map(to_record)))
+        }
+        Route::Search { term, page } => {
+            let (page, has_more) = reader
+                .search(
+                    &tenant,
+                    &request,
+                    locale.as_deref(),
+                    LocalizedPublicSearch {
+                        first: PAGE_SIZE,
+                        term: &term,
+                        page: Some(page),
+                        transport: LocalizedSearchTransport::NativeServer,
+                    },
+                )
+                .await
+                .map_err(|_| unavailable())?;
+            Ok(View::List(Page {
+                items: page.items.into_iter().map(to_record).collect(),
+                has_more,
+                next_cursor: None,
+            }))
+        }
+        Route::Browse { after } => {
+            let page = reader
+                .list(
+                    &tenant,
+                    &request,
+                    locale.as_deref(),
+                    PAGE_SIZE,
+                    after.as_deref(),
+                )
+                .await
+                .map_err(|_| unavailable())?;
+            Ok(View::List(Page {
+                items: page.items.into_iter().map(to_record).collect(),
+                has_more: page.next_cursor.is_some(),
+                next_cursor: page.next_cursor,
+            }))
+        }
+    }
+}

@@ -1,0 +1,33 @@
+import type { storefrontGraphql } from '@/shared/lib/graphql';
+import { PAGE_SIZE, type Page, type RecordSummary, type Route } from './model';
+import { DETAIL, LIST } from './operations';
+
+type Result = { kind: 'list'; page: Page } | { kind: 'record'; record: RecordSummary | null };
+
+export async function load(
+  graphql: typeof storefrontGraphql,
+  route: Route,
+  locale: string,
+  tenant: string | null,
+): Promise<Result> {
+  if (route.kind === 'missing') return { kind: 'record', record: null };
+  if (route.kind === 'record') {
+    const { data, errors } = await graphql<{ storefront__MODULE_STEM__Record: RecordSummary | null }>({
+      query: DETAIL, tenant: tenant ?? undefined, variables: { id: route.id, locale }
+    });
+    if (errors?.length || !data || data.storefront__MODULE_STEM__Record === undefined) {
+      throw new Error(errors?.[0]?.message ?? 'Missing public record response');
+    }
+    return { kind: 'record', record: data.storefront__MODULE_STEM__Record };
+  }
+
+  const mode = route.kind === 'search'
+    ? { search: route.term, page: route.page }
+    : { after: route.after };
+  const { data, errors } = await graphql<{ storefront__MODULE_STEM__Records: Page }>({
+    query: LIST, tenant: tenant ?? undefined, variables: { first: PAGE_SIZE, locale, ...mode }
+  });
+  const result = data?.storefront__MODULE_STEM__Records;
+  if (errors?.length || !result) throw new Error(errors?.[0]?.message ?? 'Missing public records response');
+  return { kind: 'list', page: result };
+}

@@ -16,7 +16,7 @@ same digest for these independently varying authorities makes simultaneous
 tenant serving impossible. Simply ignoring the readiness revision would accept
 unattributed or stale observations.
 
-## Decision and sources of truth
+## Decision
 
 Keep one deployment ledger. The authenticated topology operator supplies a
 deployment intent digest, not tenant authorization. In the owner transaction,
@@ -36,7 +36,12 @@ neither receive nor derive tenant permissions. The owner reconstitutes and
 checks the deployment digest from the complete stored assignment set and
 requires exact live identity and observed assignment evidence.
 
-## Invariants and concurrency
+## Sources of truth and ownership
+
+The deployment ledger owns desired and observed topology. Tenant effective policy and
+installation/grant owners independently determine whether a particular caller can serve.
+
+## Invariants
 
 The desired and observed heads must agree and be converged; an incomplete,
 legacy, ambiguous, altered or superseded set denies serving. All assignments
@@ -58,6 +63,22 @@ derived revision, assignments, receipt, state and outbox in the existing owner
 transaction. Existing idempotency semantics remain tied to the original
 request; replay does not renew readiness.
 
+## Non-goals
+
+The deployment revision does not replace tenant policy, runtime request authorization, or the
+separate maintenance path.
+
+## Data, transaction, and concurrency boundary
+
+The deployment owner locks the active aggregate, reads the admitted identities and commits the
+readiness head in the owner transaction. Serving verifies matching desired and observed
+identity.
+
+## Events and projections
+
+Node observations and convergence are projections of one durable deployment intent. Tenant
+policy can advance independently.
+
 ## Migration and cutover
 
 Add a nullable constrained deployment intent digest to the reconciliation
@@ -77,7 +98,7 @@ and deployment intent define readiness. Channel and maintenance belong to
 tenant serving policy, not deployment readiness. Locale, currency and timezone
 do not determine readiness.
 
-## Events, failure semantics and non-goals
+## Failure semantics
 
 Existing reconciliation events carry the derived deployment revision; tenant
 policy events retain their own revision semantics. Storage and invalid
@@ -88,7 +109,7 @@ liveness, request context wiring, non-SQL effect commit fencing and continuous
 runtime liveness remain separate work. Native Auth/RBAC
 availability is unchanged.
 
-## Alternatives and verification
+## Alternatives considered
 
 A tenant ledger per tenant duplicates infrastructure observations, multiplies
 agent work and fails to model shared platform installations efficiently.
@@ -99,3 +120,13 @@ digest recomputation and tamper detection, desired/observed divergence,
 cross-tenant selection and differing policy revisions, transport compatibility,
 real concurrent reconciliation and cutover. Source tests are authored; runtime
 verification and full multi-tenant integration evidence remain outstanding.
+
+## Verification
+
+Exercise converged and incomplete assignments, mismatched readiness and policy revisions,
+preserved legacy rows, and denial while either owner lacks current evidence.
+
+## Consequences
+
+A tenant-policy change no longer forces every node to report a new deployment observation.
+Serving still fails closed when either authority refuses.

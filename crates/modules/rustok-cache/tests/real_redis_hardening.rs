@@ -155,7 +155,7 @@ async fn durable_invalidation_reaches_a_ready_redis_subscriber() {
             .consume_subscription_with_ready(
                 &subscribe_channel,
                 move || async move {
-                    let _ = ready_tx.send(());
+                    drop(ready_tx.send(()));
                 },
                 move |message| {
                     let message_tx = Arc::clone(&message_tx);
@@ -165,7 +165,7 @@ async fn durable_invalidation_reaches_a_ready_redis_subscriber() {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .take()
                         {
-                            let _ = sender.send(message);
+                            drop(sender.send(message));
                         }
                     }
                 },

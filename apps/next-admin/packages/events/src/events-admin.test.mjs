@@ -162,13 +162,14 @@ test('GraphQL queries expose the required schema fields', () => {
 test('saveEventDeliveryProfile sends profile input and returns clean update outcome', async () => {
   let calledQuery = null;
   let calledVars = null;
-  let calledToken = null;
+  let calledSession = null;
   let calledTenant = null;
 
-  const mockGraphqlRequest = async (query, vars, token, tenant) => {
+  const mockGraphqlRequest = async (query, vars, bearer, tenant, options) => {
     calledQuery = query;
     calledVars = vars;
-    calledToken = token;
+    assert.equal(bearer, undefined);
+    calledSession = options.expectedSessionId;
     calledTenant = tenant;
     return {
       updateEventDeliveryConfiguration: {
@@ -180,7 +181,7 @@ test('saveEventDeliveryProfile sends profile input and returns clean update outc
 
   const api = createApiModule(mockGraphqlRequest);
   const result = await api.saveEventDeliveryProfile('outbox_iggy', {
-    token: 'test-token',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'test-tenant'
   });
 
@@ -188,11 +189,11 @@ test('saveEventDeliveryProfile sends profile input and returns clean update outc
   assert.equal(result.restartRequired, true);
   assert.match(calledQuery, /updateEventDeliveryConfiguration/);
   assert.deepEqual(calledVars, { input: { profile: 'outbox_iggy' } });
-  assert.equal(calledToken, 'test-token');
+  assert.equal(calledSession, '11111111-1111-4111-8111-111111111111');
   assert.equal(calledTenant, 'test-tenant');
 });
 
-test('getEventsStatus propagates token and tenantSlug to gateway', async () => {
+test('getEventsStatus propagates session scope and tenantSlug to gateway', async () => {
   const mockStatus = {
     configuredProfile: 'outbox',
     iggyMode: 'none',
@@ -204,15 +205,16 @@ test('getEventsStatus propagates token and tenantSlug to gateway', async () => {
     availableTransports: ['outbox']
   };
 
-  const api = createApiModule(async (query, vars, token, tenant) => {
+  const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /eventsStatus/);
-    assert.equal(token, 'auth-token');
+    assert.equal(bearer, undefined);
+    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
     assert.equal(tenant, 'my-tenant');
     return { eventsStatus: mockStatus };
   });
 
   const res = await api.getEventsStatus({
-    token: 'auth-token',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'my-tenant'
   });
   assert.deepEqual(res, mockStatus);

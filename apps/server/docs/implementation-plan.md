@@ -1,5 +1,99 @@
 # Server App — Implementation Plan
 
+## Production and platform settings validation hardening (2026-11-28)
+
+Production database URIs must include an explicit URL-authority host. Query
+host overrides cannot replace a missing authority and are independently
+checked for local sockets, loopback addresses and placeholder domains.
+SuperAdmin and installer environment configuration now fails closed on
+non-Unicode values. The runtime host mode, event delivery profile and Alloy
+sandbox endpoint use the same UTF-8-aware optional environment reader.
+
+Settings validation now matches implemented runtime behavior: email providers
+are restricted to `smtp` and `none`; `general.site_url` cannot contain
+userinfo, query parameters or fragments; OAuth provider-array entries require
+an identifier and correctly typed optional client credentials.
+
+Regression tests were added but not executed. Maintainer verification remains
+pending: `cargo fmt --check`, `cargo check -p rustok-server`, and
+`cargo test -p rustok-server --lib`.
+
+## GraphQL Playground CSP and production exposure (2026-11-27)
+
+`GET /api/graphql` returned the async-graphql Playground HTML while the
+path-only API classifier applied `API_CSP`, blocking its bootstrap script,
+styles, CDN assets and GraphQL/WebSocket connections. The Playground also
+remained exposed in release/production builds despite being a developer tool.
+It is now disabled whenever production security mode is active. In
+non-production mode, the GET route receives a dedicated CSP with a nonce for
+the inline bootstrap, fixed jsDelivr/Google Fonts origins, same-origin HTTP and
+WebSocket connections, and no blanket `unsafe-inline` script allowance.
+Protocol-relative CDN URLs are normalized to HTTPS, template drift fails
+closed, and the nonce-bearing HTML is `no-store`. GraphQL POST and WebSocket
+routes retain strict API CSP.
+
+Focused policy and template regressions were added. Maintainer verification
+remains pending:
+- `cargo check -p rustok-server`
+- `cargo test -p rustok-server --lib graphql_playground_csp_is_dev_only_and_get_only`
+- `cargo test -p rustok-server --lib graphql_playground_html_nonces_inline_bootstrap_and_uses_https_cdn`
+- `cargo test -p rustok-server --lib graphql_playground_is_dev_only_no_store_and_requires_nonce`
+- `cargo test -p rustok-server --lib graphql_playground_document_receives_nonce_from_security_middleware`
+
+Tests and compilation were not run in this session.
+
+
+## OAuth browser document CSP and consent form repair (2026-11-27)
+
+The OAuth authorization and consent pages are HTML documents served from
+`/api/oauth/authorize` (GET) and `/api/oauth/consent` (POST). Path-only API
+classification had applied `form-action 'none'`, preventing the consent form
+from submitting, and the inline style blocks had no nonce. The main-server CSP
+now recognizes only those exact method/path pairs as browser documents and
+uses an isolated deny-by-default policy with `script-src 'none'`,
+`form-action 'self'`, and a per-response nonce for the trusted style element.
+The JSON `POST /api/oauth/authorize` and all other OAuth API methods remain on
+the strict API CSP. The outer middleware nonce is passed to the two HTML
+handlers and included in both consent and error-page style elements.
+
+Focused middleware and rendered-page regressions were added. Maintainer
+verification remains pending: `cargo check -p rustok-server`,
+`cargo test -p rustok-server --lib oauth_browser_documents_receive_nonce_and_form_safe_csp`,
+and `cargo test -p rustok-server --lib consent_page_escapes_fields_and_contains_expected_form_inputs`.
+Tests and compilation were not run in this session.
+
+
+## Admin-only RichText routing and static asset cache correctness (2026-11-27)
+
+The embedded admin shell requests the shared RichText adapter from the
+root-relative `/richtext/frame` path. The server previously mounted the
+content-owned router only through storefront composition, leaving admin-only
+profiles without that route. `embed-admin` now enables `richtext-assets`, and
+the host mounts the owner router exactly once when no storefront is embedded.
+
+Admin static assets now receive a one-year immutable cache only when their
+filenames carry a content fingerprint. Stable names such as `output.css`,
+`leptos-adapter.mjs`, and `asset-manifest.json` use ETag-backed revalidation;
+conditional 304 responses preserve that policy. Focused route and cache
+regressions were added. Maintainer verification remains pending:
+`cargo check -p rustok-server`,
+`cargo test -p rustok-server --lib admin_only_profile_serves_root_richtext_frame_assets`,
+and `cargo test -p rustok-server --lib stable_name_admin_assets_are_revalidated_after_deployments`.
+Tests and compilation were not run in this session.
+
+## Nonzero host listener port validation (2026-11-27)
+
+The host previously accepted port zero from YAML and `PORT`/`RUSTOK_PORT`
+because it is a valid `u16`, even though TCP interprets it as a request for an
+ephemeral listener. Both environment overrides and the final resolved
+`server.port` now reject zero and require `1..=65535`. Regression sources
+cover the environment parser and configured endpoint. Maintainer verification
+remains pending: `cargo check -p rustok-server`,
+`cargo test -p rustok-server --lib parse_server_port_rejects_zero`, and
+`cargo test -p rustok-server --lib resolve_server_endpoint_rejects_zero_configured_port`.
+Tests and compilation were not run in this session.
+
+
 ## GraphQL system diagnostic authority parity (2026-11-27)
 
 `sessionStats` now uses verified Auth application time and the same tenant,

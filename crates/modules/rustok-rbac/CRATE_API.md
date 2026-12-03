@@ -5,7 +5,7 @@
 
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `RbacModule` implementing `RusToKModule` (slug `"rbac"`, kind `ModuleKind::Core`, dependencies `["outbox"]`) and `MigrationSource`.
-- **Runtime Extensions**: Registers `SharedTenantRbacCatalog` providing builtin tenant RBAC catalogs.
+- **Runtime Extensions**: Registers `SharedTenantRbacCatalog` providing built-in role selection metadata and the canonical advertised static `Permission::CATALOG`; neither is live grant authority.
 - **Permission Decision Port**:
   - `RbacPermissionDecisionPort` (`rbac.permission_decision.v1`): Transport-neutral permission decision evaluator (`check_permissions`).
   - `RbacPermissionDecisionProvider` wrapping authoritative `PermissionResolver`.
@@ -15,11 +15,17 @@
     tenant/user graph read; the SeaORM adapter uses one SQL statement.
   - `RelationPermissionStore::cached_permissions_are_current` validates a
     candidate against current authority; the default compares a fresh typed read,
-    and SeaORM checks exact persisted vocabulary pairs. `PermissionCache::is_lookup_current`
-    rechecks the local generation after this asynchronous observation.
+    and SeaORM checks exact persisted vocabulary pairs with a typed fallback.
+    Every accepted fill and hit needs authority validation;
+    `PermissionCache::is_lookup_current` rechecks the local generation after
+    this asynchronous observation.
   - `PermissionCacheResolutionError<E>` distinguishes store failure from exhausted
     cache-generation validation. Cached resolution returns this typed error;
     runtime adapters must map it without creating an authorization decision.
+  - `static_actor_authority_covers_on`: observe the original membership/role
+    revision and effective coverage of an admitted human permission ceiling in
+    one statement. Missing subject, changed revision or uncovered grants deny;
+    observation errors propagate. No scope expansion or transaction fence.
   - `evaluate_all_permissions`, `evaluate_any_permission`, `evaluate_single_permission`
   - `authorize_all_permissions`, `authorize_any_permission`, `authorize_permission`
   - `check_all_permissions`, `check_any_permission`, `check_permission`
@@ -27,6 +33,11 @@
 - **Transaction-bound control-plane authority** (GraphQL feature):
   - `RbacLockedMutationAuthority::restrict_to` narrows live grants to admitted
     effective grants; a management alternative must remain in both sets.
+- **Artifact continuity revalidation**:
+  - `RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on`
+    rechecks the exact approved receipt on a caller-owned SQL-only commit tail
+    after earlier authority fences; it locks the current durable generation
+    without advancing it. It neither transfers grants nor proves actor authority.
 - **Role & Invalidation Management**:
   - Standalone PostgreSQL replacements acquire the existing role union in UUID
     order after the user fence. Bootstrap fences the exact system role before
@@ -40,7 +51,7 @@
 
 ## Domain Collaborations
 - **Core Platform Contract**: Reuses canonical `Permission` vocabulary from `rustok-api` and `rustok-core`.
-- **Database Migrations**: Applies migration history for RBAC relation tenant integrity, invalidation state, artifact permission catalogs, and localized presentations.
+- **Database Migrations**: Applies migration history for RBAC relation tenant integrity, invalidation state, artifact permission catalogs, permanent complete release admission seals, and localized presentations.
 - **Transactional Outbox**: Cooperates with `rustok-outbox` for role mutation events and invalidation broadcasts.
 
 ## Primary Public Types and Signatures

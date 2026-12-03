@@ -16,7 +16,9 @@ use rustok_api::{HOST_AUTHORITY_REQUIRED, Permission, has_effective_permission};
 use rustok_core::SecurityActorKind;
 
 use crate::auth::decode_access_token;
-use crate::extractors::auth::{resolve_current_user, resolve_current_user_from_access_token};
+use crate::extractors::auth::{
+    HttpUserAdmission, resolve_current_user, resolve_current_user_from_access_token,
+};
 use crate::host_authority::{take_host_authority, with_host_authority_scope};
 use crate::middleware::metrics_auth::is_observability_auth_path;
 use crate::middleware::tenant_route_policy::{TenantRouteScope, tenant_route_scope};
@@ -25,6 +27,11 @@ use crate::services::server_runtime_context::ServerAuthRuntime;
 
 const PAGES_AUTHORING_CACHE_CONTROL: &str = "private, no-store";
 const PAGES_AUTHORING_ROBOTS_POLICY: &str = "noindex, nofollow, noarchive";
+
+/// Evidence of the exact HTTP middleware admission. GraphQL must use the
+/// original task-local scope, not replace it with a second JWT resolution.
+#[derive(Clone)]
+pub(crate) struct AdmittedHttpRbacScope(pub(crate) RbacRequestScope);
 
 pub async fn resolve_optional(
     State(ctx): State<ServerAuthRuntime>,
@@ -196,10 +203,23 @@ pub async fn resolve_optional(
                 return auth_error_response(StatusCode::FORBIDDEN, message);
             }
 
-            rbac_scope = Some(RbacRequestScope::authenticated(
+            let scope = RbacRequestScope::authenticated(
                 &current_user,
                 current_user.access_token_expires_at,
-            ));
+            );
+            let Some(admission) = HttpUserAdmission::authenticated(&parts, current_user.clone())
+            else {
+                return pages_inline_authoring_response(
+                    auth_error_response(StatusCode::UNAUTHORIZED, "Missing or invalid token"),
+                    pages_inline_authoring,
+                    pages_inline_authoring_surface,
+                );
+            };
+            parts.extensions.insert(admission);
+            parts
+                .extensions
+                .insert(AdmittedHttpRbacScope(scope.clone()));
+            rbac_scope = Some(scope);
             let principal_context = AuthPrincipalContext::new(current_user.principal_kind);
             parts
                 .extensions
@@ -221,7 +241,9 @@ pub async fn resolve_optional(
                 pages_inline_authoring_surface,
             );
         }
-        Err(_) => {}
+        Err(_) => {
+            parts.extensions.insert(HttpUserAdmission::Anonymous);
+        }
     }
 
     if let Some(host_authority) = host_authority {
@@ -988,8 +1010,8 @@ mod tests {
             tenant_id: Uuid::nil(),
             role: rustok_core::UserRole::Customer,
             session_id: Uuid::new_v4(),
-            iss: config.issuer.clone(),
-            aud: config.audience.clone(),
+            iss: config.issuer().to_owned(),
+            aud: config.audience().to_owned(),
             exp: (now + 3600) as usize,
             iat: now as usize,
             client_id: None,

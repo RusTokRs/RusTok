@@ -1,12 +1,15 @@
 'use client';
 
+import { useCallback } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
 import type { GqlOpts, WorkflowResponse } from '../api/workflows';
-import { createWorkflow, updateWorkflow } from '../api/workflows';
+import { createWorkflow, getWorkflow, updateWorkflow } from '../api/workflows';
 
 const schema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -18,15 +21,27 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>;
 
-interface WorkflowFormPageProps {
-  workflow?: WorkflowResponse;
-  opts?: GqlOpts;
+export default function WorkflowFormPage({ workflowId }: { workflowId?: string }) {
+  const { graphqlScope: opts, scope, loading } = useDashboardSessionScope();
+  const load = useCallback(async () => {
+    if (!opts) throw new Error('Sign in to edit workflows.');
+    return workflowId ? getWorkflow(workflowId, opts) : null;
+  }, [opts, workflowId]);
+  const { result } = useAdminQuery(load);
+  if (loading || result.status === 'loading') return <p role='status'>Loading workflow…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  if (!opts) return null;
+  if (workflowId && !result.data) return <p>Workflow not found.</p>;
+
+  return <WorkflowForm key={JSON.stringify([scope?.key, workflowId])} workflow={result.data ?? undefined} opts={opts} />;
 }
 
-export default function WorkflowFormPage({
-  workflow,
-  opts = {}
-}: WorkflowFormPageProps) {
+interface WorkflowFormProps {
+  workflow?: WorkflowResponse;
+  opts: GqlOpts;
+}
+
+function WorkflowForm({ workflow, opts }: WorkflowFormProps) {
   const router = useRouter();
   const isEdit = !!workflow;
 

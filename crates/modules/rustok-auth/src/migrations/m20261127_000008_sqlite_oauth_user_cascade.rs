@@ -33,21 +33,30 @@ impl MigrationTrait for Migration {
             }
             DatabaseBackend::Sqlite => {
                 // Reserve the writer before validating retained identities.
-                db.execute_unprepared("UPDATE oauth_tokens SET revoked_at = revoked_at WHERE 0").await?;
-                if db.query_one_raw(Statement::from_string(
-                    DatabaseBackend::Sqlite,
-                    "SELECT 1 FROM oauth_tokens token WHERE token.user_id IS NOT NULL
+                db.execute_unprepared("UPDATE oauth_tokens SET revoked_at = revoked_at WHERE 0")
+                    .await?;
+                if db
+                    .query_one_raw(Statement::from_string(
+                        DatabaseBackend::Sqlite,
+                        "SELECT 1 FROM oauth_tokens token WHERE token.user_id IS NOT NULL
                      AND NOT EXISTS (SELECT 1 FROM users subject
                          WHERE subject.id = token.user_id AND subject.tenant_id = token.tenant_id)
                      LIMIT 1",
-                )).await?.is_some() {
+                    ))
+                    .await?
+                    .is_some()
+                {
                     return Err(DbErr::Migration(
                         "SQLite OAuth user cascade migration found orphan or cross-tenant token lineage; reconcile before retry".into(),
                     ));
                 }
                 db.execute_unprepared(SQLITE_CASCADE).await?;
             }
-            _ => return Err(DbErr::Custom("Unsupported OAuth user cascade database".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "Unsupported OAuth user cascade database".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -58,7 +67,9 @@ impl MigrationTrait for Migration {
             DatabaseBackend::Sqlite => Err(DbErr::Migration(
                 "SQLite OAuth user cascade cannot be downgraded safely".into(),
             )),
-            _ => Err(DbErr::Custom("Unsupported OAuth user cascade database".into())),
+            _ => Err(DbErr::Custom(
+                "Unsupported OAuth user cascade database".into(),
+            )),
         }
     }
 }
@@ -93,14 +104,22 @@ mod tests {
                 VALUES ('service', 'service', 'tenant', 'app', NULL, 'client_credentials', 'access');"
         ).await.unwrap();
         super::super::m20261126_000060_enforce_oauth_family_identity::Migration
-            .up(&SchemaManager::new(&db)).await.unwrap();
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         db
     }
 
     async fn count<C: ConnectionTrait>(db: &C, predicate: &str) -> i64 {
         db.query_one_raw(Statement::from_string(
-            DatabaseBackend::Sqlite, format!("SELECT COUNT(*) AS count FROM oauth_tokens WHERE {predicate}")
-        )).await.unwrap().unwrap().try_get("", "count").unwrap()
+            DatabaseBackend::Sqlite,
+            format!("SELECT COUNT(*) AS count FROM oauth_tokens WHERE {predicate}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     #[tokio::test]
@@ -108,28 +127,43 @@ mod tests {
         let db = fixture().await;
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared("DELETE FROM users WHERE id = 'user'").await.unwrap();
+        tx.execute_unprepared("DELETE FROM users WHERE id = 'user'")
+            .await
+            .unwrap();
         assert_eq!(count(&tx, "user_id = 'user'").await, 0);
         assert_eq!(count(&tx, "id IN ('other-root', 'service')").await, 2);
         tx.rollback().await.unwrap();
         assert_eq!(count(&db, "user_id = 'user'").await, 2);
 
-        db.execute_unprepared("DELETE FROM users WHERE id = 'user'").await.unwrap();
+        db.execute_unprepared("DELETE FROM users WHERE id = 'user'")
+            .await
+            .unwrap();
         assert_eq!(count(&db, "user_id = 'user'").await, 0);
         assert_eq!(count(&db, "1 = 1").await, 2);
-        db.execute_unprepared("INSERT INTO users VALUES ('user', 'tenant')").await.unwrap();
+        db.execute_unprepared("INSERT INTO users VALUES ('user', 'tenant')")
+            .await
+            .unwrap();
         assert_eq!(count(&db, "user_id = 'user'").await, 0);
-        db.execute_unprepared("DELETE FROM tenants WHERE id = 'tenant'").await.unwrap();
+        db.execute_unprepared("DELETE FROM tenants WHERE id = 'tenant'")
+            .await
+            .unwrap();
         assert_eq!(count(&db, "1 = 1").await, 0);
     }
 
     #[tokio::test]
     async fn sqlite_user_cascade_migration_rejects_existing_orphan_lineage() {
         let db = fixture().await;
-        db.execute_unprepared("DELETE FROM users WHERE id = 'user'").await.unwrap();
+        db.execute_unprepared("DELETE FROM users WHERE id = 'user'")
+            .await
+            .unwrap();
         assert_eq!(count(&db, "user_id = 'user'").await, 2);
         let error = Migration.up(&SchemaManager::new(&db)).await.unwrap_err();
-        assert!(error.to_string().contains("orphan or cross-tenant token lineage"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("orphan or cross-tenant token lineage"),
+            "{error}"
+        );
         assert_eq!(count(&db, "user_id = 'user'").await, 2);
     }
 }

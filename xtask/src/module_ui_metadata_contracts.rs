@@ -71,16 +71,9 @@ pub(crate) fn validate_module_ui_metadata_contract(
             "provides.storefront_ui.route_segment",
             storefront_ui.route_segment.as_deref(),
         )?;
-        validate_ui_surface_metadata_field(
-            slug,
-            "provides.storefront_ui.slot",
-            storefront_ui.slot.as_deref(),
-        )?;
-        validate_storefront_slot(
-            slug,
-            "provides.storefront_ui.slot",
-            storefront_ui.slot.as_deref().unwrap_or_default(),
-        )?;
+        if let Some(slot) = storefront_ui.slot.as_deref() {
+            validate_storefront_slot(slug, "provides.storefront_ui.slot", slot)?;
+        }
         validate_ui_surface_metadata_field(
             slug,
             "provides.storefront_ui.page_title",

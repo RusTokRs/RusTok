@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, Set, sea_query::OnConflict,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
+    QueryFilter, QuerySelect, Set, Statement, TransactionTrait, TryIntoModel,
+    sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use std::any::Any;
 use uuid::Uuid;
@@ -38,28 +39,23 @@ impl OutboxTransport {
     /// it crate-private avoids adding a second public raw-envelope entry point.
     /// New external domain code must publish through `TransactionalEventBus`;
     /// the existing instance compatibility API remains unchanged.
-    pub(crate) async fn write_envelope_in_tx<C>(txn: &C, envelope: EventEnvelope) -> Result<()>
-    where
-        C: ConnectionTrait,
-    {
-        let affected = entity::Entity::insert(Self::model_from_envelope(envelope, crate::database_now(txn).await?)?)
-            .exec_without_returning(txn)
-            .await?;
-        require_inserted_event(affected)
+    pub(crate) async fn write_envelope_in_tx(
+        txn: &DatabaseTransaction,
+        envelope: EventEnvelope,
+    ) -> Result<()> {
+        reserve_publication_relations(txn).await?;
+        let active = Self::model_from_envelope(envelope, crate::database_now(txn).await?)?;
+        insert_exact_event(txn, active).await
     }
 
     /// Writes one validated sealed contract event through an owner transaction.
-    pub(crate) async fn write_contract_envelope_in_tx<C>(
-        txn: &C,
+    pub(crate) async fn write_contract_envelope_in_tx(
+        txn: &DatabaseTransaction,
         envelope: ContractEventEnvelope,
-    ) -> Result<()>
-    where
-        C: ConnectionTrait,
-    {
-        let affected = entity::Entity::insert(Self::model_from_contract_envelope(envelope, crate::database_now(txn).await?)?)
-            .exec_without_returning(txn)
-            .await?;
-        require_inserted_event(affected)
+    ) -> Result<()> {
+        reserve_publication_relations(txn).await?;
+        let active = Self::model_from_contract_envelope(envelope, crate::database_now(txn).await?)?;
+        insert_exact_event(txn, active).await
     }
 
     /// Writes one sealed contract exactly once under its caller-supplied envelope ID.
@@ -68,13 +64,10 @@ impl OutboxTransport {
     /// only when its validated envelope scope and typed payload exactly match
     /// the requested publication. Timestamp and trace metadata are deliberately
     /// ignored because they are generated when the first writer wins.
-    pub(crate) async fn write_contract_envelope_once_in_tx<C>(
-        txn: &C,
+    pub(crate) async fn write_contract_envelope_once_in_tx(
+        txn: &DatabaseTransaction,
         envelope: ContractEventEnvelope,
-    ) -> std::result::Result<Uuid, ContractEventWriteOnceError>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> std::result::Result<Uuid, ContractEventWriteOnceError> {
         let envelope_id = envelope.id();
         if envelope_id.is_nil() {
             return Err(write_once_unavailable(
@@ -84,12 +77,20 @@ impl OutboxTransport {
             ));
         }
         let event_type = envelope.event_type().to_string();
-        let now = crate::database_now(txn).await
+        reserve_publication_relations(txn)
+            .await
+            .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
+        let now = crate::database_now(txn)
+            .await
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
         let active_model = Self::model_from_contract_envelope(envelope.clone(), now)
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
 
-        entity::Entity::insert(active_model)
+        let expected = active_model
+            .clone()
+            .try_into_model()
+            .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
+        let affected = entity::Entity::insert(active_model)
             .on_conflict(
                 OnConflict::column(entity::Column::Id)
                     .do_nothing()
@@ -98,8 +99,21 @@ impl OutboxTransport {
             .exec_without_returning(txn)
             .await
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
+        if affected == 1 {
+            verify_inserted_event(txn, &expected)
+                .await
+                .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
+            return Ok(envelope_id);
+        }
+        if affected != 0 {
+            return Err(write_once_unavailable(
+                envelope_id,
+                event_type.as_str(),
+                format!("unexpected affected row count: {affected}"),
+            ));
+        }
 
-        let stored = entity::Entity::find_by_id(envelope_id)
+        let stored = publication_replay_query(txn.get_database_backend(), envelope_id)
             .one(txn)
             .await
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?
@@ -110,6 +124,13 @@ impl OutboxTransport {
                     "canonical row missing after write-once insert",
                 )
             })?;
+
+        // A conflict is authoritative only if the existing source has a
+        // permanent identity witness. Missing evidence is unavailability,
+        // even when the requested event differs from the stored payload.
+        verify_reserved_identity(txn, envelope_id)
+            .await
+            .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
 
         if stored.event_type.as_str() != envelope.event_type()
             || stored.schema_version
@@ -146,25 +167,26 @@ impl OutboxTransport {
         }
     }
 
-    pub async fn write_to_outbox<C>(&self, txn: &C, envelope: EventEnvelope) -> Result<()>
-    where
-        C: ConnectionTrait,
-    {
+    pub async fn write_to_outbox(
+        &self,
+        txn: &DatabaseTransaction,
+        envelope: EventEnvelope,
+    ) -> Result<()> {
         Self::write_envelope_in_tx(txn, envelope).await
     }
 
-    pub async fn write_contract_to_outbox<C>(
+    pub async fn write_contract_to_outbox(
         &self,
-        txn: &C,
+        txn: &DatabaseTransaction,
         envelope: ContractEventEnvelope,
-    ) -> Result<()>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> Result<()> {
         Self::write_contract_envelope_in_tx(txn, envelope).await
     }
 
-    fn model_from_envelope(envelope: EventEnvelope, now: DateTime<Utc>) -> Result<entity::ActiveModel> {
+    fn model_from_envelope(
+        envelope: EventEnvelope,
+        now: DateTime<Utc>,
+    ) -> Result<entity::ActiveModel> {
         envelope
             .validate_registered_schema()
             .map_err(|error| Error::Validation(error.to_string()))?;
@@ -192,7 +214,14 @@ impl OutboxTransport {
         let event_type = envelope.event_type().to_string();
         let schema_version = envelope.schema_version();
         let payload = serde_json::to_value(&envelope)?;
-        Self::model(id, Some(tenant_id), event_type, schema_version, payload, now)
+        Self::model(
+            id,
+            Some(tenant_id),
+            event_type,
+            schema_version,
+            payload,
+            now,
+        )
     }
 
     fn model(
@@ -239,6 +268,47 @@ impl OutboxTransport {
     }
 }
 
+// Owner locks may already be held. Reserve every relation mode needed by
+// insertion, the identity trigger and readback without waiting on DDL.
+// SQLite reserves the writer before observing time without firing row triggers.
+async fn reserve_publication_relations(txn: &impl ConnectionTrait) -> Result<()> {
+    match txn.get_database_backend() {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_event_identities IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
+        }
+        _ => {
+            return Err(Error::Validation(
+                "unsupported outbox publication backend".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+// A conflicting INSERT does not itself pin the winning row for the rest
+// of the transaction. Protect that immutable identity against retention
+// until the owner commits, without waiting behind a concurrent row owner.
+fn publication_replay_query(backend: DbBackend, event_id: Uuid) -> sea_orm::Select<entity::Entity> {
+    let query = entity::Entity::find_by_id(event_id);
+    if backend == DbBackend::Postgres {
+        query.lock_with_behavior(LockType::KeyShare, LockBehavior::Nowait)
+    } else {
+        // Canonical SQLite publication already reserves the writer.
+        query
+    }
+}
+
 // Unconditional publication is not write-once replay. A suppressed/zero-row insert
 // cannot acknowledge an owner mutation whose required event was never persisted.
 fn require_inserted_event(affected: u64) -> Result<()> {
@@ -248,8 +318,62 @@ fn require_inserted_event(affected: u64) -> Result<()> {
     Ok(())
 }
 
+// The caller owns the transaction and must roll it back on any write error.
+async fn insert_exact_event(txn: &impl ConnectionTrait, active: entity::ActiveModel) -> Result<()> {
+    let expected = active.clone().try_into_model()?;
+    let affected = entity::Entity::insert(active)
+        .exec_without_returning(txn)
+        .await?;
+    require_inserted_event(affected)?;
+    verify_inserted_event(txn, &expected).await
+}
+
+async fn verify_inserted_event(txn: &impl ConnectionTrait, expected: &entity::Model) -> Result<()> {
+    let stored = entity::Entity::find_by_id(expected.id).one(txn).await?;
+    if stored.as_ref() != Some(expected) {
+        return Err(Error::External(format!(
+            "outbox event {} insert readback mismatch",
+            expected.id
+        )));
+    }
+    verify_reserved_identity(txn, expected.id).await
+}
+
+// The permanent UUID witness is independent of the retained source row.
+async fn verify_reserved_identity(txn: &impl ConnectionTrait, event_id: Uuid) -> Result<()> {
+    let backend = txn.get_database_backend();
+    let (sql, value) = match backend {
+        DbBackend::Postgres => (
+            "SELECT event_id FROM outbox_event_identities WHERE event_id = $1",
+            sea_orm::Value::from(event_id),
+        ),
+        DbBackend::Sqlite => (
+            "SELECT event_id FROM outbox_event_identities WHERE event_id = ?",
+            sea_orm::Value::from(event_id.simple().to_string()),
+        ),
+        _ => {
+            return Err(Error::Validation(
+                "unsupported outbox identity backend".into(),
+            ));
+        }
+    };
+    if txn
+        .query_one_raw(Statement::from_sql_and_values(backend, sql, [value]))
+        .await?
+        .is_none()
+    {
+        return Err(Error::External(format!(
+            "outbox event {event_id} permanent identity reservation is missing"
+        )));
+    }
+    Ok(())
+}
+
 fn same_root_publication(stored: &EventEnvelope, expected: &EventEnvelope) -> bool {
-    stored.id == expected.id
+    // Generated metadata need not match, but the persisted envelope must
+    // still satisfy the registered schema before acknowledging a replay.
+    stored.validate_registered_schema().is_ok()
+        && stored.id == expected.id
         && stored.correlation_id == expected.correlation_id
         && stored.causation_id == expected.causation_id
         && stored.tenant_id == expected.tenant_id
@@ -314,7 +438,12 @@ impl EventTransport for OutboxTransport {
             ))
         })?;
         let payload_envelope = envelope.clone();
-        let active_model = Self::model_from_envelope(envelope, crate::database_now(&self.db).await?)?;
+        // Keep time sampling, insertion and readback inside the same
+        // transaction and reserve the eventual writer before sampling.
+        let txn = self.db.begin().await?;
+        reserve_publication_relations(&txn).await?;
+        let active_model = Self::model_from_envelope(envelope, crate::database_now(&txn).await?)?;
+        let expected = active_model.clone().try_into_model()?;
 
         let affected = entity::Entity::insert(active_model)
             .on_conflict(
@@ -322,9 +451,11 @@ impl EventTransport for OutboxTransport {
                     .do_nothing()
                     .to_owned(),
             )
-            .exec_without_returning(&self.db)
+            .exec_without_returning(&txn)
             .await?;
         if affected == 1 {
+            verify_inserted_event(&txn, &expected).await?;
+            txn.commit().await?;
             return Ok(());
         }
         if affected != 0 {
@@ -333,8 +464,8 @@ impl EventTransport for OutboxTransport {
             )));
         }
 
-        let stored = entity::Entity::find_by_id(envelope_id)
-            .one(&self.db)
+        let stored = publication_replay_query(txn.get_database_backend(), envelope_id)
+            .one(&txn)
             .await?
             .ok_or_else(|| Error::NotFound(format!("sys_event {envelope_id}")))?;
         // Idempotent replay compares canonical facts only. Generated
@@ -356,6 +487,8 @@ impl EventTransport for OutboxTransport {
                 "outbox event id {envelope_id} already belongs to different canonical facts"
             )));
         }
+        verify_reserved_identity(&txn, envelope_id).await?;
+        txn.commit().await?;
         Ok(())
     }
 
@@ -365,36 +498,101 @@ impl EventTransport for OutboxTransport {
                 "outbox event_id must not be nil".to_string(),
             ));
         }
-        // An unfenced ACK may complete only an unclaimed pending row.
-        // Relay claims require the exact owner token and timestamp.
+        // Keep the ACK transition and exact readback in one transaction.
+        // Relay claims and unresolved attempts are never stolen by this path.
+        let txn = self.db.begin().await?;
+        // Acquire the source before sampling its completion time. A late
+        // ACK must not wait behind a relay/consumer and then publish an old
+        // dispatched_at that makes the event prematurely eligible for retention.
+        let query = entity::Entity::find_by_id(event_id);
+        let before = match txn.get_database_backend() {
+            DbBackend::Postgres => {
+                // Row NOWAIT does not cover relation admission or a later
+                // UPDATE lock upgrade. Reserve the eventual write mode first.
+                txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT")
+                    .await?;
+                query
+                    .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                    .one(&txn)
+                    .await?
+            }
+            DbBackend::Sqlite => {
+                txn.execute_unprepared("UPDATE sys_events SET claimed_at = claimed_at WHERE 1 = 0")
+                    .await?;
+                query.one(&txn).await?
+            }
+            _ => return Err(Error::Validation("unsupported outbox ACK backend".into())),
+        }
+        .ok_or_else(|| Error::NotFound(format!("sys_event {event_id}")))?;
+        if txn.get_database_backend() == DbBackend::Postgres {
+            // The state guard and both ACK predicates read dispatch history.
+            // Never wait on a later relation while the source row is held.
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
+        }
+        let now = crate::database_now(&txn).await?;
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(event_id))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
             .filter(entity::Column::ClaimedBy.is_null())
             .filter(entity::Column::ClaimedAt.is_null())
+            .filter(Expr::cust("NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')"))
             .set(entity::ActiveModel {
                 status: Set(SysEventStatus::Dispatched),
-                dispatched_at: Set(Some(crate::database_now(&self.db).await?)),
+                dispatched_at: Set(Some(now)),
                 claimed_by: Set(None),
                 claimed_at: Set(None),
                 last_error: Set(None),
                 next_attempt_at: Set(None),
                 ..Default::default()
             })
-            .exec(&self.db)
+            .exec(&txn)
             .await?;
         if result.rows_affected == 1 {
+            let stored = entity::Entity::find_by_id(event_id)
+                .one(&txn)
+                .await?
+                .ok_or_else(|| Error::NotFound(format!("sys_event {event_id}")))?;
+            let mut expected = before;
+            expected.status = SysEventStatus::Dispatched;
+            expected.dispatched_at = Some(now);
+            expected.claimed_by = None;
+            expected.claimed_at = None;
+            expected.last_error = None;
+            expected.next_attempt_at = None;
+            if stored != expected {
+                return Err(Error::External(format!(
+                    "outbox event {event_id} ACK readback mismatch"
+                )));
+            }
+            txn.commit().await?;
             return Ok(());
         }
-        // Distinguish an idempotent re-acknowledgement from a real state
-        // conflict without ever overwriting the current state.
-        let stored = entity::Entity::find_by_id(event_id)
-            .one(&self.db)
+        if result.rows_affected != 0 {
+            return Err(Error::External(format!(
+                "outbox event {event_id} ACK affected an unexpected row count"
+            )));
+        }
+        // Status alone is not proof of completion: an unresolved attempt
+        // must also block the idempotent ACK path. Read both in one snapshot.
+        if entity::Entity::find_by_id(event_id)
+            .filter(entity::Column::Status.eq(SysEventStatus::Dispatched))
+            .filter(entity::Column::ClaimedBy.is_null())
+            .filter(entity::Column::ClaimedAt.is_null())
+            .filter(Expr::cust("NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')"))
+            .one(&txn).await?.is_some()
+        {
+            txn.commit().await?;
+            return Ok(());
+        }
+        entity::Entity::find_by_id(event_id)
+            .one(&txn)
             .await?
             .ok_or_else(|| Error::NotFound(format!("sys_event {event_id}")))?;
-        if stored.status == SysEventStatus::Dispatched {
-            return Ok(());
-        }
         Err(Error::Validation(format!(
             "outbox event {event_id} cannot be acknowledged from its current state"
         )))
@@ -439,6 +637,22 @@ mod tests {
     use super::{
         OutboxTransport, require_inserted_event, same_contract_publication, same_root_publication,
     };
+
+    #[test]
+    fn publication_replay_pins_postgres_source_without_waiting() {
+        use sea_orm::{DbBackend, QueryTrait};
+
+        let id = Uuid::new_v4();
+        let postgres = super::publication_replay_query(DbBackend::Postgres, id)
+            .build(DbBackend::Postgres)
+            .to_string();
+        assert!(postgres.contains("FOR KEY SHARE NOWAIT"), "{postgres}");
+
+        let sqlite = super::publication_replay_query(DbBackend::Sqlite, id)
+            .build(DbBackend::Sqlite)
+            .to_string();
+        assert!(!sqlite.contains("FOR KEY SHARE"), "{sqlite}");
+    }
 
     #[test]
     fn unconditional_publication_rejects_zero_or_multiple_inserted_rows() {
@@ -487,6 +701,111 @@ mod tests {
             user_id: Uuid::new_v4(),
         };
         assert!(!same_root_publication(&first, &different_facts));
+    }
+
+    #[test]
+    fn root_replay_comparison_rejects_invalid_persisted_trace_metadata() {
+        let expected = envelope();
+        let mut stored = expected.clone();
+        stored.trace_id = Some("x".repeat(513));
+        assert!(stored.validate_registered_schema().is_err());
+        assert!(!same_root_publication(&stored, &expected));
+
+        stored.trace_id = Some("valid-trace".to_string());
+        assert!(same_root_publication(&stored, &expected));
+    }
+
+    #[tokio::test]
+    async fn publication_writer_reservation_does_not_update_existing_events() {
+        use rustok_core::events::EventTransport;
+        use sea_orm::{ConnectionTrait, Database, EntityTrait, TransactionTrait};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        crate::SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let transport = OutboxTransport::new(db.clone());
+        let existing = envelope();
+        transport.publish(existing.clone()).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_publication_synthetic_update BEFORE UPDATE ON sys_events
+             BEGIN SELECT RAISE(ABORT, 'unexpected publication update'); END",
+        )
+        .await
+        .unwrap();
+        transport.publish(existing).await.unwrap();
+        let fresh = envelope();
+        let txn = db.begin().await.unwrap();
+        transport
+            .write_to_outbox(&txn, fresh.clone())
+            .await
+            .unwrap();
+        txn.rollback().await.unwrap();
+        assert!(
+            crate::entity::Entity::find_by_id(fresh.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        transport.publish(fresh).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn root_publication_requires_permanent_identity_witness() {
+        use rustok_core::events::EventTransport;
+        use sea_orm::{ConnectionTrait, Database, EntityTrait};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        crate::SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let transport = OutboxTransport::new(db.clone());
+        let valid = envelope();
+        transport.publish(valid.clone()).await.unwrap();
+        transport.publish(valid).await.unwrap();
+
+        db.execute_unprepared("DROP TRIGGER outbox_event_identity_reserve")
+            .await
+            .unwrap();
+        let missing = envelope();
+        let error = transport
+            .publish(missing.clone())
+            .await
+            .expect_err("publication must not commit without a permanent witness");
+        assert!(
+            error
+                .to_string()
+                .contains("permanent identity reservation is missing")
+        );
+        assert!(
+            crate::entity::Entity::find_by_id(missing.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Simulate historical source data written without the trigger.
+        let now = crate::database_now(&db).await.unwrap();
+        let row = OutboxTransport::model_from_envelope(missing.clone(), now).unwrap();
+        crate::entity::Entity::insert(row)
+            .exec_without_returning(&db)
+            .await
+            .unwrap();
+        let error = transport
+            .publish(missing)
+            .await
+            .expect_err("exact replay must not confirm an unreserved identity");
+        assert!(
+            error
+                .to_string()
+                .contains("permanent identity reservation is missing")
+        );
     }
 
     #[test]

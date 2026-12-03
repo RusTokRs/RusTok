@@ -102,20 +102,36 @@ impl MigrationTrait for Migration {
             DatabaseBackend::Postgres => {
                 // Freeze parent identity and both evidence tables during
                 // validation and installation, in parent-first order.
-                db.execute_unprepared("LOCK TABLE users, sessions, session_refresh_history IN ACCESS EXCLUSIVE MODE").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE users, sessions, session_refresh_history IN ACCESS EXCLUSIVE MODE",
+                )
+                .await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("UPDATE sessions SET token_hash = token_hash WHERE 0").await?;
+                db.execute_unprepared("UPDATE sessions SET token_hash = token_hash WHERE 0")
+                    .await?;
             }
-            _ => return Err(DbErr::Custom("Unsupported session evidence database".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "Unsupported session evidence database".into(),
+                ));
+            }
         }
-        if db.query_one_raw(Statement::from_string(backend, INVALID_SESSIONS)).await?.is_some() {
+        if db
+            .query_one_raw(Statement::from_string(backend, INVALID_SESSIONS))
+            .await?
+            .is_some()
+        {
             return Err(DbErr::Migration("Session evidence migration found missing or cross-tenant user; reconcile before retry".into()));
         }
         match backend {
-            DatabaseBackend::Postgres => { db.execute_unprepared(POSTGRES_GUARDS).await?; }
+            DatabaseBackend::Postgres => {
+                db.execute_unprepared(POSTGRES_GUARDS).await?;
+            }
             DatabaseBackend::Sqlite => {
-                for sql in SQLITE_GUARDS { db.execute_unprepared(sql).await?; }
+                for sql in SQLITE_GUARDS {
+                    db.execute_unprepared(sql).await?;
+                }
             }
             _ => unreachable!("backend checked"),
         }
@@ -123,7 +139,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Session evidence integrity cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "Session evidence integrity cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -156,7 +174,9 @@ mod tests {
 
     fn invalid_writes() -> Vec<String> {
         vec![
-            format!("INSERT INTO sessions VALUES ('{S2}', '{OTHER}', '{U}', 'foreign', '2026-01-01')"),
+            format!(
+                "INSERT INTO sessions VALUES ('{S2}', '{OTHER}', '{U}', 'foreign', '2026-01-01')"
+            ),
             format!("UPDATE sessions SET tenant_id = '{OTHER}' WHERE id = '{S}'"),
             format!("UPDATE sessions SET id = '{S2}' WHERE id = '{S}'"),
             format!("UPDATE sessions SET created_at = '2026-01-02' WHERE id = '{S}'"),
@@ -168,18 +188,33 @@ mod tests {
     }
 
     async fn count<C: ConnectionTrait>(db: &C, table: &str) -> i64 {
-        db.query_one_raw(Statement::from_string(db.get_database_backend(), format!("SELECT COUNT(*) AS count FROM {table}")))
-            .await.unwrap().unwrap().try_get("", "count").unwrap()
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT COUNT(*) AS count FROM {table}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     #[tokio::test]
     async fn sqlite_session_evidence_is_immutable_and_cascades_only_with_parent() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON")
+            .await
+            .unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         db.execute_unprepared(&fixture_sql()).await.unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
-        db.execute_unprepared(&format!("INSERT INTO sessions VALUES ('{S2}', '{T}', '{U}', 'other-current', '2026-01-01')")).await.unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO sessions VALUES ('{S2}', '{T}', '{U}', 'other-current', '2026-01-01')"
+        ))
+        .await
+        .unwrap();
         for sql in invalid_writes().into_iter().chain([
             format!("UPDATE OR REPLACE sessions SET token_hash = 'other-current' WHERE id = '{S}'"),
             format!("INSERT OR REPLACE INTO sessions VALUES ('{S}', '{T}', '{U}', 'replacement', '2026-01-02')"),
@@ -195,13 +230,19 @@ mod tests {
         db.execute_unprepared(&format!(
             "INSERT INTO session_refresh_history VALUES ('current', '{S}', '2026-01-03');
              UPDATE sessions SET token_hash = 'successor' WHERE id = '{S}'"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("DELETE FROM users WHERE id = '{U}'")).await.unwrap();
+        tx.execute_unprepared(&format!("DELETE FROM users WHERE id = '{U}'"))
+            .await
+            .unwrap();
         assert_eq!(count(&tx, "session_refresh_history").await, 0);
         tx.rollback().await.unwrap();
         assert_eq!(count(&db, "session_refresh_history").await, 2);
-        db.execute_unprepared(&format!("DELETE FROM sessions WHERE id = '{S}'")).await.unwrap();
+        db.execute_unprepared(&format!("DELETE FROM sessions WHERE id = '{S}'"))
+            .await
+            .unwrap();
         assert_eq!(count(&db, "session_refresh_history").await, 0);
     }
 
@@ -209,36 +250,66 @@ mod tests {
     async fn sqlite_session_evidence_migration_rejects_dirty_tenant_identity() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(&fixture_sql()).await.unwrap();
-        db.execute_unprepared(&format!("UPDATE sessions SET tenant_id = '{OTHER}'")).await.unwrap();
-        assert!(Migration.up(&SchemaManager::new(&db)).await.unwrap_err().to_string().contains("cross-tenant user"));
+        db.execute_unprepared(&format!("UPDATE sessions SET tenant_id = '{OTHER}'"))
+            .await
+            .unwrap();
+        assert!(
+            Migration
+                .up(&SchemaManager::new(&db))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("cross-tenant user")
+        );
         assert_eq!(count(&db, "session_refresh_history").await, 1);
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_session_evidence_is_immutable_and_cascades_only_with_parent() {
-        let db: DatabaseConnection = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db: DatabaseConnection =
+            Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
         let schema = format!("session_evidence_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx.execute_unprepared(&fixture_sql()).await.unwrap();
-        super::super::m20261127_000010_fence_session_history_parents::Migration.up(&SchemaManager::new(&tx)).await.unwrap();
+        super::super::m20261127_000010_fence_session_history_parents::Migration
+            .up(&SchemaManager::new(&tx))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
         tx.commit().await.unwrap();
 
-        for sql in invalid_writes().into_iter().chain(["TRUNCATE session_refresh_history".into()]) {
+        for sql in invalid_writes()
+            .into_iter()
+            .chain(["TRUNCATE session_refresh_history".into()])
+        {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(tx.execute_unprepared(&sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert_eq!(count(&tx, "session_refresh_history").await, 1);
-        tx.execute_unprepared(&format!("DELETE FROM users WHERE id = '{U}'")).await.unwrap();
+        tx.execute_unprepared(&format!("DELETE FROM users WHERE id = '{U}'"))
+            .await
+            .unwrap();
         assert_eq!(count(&tx, "session_refresh_history").await, 0);
         tx.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

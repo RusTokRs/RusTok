@@ -3,7 +3,8 @@ use async_graphql::{ComplexObject, Context, Enum, FieldError, InputObject, Resul
 use chrono::{DateTime, Utc};
 use rustok_api::{
     AuthContext, Patch, Permission, RichTextDocument, RichTextView, TenantContext,
-    graphql::GraphQLError, has_any_effective_permission,
+    graphql::{GraphQLError, require_live_graphql_read, require_module_enabled},
+    has_effective_permission,
 };
 use rustok_core::SecurityContext;
 use rustok_profiles::GqlProfileSummary;
@@ -235,18 +236,20 @@ impl GqlPost {
         page: Option<u64>,
         per_page: Option<u64>,
     ) -> Result<GqlModerationCommentList> {
-        let auth = require_comment_moderator(ctx)?;
+        let auth = require_live_graphql_read(ctx, self.tenant_id).await?;
+        let security = comment_moderation_security(auth)?;
+        require_module_enabled(ctx, "blog").await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let runtime = ctx.data::<BlogGraphqlRuntimeData>()?;
         let request_tenant = ctx.data::<TenantContext>()?;
-        ensure_comment_tenant_binding(request_tenant, &auth, self.tenant_id)?;
+        ensure_comment_tenant_binding(request_tenant, auth, self.tenant_id)?;
         let requested_locale = comment_locale(locale.as_deref(), &self.effective_locale);
         let service = runtime.comment_service(db.clone());
 
         let (items, total) = service
             .list_for_post_with_locale_fallback(
                 self.tenant_id,
-                SecurityContext::system(),
+                security,
                 self.id,
                 ListCommentsFilter {
                     locale: Some(requested_locale),
@@ -259,6 +262,10 @@ impl GqlPost {
             .await
             .map_err(crate::error::public::to_graphql_error)?;
 
+        // Do not release a moderation queue if the admission changed during
+        // the owner read. Public comments retain their own publication policy.
+        require_module_enabled(ctx, "blog").await?;
+        require_live_graphql_read(ctx, self.tenant_id).await?;
         Ok(GqlModerationCommentList {
             items: items.into_iter().map(Into::into).collect(),
             total,
@@ -286,17 +293,22 @@ fn post_comment_fallback_locale<'a>(
     Ok(tenant.default_locale.as_str())
 }
 
-fn require_comment_moderator(ctx: &Context<'_>) -> Result<AuthContext> {
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
-        .clone();
-    if !has_any_effective_permission(&auth.permissions, &[Permission::COMMENTS_MODERATE]) {
+fn comment_moderation_security(auth: &AuthContext) -> Result<SecurityContext> {
+    // Owner queue reads require both moderation visibility and list access.
+    // Never manufacture the missing list grant through system authority.
+    if ![Permission::COMMENTS_MODERATE, Permission::COMMENTS_LIST]
+        .iter()
+        .all(|permission| has_effective_permission(&auth.permissions, permission))
+    {
         return Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: comments:moderate required",
+            "Permission denied: comments:moderate and comments:list required",
         ));
     }
-    Ok(auth)
+    Ok(rustok_core::security_context_from_access_token(
+        auth.user_id,
+        &auth.grant_type,
+        &auth.permissions,
+    ))
 }
 
 fn ensure_comment_tenant_binding(
@@ -776,131 +788,4 @@ impl From<crate::dto::BulkOperationResult> for GqlBulkOperationResult {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{DomainUpdatePostInput, UpdatePostInput};
-    use async_graphql::MaybeUndefined;
-    use rustok_api::{Patch, RichTextDocument};
-    use uuid::Uuid;
-
-    #[test]
-    fn update_post_input_conversion_preserves_canonical_content() {
-        let canonical = RichTextDocument::single_paragraph("canonical update");
-        let input = UpdatePostInput {
-            locale: Some("en".to_string()),
-            title: Some("Title".to_string()),
-            content: Some(canonical.clone()),
-            excerpt: MaybeUndefined::Undefined,
-            slug: None,
-            tags: None,
-            category_id: MaybeUndefined::Undefined,
-            featured_image_url: MaybeUndefined::Undefined,
-            seo_title: MaybeUndefined::Undefined,
-            seo_description: MaybeUndefined::Undefined,
-            channel_slugs: None,
-            version: 1,
-            scheduled_at: MaybeUndefined::Undefined,
-        };
-        let domain: DomainUpdatePostInput = input.try_into().expect("valid update input converts");
-        assert_eq!(domain.content, Some(canonical));
-    }
-
-    #[test]
-    fn update_post_input_conversion_preserves_patch_and_revision_semantics() {
-        let canonical = RichTextDocument::single_paragraph("canonical update");
-        let input = UpdatePostInput {
-            locale: Some("ru".to_string()),
-            title: Some("Заголовок".to_string()),
-            content: Some(canonical.clone()),
-            excerpt: MaybeUndefined::Null,
-            slug: Some("post".to_string()),
-            tags: Some(vec!["tag".to_string()]),
-            category_id: MaybeUndefined::Value(Uuid::nil()),
-            featured_image_url: MaybeUndefined::Undefined,
-            seo_title: MaybeUndefined::Value("SEO".to_string()),
-            seo_description: MaybeUndefined::Null,
-            channel_slugs: Some(vec!["web".to_string()]),
-            version: 7,
-            scheduled_at: MaybeUndefined::Undefined,
-        };
-        let domain: DomainUpdatePostInput = input.try_into().expect("valid update input converts");
-        assert_eq!(domain.content, Some(canonical));
-        assert_eq!(domain.excerpt, Patch::Clear);
-        assert_eq!(domain.category_id, Patch::Set(Uuid::nil()));
-        assert_eq!(domain.featured_image_url, Patch::Keep);
-        assert_eq!(domain.seo_description, Patch::Clear);
-        assert!(domain.metadata.is_none());
-        assert_eq!(domain.version, 7);
-    }
-
-    #[test]
-    fn update_post_input_conversion_rejects_invalid_scheduled_at() {
-        let input = UpdatePostInput {
-            locale: None,
-            title: None,
-            content: None,
-            excerpt: MaybeUndefined::Undefined,
-            slug: None,
-            tags: None,
-            category_id: MaybeUndefined::Undefined,
-            featured_image_url: MaybeUndefined::Undefined,
-            seo_title: MaybeUndefined::Undefined,
-            seo_description: MaybeUndefined::Undefined,
-            channel_slugs: None,
-            version: 1,
-            scheduled_at: MaybeUndefined::Value("next friday".to_string()),
-        };
-        assert!(matches!(
-            DomainUpdatePostInput::try_from(input),
-            Err(crate::BlogError::Validation(_))
-        ));
-    }
-
-    #[test]
-    fn post_comment_fallback_locale_fails_closed_on_tenant_mismatch() {
-        use crate::graphql::types::{GqlContentStatus, GqlPost, post_comment_fallback_locale};
-        use rustok_api::TenantContext;
-
-        let tenant = TenantContext {
-            id: Uuid::new_v4(),
-            name: "Tenant A".to_string(),
-            slug: "tenant-a".to_string(),
-            domain: None,
-            settings: serde_json::json!({}),
-            default_locale: "en".to_string(),
-            is_active: true,
-        };
-        let mut post = GqlPost {
-            tenant_id: Uuid::new_v4(),
-            id: Uuid::new_v4(),
-            requested_locale: "en".to_string(),
-            effective_locale: "en".to_string(),
-            available_locales: vec!["en".to_string()],
-            title: "Post".to_string(),
-            slug: Some("post".to_string()),
-            excerpt: None,
-            content: rustok_api::RichTextView::default(),
-            content_plain_text: String::new(),
-            status: GqlContentStatus::Published,
-            author_id: None,
-            author_profile: None,
-            category_id: None,
-            category_name: None,
-            created_at: String::new(),
-            updated_at: String::new(),
-            published_at: None,
-            scheduled_at: None,
-            is_pinned: false,
-            pinned_at: None,
-            tags: Vec::new(),
-            featured_image_url: None,
-            seo_title: None,
-            seo_description: None,
-            channel_slugs: Vec::new(),
-            version: 1,
-        };
-        assert!(post_comment_fallback_locale(&tenant, &post).is_err());
-
-        post.tenant_id = tenant.id;
-        assert_eq!(post_comment_fallback_locale(&tenant, &post).unwrap(), "en");
-    }
-}
+mod tests;

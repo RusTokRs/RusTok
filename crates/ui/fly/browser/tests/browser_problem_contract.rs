@@ -31,13 +31,17 @@ fn public_bundle_surfaces_save_failures_across_the_reload() {
     assert!(contains(
         "if (event.detail?.ok === true) { settleSaveFailure(this, event.detail.result, event.detail.request); }"
     ));
+    // Copy before enrichment so revision-conflict details can be added without mutating the response.
+    assert!(contains("const failure = { ...result.save_failure };"));
+    assert!(contains("writeSaveFailure(adapter.pageId, failure);"));
+    assert!(contains("reportSaveFailure(adapter, failure, request);"));
     assert!(contains(
-        "writeSaveFailure(adapter.pageId, result.save_failure); reportSaveFailure(adapter, result.save_failure, request);"
+        "fencePeerWriteConflict(adapter, {\n      source: \"server\",\n      reason: \"because the server rejected a stale revision\",\n    });\n    // reportPeerWriteConflict replaces the visible problem and clears this marker.\n    // Restore it so the host still knows the working copy contains a rejected save.\n    adapter.root.dataset.flySaveFailed = \"true\";\n    return;"
     ));
     // ...kept while the response still describes an unsaved working copy: a host does not have
     // to repeat the save of an unchanged document, so such a response carries no `save_failure`...
     assert!(contains(
-        "const standing = state.dirty === true ? readSaveFailure(adapter.pageId) : null;"
+        "const standing = state.dirty === false ? null : readSaveFailure(adapter.pageId);"
     ));
     assert!(contains(
         "if (!standing) { clearSaveFailure(adapter.pageId); clearBrowserProblem(adapter); return; }"

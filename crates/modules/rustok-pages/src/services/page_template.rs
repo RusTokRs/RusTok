@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use uuid::Uuid;
 
-use crate::entities::{page, page_template, site_symbol};
+use crate::entities::{page, page_template};
 use crate::error::{PagesError, PagesResult};
 
 pub const MAX_TEMPLATE_SECTIONS: usize = 16;
@@ -173,15 +173,9 @@ impl PageTemplateService {
             let record = PageTemplateRecord::try_from(row)?;
             (record.header_symbol_ids, record.footer_symbol_ids)
         };
-        let symbols = site_symbol::Entity::find()
-            .filter(site_symbol::Column::TenantId.eq(tenant_id))
-            .filter(site_symbol::Column::Locale.eq(&locale))
-            .order_by_asc(site_symbol::Column::SymbolId)
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|row| row.content)
-            .collect::<Vec<_>>();
+        let symbols =
+            crate::services::page::load_site_symbols_for_locale(&self.db, tenant_id, &locale)
+                .await?;
         let composed =
             crate::services::page::compose_layout_document(document, &header, &footer, &symbols)?;
         let project: serde_json::Value = serde_json::from_str(&composed).map_err(|error| {
@@ -214,16 +208,17 @@ impl PageTemplateService {
         let tx = self.db.begin().await?;
         // Symbol deletion and template insertion cannot race on Postgres.
         crate::services::page::lock_site_symbol_catalog_in_tx(&tx, tenant_id, &locale).await?;
-        let present = site_symbol::Entity::find()
-            .filter(site_symbol::Column::TenantId.eq(tenant_id))
-            .filter(site_symbol::Column::Locale.eq(&locale))
-            .filter(site_symbol::Column::SymbolId.is_in(ids.iter().cloned()))
-            .all(&tx)
-            .await?
-            .into_iter()
-            .map(|row| row.symbol_id)
-            .collect::<BTreeSet<_>>();
-        if ids != present {
+        let stored_symbols =
+            crate::services::page::load_site_symbols_for_locale(&tx, tenant_id, &locale).await?;
+        let present = stored_symbols
+            .iter()
+            .map(|content| {
+                fly::SymbolDescriptor::from_value(content)
+                    .map(|descriptor| descriptor.id)
+                    .ok_or_else(|| PagesError::validation("Stored site symbol is malformed"))
+            })
+            .collect::<PagesResult<BTreeSet<_>>>()?;
+        if !ids.is_subset(&present) {
             tx.rollback().await?;
             return Err(PagesError::validation(
                 "Template references a missing site symbol in this tenant/locale",

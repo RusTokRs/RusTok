@@ -45,11 +45,21 @@ host, while `apps/server` is limited to adapter/wiring responsibilities.
      `manager`, `customer`) as persisted records, seeded from bootstrap
      defaults; after seeding, persisted grants are the truth and may diverge
      from the defaults.
-   - Only the super administrator role can never be deleted, and its grant
-     set is immutable through the GraphQL control plane (break-glass
-     protection). Every other role — defaults and custom roles alike — can
-     be edited within the actor's authority ceiling and deleted while
-     unassigned.
+   - The super administrator role can never be deleted, and its grant set is
+     immutable through the GraphQL control plane (break-glass protection).
+     Ordinary database DML enforces the corresponding role lifecycle boundary:
+     the canonical `super_admin` row cannot be deleted or re-keyed, system-role
+     tenant/slug identity and the `is_system` flag are immutable, and no role
+     can be deleted while it has a user membership. Every other role — defaults
+     and custom roles alike — can be edited within the actor's authority
+     ceiling and deleted while unassigned.
+   - Role and permission natural-key inserts cannot silently replace an
+     existing parent with a different UUID. SQLite aborts the entire
+     conflicting statement before REPLACE can delete the parent; PostgreSQL's
+     BEFORE INSERT guard returns no row. Exact same-ID reuse remains rejected
+     by the permanent identity witnesses. An explicit delete and later insert
+     is a separate operation governed by the role deletion and grant-revision
+     contracts.
 
 4. **Module-first boundary is mandatory.**
    - `rustok-rbac` owns evaluator/runtime semantics.
@@ -81,3 +91,20 @@ same owner exact-assignment and continuity implementation as user administration
 SQLite runtime regressions are bounded evidence; PostgreSQL concurrency,
 transport parity, and transaction-spanning revocation fences remain separate
 completion gates.
+
+## Module availability closure (2026-12-01)
+
+Module availability filtering must be closed under the existing same-resource
+`manage` implication. Treating every unregistered permission key as core
+allowed an undeclared `messages:manage` to survive disabling Messenger,
+which declares concrete message actions. Explicit concrete keys retain their
+canonical owner. Undeclared actions inherit availability from declarations
+on the exact resource; any disabled owner blocks an undeclared action or a
+manage wildcard. No implicit prefix inheritance between resources is allowed.
+When all matching owners are enabled, prefer the exact owner, otherwise use
+the first deterministic matching owner for annotation; on denial report a
+blocking owner. This conservatively drops a partially unavailable wildcard
+rather than changing its meaning or synthesizing grants. Persisted role grants
+remain unchanged and reactivate on policy re-enablement. Existing active
+concrete grants remain usable. This is snapshot filtering and control-plane
+validation, not a new global revocation fence. Regression sources are unrun.

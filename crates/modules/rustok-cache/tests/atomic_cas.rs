@@ -170,7 +170,10 @@ async fn concurrent_local_invalidation_cannot_be_lost_to_compare_and_set() {
 #[ignore = "requires a live Redis instance; set RUSTOK_CACHE_REAL_REDIS_URL"]
 async fn real_redis_compare_and_set_is_binary_safe_and_conditionally_deletes() {
     let Ok(redis_url) = std::env::var("RUSTOK_CACHE_REAL_REDIS_URL") else {
-        eprintln!("skipping live Redis CAS test: RUSTOK_CACHE_REAL_REDIS_URL is not set");
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("skipping live Redis CAS test: RUSTOK_CACHE_REAL_REDIS_URL is not set");
+        }
         return;
     };
     let suffix = SystemTime::now()

@@ -2,6 +2,13 @@ use rustok_ui_transport::UiTransportError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Session scope used to discard reads and close editors after an actor or tenant change.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Principal {
+    pub actor: Option<String>,
+    pub tenant: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {

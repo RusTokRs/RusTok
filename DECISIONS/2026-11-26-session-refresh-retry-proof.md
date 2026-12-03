@@ -4,10 +4,11 @@
 - Decision status: Accepted
 - Implementation status: In progress
 - Owners: platform / auth
+- Extends: None
 - Supersedes: [Direct session refresh history](./2026-11-25-session-refresh-history.md)
 - Superseded by: None
 
-## Context and decision
+## Context
 
 Hash-only rotation history detects theft but cannot recover a committed
 successor when the response is lost. Returning that successor to anyone
@@ -28,7 +29,12 @@ and rotations without a retry key remain OS-CSPRNG-generated. The latter
 are deliberately non-recoverable, not a fallback for an incorrect proof.
 JWT signing and verification remain exclusively RS256.
 
-## Authority and permitted transitions
+## Decision
+
+Authorize retry of a committed direct refresh only with proof of the exact original attempt.
+Ordinary bearer possession cannot recover a successor.
+
+## Sources of truth and ownership
 
 The session row is the tenant, subject, current digest, revocation and expiry
 authority. The immutable session-owned history contains the outgoing digest
@@ -44,7 +50,9 @@ digest in one transaction. Never reissue a candidate digest already present
 in history.
 
 A replay of a historical digest outside its exclusive 30-second grace
-(including missing or future timestamps) revokes the live lineage durably.
+(including missing timestamps) revokes the live lineage durably when the
+checked clock supports that decision. Future rotation evidence is
+inconclusive and fails without revocation, per the clock extension below.
 Within grace, recovery is allowed only when the presented digest is the
 immediately preceding one and the derived successor digest equals the
 currently persisted digest. All other historical requests conflict without
@@ -150,6 +158,45 @@ verification, generated API header
 documentation, and failure-injection verification remain pending. Without a proof-bearing
 client, a lost response is not recoverable.
 
+## Invariants
+
+A matching retry returns the committed result without another rotation, extending expiry, or
+altering immutable history.
+
+## Non-goals
+
+The direct-browser proof does not authorize OAuth grants or general recovery of arbitrary
+session credentials.
+
+## Data, transaction, and concurrency boundary
+
+Resolve and lock the exact session and witness rows before mutation. Record the successor and
+its evidence in the same owner transaction.
+
+## Context dimensions
+
+Bind tenant, subject, session, credential lineage, request attempt and proof lifetime.
+
+## Events and projections
+
+The immutable history identifies a prior rotation. It cannot create a new credential or
+authorize an unrelated session.
+
+## Failure semantics
+
+Missing or mismatched proof denies recovery. Ambiguous or revoked session authority fails
+closed.
+
+## Migration and cutover
+
+Deploy proof-aware readers and writers together after the applicable session evidence
+migrations.
+
+## Alternatives considered
+
+Returning the successor to anyone who presents the previous bearer turns the concurrency grace
+into credential recovery.
+
 ## Verification
 
 Source regressions cover canonical singleton admission, domain and session
@@ -174,7 +221,13 @@ tenant row and requires a matching current, previous or retained historical
 digest; an already expired/revoked matching lineage is idempotent in the cookie
 transport. A mismatched or missing credential with an expected logout ID is
 a conflict and cannot produce a clearing cookie. Existing token-only logout
-retains its current/previous digest contract.
+retains its current/previous digest contract at the routing snapshot. The
+current and previous digest lookup uses one statement. If an admitted
+digest moves into older history before the user/session locks are acquired,
+logout must revalidate that digest against the exact locked lineage and
+revoke it, rather than misclassifying the in-flight request as absent.
+A new token-only request presenting an already older digest remains invalid.
+The routing snapshot is never sufficient authority without the locked check.
 
 Leptos provider renewal/logout with a retained session sends the ID from the
 access projection through CSR and hydrate; a malformed projected ID fails
@@ -246,8 +299,23 @@ late response ordering remain open; no backend principal is fabricated.
 Refresh uses the observed session ID after the user fence instead of locking
 by a potentially reassigned digest. Read history after the exact session lock.
 Both refresh-token and ID logout locate without a child lock, acquire the
-observed tenant user, then re-read the same session and prove the digest for
-credential logout. No broader lookup is permitted after the user lock.
+tenant user, then re-read the same session and prove the digest for
+credential logout. GraphQL ID logout first binds the exact admitted host
+direct-session scope and carries its actor; the observed session cannot
+select a different user. Both paths use the same transactional revocation
+timestamp and logout event. No broader lookup is permitted after the user
+lock. After admission, ID logout does not reapply expiry, recovery revision
+or tenant/user active gates to this security-reducing transition.
+PostgreSQL exact session row acquisition first reserves the UPDATE relation
+mode with NOWAIT. History reads under the session fence reserve ACCESS
+SHARE NOWAIT, and only fresh rotation reserves ROW EXCLUSIVE NOWAIT before
+inserting history and resampling the transition timestamp. A conflicting
+maintenance relation lock aborts rather than waiting with domain locks.
+Recovery and replay cleanup do not need history write mode. Rotation
+updates last_used_at and updated_at to the checked history timestamp;
+replay revocation updates revoked_at and updated_at together. Source
+contention and metadata regressions are unrun.
+
 Known expired credentials still revoke; revoked/unknown behavior and the
 expected-ID history retry contract remain unchanged. SQLite lock-order probe
 source extended; runtime and PostgreSQL contention remain unverified.
@@ -276,7 +344,61 @@ isolated history-aging fixtures are unrun.
 
 Auth migration 000014 adds a permanent session UUID birth witness without
 a foreign key to sessions. Cleanup cannot release that UUID, and a rolled
-back creation consumes no witness. Current/history digest rotation and
-retention are unchanged; a permanent raw refresh digest non-reuse contract
-and terminal revocation timestamp integrity are separate pending work.
-Source regressions unrun.
+back creation consumes no witness. The same migration permanently claims
+current and retained historical session digests and prevents terminal
+revocation timestamp changes. Retention continues to remove session/history
+rows without removing consumed identity witnesses. Source regressions unrun.
+
+## Session rotation effect integrity (2026-12-01)
+
+Auth migration `m20261201_000002_guard_session_rotation_effect` adds portable
+update-side guards to the existing session/digest/history constraints.
+A digest change requires matching outgoing history for the same session,
+the previous digest and the same rotation timestamp; the predecessor must
+be unrevoked, its recorded lifetime must contain that timestamp, and the
+successor deadline must not exceed the absolute lineage cap. Rotation
+timestamps agree with last_used_at and updated_at. Without digest rotation,
+expiry may only shorten for a live session, and predecessor projection may
+not change except clearing the digest during first revocation. Revoked
+sessions cannot rotate or alter their sliding expiry. Recovery remains a
+no-op. PostgreSQL takes history ACCESS SHARE NOWAIT for the integrity check;
+SQLite uses normalized date comparison and refuses ambiguous changed expiry.
+
+This is a structural update guard, not an independent time or authorization
+source. It neither validates arbitrary history inserts nor authenticates a
+SQL-supplied timestamp as current; the verified application clock remains
+the admission authority. Existing rows are not rewritten or silently
+repaired. Legacy projection validation, restricting history births and
+retention verification remain separate work. Migration downgrade is refused;
+SQLite/PostgreSQL source regressions are unrun.
+
+## History birth authority (2026-12-01)
+
+Auth migration `m20261201_000003_own_session_history_birth` supersedes the
+application-insert portion of the preceding rotation contract. The exact
+session digest UPDATE is the sole ordinary source of new history; its
+AFTER UPDATE trigger emits the outgoing digest and the checked predecessor
+timestamp. History birth must match the installed projection, and a new
+session may not claim any predecessor. Cutover locks both tables, rejects
+overlap between current and retained history digests and missing/mismatched
+previous projections. Existing unprojected historical rows cannot be
+authenticated retroactively; no automatic deletion or repair is performed.
+
+History emission failure aborts the UPDATE and its digest witness; a
+rolled-back rotation consumes no new history. PostgreSQL uses NOWAIT
+relation/parent fences; SQLite asserts the emitted effect in the same
+statement, including under outer conflict policies. The prior expiry,
+terminal-state and projection guards remain. Stop older refresh writers
+before migrating and deploy the matching host before resuming traffic.
+Follow-up migration `m20261201_000004_validate_session_history_witnesses` checks
+that each retained historical digest has its session parent and permanent
+session-digest witness, and that each current digest is witnessed. Missing
+evidence stops cutover; it is not backfilled from untrusted history. The
+existing witness is unscoped and does not attest historical ownership.
+Finish both migrations before reopening refresh traffic. Downgrade is
+refused. This is not a trusted wall-clock or SQL authorization boundary.
+Source regressions authored, unrun.
+
+## Consequences
+
+Clients can retry a lost response without making another security-sensitive rotation.

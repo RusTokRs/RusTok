@@ -59,6 +59,7 @@ export default function PostForm(props: Props) {
   const session = JSON.stringify([
     props.initialData,
     props.gqlOpts?.tenantId,
+    props.gqlOpts?.expectedSessionId,
     props.gqlOpts?.tenantSlug,
     props.actorId,
     props.gqlOpts?.locale
@@ -98,11 +99,11 @@ function PostEditorSession({
     'loading' | 'ready' | 'error'
   >('loading');
   const [categoryRetry, setCategoryRetry] = useState(0);
-  const { token, tenantSlug, tenantId } = gqlOpts;
+  const { expectedSessionId, tenantSlug, tenantId } = gqlOpts;
   useEffect(() => {
     let active = true;
     setCategoryState('loading');
-    listAllBlogCategories({ locale }, { token, tenantSlug, tenantId, locale })
+    listAllBlogCategories({ locale }, { expectedSessionId, tenantSlug, tenantId, locale })
       .then((rows) => {
         if (active) {
           setCategories(rows);
@@ -115,7 +116,7 @@ function PostEditorSession({
     return () => {
       active = false;
     };
-  }, [locale, token, tenantSlug, tenantId, categoryRetry]);
+  }, [locale, expectedSessionId, tenantSlug, tenantId, categoryRetry]);
   const options: FormOption[] = [
     { label: t('form.uncategorized'), value: '__none__' },
     ...categories.map((category) => ({
@@ -185,7 +186,7 @@ function PostEditorSession({
     });
   }
   const creationBlocked =
-    !initialData && (!journalReady || journalFailed || !token);
+    !initialData && (!journalReady || journalFailed || !expectedSessionId);
   const fieldsDisabled =
     creationBlocked ||
     form.formState.isSubmitting ||
@@ -231,7 +232,7 @@ function PostEditorSession({
         await updatePost(initialData.id, command.input, gqlOpts);
       else if (command.kind === 'create') {
         const journal = creation.current;
-        if (!journal || !token)
+        if (!journal || !expectedSessionId)
           throw new CreationJournalError('Creation journal unavailable');
         const input = journal.prepare(command.input, () => crypto.randomUUID());
         setCreationPending(true);

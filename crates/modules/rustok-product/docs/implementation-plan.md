@@ -210,13 +210,20 @@ No tests, Rust compilation/macro expansion, database or mounted-client checks we
 1. Compile affected Rust owner/transport/admin crates, run the focused tests and PostgreSQL
    integration test, validate GraphQL/native parity, and exercise both mounted clients. The
    current source must not be represented as validated merely because formatting parsed it.
-2. Finish the Taxonomy reparenting integration: in the co-located native composition,
-   the Product schema fence now uses the same tenant-scoped PostgreSQL advisory lock as Taxonomy
+2. Continue the Taxonomy reparenting integration: in the co-located native composition,
+   the Product schema fence uses the same tenant-scoped PostgreSQL advisory lock as Taxonomy
    hierarchy writers, and the SQLite Taxonomy writer reserves the database writer before hierarchy
-   reads. Product effective-form ancestry and displayed category paths still rely on the retained
-   Product `catalog_categories.path` projection, which Taxonomy moves do not refresh. Replace that
-   stale dependency or refresh it through an owner-approved projection protocol, then measure
-   snapshot cost and lock contention.
+   reads. Product effective-form inheritance, inherited group-label ancestry, and storefront/admin
+   category subtree filters and facets now consume strict Taxonomy owner snapshots on all supported
+   database engines; they no longer use Product path or the legacy `parent_id` compatibility column as canonical
+   ancestry. Product category-directory reads now derive localized paths from strict Taxonomy
+   owner snapshots, and child creation derives its parent path/level from the same transaction-
+   bound hierarchy. A valid Taxonomy parent outside the live Product subset remains a visible-root
+   boundary with its owner parent ID preserved; missing owner rows, missing hierarchy rows for
+   selected Product categories, missing/foreign-scope Taxonomy parent terms, and cycles fail
+   closed. Persisted Product `path`/`level` remain compatibility
+   storage and are no longer read for navigation or child creation. Execute reparent/read/write
+   concurrency scenarios and measure snapshot cost and lock contention.
    - Implemented source-side active-Product impact validation for effective category-schema
      requirement/scope tightening. Schema-attribute bindings, category-attribute bindings and
      category schema-mode changes snapshot effective requirements under the exclusive schema
@@ -636,6 +643,9 @@ Product-only schema, and keep the existing installation upgrade path verifiable.
   binary, verifies Flex schema refresh over gRPC, and writes attached values through
   the embedded and remote Product ports. Replaying the remote command after restart
   returns the saved result with one Product revision and one root event per command.
+  Reusing the receipt key with a different value returns a conflict. The filtered
+  catalog gRPC read returns the two published products for the requested tenant and
+  channel, and returns an empty page for a query with no matches.
   Starting the Product binary with Index refresh publishing enabled drains the
   existing ledger backlog without a manual publish call. A concurrent PostgreSQL
   test verifies that one tenant cannot allocate a later sequence before its earlier
@@ -716,6 +726,22 @@ lost responses against PostgreSQL. Selecting gRPC does not replicate Product dat
 
 ### Current revision and evidence limits
 
+On 2026-12-02, the local standalone regression ran Product and Channel processes
+against separate PostgreSQL 18 databases on base `a084c6203f`. The test verified
+checkpoint recovery after a Product restart, a temporary Channel outage, and
+multi-page localized replay under the gRPC message size limit. The read credential
+was refused for the replay operation. This verifies that deployment slice. The
+mounted storefront and cross-owner write paths have separate verification gates.
+
+Set `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` to a disposable PostgreSQL admin connection.
+Set `RUSTOK_PRODUCT_CHANNEL_TEST_CHANNEL_BINARY` to the built Channel executable.
+
+```bash
+cargo build --locked --offline -p rustok-channel --features service --bin rustok-channel-service
+cargo test --locked --offline -p rustok-product --features service \
+  --test channel_convergence_service_postgres -- --ignored --nocapture
+```
+
 The conformance fixture now supplies the required `ProductResponse.brands` field.
 On 2026-11-07, the Product SKU identity implementation in `308e8e7207` passed 29 local
 tests after the transport and host API documentation sections were restored:
@@ -792,6 +818,26 @@ Product passed schema preflight and the six authenticated read probes. The
 consumer rejected a bootstrap manifest missing the baseline Social Graph entry
 and left `platform_state` empty. Distribution explicitly selects the Social
 Graph Index integration required by the owner manifest for the retry.
+
+### Mounted storefront browser parity (2026-12-02)
+
+The scoped test on `0e264123f4` with the storefront fixes ran the standalone
+Product and Taxonomy binaries on separate PostgreSQL 18 databases. The mounted
+Commerce gateway used a clean SQLite platform store and the compiled registry's
+manifest selection. Chromium checked the Leptos SSR and Next.js catalogs against
+the same gateway. Both displayed the remote Product, submitted search through
+their own controls and displayed the empty state for a query with no matches.
+The same run confirmed localized Commerce REST and GraphQL results and retryable
+errors after Taxonomy stopped. The fixture also confirmed the Flex write, restart
+replay and Product Outbox delivery to the recording transport.
+
+The read profile leaves schema-backed features and Product detail subject to their
+own provider availability. Failure in those reads leaves the published rows visible.
+The [standalone Index chain](../../rustok-index/docs/m5-product-refresh-postgres-iggy-redelivery-evidence.md#standalone-product-through-the-http-host)
+also passed on PostgreSQL 18.6 and Iggy 0.10.0. A localized Product gRPC update
+reached the separately stored host Index through the standalone Outbox relay.
+The run confirmed the exact inbox identity, owner revision, persisted title and
+broker acknowledgement. The combined production deployment remains a separate gate.
 
 ### Mounted AI product attributes (2026-11-10)
 
@@ -1461,6 +1507,12 @@ Absent/clear/inherited fields require no provider lookup. No distributed active-
 or permanent-reference guarantee is claimed. Existing nullable Variant patch semantics
 are unchanged. See the updated write-boundary contract.
 
+The metadata-only Product promotion now rechecks its preflight candidate after acquiring
+the Product lock and checking the predecessor revision. If a concurrent typed-binding
+clear makes an unadmitted metadata slug eligible for promotion, the owner refuses the
+write with a retryable error instead of persisting it. Two focused regression tests and
+a source guard cover the admission fence; compilation and tests remain unexecuted.
+
 Composition is installed inside the selected embedded owner, preserves explicit providers
 and external Product owners, and supports neutral provider injection without mod-commerce.
 Commerce's embedded HTTP/GraphQL fallback runtimes also compose their native provider.
@@ -1753,6 +1805,16 @@ and [source packet](../../rustok-inventory/contracts/evidence/source-index-consu
       restart/deployment and older-baseline cutover. No historical facts or checkpoint reset inferred.
 - [ ] Admit full downstream Product step-8 evidence. Source/worker registration and initial pending
       enqueue are authored only; no test/build/runtime/readiness evidence is claimed here.
+
+## Product channel visibility storage
+
+Migration `m20261202_000050_enforce_product_channel_visibility` replaces database-side
+normalization with admission of canonical metadata. Apply it in a maintenance window
+before rolling out the runtime that calls its validator. The migration performs no
+data rewrite. Review historical invalid or ambiguous unrestricted values against
+authoritative business records. Repair confirmed restrictions through the Product
+owner so the normal revision and convergence paths pick up the change. Roll runtime
+code back before reverting the migration if rollback is needed.
 
 ## Historical Audit Remediation Contracts
 

@@ -24,3 +24,9 @@ export * from './core/topic-reply-range';
 export * from './core/topic-slug-rename';
 export * from './core/topic-split';
 export { forumNav } from './nav';
+
+export { ForumOverview } from './pages/overview';
+export { ForumCategories } from './pages/categories';
+export { ForumTopicOperation } from './pages/topic-operation';
+export { ForumTopicComposer } from './pages/topic-composer';
+export { ForumReplyComposer } from './pages/reply-composer';

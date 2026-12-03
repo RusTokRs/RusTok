@@ -14,7 +14,7 @@ type PageProps = {
 export default async function Page(props: PageProps) {
   const { postId } = await props.params;
   const session = await auth();
-  const token = session?.user?.rustokToken ?? null;
+  const expectedSessionId = session?.user?.rustokSessionId ?? null;
   const tenantSlug = session?.user?.tenantSlug ?? null;
   const tenantId = session?.user?.tenantId ?? null;
 
@@ -23,7 +23,7 @@ export default async function Page(props: PageProps) {
       <Suspense fallback={<div>Loading post...</div>}>
         <PostDetailPage
           postId={postId}
-          token={token}
+          expectedSessionId={expectedSessionId}
           tenantSlug={tenantSlug}
           tenantId={tenantId}
         />

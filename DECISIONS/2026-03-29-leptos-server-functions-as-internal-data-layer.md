@@ -118,3 +118,26 @@ Both transport surfaces live side by side.
 2. `apps/server` must keep both `/api/graphql` and `/api/fn/*`.
 3. New module-owned Leptos UI crates must follow the same scheme.
 4. Verification plans must check not only GraphQL, but also Leptos server functions transport.
+
+## Native HTTP admission checkpoint (2026-12-01)
+
+The canonical server host `POST /api/fn/*` dispatcher requires the original
+HTTP middleware admission before handing request parts to Leptos. Authenticated
+calls revalidate the admitted REST credential and RBAC ceiling without
+replacing the task-local scope. Anonymous calls require explicit anonymous
+admission and no authenticated markers; absent/partial admission fails closed.
+Module authorization and transaction effect boundaries remain owner concerns.
+Independent module routes, standalone relays and cookie-authenticated SSR
+document navigation retain their contracts. This does not provide implicit
+scope propagation into detached tasks. Source regressions are unrun.
+
+## Native HTTP response cache policy (2026-12-01)
+
+The composed host enforces the same outer-edge `Cache-Control: no-store`
+and `Pragma: no-cache` for the native `/api/fn` route family as for
+GraphQL POST and Auth/OAuth responses, including pre-dispatch failures.
+Any host response carrying Set-Cookie also receives this policy regardless
+of route; setting or deleting a cookie does not itself prevent HTTP caching.
+Cookie-free responses outside credential routes retain their own cache policy.
+Standalone relays and internal application caches are not changed.
+Regression sources authored; local execution pending.

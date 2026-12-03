@@ -17,9 +17,11 @@ struct TestMutationAuthority {
 impl RbacMutationAuthority for TestMutationAuthority {
     async fn prepare(&self) -> Result<(), RbacGraphqlRoleWriteError> {
         if let Some(db) = &self.rename_before_lock {
-            db.execute_unprepared("UPDATE roles SET slug = 'super_admin', is_system = TRUE WHERE slug = 'editor'")
-                .await
-                .map_err(|error| RbacGraphqlRoleWriteError::Internal(error.to_string()))?;
+            db.execute_unprepared(
+                "UPDATE roles SET slug = 'renamed_editor' WHERE slug = 'editor'",
+            )
+            .await
+            .map_err(|error| RbacGraphqlRoleWriteError::Internal(error.to_string()))?;
         }
         Ok(())
     }
@@ -65,6 +67,21 @@ fn test_authority(
 }
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
 use uuid::Uuid;
+
+async fn install_static_generation(db: &DatabaseConnection) {
+    use rustok_core::MigrationSource;
+    use sea_orm::TransactionTrait;
+    use sea_orm_migration::SchemaManager;
+
+    let migration = rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261127_000207_couple_static_relation_generation")
+        .expect("canonical static generation migration");
+    let tx = db.begin().await.unwrap();
+    migration.up(&SchemaManager::new(&tx)).await.unwrap();
+    tx.commit().await.unwrap();
+}
 
 async fn setup_test_db() -> DatabaseConnection {
     let db = Database::connect("sqlite::memory:")
@@ -160,7 +177,24 @@ async fn setup_test_db() -> DatabaseConnection {
     .await
     .expect("create test tables");
 
+    install_static_generation(&db).await;
+    install_role_lifecycle_guards(&db).await;
     db
+}
+
+async fn install_role_lifecycle_guards(db: &DatabaseConnection) {
+    use rustok_core::MigrationSource;
+    use sea_orm::TransactionTrait;
+    use sea_orm_migration::SchemaManager;
+
+    let migration = rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261201_000243_guard_static_parent_identity")
+        .expect("static parent identity migration");
+    let tx = db.begin().await.unwrap();
+    migration.up(&SchemaManager::new(&tx)).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 fn test_schema(
@@ -199,6 +233,70 @@ fn test_schema(
 }
 
 #[tokio::test]
+async fn rbac_navigation_hint_matches_read_admission_without_role_names() {
+    let db = setup_test_db().await;
+    for (permissions, expected) in [
+        (vec![Permission::USERS_READ], true),
+        (vec![Permission::SETTINGS_MANAGE], true),
+        (vec![Permission::USERS_MANAGE], true),
+        (vec![Permission::POSTS_MANAGE], false),
+        (vec![], false),
+    ] {
+        let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), permissions);
+        let response = schema.execute("{ rbacReadAllowed }").await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json().unwrap()["rbacReadAllowed"],
+            expected
+        );
+        let roles = schema.execute("{ roles { slug } }").await;
+        assert_eq!(roles.errors.is_empty(), expected);
+    }
+    let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription).finish();
+    let response = schema.execute("{ rbacReadAllowed }").await;
+    assert!(response.errors.is_empty());
+    assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], false);
+}
+
+#[tokio::test]
+async fn rbac_navigation_hint_denies_delegated_service_and_cross_tenant_principals() {
+    let tenant_id = Uuid::new_v4();
+    for (kind, routed_tenant_id) in [
+        (AuthPrincipalKind::DelegatedUser, tenant_id),
+        (AuthPrincipalKind::Service, tenant_id),
+        (AuthPrincipalKind::DirectUser, Uuid::new_v4()),
+    ] {
+        let auth = AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            tenant_id,
+            permissions: vec![Permission::SETTINGS_MANAGE],
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        };
+        let tenant = TenantContext {
+            id: routed_tenant_id,
+            name: "Test Tenant".to_string(),
+            slug: "test-tenant".to_string(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".to_string(),
+            is_active: true,
+        };
+        let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription)
+            .data(auth)
+            .data(AuthPrincipalContext::new(kind))
+            .data(tenant)
+            .finish();
+        let response = schema.execute("{ rbacReadAllowed }").await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], false);
+        assert!(!schema.execute("{ roles { slug } }").await.errors.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn test_platform_permissions_query_returns_catalog() {
     let db = setup_test_db().await;
     let tenant_id = Uuid::new_v4();
@@ -234,7 +332,26 @@ async fn test_platform_permissions_query_returns_catalog() {
         "Platform permissions should contain dozens of resources and actions"
     );
 
-    // Verify key platform resources are represented
+    // Empty tenant: the GraphQL projection must match the published
+    // vocabulary exactly, without requiring bootstrap writes.
+    let expected: std::collections::BTreeSet<_> = Permission::CATALOG
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let actual: std::collections::BTreeSet<_> = permissions
+        .iter()
+        .map(|item| {
+            let id = item["id"].as_str().unwrap();
+            let permission: Permission = id.parse().unwrap();
+            assert_eq!(item["resource"], permission.resource.to_string());
+            assert_eq!(item["action"], permission.action.to_string());
+            id.to_string()
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    assert_eq!(permissions.len(), expected.len());
+
+    // Verify key platform resources are represented.
     let ids: Vec<&str> = permissions
         .iter()
         .filter_map(|p| p["id"].as_str())
@@ -861,7 +978,7 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        0
+        2
     );
     assert!(observations.lock().unwrap().is_empty());
 
@@ -874,21 +991,55 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         editor_state(&db).await,
         ("Changed".to_string(), vec!["posts:update".to_string()])
     );
-    assert_eq!(*observations.lock().unwrap(), vec![(1, 1)]);
+    // One cutover increment, one initial grant, then one delete and insert.
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
     assert_eq!(
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        1
+        4
     );
 
-    // The current implementation rewrites even an identical set; this must
-    // still publish a fresh generation rather than pretending it was a no-op.
+    // Exact replay must not touch the relation, even when the input contains
+    // duplicate canonical keys. Rejecting DML makes a hidden rewrite fail.
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_replay_insert BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(ABORT, 'unexpected replay insert'); END;
+         CREATE TRIGGER reject_replay_delete BEFORE DELETE ON role_permissions BEGIN SELECT RAISE(ABORT, 'unexpected replay delete'); END"
+    ).await.unwrap();
     let repeated = schema
-        .execute(async_graphql::Request::new(update).data(writer))
+        .execute(async_graphql::Request::new(update).data(writer.clone()))
         .await;
     assert!(repeated.errors.is_empty(), "{:?}", repeated.errors);
-    assert_eq!(*observations.lock().unwrap(), vec![(1, 1), (2, 2)]);
+    let duplicate = schema.execute(async_graphql::Request::new(
+        r#"mutation { updateRole(input: {slug: "editor", permissions: ["posts:update", "posts:update"]}) { success } }"#
+    ).data(writer.clone())).await;
+    assert!(duplicate.errors.is_empty(), "{:?}", duplicate.errors);
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        4
+    );
+    db.execute_unprepared("DROP TRIGGER reject_replay_insert; DROP TRIGGER reject_replay_delete")
+        .await
+        .unwrap();
+
+    let clear = "mutation { updateRole(input: {slug: \"editor\", permissions: []}) { success } }";
+    for _ in 0..2 {
+        let response = schema
+            .execute(async_graphql::Request::new(clear).data(writer.clone()))
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert!(editor_state(&db).await.1.is_empty());
+        assert_eq!(*observations.lock().unwrap(), vec![(4, 4), (5, 5)]);
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            5
+        );
+    }
 }
 
 #[tokio::test]
@@ -978,7 +1129,136 @@ async fn role_grant_write_failure_rolls_back_without_advancing_generation() {
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        0
+        2
+    );
+}
+
+#[tokio::test]
+async fn suppressed_role_grant_insert_or_delete_rolls_back() {
+    for event in ["INSERT", "DELETE"] {
+        let db = setup_test_db().await;
+        let schema = test_schema(
+            db.clone(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+        );
+        create_editor(&schema).await;
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER suppress_role_grant BEFORE {event} ON role_permissions BEGIN SELECT RAISE(IGNORE); END",
+        )).await.unwrap();
+        let response = schema.execute(
+            "mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }",
+        ).await;
+        assert!(!response.errors.is_empty(), "{event}");
+        assert_eq!(
+            editor_state(&db).await,
+            ("Editor".to_string(), vec!["posts:read".to_string()])
+        );
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            2
+        );
+    }
+}
+
+#[tokio::test]
+async fn role_create_rejects_suppressed_or_rewritten_definition() {
+    for trigger in [
+        "CREATE TRIGGER broken_role BEFORE INSERT ON roles BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE TRIGGER broken_role AFTER INSERT ON roles BEGIN UPDATE roles SET name = 'Rewritten' WHERE id = NEW.id; END",
+    ] {
+        let db = setup_test_db().await;
+        let schema = test_schema(
+            db.clone(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            vec![Permission::SETTINGS_MANAGE],
+        );
+        db.execute_unprepared(trigger).await.unwrap();
+        let response = schema.execute(
+            r#"mutation { createRole(input: {name: "Empty Role", slug: "empty_role", permissions: []}) { success } }"#,
+        ).await;
+        assert!(!response.errors.is_empty(), "{trigger}");
+        let roles = schema.execute("{ roles { slug } }").await;
+        assert!(roles.errors.is_empty(), "{:?}", roles.errors);
+        assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn role_grant_readback_rejects_successful_insert_with_missing_effect() {
+    for create in [true, false] {
+        let db = setup_test_db().await;
+        let schema = test_schema(
+            db.clone(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+        );
+        if !create {
+            create_editor(&schema).await;
+        }
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER erase_grant AFTER INSERT ON role_permissions BEGIN DELETE FROM role_permissions WHERE id = NEW.id; END",
+        ).await.unwrap();
+        let mutation = if create {
+            r#"mutation { createRole(input: {name: "Editor", slug: "editor", permissions: ["posts:read"]}) { success } }"#
+        } else {
+            r#"mutation { updateRole(input: {slug: "editor", name: "Must Roll Back", permissions: ["posts:update"]}) { success } }"#
+        };
+        let response = schema.execute(mutation).await;
+        assert!(!response.errors.is_empty(), "create={create}");
+        if create {
+            let roles = schema.execute("{ roles { slug } }").await;
+            assert!(roles.errors.is_empty(), "{:?}", roles.errors);
+            assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+        } else {
+            assert_eq!(
+                editor_state(&db).await,
+                ("Editor".to_string(), vec!["posts:read".to_string()])
+            );
+        }
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+    }
+}
+
+#[tokio::test]
+async fn role_update_rejects_rewritten_definition() {
+    let db = setup_test_db().await;
+    let schema = test_schema(
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    create_editor(&schema).await;
+    db.execute_unprepared(
+        "CREATE TRIGGER rewrite_name AFTER UPDATE OF name ON roles WHEN NEW.name = 'Requested' BEGIN UPDATE roles SET name = 'Rewritten' WHERE id = NEW.id; END",
+    ).await.unwrap();
+    let response = schema.execute(
+        r#"mutation { updateRole(input: {slug: "editor", name: "Requested", permissions: ["posts:update"]}) { success } }"#,
+    ).await;
+    assert!(!response.errors.is_empty());
+    assert_eq!(
+        editor_state(&db).await,
+        ("Editor".to_string(), vec!["posts:read".to_string()])
+    );
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+        2
     );
 }
 
@@ -1007,13 +1287,13 @@ async fn role_grant_edit_callback_failure_does_not_undo_commit() {
         response.data.into_json().unwrap()["updateRole"]["success"],
         true
     );
-    assert_eq!(*observations.lock().unwrap(), vec![(1, 1), (1, 1)]);
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4), (4, 4)]);
     assert_eq!(editor_state(&db).await.1, vec!["posts:update".to_string()]);
     assert_eq!(
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        1
+        4
     );
 }
 
@@ -1096,13 +1376,14 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         ],
     );
 
-    // Seed built-in system roles first via `roles` query.
-    let list_seed = schema
-        .execute(async_graphql::Request::new(
-            "{ roles { slug displayName } }",
-        ))
-        .await;
-    assert!(list_seed.errors.is_empty(), "{:?}", list_seed.errors);
+    // Explicit fixture creation: listing roles must never bootstrap authority.
+    db.execute_raw(Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
+        "INSERT INTO roles (id, tenant_id, name, slug, is_system) VALUES (?, ?, 'Manager', 'manager', 1)",
+        vec![Uuid::new_v4().into(), tenant_id.into()],
+    ))
+    .await
+    .unwrap();
 
     let role_id = Uuid::new_v4();
     let dormant_perm_candidate = Uuid::new_v4();
@@ -1122,7 +1403,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     .unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         sea_orm::DbBackend::Sqlite,
-        "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'blog_posts', 'create') ON CONFLICT (tenant_id, resource, action) DO NOTHING",
+        "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'blog_posts', ' create ') ON CONFLICT (tenant_id, resource, action) DO NOTHING",
         vec![dormant_perm_candidate.into(), tenant_id.into()],
     ))
     .await
@@ -1130,7 +1411,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     let dormant_perm_id: Uuid = db
         .query_one_raw(Statement::from_sql_and_values(
             sea_orm::DbBackend::Sqlite,
-            "SELECT id FROM permissions WHERE tenant_id = ? AND resource = 'blog_posts' AND action = 'create'",
+            "SELECT id FROM permissions WHERE tenant_id = ? AND resource = 'blog_posts' AND action = ' create '",
             vec![tenant_id.into()],
         ))
         .await
@@ -1164,6 +1445,74 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         ],
         locked_availability,
         false,
+    );
+
+    // Administrative views must agree with the typed runtime before a
+    // grant replacement normalizes the persisted spelling.
+    let before = schema
+        .execute(
+            async_graphql::Request::new(
+                "{ roles { slug permissions inactivePermissions } platformPermissions { id moduleStatus } }",
+            )
+            .data(availability.clone()),
+        )
+        .await;
+    assert!(before.errors.is_empty(), "{:?}", before.errors);
+    let before = before.data.into_json().unwrap();
+    let role = before["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|role| role["slug"] == "content_editor")
+        .unwrap();
+    assert_eq!(
+        role["permissions"],
+        serde_json::json!(["blog_posts:create"])
+    );
+    assert_eq!(
+        role["inactivePermissions"],
+        serde_json::json!(["blog_posts:create"])
+    );
+    let catalog = before["platformPermissions"].as_array().unwrap();
+    assert_eq!(
+        catalog
+            .iter()
+            .filter(|item| item["id"] == "blog_posts:create")
+            .count(),
+        1
+    );
+    assert!(
+        !catalog
+            .iter()
+            .any(|item| item["id"] == "blog_posts: create ")
+    );
+    assert_eq!(
+        catalog
+            .iter()
+            .find(|item| item["id"] == "blog_posts:create")
+            .unwrap()["moduleStatus"],
+        "disabled"
+    );
+    assert!(catalog.iter().any(|item| item["id"] == "messages:manage"));
+
+    let metadata = schema
+        .execute(
+            async_graphql::Request::new(
+                r#"mutation { updateRole(input: { slug: "content_editor", name: "Content Editor" }) { role { permissions inactivePermissions } } }"#,
+            )
+            .data(availability.clone())
+            .data(locked_authority.clone()),
+        )
+        .await;
+    assert!(metadata.errors.is_empty(), "{:?}", metadata.errors);
+    let metadata = metadata.data.into_json().unwrap();
+    assert_eq!(
+        metadata["updateRole"]["role"]["permissions"],
+        serde_json::json!(["blog_posts:create"])
+    );
+    assert_eq!(
+        metadata["updateRole"]["role"]["inactivePermissions"],
+        serde_json::json!(["blog_posts:create"])
     );
 
     // 1. Saving with existing dormant grant + active grant succeeds, AND description can be cleared with null.
@@ -1283,6 +1632,97 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         .find(|r| r["slug"] == "manager")
         .unwrap();
     assert_eq!(manager["displayName"], "Operations Lead");
+}
+
+#[tokio::test]
+async fn undeclared_manage_of_disabled_resource_is_not_grantable() {
+    use rustok_rbac::graphql::{RbacModuleAvailabilityHandle, RbacModuleAvailabilityProvider};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    struct DisabledMessenger;
+    #[async_trait::async_trait]
+    impl RbacModuleAvailabilityProvider for DisabledMessenger {
+        async fn permission_availability(&self, _: &Uuid) -> Option<rustok_rbac::PermissionAvailability> {
+            Some(messenger_disabled())
+        }
+    }
+    fn messenger_disabled() -> rustok_rbac::PermissionAvailability {
+        rustok_rbac::PermissionAvailability::new(
+            BTreeMap::from([("messages:read".to_owned(), "messenger".to_owned())]),
+            BTreeSet::new(),
+        )
+    }
+
+    let db = setup_test_db().await;
+    let permissions = vec![Permission::SETTINGS_MANAGE, Permission::MESSAGES_MANAGE];
+    let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), permissions.clone());
+    let provider = RbacModuleAvailabilityHandle(std::sync::Arc::new(DisabledMessenger));
+    let catalog = schema.execute(async_graphql::Request::new(
+        "{ platformPermissions { id moduleSlug moduleStatus } }",
+    ).data(provider)).await;
+    assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
+    let json = catalog.data.into_json().unwrap();
+    let item = json["platformPermissions"].as_array().unwrap().iter()
+        .find(|item| item["id"] == "messages:manage").unwrap();
+    assert_eq!(item["moduleSlug"], "messenger");
+    assert_eq!(item["moduleStatus"], "disabled");
+    let response = schema.execute(async_graphql::Request::new(
+        r#"mutation { createRole(input: {slug: "chat", name: "Chat", permissions: ["messages:manage"]}) { success } }"#,
+    ).data(test_authority(permissions, Some(messenger_disabled()), false))).await;
+    assert!(!response.errors.is_empty());
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 0);
+    let roles = schema.execute("{ roles { slug } }").await;
+    assert!(roles.errors.is_empty(), "{:?}", roles.errors);
+    assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects() {
+    use sea_orm::{DbBackend, Statement};
+    let db = setup_test_db().await;
+    let tenant_id = Uuid::new_v4();
+    let schema = test_schema(
+        db.clone(), tenant_id, Uuid::new_v4(), vec![Permission::SETTINGS_MANAGE],
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES (?, ?, 'Manager', 'manager', 'Base description', 1)",
+        vec![Uuid::new_v4().into(), tenant_id.into()],
+    )).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO rbac_localized_presentations (tenant_id, resource_kind, resource_key, locale, name, description, copy_revision) VALUES (?, 'role', 'manager', 'en', 'Manager', NULL, 7)",
+        vec![tenant_id.into()],
+    )).await.unwrap();
+
+    let read = || db.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT c.name, c.description, c.copy_revision, r.name AS role_name FROM rbac_localized_presentations c JOIN roles r ON r.tenant_id = c.tenant_id AND r.slug = c.resource_key",
+    ));
+    let rename = r#"mutation { updateRole(input: {slug: "manager", name: "Lead"}) { success } }"#;
+    for _ in 0..2 {
+        let response = schema.execute(rename).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        let row = read().await.unwrap().unwrap();
+        assert_eq!(row.try_get::<String>("", "name").unwrap(), "Lead");
+        assert_eq!(row.try_get::<Option<String>>("", "description").unwrap(), None);
+        assert_eq!(row.try_get::<i64>("", "copy_revision").unwrap(), 8);
+    }
+
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_copy BEFORE UPDATE ON rbac_localized_presentations BEGIN SELECT RAISE(IGNORE); END",
+    ).await.unwrap();
+    let changed = r#"mutation { updateRole(input: {slug: "manager", name: "Rejected"}) { success } }"#;
+    assert!(!schema.execute(changed).await.errors.is_empty());
+    assert_eq!(read().await.unwrap().unwrap().try_get::<String>("", "role_name").unwrap(), "Lead");
+    db.execute_unprepared("DROP TRIGGER suppress_copy").await.unwrap();
+    db.execute_unprepared("UPDATE rbac_localized_presentations SET copy_revision = 9223372036854775807").await.unwrap();
+    assert!(schema.execute(rename).await.errors.is_empty());
+    assert!(!schema.execute(changed).await.errors.is_empty());
+    let row = read().await.unwrap().unwrap();
+    assert_eq!(row.try_get::<String>("", "role_name").unwrap(), "Lead");
+    assert_eq!(row.try_get::<i64>("", "copy_revision").unwrap(), i64::MAX);
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -1446,7 +1886,7 @@ async fn role_mutations_deny_disjoint_admitted_and_live_management_grants() {
 }
 
 #[tokio::test]
-async fn stale_role_slug_cannot_mutate_or_delete_renamed_break_glass_role() {
+async fn stale_role_slug_cannot_mutate_or_delete_renamed_role() {
     for mutation in [
         r#"mutation { updateRole(input: {slug: "editor", name: "Changed", permissions: []}) { success } }"#,
         r#"mutation { deleteRole(slug: "editor") { success } }"#,
@@ -1468,22 +1908,329 @@ async fn stale_role_slug_cannot_mutate_or_delete_renamed_break_glass_role() {
             .execute(async_graphql::Request::new(mutation).data(authority))
             .await;
         assert!(
-            response.errors.iter().any(|error| error.message.contains("Role 'editor' not found")),
+            response
+                .errors
+                .iter()
+                .any(|error| error.message.contains("Role 'editor' not found")),
             "{mutation}: {:?}",
             response.errors
         );
         let row = db
             .query_one_raw(sea_orm::Statement::from_string(
                 sea_orm::DbBackend::Sqlite,
-                "SELECT is_system FROM roles WHERE slug = 'super_admin'".to_string(),
+                "SELECT is_system FROM roles WHERE slug = 'renamed_editor'".to_string(),
             ))
             .await
             .unwrap()
             .expect("renamed role must survive");
-        assert!(row.try_get::<bool>("", "is_system").unwrap());
-        db.execute_unprepared("UPDATE roles SET slug = 'editor' WHERE slug = 'super_admin'")
+        assert!(!row.try_get::<bool>("", "is_system").unwrap());
+        db.execute_unprepared("UPDATE roles SET slug = 'editor' WHERE slug = 'renamed_editor'")
             .await
             .unwrap();
         assert_eq!(editor_state(&db).await, before);
     }
+}
+
+/// Test adapter deliberately denies the second admission. The real host
+/// checks credentials; this owner fixture verifies that it is called again.
+struct DenyRetryAuthority {
+    attempts: std::sync::atomic::AtomicUsize,
+    locks: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl RbacMutationAuthority for DenyRetryAuthority {
+    async fn prepare(&self) -> Result<(), RbacGraphqlRoleWriteError> {
+        self.attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn lock(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+        _actor_id: Uuid,
+        _target_role_id: Option<Uuid>,
+        _required: &[Permission],
+    ) -> Result<RbacLockedMutationAuthority, RbacGraphqlRoleWriteError> {
+        if self.locks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err(RbacGraphqlRoleWriteError::Forbidden(
+                "credential revoked".into(),
+            ));
+        }
+        Ok(RbacLockedMutationAuthority {
+            permissions: vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+            availability: None,
+            deadline: chrono::Utc::now() + chrono::Duration::minutes(1),
+        })
+    }
+
+    async fn ensure_deadline(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _authority: &RbacLockedMutationAuthority,
+    ) -> Result<(), RbacGraphqlRoleWriteError> {
+        panic!("a denied retry must not reach commit")
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+async fn postgres_role_update_retries_authority_after_generation_conflict() {
+    use sea_orm::{ConnectOptions, DbBackend, TransactionTrait};
+    use std::sync::{Arc, Mutex, atomic::Ordering};
+
+    let url = std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap();
+    let admin = Database::connect(&url).await.unwrap();
+    assert_eq!(admin.get_database_backend(), DbBackend::Postgres);
+    let namespace = format!("rbac_graphql_retry_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {namespace}"))
+        .await
+        .unwrap();
+    // One pooled connection keeps this isolated test schema's session search
+    // path for both the preflight lookup and each new owner transaction.
+    let mut options = ConnectOptions::new(url);
+    options.max_connections(1).min_connections(1);
+    let db = Database::connect(options).await.unwrap();
+    db.execute_unprepared(&format!("SET search_path TO {namespace}"))
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE roles (
+            id UUID PRIMARY KEY, tenant_id UUID NOT NULL, name TEXT NOT NULL,
+            slug TEXT NOT NULL, description TEXT, is_system BOOLEAN NOT NULL DEFAULT FALSE,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (tenant_id, slug)
+        );
+        CREATE TABLE permissions (
+            id UUID PRIMARY KEY, tenant_id UUID NOT NULL, resource TEXT NOT NULL,
+            action TEXT NOT NULL, description TEXT, UNIQUE (tenant_id, resource, action)
+        );
+        CREATE TABLE role_permissions (
+            id UUID PRIMARY KEY, role_id UUID NOT NULL, permission_id UUID NOT NULL,
+            UNIQUE (role_id, permission_id)
+        );
+        CREATE TABLE user_roles (
+            id UUID PRIMARY KEY, user_id UUID NOT NULL, role_id UUID NOT NULL,
+            UNIQUE (user_id, role_id)
+        );
+        CREATE TABLE rbac_invalidation_state (
+            scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL
+        );
+        INSERT INTO rbac_invalidation_state VALUES ('permissions', 0, CURRENT_TIMESTAMP)",
+    )
+    .await
+    .unwrap();
+    install_static_generation(&db).await;
+
+    let schema = test_schema(
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    create_editor(&schema).await;
+
+    let holder = admin.begin().await.unwrap();
+    holder
+        .execute_unprepared(&format!(
+            "SELECT generation FROM {namespace}.rbac_invalidation_state FOR UPDATE"
+        ))
+        .await
+        .unwrap();
+
+    let authority = Arc::new(DenyRetryAuthority {
+        attempts: std::sync::atomic::AtomicUsize::new(0),
+        locks: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let observations = Arc::new(Mutex::new(Vec::new()));
+    let writer =
+        rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(Arc::new(RecordingGrantNotifier {
+            db: db.clone(),
+            observations: observations.clone(),
+            fail: false,
+        }));
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        schema.execute(async_graphql::Request::new(
+            "mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }"
+        ).data(RbacMutationAuthorityHandle(authority.clone())).data(writer)),
+    ).await.expect("generation contention must not block GraphQL retry");
+    assert_eq!(response.errors.len(), 1);
+    assert!(response.errors[0].message.contains("credential revoked"));
+    assert_eq!(authority.attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(authority.locks.load(Ordering::SeqCst), 2);
+    assert!(observations.lock().unwrap().is_empty());
+    holder.rollback().await.unwrap();
+
+    let row = db
+        .query_one_raw(sea_orm::Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT name FROM roles WHERE slug = 'editor'",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<String>("", "name").unwrap(), "Editor");
+    let grants = db.query_all_raw(sea_orm::Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT p.action FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id WHERE r.slug = 'editor'",
+    )).await.unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].try_get::<String>("", "action").unwrap(), "read");
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        2
+    );
+
+    // With contention gone, the real deferred triggers must be flushed
+    // before notifying the host, without a redundant explicit increment.
+    let response = schema.execute(async_graphql::Request::new(
+        "mutation { updateRole(input: {slug: \"editor\", permissions: [\"posts:update\"]}) { success } }"
+    ).data(rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(Arc::new(
+        RecordingGrantNotifier { db: db.clone(), observations: observations.clone(), fail: false }
+    )))).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        4
+    );
+    drop(schema);
+    db.close().await.unwrap();
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {namespace} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn role_overview_is_read_only_and_shared_by_graphql_and_native() {
+    use sea_orm::{DbBackend, Statement};
+
+    let db = setup_test_db().await;
+    let tenant_id = Uuid::new_v4();
+    let foreign_tenant = Uuid::new_v4();
+    let schema = test_schema(
+        db.clone(),
+        tenant_id,
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_READ],
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
+        vec![tenant_id.into()],
+    ))
+    .await
+    .unwrap();
+
+    let query =
+        "{ roles { id slug displayName description isSystem permissions inactivePermissions } }";
+    let response = schema.execute(query).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["roles"],
+        serde_json::json!([])
+    );
+    assert!(
+        rustok_rbac::load_tenant_roles_overview_on(&db, tenant_id, None, Some("en"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for table in ["roles", "permissions", "role_permissions"] {
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                format!("SELECT COUNT(*) AS count FROM {table}"),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "count").unwrap(), 0);
+    }
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT generation FROM rbac_invalidation_state WHERE scope = 'permissions'",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("", "generation").unwrap(), 1);
+
+    let empty_role = Uuid::new_v4();
+    let granted_role = Uuid::new_v4();
+    let local_permission = Uuid::new_v4();
+    let foreign_permission = Uuid::new_v4();
+    for (sql, values) in [
+        (
+            "INSERT INTO roles (id, tenant_id, name, slug) VALUES (?, ?, 'Empty', 'empty'), (?, ?, 'Granted', 'granted')",
+            vec![
+                empty_role.into(),
+                tenant_id.into(),
+                granted_role.into(),
+                tenant_id.into(),
+            ],
+        ),
+        (
+            "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'users', 'read'), (?, ?, 'users', 'manage')",
+            vec![
+                local_permission.into(),
+                tenant_id.into(),
+                foreign_permission.into(),
+                foreign_tenant.into(),
+            ],
+        ),
+        (
+            "INSERT INTO role_permissions (id, role_id, permission_id) VALUES (?, ?, ?), (?, ?, ?)",
+            vec![
+                Uuid::new_v4().into(),
+                granted_role.into(),
+                local_permission.into(),
+                Uuid::new_v4().into(),
+                granted_role.into(),
+                foreign_permission.into(),
+            ],
+        ),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            sql,
+            values,
+        ))
+        .await
+        .unwrap();
+    }
+    let native = rustok_rbac::load_tenant_roles_overview_on(&db, tenant_id, None, Some("en"))
+        .await
+        .unwrap();
+    assert_eq!(native.len(), 2);
+    assert!(native[0].permissions.is_empty());
+    assert_eq!(native[1].permissions, vec!["users:read"]);
+    let response = schema.execute(query).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    let expected = native
+        .iter()
+        .map(|role| {
+            serde_json::json!({
+                "id": role.id.map(|id| id.to_string()),
+                "slug": role.slug,
+                "displayName": role.display_name,
+                "description": role.description,
+                "isSystem": role.is_system,
+                "permissions": role.permissions,
+                "inactivePermissions": role.inactive_permissions,
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(data["roles"], serde_json::json!(expected));
 }

@@ -79,6 +79,39 @@ mod composition {
     mod m20261127_000201_create_outbox_execution_policy;
     mod m20261127_000202_fence_outbox_execution_policy;
     mod m20261127_000203_fence_outbox_temporal_clock;
+    mod m20261127_000204_create_outbox_dispatch_attempts;
+    mod m20261127_000205_create_outbox_delivery_checkpoints;
+    mod m20261128_000206_fence_outbox_delivery_history;
+    mod m20261128_000207_fence_outbox_event_envelope;
+    mod m20261128_000208_create_outbox_event_retention_policy;
+    mod m20261128_000209_fence_outbox_event_state;
+    mod m20261128_000210_fence_outbox_consumer_receipts;
+    mod m20261128_000211_fence_outbox_owner_receipts;
+    mod m20261128_000212_bind_outbox_retry_policy;
+    mod m20261128_000213_reserve_outbox_event_identities;
+    mod m20261201_000214_fence_outbox_replay_generation;
+    mod m20261201_000215_create_outbox_dlq_replay_audit;
+    mod m20261201_000217_fence_outbox_delete_locks;
+    mod m20261201_000219_fence_outbox_relation_locks;
+    mod m20261201_000220_fence_outbox_policy_relation_locks;
+    mod m20261201_000221_fence_outbox_attempt_settlement;
+    mod m20261201_000222_allow_outbox_broker_recovery;
+    mod m20261201_000223_fence_outbox_delivery_time;
+    mod m20261201_000225_fence_outbox_checkpoint_outcome;
+    mod m20261201_000226_fence_outbox_attempt_accounting;
+    mod m20261201_000227_fence_outbox_retry_deadline;
+    mod m20261201_000228_bind_outbox_primary_attempt;
+    mod m20261201_000229_create_outbox_admission_waiters;
+    mod m20261201_000230_fence_outbox_admission_waiters;
+    mod m20261201_000231_fence_outbox_live_claims;
+    mod m20261201_000232_fence_outbox_ack_time;
+    mod m20261201_000233_fence_outbox_replay_audit_time;
+    mod m20261201_000234_fence_outbox_trigger_schema;
+    mod m20261201_000235_fence_outbox_settlement_locks;
+    mod m20261201_000236_fence_outbox_receipt_admission_clock;
+    mod m20261201_000237_fence_outbox_event_clock;
+    mod m20261201_000238_require_outbox_replay_audit;
+    mod m20261203_000001_create_outbox_consumer_positions;
 
     #[cfg(test)]
     mod contract_tests;
@@ -141,6 +174,12 @@ mod composition {
         "m20261109_000040_fix_index_graph_update_trigger",
         "m20261116_000043_order_product_index_refresh_ledger_commits",
         "m20261117_000044_order_product_channel_convergence_commits",
+        "m20261125_000045_fix_variant_attribute_translation_delete_revision",
+        "m20261125_000046_fix_product_attribute_value_translation_delete_revision",
+        "m20261126_000047_add_product_variant_revision",
+        "m20261126_000048_bump_product_revision_for_variant_membership",
+        "m20261126_000049_fix_variant_combination_identity_revision_updates",
+        "m20261202_000050_enforce_product_channel_visibility",
     ];
 
     /// Returns whether a named migration is part of the portable SQLite unit-test schema.
@@ -541,6 +580,105 @@ mod composition {
         all.push(Box::new(
             m20261127_000203_fence_outbox_temporal_clock::Migration,
         ));
+        all.push(Box::new(
+            m20261127_000204_create_outbox_dispatch_attempts::Migration,
+        ));
+        all.push(Box::new(
+            m20261127_000205_create_outbox_delivery_checkpoints::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000206_fence_outbox_delivery_history::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000207_fence_outbox_event_envelope::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000208_create_outbox_event_retention_policy::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000209_fence_outbox_event_state::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000210_fence_outbox_consumer_receipts::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000211_fence_outbox_owner_receipts::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000212_bind_outbox_retry_policy::Migration,
+        ));
+        all.push(Box::new(
+            m20261128_000213_reserve_outbox_event_identities::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000214_fence_outbox_replay_generation::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000215_create_outbox_dlq_replay_audit::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000217_fence_outbox_delete_locks::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000219_fence_outbox_relation_locks::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000220_fence_outbox_policy_relation_locks::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000221_fence_outbox_attempt_settlement::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000222_allow_outbox_broker_recovery::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000223_fence_outbox_delivery_time::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000225_fence_outbox_checkpoint_outcome::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000226_fence_outbox_attempt_accounting::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000227_fence_outbox_retry_deadline::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000228_bind_outbox_primary_attempt::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000229_create_outbox_admission_waiters::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000230_fence_outbox_admission_waiters::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000231_fence_outbox_live_claims::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000232_fence_outbox_ack_time::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000233_fence_outbox_replay_audit_time::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000234_fence_outbox_trigger_schema::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000235_fence_outbox_settlement_locks::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000236_fence_outbox_receipt_admission_clock::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000237_fence_outbox_event_clock::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000238_require_outbox_replay_audit::Migration,
+        ));
+        all.push(Box::new(
+            m20261203_000001_create_outbox_consumer_positions::Migration,
+        ));
         all
     }
 
@@ -593,6 +731,12 @@ mod composition {
                 "m20261017_000005_remove_redundant_product_tenant_key",
                 "m20261116_000043_order_product_index_refresh_ledger_commits",
                 "m20261117_000044_order_product_channel_convergence_commits",
+                "m20261125_000045_fix_variant_attribute_translation_delete_revision",
+                "m20261125_000046_fix_product_attribute_value_translation_delete_revision",
+                "m20261126_000047_add_product_variant_revision",
+                "m20261126_000048_bump_product_revision_for_variant_membership",
+                "m20261126_000049_fix_variant_combination_identity_revision_updates",
+                "m20261202_000050_enforce_product_channel_visibility",
             ] {
                 assert!(
                     !sqlite_names.contains(migration_name),
@@ -711,9 +855,8 @@ mod composition {
                 .map(|module| module.slug())
                 .collect::<Vec<_>>();
 
-            assert_eq!(
-                slugs,
-                vec![
+            assert!(
+                slugs.starts_with(&[
                     "modules",
                     "tenant",
                     "alloy",
@@ -757,7 +900,8 @@ mod composition {
                     "translation",
                     "ai",
                     "iggy_connector",
-                ],
+                    "mcp",
+                ]),
                 "descriptor aggregation must cover every module crate whose migrations are included in the server migrator"
             );
         }

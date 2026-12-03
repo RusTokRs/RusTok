@@ -22,10 +22,14 @@ use crate::{
     TranslationResult,
 };
 
-static METRICS: LazyLock<TranslationObservabilityMetrics> = LazyLock::new(|| {
-    TranslationObservabilityMetrics::try_new()
-        .expect("static translation metrics definitions are valid")
-});
+static METRICS: LazyLock<Option<TranslationObservabilityMetrics>> =
+    LazyLock::new(|| match TranslationObservabilityMetrics::try_new() {
+        Ok(metrics) => Some(metrics),
+        Err(error) => {
+            tracing::error!(%error, "Failed to initialize translation observability metrics");
+            None
+        }
+    });
 static METRICS_REGISTERED: AtomicBool = AtomicBool::new(false);
 static METRICS_REGISTERING: AtomicBool = AtomicBool::new(false);
 
@@ -415,7 +419,9 @@ pub(crate) async fn observe_provider_operation<T>(
     work: impl Future<Output = TranslationResult<T>>,
 ) -> TranslationResult<T> {
     let (result, duration) = observe_operation("provider", operation.as_str(), work).await;
-    metrics().record_provider_operation(operation, &result, duration);
+    if let Some(metrics) = metrics() {
+        metrics.record_provider_operation(operation, &result, duration);
+    }
     record_result_trace("provider", operation.as_str(), &result, duration);
     result
 }
@@ -425,7 +431,9 @@ pub(crate) async fn observe_workflow_operation<T>(
     work: impl Future<Output = TranslationResult<T>>,
 ) -> TranslationResult<T> {
     let (result, duration) = observe_operation("workflow", operation.as_str(), work).await;
-    metrics().record_workflow_operation(operation, &result, duration);
+    if let Some(metrics) = metrics() {
+        metrics.record_workflow_operation(operation, &result, duration);
+    }
     record_result_trace("workflow", operation.as_str(), &result, duration);
     result
 }
@@ -435,7 +443,9 @@ pub(crate) async fn observe_interchange_operation(
     work: impl Future<Output = TranslationResult<TranslationInterchangeArtifactRecord>>,
 ) -> TranslationResult<TranslationInterchangeArtifactRecord> {
     let (result, duration) = observe_operation("interchange", operation.as_str(), work).await;
-    metrics().record_interchange_operation(operation, &result, duration);
+    if let Some(metrics) = metrics() {
+        metrics.record_interchange_operation(operation, &result, duration);
+    }
     record_result_trace("interchange", operation.as_str(), &result, duration);
     result
 }
@@ -446,7 +456,9 @@ pub(crate) fn record_provider_projection(
 ) {
     ensure_registered();
     let checkpoint_age = checkpoint_updated_at.and_then(checkpoint_age);
-    metrics().record_provider_projection(freshness, checkpoint_age);
+    if let Some(metrics) = metrics() {
+        metrics.record_provider_projection(freshness, checkpoint_age);
+    }
     tracing::debug!(
         component = "translation",
         operation = "provider_projection",
@@ -458,7 +470,9 @@ pub(crate) fn record_provider_projection(
 
 pub(crate) fn record_workflow_progress_snapshot(progress: &JobProgressRecord) {
     ensure_registered();
-    metrics().workflow_progress_snapshots_total.inc();
+    if let Some(metrics) = metrics() {
+        metrics.workflow_progress_snapshots_total.inc();
+    }
     tracing::debug!(
         component = "translation",
         operation = "workflow_progress_snapshot",
@@ -480,26 +494,32 @@ pub(crate) fn record_workflow_progress_snapshot(progress: &JobProgressRecord) {
 
 pub(crate) fn record_apply_attempt_started() {
     ensure_registered();
-    metrics()
-        .workflow_apply_attempts_total
-        .with_label_values(&["started"])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_apply_attempts_total
+            .with_label_values(&["started"])
+            .inc();
+    }
 }
 
 pub(crate) fn record_apply_replay() {
     ensure_registered();
-    metrics()
-        .workflow_apply_attempts_total
-        .with_label_values(&["replayed"])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_apply_attempts_total
+            .with_label_values(&["replayed"])
+            .inc();
+    }
 }
 
 pub(crate) fn record_owner_apply_success(duration: Duration) {
     ensure_registered();
-    metrics()
-        .workflow_owner_apply_duration_seconds
-        .with_label_values(&["success"])
-        .observe(duration.as_secs_f64());
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_owner_apply_duration_seconds
+            .with_label_values(&["success"])
+            .observe(duration.as_secs_f64());
+    }
 }
 
 pub(crate) fn record_owner_apply_failure(kind: &'static str, retryable: bool, duration: Duration) {
@@ -513,19 +533,20 @@ pub(crate) fn record_owner_apply_failure(kind: &'static str, retryable: bool, du
     } else {
         "blocked"
     };
-    let metrics = metrics();
-    metrics
-        .workflow_owner_apply_duration_seconds
-        .with_label_values(&["failure"])
-        .observe(duration.as_secs_f64());
-    metrics
-        .workflow_owner_errors_total
-        .with_label_values(&[kind, retryable_label])
-        .inc();
-    metrics
-        .workflow_apply_attempts_total
-        .with_label_values(&[outcome])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_owner_apply_duration_seconds
+            .with_label_values(&["failure"])
+            .observe(duration.as_secs_f64());
+        metrics
+            .workflow_owner_errors_total
+            .with_label_values(&[kind, retryable_label])
+            .inc();
+        metrics
+            .workflow_apply_attempts_total
+            .with_label_values(&[outcome])
+            .inc();
+    }
     tracing::warn!(
         component = "translation",
         operation = "owner_apply",
@@ -537,40 +558,47 @@ pub(crate) fn record_owner_apply_failure(kind: &'static str, retryable: bool, du
 
 pub(crate) fn record_owner_apply_invalid_receipt() {
     ensure_registered();
-    let metrics = metrics();
-    metrics
-        .workflow_apply_attempts_total
-        .with_label_values(&["invalid_receipt"])
-        .inc();
-    metrics
-        .workflow_owner_errors_total
-        .with_label_values(&["invariant_violation", "true"])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_apply_attempts_total
+            .with_label_values(&["invalid_receipt"])
+            .inc();
+        metrics
+            .workflow_owner_errors_total
+            .with_label_values(&["invariant_violation", "true"])
+            .inc();
+    }
 }
 
 pub(crate) fn record_owner_apply_completed() {
     ensure_registered();
-    metrics()
-        .workflow_apply_attempts_total
-        .with_label_values(&["completed"])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_apply_attempts_total
+            .with_label_values(&["completed"])
+            .inc();
+    }
 }
 
 pub(crate) fn record_owner_apply_finalization_failure() {
     ensure_registered();
-    metrics()
-        .workflow_apply_attempts_total
-        .with_label_values(&["finalization_failure"])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_apply_attempts_total
+            .with_label_values(&["finalization_failure"])
+            .inc();
+    }
 }
 
 pub(crate) fn record_memory_lookup(suggestions: &[MemorySuggestion]) {
     ensure_registered();
     let outcome = memory_lookup_outcome(suggestions);
-    metrics()
-        .memory_lookups_total
-        .with_label_values(&[outcome])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .memory_lookups_total
+            .with_label_values(&[outcome])
+            .inc();
+    }
     tracing::debug!(
         component = "translation",
         operation = "memory_lookup",
@@ -591,46 +619,50 @@ pub(crate) fn record_qa_validation(validation: &TranslationPatchValidation) {
     } else {
         "rejected"
     };
-    let metrics = metrics();
-    metrics
-        .qa_validations_total
-        .with_label_values(&[outcome])
-        .inc();
-    for issue in &validation.issues {
+    if let Some(metrics) = metrics() {
         metrics
-            .qa_violations_total
-            .with_label_values(&[
-                qa_issue_family(&issue.code),
-                qa_issue_severity(issue.severity),
-            ])
+            .qa_validations_total
+            .with_label_values(&[outcome])
             .inc();
+        for issue in &validation.issues {
+            metrics
+                .qa_violations_total
+                .with_label_values(&[
+                    qa_issue_family(&issue.code),
+                    qa_issue_severity(issue.severity),
+                ])
+                .inc();
+        }
     }
 }
 
 pub(crate) fn record_interchange_import_report(report: &TranslationInterchangeConflictReport) {
     ensure_registered();
-    let metrics = metrics();
-    metrics
-        .interchange_import_items_total
-        .with_label_values(&["accepted"])
-        .inc_by(u64::from(report.accepted_items));
-    metrics
-        .interchange_import_items_total
-        .with_label_values(&["conflict"])
-        .inc_by(u64::from(report.conflict_items));
-    metrics
-        .interchange_import_items_total
-        .with_label_values(&["rejected"])
-        .inc_by(u64::from(report.rejected_items));
+    if let Some(metrics) = metrics() {
+        metrics
+            .interchange_import_items_total
+            .with_label_values(&["accepted"])
+            .inc_by(u64::from(report.accepted_items));
+        metrics
+            .interchange_import_items_total
+            .with_label_values(&["conflict"])
+            .inc_by(u64::from(report.conflict_items));
+        metrics
+            .interchange_import_items_total
+            .with_label_values(&["rejected"])
+            .inc_by(u64::from(report.rejected_items));
+    }
 }
 
 pub(crate) fn record_job_lifecycle(transition: &'static str) {
     ensure_registered();
     let transition = workflow_job_transition(transition);
-    metrics()
-        .workflow_job_lifecycle_total
-        .with_label_values(&[transition])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .workflow_job_lifecycle_total
+            .with_label_values(&[transition])
+            .inc();
+    }
     tracing::debug!(
         component = "translation",
         operation = "job_lifecycle",
@@ -641,14 +673,16 @@ pub(crate) fn record_job_lifecycle(transition: &'static str) {
 
 pub(crate) fn record_interchange_expiry_cleanup(storage_deleted: bool) {
     ensure_registered();
-    metrics()
-        .interchange_expiry_cleanup_total
-        .with_label_values(&[if storage_deleted {
-            "storage_deleted"
-        } else {
-            "storage_delete_failed"
-        }])
-        .inc();
+    if let Some(metrics) = metrics() {
+        metrics
+            .interchange_expiry_cleanup_total
+            .with_label_values(&[if storage_deleted {
+                "storage_deleted"
+            } else {
+                "storage_delete_failed"
+            }])
+            .inc();
+    }
 }
 
 async fn observe_operation<T>(
@@ -677,14 +711,16 @@ fn ensure_registered() {
         return;
     }
 
-    if rustok_telemetry::register_runtime_collector(Box::new(metrics().clone())).is_ok() {
+    if let Some(metrics) = metrics()
+        && rustok_telemetry::register_runtime_collector(Box::new(metrics.clone())).is_ok()
+    {
         METRICS_REGISTERED.store(true, Ordering::Release);
     }
     METRICS_REGISTERING.store(false, Ordering::Release);
 }
 
-fn metrics() -> &'static TranslationObservabilityMetrics {
-    &METRICS
+fn metrics() -> Option<&'static TranslationObservabilityMetrics> {
+    METRICS.as_ref()
 }
 
 fn record_result_trace<T>(

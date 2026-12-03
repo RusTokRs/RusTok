@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 const verifier = resolve('scripts/verify/verify-blog-graphql-richtext-boundary.mjs');
 const createTestPath = 'crates/modules/rustok-blog/tests/graphql_create_post_input_conversion_test.rs';
 const typesPath = 'crates/modules/rustok-blog/src/graphql/types.rs';
+const updateTestPath = 'crates/modules/rustok-blog/src/graphql/types/tests.rs';
 
 const createMarkers = [
   'create_post_input_conversion_preserves_canonical_content',
@@ -47,7 +48,7 @@ function canonicalEvidence() {
     },
     conversion_tests: {
       create: { file: createTestPath, markers: createMarkers },
-      update: { file: typesPath, markers: updateMarkers },
+      update: { file: updateTestPath, markers: updateMarkers },
     },
     guardrail: 'scripts/verify/verify-blog-graphql-richtext-boundary.mjs',
     guardrail_test: 'scripts/verify/verify-blog-graphql-richtext-boundary.test.mjs',
@@ -67,12 +68,13 @@ impl TryFrom<UpdatePostInput> for DomainUpdatePostInput {
   fn try_from(input: UpdatePostInput) -> Result<Self, Self::Error> { Ok(Self { content: input.content, }) }
 }
 #[cfg(test)]
-mod tests {
-  fn update_post_input_conversion_preserves_canonical_content() {
-    let canonical = RichTextDocument::single_paragraph("canonical update");
-    let domain: DomainUpdatePostInput = input.try_into().expect("valid update input converts");
-    assert_eq!(domain.content, Some(canonical));
-  }
+mod tests;
+`;
+const canonicalUpdateTest = `
+fn update_post_input_conversion_preserves_canonical_content() {
+  let canonical = RichTextDocument::single_paragraph("canonical update");
+  let domain: DomainUpdatePostInput = input.try_into().expect("valid update input converts");
+  assert_eq!(domain.content, Some(canonical));
 }
 `;
 const canonicalMutation = `
@@ -92,18 +94,20 @@ async function run({
   types = canonicalTypes,
   mutation = canonicalMutation,
   createTest = canonicalCreateTest,
+  updateTest = canonicalUpdateTest,
   evidence = canonicalEvidence(),
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'blog-gql-target-'));
   try {
     await mkdir(join(root, 'scripts/verify'), { recursive: true });
-    await mkdir(join(root, 'crates/modules/rustok-blog/src/graphql'), { recursive: true });
+    await mkdir(join(root, 'crates/modules/rustok-blog/src/graphql/types'), { recursive: true });
     await mkdir(join(root, 'crates/modules/rustok-blog/tests'), { recursive: true });
     await mkdir(join(root, 'crates/modules/rustok-blog/contracts/evidence'), { recursive: true });
     await copyFile(verifier, join(root, 'scripts/verify/verify-blog-graphql-richtext-boundary.mjs'));
     await writeFile(join(root, typesPath), types);
     await writeFile(join(root, 'crates/modules/rustok-blog/src/graphql/mutation.rs'), mutation);
     await writeFile(join(root, createTestPath), createTest);
+    await writeFile(join(root, updateTestPath), updateTest);
     await writeFile(
       join(root, 'crates/modules/rustok-blog/contracts/evidence/blog-graphql-richtext-boundary.json'),
       JSON.stringify(evidence, null, 2),
@@ -150,7 +154,7 @@ assert.notEqual(result.status, 0);
 assert.match(result.stderr, /create conversion coverage/);
 
 result = await run({
-  types: canonicalTypes.replace('assert_eq!(domain.content, Some(canonical));', ''),
+  updateTest: canonicalUpdateTest.replace('assert_eq!(domain.content, Some(canonical));', ''),
 });
 assert.notEqual(result.status, 0);
 assert.match(result.stderr, /update conversion coverage/);

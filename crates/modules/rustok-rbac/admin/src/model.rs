@@ -14,6 +14,8 @@ pub struct RbacAdminBootstrap {
 pub struct RbacModulePermissionGroup {
     pub module_slug: String,
     pub permissions: Vec<String>,
+    #[serde(default)]
+    pub inactive_permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,4 +29,6 @@ pub struct RbacRoleInfo {
     #[serde(default)]
     pub is_system: bool,
     pub permissions: Vec<String>,
+    #[serde(default)]
+    pub inactive_permissions: Vec<String>,
 }

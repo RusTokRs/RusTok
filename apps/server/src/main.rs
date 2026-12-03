@@ -148,7 +148,9 @@ mod tests {
             OsString::from("validate-jwt-keyring"),
             OsString::from("extra"),
         ]));
-        assert!(!is_validate_jwt_keyring_command(&[OsString::from("validate")]));
+        assert!(!is_validate_jwt_keyring_command(&[OsString::from(
+            "validate"
+        )]));
     }
 
     #[cfg(unix)]

@@ -464,6 +464,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         )
     })?;
     let db = runtime_ctx.db_clone();
+    // Finalize the selected Profiles port before any capability factory,
+    // event listener, scheduler, or API captures this extension generation.
+    crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
+        &runtime_ctx,
+        &mut extensions,
+    );
     // Install before host capabilities snapshot extensions (including source factories).
     #[cfg(all(feature = "mod-forum", feature = "mod-taxonomy"))]
     super::forum_taxonomy::register(&mut extensions, registry, db.clone());
@@ -1059,6 +1065,20 @@ mod tests {
             ),
         )
         .expect("host runtime extensions should initialize");
+
+        #[cfg(all(feature = "mod-profiles", feature = "mod-media"))]
+        {
+            let from_extensions = extensions
+                .get::<rustok_profiles::ProfileMediaPublicImageProvider>()
+                .expect("Profiles provider must be registered before any host snapshot");
+            let selected = runtime_ctx
+                .shared_get::<rustok_profiles::ProfileMediaPublicImageProvider>()
+                .expect("the same provider must be published for host consumers");
+            assert!(std::sync::Arc::ptr_eq(
+                &from_extensions.port(),
+                &selected.port()
+            ));
+        }
 
         assert!(extensions.contains::<rustok_auth::AuthLifecycleRuntime>());
         assert!(extensions.contains::<rustok_auth::AuthUserBackfillRuntime>());

@@ -1,10 +1,12 @@
 # Fly theme-token reference and inline-rendering contract
 
-Status: Accepted
-Date: 2026-11-25
-Scope: `crates/ui/fly`
-Extends: `DECISIONS/2026-10-14-fly-token-authoring-and-single-backlog.md`
-Supersedes (partial): the token-rename rule in the earlier decision that left existing `var()` references unchanged. The earlier decision's single-backlog and panel-ownership decisions remain in force.
+- Date: 2026-11-25
+- Decision status: Accepted
+- Implementation status: In progress
+- Owners: Fly
+- Extends: [Fly token authoring and single backlog](./2026-10-14-fly-token-authoring-and-single-backlog.md)
+- Supersedes: The unchanged-reference rename rule in [Fly token authoring and single backlog](./2026-10-14-fly-token-authoring-and-single-backlog.md).
+- Superseded by: None
 
 ## Context
 
@@ -31,6 +33,51 @@ all generated CSS can leave otherwise valid inline styles referencing undefined 
    including embed component styles, use the inline style path.
 6. Invalid theme-token definitions do not produce root custom properties. Inline declarations
    referencing unavailable tokens are filtered by the existing style admission path.
+
+## Sources of truth and ownership
+
+The Fly project owns its token definitions. The theme command and renderer share the structural
+reference and admission rules.
+
+## Invariants
+
+A rename changes exact semantic var() references, including nested fallbacks. An inline-only
+render exposes validated token values on the root element.
+
+## Non-goals
+
+The decision does not change editor panel ownership or introduce generated project CSS in inline
+mode.
+
+## Data, transaction, and concurrency boundary
+
+Rename is one project command. Reference usage and rendered styles are computed from the
+resulting project snapshot.
+
+## Context dimensions
+
+Apply the selected renderer policy to the current project and its token names. Embeds keep their
+provider attributes.
+
+## Events and projections
+
+Usage inspection and generated or inline CSS are derived from the same project tokens, without
+persisted usage state.
+
+## Failure semantics
+
+Malformed CSS or invalid token definitions fail the existing style admission. A rename does not
+partially rewrite an invalid reference.
+
+## Migration and cutover
+
+Apply the structural rename rule in Fly with existing project snapshots. The single-backlog and
+panel decisions in the previous ADR remain active.
+
+## Alternatives considered
+
+Replacing text by name can corrupt unrelated literals. Disabling all token output in inline mode
+leaves valid downstream references unresolved.
 
 ## Consequences
 

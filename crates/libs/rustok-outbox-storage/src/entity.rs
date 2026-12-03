@@ -49,7 +49,9 @@ impl Model {
     pub fn matches_envelope_identity(&self, id: Uuid, tenant_id: Uuid) -> bool {
         !id.is_nil()
             && self.id == id
-            && self.tenant_id.is_none_or(|stored| !stored.is_nil() && stored == tenant_id)
+            && self
+                .tenant_id
+                .is_none_or(|stored| !stored.is_nil() && stored == tenant_id)
     }
 }
 

@@ -41,6 +41,9 @@ pub mod worker_context;
 #[cfg(test)]
 mod contract_tests;
 
+/// Maximum direct-session lineage lifetime, measured from its original birth.
+pub const SESSION_ABSOLUTE_LIFETIME_DAYS: i64 = 90;
+
 // Re-exports for convenience
 pub use module::AuthModule;
 
@@ -60,8 +63,9 @@ pub use config::{
 };
 pub use credentials::{
     DEFAULT_MIN_PASSWORD_LENGTH_CHARS, MAX_MIN_PASSWORD_LENGTH_CHARS, MAX_PASSWORD_LENGTH_BYTES,
-    MIN_PASSWORD_LENGTH_FLOOR_CHARS, generate_refresh_token, hash_password, hash_refresh_token,
-    password_hash_needs_rehash, validate_password_policy, verify_password,
+    MIN_PASSWORD_LENGTH_FLOOR_CHARS, generate_refresh_token, hash_password, hash_password_async,
+    hash_refresh_token, password_hash_needs_rehash, validate_password_policy, verify_password,
+    verify_password_async,
 };
 pub use crypto::{
     AuthMacPurpose, AuthRefreshCookie, AuthRefreshRetryKey, EXPECTED_SESSION_ID_HEADER,

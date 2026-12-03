@@ -1,5 +1,482 @@
 # Documentation: `apps/server`
 
+## Auth admin transaction settlement and request lifetime
+
+User/invite and OAuth admin transaction checkpoints now require the exact
+still-valid admitted credential evidence before and after the existing
+transaction-local clock/signing-authority check. A successful locked
+permission decision does not revive a request invalidated during later
+writes, receipt reads or event publication. The check uses the original
+context and task-local state, does not acquire earlier-ranked locks or
+open a second connection, and precedes commit, including idempotent invite
+settlement. Existing operator authority checks use the same helper.
+A failed settlement leaves the transaction uncommitted; existing typed
+pre-commit retries and no-retry-on-commit-error contracts are unchanged.
+This is the last application-side admission checkpoint, not an atomic
+fence against local invalidation after commit is submitted. The regression
+injects terminal scope invalidation during a successful transactional event
+callback and requires rollback of the invite ledger update. Sources unrun.
+
+## Request-owned lifetime for captured RBAC authority
+
+The task-local admission wrapper now owns a non-cloneable RAII scope guard.
+Completion, cancellation or unwind of its handler future terminally revokes
+the shared state retained by captured artifact callbacks. Nested anonymous
+masking and independent nested admission do not revoke the outer owner.
+The WebSocket transport uses the same owner across stream polls, explicitly
+revoking it on exit before close-frame and forwarder cleanup. Captured
+callbacks only re-enter the existing state and never become its owner.
+This covers request execution, not arbitrary streaming body production
+after a handler returns or unmarked detached work. Already committed
+effects remain committed; durable jobs must retain their distinct owner
+authority, not a request capture. Focused regression sources are unrun.
+
+## Connection-owned WebSocket RBAC validity
+
+GraphQL WebSocket creates one shared validity state at authenticated
+connection admission. Every stream poll re-enters that exact state, including
+after an interval tick cancels an outstanding next() future. Revalidation
+compares fresh observations with the immutable original snapshot and checks
+its terminal validity; it never creates another state or revives an invalid
+one. Failed auth/channel observations invalidate the state and the existing
+authorization-changed close path denies further output. Captured direct
+artifact callbacks share its invalidation flag; dropping the connection-owned
+state revokes those captures. Pre-init polls explicitly mask outer authority.
+This is connection-wide conservative invalidation, not independent operation
+leases, generic task-local inheritance, or cancellation of a committed effect.
+Regression sources cover cancelled polls and capture revocation on drop; unrun.
+
+## Host response cookie security
+
+The composed HTTP host now applies a final monotonic Secure-cookie policy
+to all Set-Cookie fields, including native Leptos responses and embedded
+storefront document refresh rotation. Production always requires Secure;
+otherwise the existing request-trust resolver may require it for trusted
+HTTPS proxy evidence. Raw Origin or untrusted forwarding cannot decide
+the host policy. Existing Secure attributes are never removed, each cookie
+field and its other attributes are preserved, and all values are marked
+sensitive. This intentionally covers every host-issued cookie, including
+deletion cookies, in full and registry/worker profiles. The host does not
+rewrite cookie names, values, domain, Path, HttpOnly or SameSite, and this
+is not CSRF protection. Independent standalone UI servers do not receive
+this host guard. Cookie-based UI identity remains a projection, not a
+native API principal. Regression sources are unrun.
+
+## Native server-function HTTP admission
+
+The canonical `POST /api/fn/*` dispatcher now requires an explicit,
+coherent HTTP middleware admission before handing request parts to Leptos.
+Authenticated admission reuses the original REST snapshot validation
+(header digest, tenant, principal, task-local RBAC state, clock, signing
+authority and durable credential/static/module evidence). It keeps the
+same task-local state, rather than creating a replacement scope. Anonymous
+admission must have no bearer or authenticated context markers and
+explicitly masks any outer RBAC scope. Missing or partial evidence rejects
+before dispatch, with a fixed error envelope. Module functions still own
+their authorization and effect checks; this is a transport checkpoint,
+not a transaction fence or a promise to propagate Tokio task-locals through
+arbitrary spawned work. Standalone relays, independent module routes and
+cookie-authenticated storefront document SSR are not changed here.
+Regression sources are unrun.
+
+## REST CurrentUser original admission
+
+The ordinary optional auth middleware publishes a private request-local
+user admission alongside its existing AuthContext, principal and RBAC
+marker. CurrentUser and OptionalCurrentUser reuse that original snapshot
+rather than load a replacement grant/user view. They bind the authorization
+header digest, tenant context (including intentionally tenantless operator
+admission), exact RBAC marker and current task-local validity. At extraction
+they recheck database clock, local signing authority and existing durable
+credential/static/module authority, without expanding the original ceiling.
+Removed or substituted credentials, a lost marker, and revoked authority fail
+closed; ordinary anonymous admission cannot be upgraded by later headers.
+Independent standalone extractors without middleware markers and protocol-owned
+OAuth/MCP endpoints retain their prior contract. User profile fields remain
+the admitted snapshot, not an always-current profile read. The check is an
+observation, not a transaction fence. Focused regression sources are unrun.
+
+## HTTP GraphQL original admission binding
+
+The optional auth middleware publishes an internal marker containing the
+same credential-bearing RBAC snapshot it installs task-locally. HTTP GraphQL
+uses the admitted AuthContext, principal kind and marker, rather than
+re-resolving the bearer and constructing a replacement scope. It requires
+the exact original permission snapshot and valid matching task-local state
+before expanding GraphQL permission implications; tenant mismatch and missing
+or partial admission fail closed. Authenticated execution retains the original
+scope state (including terminal invalidation); anonymous execution explicitly
+masks any outer scope. Standalone authenticated GraphQL HTTP callers must
+install the canonical middleware, not just inject public context extensions.
+WebSocket revalidation and independent REST CurrentUser extraction are unchanged.
+Existing durable root admission remains in force; this is not a transaction
+fence. Focused regression sources are unrun.
+
+## Canonical network identity and forwarded authority
+
+IPv4-mapped IPv6 peer and forwarding hop addresses normalize to IPv4 before
+proxy trust decisions and client identity construction. Explicit mapped
+IPv4 CIDRs (prefix at least 96 within the mapped range) retain equivalent
+IPv4 trust; broad native IPv6 CIDRs do not grant IPv4 trust. Native IPv6
+remains unchanged. HTTP and deferred WebSocket share the canonical IP key.
+Direct and trusted forwarded hosts use the same authority syntax validation,
+including numeric in-range ports and rejection of userinfo. Malformed
+forwarded host values do not fall through to another host source. Existing
+nearest-proxy append/overwrite requirements and header precedence remain.
+Previously separate mapped-IPv6 Redis counters expire naturally; they are
+not merged into IPv4 counters. All replicas must cut over consistently.
+Focused regression sources are unrun.
+
+## Credential transport rate-limit parity
+
+Native Auth credential functions (sign-in/up/out, refresh-token, accept-invite
+and forgot-password) use the existing Auth IP-only namespace before the
+native dispatcher. REST session management, including the dynamic
+single-session revocation and revoke-all paths, uses that namespace as well;
+the path-family rule also includes session listing. Native current-user and
+unrelated API paths retain the general API quota. This protects the browser
+peer before the native HTTP relay can replace it with a server peer. The
+upstream REST request still independently spends its normal budget using
+its own trusted network identity; no forwarded identity or quota bypass is
+introduced. A co-located relay may therefore consume the same IP budget
+twice if both requests resolve to the same IP, and shared server peers can
+remain a separate bottleneck. Independent standalone UI hosts require their
+own admission. Focused composed-policy regression source is unrun.
+
+## Mandatory IP rate-limit budget
+
+Both HTTP rate-limit middleware entrypoints charge the selected namespace's
+canonical IP counter before checking any optional bearer-derived scope.
+A signed tenant/app claim may add a narrower counter but cannot substitute
+for or expand the IP quota. Auth remains IP-only; the existing API and
+OAuth namespaces and key spellings are retained. The API IP bucket is
+shared with deferred GraphQL WebSocket operation starts. Invalid/missing
+bearers do not create an extra scope; disabled limits do not charge.
+The host charges the IP attempt first and never refunds it if the later
+scope is denied, unavailable or cancelled. Redis charges are separate atomic
+commands; no multi-key transaction or exactly-once debit is promised.
+Success headers report the smaller remaining budget and conservative
+longer reset. This intentionally reduces aggregate capacity for callers
+sharing an IP, and may add a second counter/backend operation per authenticated
+HTTP attempt. Mixed-version replicas do not enforce the same rule until
+cutover; existing scoped Redis counters remain valid but past scoped
+charges are not retroactively included in the IP counter. See
+[Request trust ADR](../../../DECISIONS/2026-04-03-request-trust-and-tenant-hardening.md).
+Regression sources are unrun.
+
+## Redis rate-limit counter creation and readiness
+
+A missing counter is created with SET NX PX in one command, avoiding an
+persistent orphan if setting a TTL fails after a write. Existing positive
+counters retain their expiry; persistent legacy keys still receive the
+configured expiry before GET/INCR. TTL above the configured window denies
+admission before charging, and the host independently checks returned TTL.
+Redis readiness and runtime metrics now exercise the admission script
+twice on a unique hashed probe identity with a five-second expiry, checking
+creation, increment and nonextended TTL rather than PING. No DEL or CONFIG
+permission is added; deployments with restricted Redis ACLs must permit
+SET as well as the existing script, PTTL, GET, INCR and PEXPIRE commands.
+Probe keys expire even when the host cancels after creation.
+This detects some incompatible window settings but not every shorter TTL,
+counter deletion, eviction, or rollback after failover. Redis key format,
+request quotas and existing counter representation are unchanged.
+Focused regression sources are unrun.
+
+## Non-evicting memory rate-limit authority
+
+The process-local memory limiter retains active fixed-window counters in a
+bounded map with an ordered expiry queue, not an eviction cache. One short
+async-mutex critical section reclaims expired windows and charges/adopts a
+fixed-size SHA-256 identity key. At the existing 100,000-key per-namespace
+limit, unseen identities receive backend-unavailable (HTTP 503, WebSocket
+1011); tracked identities retain their exact quotas until the original
+window expires. Expiration runs on admission and maintenance, and stats
+exclude expired windows. Clones share the same state. This deliberately
+trades admission of new identities under saturation for preservation of
+existing limits. Memory state is not distributed or restart-durable.
+Redis retains its atomic counter script; distributed deployments must
+prevent early key eviction (prefer a dedicated Redis with noeviction and
+adequate memory). The active health probe described below tests counter
+writes, not retention or failover durability.
+See [ADR](../../../DECISIONS/2026-12-01-rate-limit-counter-retention.md).
+Focused regression sources are unrun.
+
+## GraphQL WebSocket operation rate limiting
+
+The upgrade retains its existing shared Auth IP-only quota. Before a
+`start` or `subscribe` message enters the protocol queue, the inbound
+forwarder charges the runtime's shared API limiter using the same canonical
+IP-only key as HTTP. A reconnect, tenant/channel selector or operation ID
+does not reset that counter. Every HTTP request in the same API namespace
+now spends that IP bucket, including requests with verified bearer dimensions.
+WebSocket operation admission remains IP-only. Disabled rate
+limiting stays disabled; missing API limiter with enabled policy rejects
+upgrade. Exceeded quota closes with 4429 and backend failure with 1011;
+neither reaches the engine. Stop/complete and ping/pong do not spend this
+operation-start quota. This is operation admission, not a subscription
+event/output quota or distributed authorization fence. Memory storage is
+process-local and Redis remains the configured cross-replica backend.
+Focused regression sources are unrun.
+
+## Durable GraphQL WebSocket channel snapshot
+
+Connection initialization resolves Channel directly through its owner between
+two reads of the durable resolution invalidation generation, never attaching
+a fresh generation to a TTL-cached result. The authenticated connection lease
+publishes the generation together with auth evidence, including unresolved
+channel context. The existing pre-poll, periodic and post-output auth
+revalidation checkpoints also read the Channel generation, bounded by two
+seconds and credential lifetime. Drift, missing generation or read failure
+closes the connection through the existing authorization-changed path;
+reconnect is required. The global owner generation conservatively invalidates
+unrelated connections too. This is snapshot revocation at transport
+checkpoints, not a transaction fence for every resolver/effect or a guarantee
+that a write already admitted cannot commit. Existing artifact SQL fences
+and selector precedence remain unchanged. OAuth association is not newly
+interpreted as a global deny rule. Focused regression sources are unrun.
+
+## Channel resolution in-flight invalidation fence
+
+HTTP and deferred GraphQL WebSocket resolution recheck the runtime-local
+tenant cache version after every awaited lookup, including negative results
+and direct owner resolution. If the version changes, or a cache-backed lookup
+loses its healthy invalidation listener, the result is discarded and retried.
+Three unsuccessful stabilization attempts return 503 rather than publish an
+obsolete context. This fences invalidations observed locally during resolution;
+it is not a transaction-bound authorization fence or protection from a
+durable generation change not yet observed by this replica. The existing
+owner policy order, valid-but-unmatched fallback, and artifact transaction
+generation authority remain unchanged. Explicit query channel values now
+require valid percent escapes and UTF-8; unrelated query parameters and
+well-formed form decoding retain their existing contract. Regression sources
+cover in-flight invalidation, bounded failure and malformed selectors; unrun.
+
+## Request authority and tenant transport parity
+
+The canonical HTTP edge validates direct request authority before CORS or
+tenant/channel/auth resolution. A request-target authority (including HTTP/2
+`:authority`) supplies Host when no Host field exists; conflicting direct
+authorities (case-insensitive exact authority spelling, including port),
+duplicate Host fields and malformed explicit Host values fail with a fixed
+400 error. Forwarded-header trust still follows the configured proxy policy.
+The normalized header snapshot is also consumed by WebSocket channel resolution.
+Blank explicit tenant headers fail instead of selecting another header or
+the development default. GraphQL WebSocket SingleTenant initialization
+loads only the configured default UUID and correlates the supplied slug as
+an assertion; multi-tenant self-resolving handshake behavior is unchanged.
+Focused regression sources are unrun.
+
+## Late worker readiness observation
+
+The HTTP readiness collector completes bounded dependency and module I/O
+before sampling the required worker inventory and cache-reconciliation
+supervisors. It then samples bootstrap, JWT lease and shutdown admission
+before aggregation, preserving existing host-mode and criticality rules.
+The result is a late local observation, not a simultaneous snapshot of all
+tasks. A regression terminates a required worker during dependency I/O and
+asserts critical failure in the resulting readiness response. Source test
+authored, not run. See [health.md](./health.md#runtime-worker-checks).
+
+## Host capability composition and transport isolation
+
+The host finalizes deployment-selected providers and the module extension
+registry before publishing one `SharedHostRuntimeContext` for the runtime
+generation. Commerce, Media, Storage, Alloy, Profiles and marketplace
+capabilities are composed into that immutable snapshot once. Module-work
+registration, GraphQL and native server functions consume clones of the same
+snapshot; no consumer rebuilds provider registries or replaces extension
+identities.
+
+GraphQL schema composition is now a consumer only. It requires the
+boot-published host context, `SharedFieldDefinitionCache` and `StopHandle`,
+and does not construct Commerce/Media providers or start reconciliation
+workers. Serving-only runtime services (Flex invalidation/generation and
+SEO redirect reconciliation) are initialized explicitly by host bootstrap
+before the schema is published.
+
+`worker` hosts still receive the common capability snapshot for background
+module work, but do not compose an unserved GraphQL schema or start
+GraphQL-owned cache workers. `registry_only` hosts do not compose the
+capability snapshot or GraphQL runtime. The shared worker inventory,
+readiness and runtime guardrails classify Flex/SEO cache tasks as required
+only for HTTP-serving profiles. Source regressions authored, not run.
+
+## Single-generation runtime bootstrap
+
+Each ServerRuntimeContext admits at most one context initialization and one
+application bootstrap (standalone runtime or complete router). Both application
+entrypoints serialize with context initialization and shutdown using the
+existing bootstrap lock. The router calls the internal runtime operation
+under its own phase claim rather than recursively acquiring that lock.
+Repeated calls fail before service publication; errors and cancellation
+after a phase claim permanently fail the bootstrap generation. A fresh
+context is required for another attempt, and the original owner must drain
+its workers. Partial publication is not rolled back; durable side effects
+retain owner recovery rules. Readiness reports an observed incomplete or
+failed bootstrap as critical. Contexts constructed by lower-level callers
+without a bootstrap claim retain their existing readiness contract.
+
+Manifest validation runs before configuring Product and Profile Media
+deployment providers, publishing application service identities, or opening
+storage. Standalone runtime and full router bootstrap execute the same
+deployment selection; an invalid remote configuration cannot silently fall
+back to embedded execution through the standalone entrypoint. The Profiles
+public-image port is selected while building the single extension registry,
+before capability factories, event listeners, module work and GraphQL or
+native API consumers capture it. Host bootstrap then publishes one
+`SharedHostRuntimeContext`; module work, GraphQL and native server functions
+consume the same provider snapshot without rebuilding or replacing it. The context owns the effective settings Arc; the
+legacy explicit router settings argument is only a consistency assertion
+and conflicting input is rejected before top-level bootstrap claims a phase.
+Router composition rejects authentication context and rate-limit trust
+policy mismatches. The raw host document (including CORS and native
+adapter settings) is bound once per runtime and cannot be replaced by a
+later router call; the executable binds its original document before
+startup. CORS environment precedence is unchanged. The typed shared
+settings wrapper uses the same Arc as context extractors, not a copied
+configuration. Existing per-worker safe retry policies are unchanged.
+See the [bootstrap ADR](../../../DECISIONS/2026-12-01-runtime-bootstrap-single-generation.md).
+Focused regression sources are unrun.
+
+## Managed HTTP transport
+
+The executable owns TCP connection tasks and Hyper HTTP/2 executor tasks in
+JoinSets, preserving the composed Axum router and trusted socket ConnectInfo.
+A socket permit is acquired before accept and retained by the IO object,
+including HTTP/1 upgrades. The first-request deadline covers protocol
+detection and the first complete request; Hyper's HTTP/1 header timer also
+covers subsequent requests. Transport shutdown stops accepting, closes the
+listener, requests graceful shutdown on existing connections and waits for
+one configured drain budget shared by connections and Hyper executor tasks.
+The serving future continuously reaps both task sets, including when no new
+stream is submitted. An unexpected task panic or cancellation stops
+transport admission and triggers the same ordered drain; ordinary peer
+protocol/IO errors remain connection-local. After connections finish,
+executor admission closes atomically and residual tasks receive the
+remaining grace. Only expiry forces abort, followed by a separate
+two-second bounded join. The first transport failure is preserved even if
+cleanup also fails; task failure or deadline expiry is not clean shutdown. GraphQL and build-stream upgrades retain
+their separate WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
+and [configuration reference](../../../docs/operations/configuration-reference.md#2-server--network-configuration).
+HTTP/2 extended CONNECT negotiation matches Axum's transport setting; the
+application's existing route methods and authorization are unchanged.
+Network regression sources cover graceful HTTP/1 completion, HTTP/1 and
+HTTP/2 task panic, forced HTTP/2 stream cancellation, residual executor
+completion/timeout, socket admission and incomplete first requests.
+This is not an absolute process-exit deadline, a per-HTTP/2-stream header
+timer, or a durable mutation cancellation guarantee. Tests are unrun.
+
+## HTTP drain ownership and streaming backpressure
+
+Fatal JWT supervision now signals the same HTTP shutdown path and awaits
+Axum's connection drain before worker teardown; a secondary drain failure
+does not replace the original supervisor error. The OS signal and supervisor
+remain independently polled during normal serving and graceful drain.
+Failure to register or receive the required OS shutdown signals is fatal,
+not an ordinary successful stop. Unix installs both SIGINT and SIGTERM
+handlers before asynchronous startup advances. A signal-handling failure
+during migration waits for the migration to finish; during serving it
+closes admission and drains HTTP before worker teardown. The initial
+failure remains the returned error even if drain also fails. Regression
+sources for signal failure and ordinary signal completion are unrun.
+The router-wide semaphore is acquired inside the request deadline and
+retained through response body completion, error or drop, including streaming
+responses. Body frames, trailers and size hints remain unchanged; this is
+a response-production quota, not a guarantee of TCP flush or a socket cap.
+WebSocket upgrades continue to use their separate lifecycle reservations.
+The managed transport now owns connection tasks and bounds their drain as
+described above. The previous streaming regression sources remain unrun.
+
+## HTTP and GraphQL WebSocket shutdown
+
+Axum graceful shutdown publishes a separate runtime-local HTTP shutdown
+signal. Readiness fails and new GraphQL and build-stream WebSocket upgrades
+are rejected with HTTP 503. Ordinary accepted HTTP requests retain access
+to the live worker runtime.
+Both upgrade handlers reserve a read guard before the response; completion,
+cancellation or failed upgrade releases it. Shutdown interrupts pending
+protocol work, including build-stream authorization revalidation and event
+delivery, and attempts a bounded 1001 close. The GraphQL inbound forwarder
+is joined on normal exit and aborted on cancellation. Build-stream shutdown
+and post-stop admission regression sources are authored but unrun.
+
+Before draining producer handles, runtime shutdown closes upgrade admission
+and waits up to six seconds for reserved connections. Timeout is diagnosed
+and worker drain continues. Interrupted GraphQL mutations retain the same
+durable recovery obligations as peer disconnect. No exactly-once guarantee
+is introduced; ordinary HTTP shutdown is bounded by the managed transport.
+Focused admission, readiness and cancellation regressions are unrun.
+
+## Runtime shutdown completion evidence
+
+The ordered runtime drain returns an error when a startup publication
+barrier or WebSocket drain expires, a cooperative worker fails or requires
+forced abort, or accepted installer/email work cannot finish within grace.
+Deliberately cancelled read-only listeners are successful only if their
+cancellation joins within the bound. A runtime-local failure set survives
+repeated drains, including abnormal termination of the owned drain task; an
+empty registry cannot prove that discarded work completed. Cancelling only a
+caller awaiting shutdown is not a drain failure. Downstream stages still run
+after reported bounded worker failures, including dispatcher and forwarder,
+and the executable returns
+the original host failure when one already exists. This is process-local
+completion evidence, not a proof of durable business success or a hard
+process-exit bound. Regression sources are unrun.
+
+## Concurrent runtime shutdown ownership
+
+The runtime owns the ordered shutdown task and its JoinHandle, independently
+of the bounded bootstrap-publication barrier. A dedicated async mutex serializes
+joining or replacing that handle. Callers await it by mutable reference; a
+cancelled waiter leaves the registered task running, including its current
+producer joins. The task proceeds through producers, dispatcher and event
+forwarder even with no waiter. A subsequent call rejoins it, rather than
+snapshotting a partially drained runtime. If the task itself panics or is
+cancelled, failure evidence is retained and a later drain may take remaining
+registered handles. Existing per-worker deadlines and abort-on-drop guards
+remain in force. This is process-local ordering, not a crash guarantee or
+protection against runtime destruction.
+
+Regressions hold the bootstrap lock across concurrent shutdown attempts,
+cancel waiters during accepted installer work, and distinguish actual drain
+task cancellation from waiter cancellation. Source and compilation unrun.
+
+## Host startup preflight and cancellation
+
+The executable resolves and validates its configured binding and port before
+opening databases, applying migrations or admitting JWT generations. Actual
+socket binding still happens after runtime bootstrap. YAML parse failures
+report the configuration path and available line/column, without displaying
+parser text that could quote secret values.
+
+The shutdown signal also interrupts pending JWT document preparation and the
+initial lease renewal before the HTTP runtime is published. Dropping the
+unpublished supervisor revokes local authority; a durable grant already
+committed retains its conservative lease horizon. Migrations continue to use
+the existing finish-before-exit rule.
+
+The focused configuration redaction regression is unrun; compilation and
+runtime verification remain with the maintainer.
+
+## Production and platform settings validation hardening (2026-11-28)
+
+Production database validation now requires an explicit URL-authority host; a
+query-only `host` parameter cannot substitute for it. Authority hosts and
+query overrides are checked for loopback, socket and placeholder targets.
+
+SuperAdmin bootstrap, installer configuration, runtime host mode, event
+delivery profile and Alloy sandbox endpoint handling now fail closed on
+non-Unicode environment values. Missing optional values retain their existing
+fallback behavior.
+
+Platform settings validation now accepts only implemented email providers
+(`smtp` and `none`), rejects credentials/query/fragment components in
+`general.site_url`, and validates OAuth provider-array identifiers and
+credential field types.
+
+Focused regression tests were added for these cases. Compilation and tests
+were not run in this session; maintainer verification remains pending.
+
 ## GraphQL resolver telemetry
 
 Resolver debug events use the validated schema field name (`ResolveInfo::name`),
@@ -46,7 +523,8 @@ cleanup. Group members then share a separate one-second abort-join grace;
 single runtime/module workers use the same bounded grace. Installer job tasks
 retain their separately configured abort-join grace. A handle still unresponsive
 after its grace is released so the shutdown helper does not await it indefinitely.
-Cancellation of the drain still aborts its owned handles. The runtime-wide
+Cancellation of the owned drain task still aborts its owned handles; cancellation
+of a waiter does not cancel that task. The runtime-wide
 StopHandle uses the atomic shared singleton primitive, with no unregistered
 fallback handle. Producer/dispatcher/forwarder shutdown order is unchanged.
 Abort remains cooperative at Tokio cancellation points, so cleanup of a
@@ -149,11 +627,21 @@ Local documentation for the main RusToK backend host application. This file capt
   than keyed globally across all hosts in the process. A dependency failure
   in one runtime no longer prevents another runtime from testing its own
   healthy dependency. Clones of the same runtime still share the breaker.
+  Each check name serializes admission, I/O and observation with a
+  cancellation-safe async lock; overlapping callers can reuse the same
+  observation. Failed half-open recovery immediately reopens the breaker
+  instead of resetting the failure streak. See [health.md](./health.md#dependency-circuit-recovery).
+  Source regressions authored, not run.
 - HTTP readiness and GraphQL `systemHealth` use one shared storage-probe service.
   Its non-nil object identity and operation lock are scoped to the
   `ServerRuntimeContext`, so concurrent probes cannot overwrite or delete
   each other's staging object; ambiguous writes are cleaned up and retried
-  through the same stable key.
+  through the same stable key. Both health transports resolve storage from
+  the live runtime and use the same probe result and metric update. In the
+  media-enabled profile, missing storage is degraded, never healthy; an
+  unhealthy database still takes precedence in the GraphQL aggregate.
+  A GraphQL regression covers missing storage and later runtime registration
+  against the same schema; it has not been executed.
 - Server build code generation watches optional module manifests and both
   fallback GraphQL entrypoint paths even before those files exist, so adding
   a package manifest or GraphQL entrypoint cannot leave generated wiring stale
@@ -222,13 +710,19 @@ The Outbox relay supervisor previously aborted its inner `JoinSet` on every
 graceful stop. A pass can have dispatched an event to an external transport
 and still be awaiting its durable status acknowledgement, so aborting the
 future at that point manufactures an ambiguous result and unnecessary replay.
-The inner poller now watches shutdown before each pass and while sleeping,
-then finishes any admitted `OutboxRelayPort::process_pending_once` pass before
-returning. The supervisor joins the inner poller on stop rather than aborting
-it immediately; unexpected child exits still use the existing bounded restart
-supervision. A regression constructs a real SQLite Outbox row and a blocking
+The supervisor now owns each pass directly, checking the shared terminal
+watch helper before admission and during the retry wait. Explicit stop and
+sender closure both fence the next pass. It finishes an admitted
+`OutboxRelayPort::process_pending_once` pass without racing it against stop.
+Unexpected pass panics restart after the existing five-second backoff while
+admission remains open. If stop prevents restart, the original unwind reaches
+the host's JoinHandle instead of being logged and converted to clean shutdown.
+Forced abort drops the pass with its owner, without a second spawned poller.
+A regression constructs a real SQLite Outbox row and a blocking
 transport, requests stop during publication, and verifies that the row is
-acknowledged `dispatched` after the transport completes.
+acknowledged `dispatched` after the transport completes. Additional source
+regressions reject a closed watch before the first poll and require a panic
+during an admitted pass to be visible to the joiner.
 
 This is graceful process-local shutdown, not exactly-once external delivery:
 the host's five-second forced-abort deadline, broker ambiguity, crash/restart,
@@ -462,13 +956,24 @@ cannot be retroactively revoked, and replayed revocations do not publish another
 snapshot before opening the transaction to avoid waiting for a second pooled
 connection while holding the first. This snapshot is not a transactional module
 policy fence; persisted issuer and role authority are checked in the transaction.
-Storage failures during role authority validation remain internal errors rather
+The locked destination's dynamic artifact grants are checked separately from
+static permission delegation. User creation/replacement requires admitted
+direct-session `modules:manage` in both request and live ceilings for an
+artifact-bearing role. Administrative update/deactivation also checks all
+current target memberships, including when no role was requested; the same
+module administration gate applies to password, email, status and profile
+changes. Self-service is unchanged. Invite issuance and acceptance reject such destinations
+until the ledger can witness dynamic authority. Storage failures during role authority validation remain internal errors rather
 than being reported as invalid invitations. Administrative user creation and
 password replacement enforce the runtime's configured minimum password length,
 matching public account lifecycle operations.
 
-OAuth consent grants and revocations lock the app row and then the subject row,
-matching token issuance's lock order before reading or changing consent. This
+OAuth authorization-code issuance, direct consent grants, client-credentials
+exchange, code exchange and refresh rotation/recovery fence the active tenant
+before locking the app and then the subject where applicable. Both direct
+consent grant entrypoints use the same strict validation and clock admission.
+Security-only revocations retain their app/subject order and can invalidate
+credentials even when the tenant is inactive. This
 prevents an exchange from committing a token against consent that was revoked
 first, and prevents grants after an app or user becomes inactive. Token
 exchange and refresh also re-read the active consent, scope coverage, and grant
@@ -485,11 +990,16 @@ A registered runtime handle is not evidence that its task is running. The
 notification outbox intake, notification candidate/fanout, Forum Search inbox
 and contract consumer, Product Index refresh, and Social Graph Index consumer,
 plus the host's Outbox relay/retention, Auth retention, remote executor reaper,
-SEO bulk worker and module transition watchdog start paths reject a retained
-handle whose Tokio task has terminated. The seven individually claimed consumers
+SEO bulk worker, module transition watchdog and module artifact maintenance
+start paths reject a retained handle whose Tokio task has terminated. The seven individually claimed consumers
 apply this distinction in their initial, contested-reservation, and post-claim
-checks. The other six host workers check liveness under the serialized runtime
-initializer. A live handle permits idempotent
+checks. The other host workers check liveness under the serialized runtime
+initializer. Artifact maintenance observes its registered handle in place;
+a terminated handle remains visible for readiness and shutdown join accounting
+rather than being taken and replaced. SEO constructs its actual owner service
+(including the target registry) before spawning any host worker, not inside
+the spawned task. Disabled SEO legs require no SEO composition.
+A live handle permits idempotent
 startup; a missing handle can be claimed once; a finished handle is an explicit
 startup error rather than a successful no-op. The retained handle remains
 available for shutdown joining and failure accounting.
@@ -597,9 +1107,16 @@ message. Focused regressions are authored, not run.
 The main-server CSP classifier matches reserved API and operator route families
 on path-segment boundaries. Registry mutations under `/v2/catalog`, protocol
 discovery under `/.well-known` and the build WebSocket use the strict API policy
-without UI nonce or report-only headers. Similarly named UI routes retain their
-nonce-backed policy. Focused classifier and HTTP middleware regressions are
-authored but unrun.
+without UI nonce or report-only headers. OAuth browser documents are a narrow,
+method-scoped exception: `GET /api/oauth/authorize` and `POST /api/oauth/consent`
+receive an isolated deny-by-default policy with a per-response style nonce and
+`form-action 'self'`; OAuth JSON/token methods, including `POST /api/oauth/authorize`,
+remain on the strict API policy. The GraphQL Playground at `GET /api/graphql`
+is available only outside production security mode; its HTML bootstrap receives
+a nonce and a dedicated policy limited to jsDelivr, Google Fonts, and same-origin
+HTTP/WebSocket connections. Its HTML is `no-store`; release/production builds
+return 404, while `POST /api/graphql` remains strict API. Focused classifier,
+rendered-HTML and HTTP middleware regressions are authored but unrun.
 
 The CSP report collector accepts legacy browser reports containing both
 `effective-directive` and `violated-directive`, preferring the nonblank
@@ -728,6 +1245,26 @@ slug, header name or private validator detail is interpolated into the
 response body. This mirrors the already sanitized tenant-context load
 error surface and leaves internal typed errors intact.
 
+Subdomain resolution selects the longest matching configured base domain
+before validating the tenant label, regardless of typed settings order.
+A host exactly equal to any configured base is reserved and never resolves
+as a tenant beneath a broader base. Nested labels beneath the selected
+base remain invalid; they do not fall back to another base. This preserves
+the existing case-insensitive, segment-delimited host contract and the
+single-label rule for both deserialized and directly constructed settings.
+Unit and middleware integration regression sources are unrun.
+
+Positive tenant cache envelopes are not identity or activity proof.
+Before cache fill and before returning a hit, filled or coalesced context,
+check the requested UUID, slug or host against the returned payload, reject
+nil UUIDs and require active state. A selector mismatch maps to the existing
+sanitized cache-unavailable error; an inactive matching tenant is forbidden.
+An invalid fresh value cannot populate the positive cache. No wire schema,
+TTL, generation or negative cache changes are required. This is a semantic
+payload check, not a durable active-state read: a stale matching active
+snapshot still depends on timely generation invalidation. In-memory typed
+cache regression source is unrun.
+
 The HTTP root trace span now rejects malformed or oversized
 client-supplied `x-request-id`, `x-correlation-id` and W3C
 `traceparent` values. Only canonical UUID/32-hex correlation
@@ -752,7 +1289,7 @@ selection, request authorization, tenant/locale policy and rate-limit matching.
 The unmatched-route fallback and embedded-admin URI-rewrite diagnostics also
 use the same bounded path family rather than logging raw URL segments.
 
-HTTP edge settings are bounded before reaching Tokio and Tower:
+HTTP edge settings are bounded before reaching Tokio:
 `RUSTOK_HTTP_REQUEST_TIMEOUT_SECONDS` defaults to 30 seconds and is capped at
 600; `RUSTOK_HTTP_UPLOAD_TIMEOUT_SECONDS` defaults to 300 seconds and is capped
 at 3,600; `RUSTOK_HTTP_CONCURRENCY_LIMIT` defaults to 512 and is capped at
@@ -762,6 +1299,8 @@ when the HTTP router is composed; constructing another router cannot modify
 an existing router's budgets. The standalone timeout middleware retains its
 separate compatibility defaults. The concurrency quota uses a single semaphore shared
 by all route services in one composed HTTP router, not a quota per endpoint.
+The permit spans response body production, including streamed frames, rather
+than ending at response headers; queued admission consumes the request budget.
 Only POST `multipart/form-data` requests to `/api/media` or `/api/media/`
 and PUT requests matching the exact registry artifact route grammar receive
 the extended upload timeout budget; repeated separators and unregistered
@@ -799,9 +1338,16 @@ misleading `invalid_client` / HTTP 401 responses.
 All `/api/oauth/*` and `/api/auth/*` responses, including consent HTML,
 authorization redirects, invite acceptance, userinfo, and early failures,
 carry `Cache-Control: no-store` and `Pragma: no-cache` at the outer HTTP
-edge. The same policy covers `POST /api/graphql` because that endpoint can
-return credentials and private identity data; playground and schema GETs
-retain their independent policy. Cookie-session refresh and logout require
+edge. The same policy covers `POST /api/graphql` and the entire reserved
+`/api/fn` route family, including early failures, because both transports can
+return credentials and private identity data. Playground and schema GETs
+retain their independent policy unless they emit a cookie. Any composed host
+response carrying Set-Cookie also receives no-store/no-cache, including
+rotation and deletion on SSR document routes; existing cookie fields are
+preserved. Cookie-free responses outside these credential surfaces retain
+their own cache policy. This is an HTTP response cache guard, not a change to
+authorization, SSR admission or internal application caching.
+Cookie-session refresh and logout require
 exactly one `x-rustok-session-request: 1` field; repeated or conflicting
 fields are rejected before session mutation.
 
@@ -809,26 +1355,52 @@ Direct refresh and bulk session revocation acquire the tenant-scoped user
 mutation fence before session locks. The initial refresh digest lookup is a
 non-authoritative routing hint; state is rechecked under lock. History-only
 replay reserves the SQLite writer before reading evidence. Bulk self-service
-revocation rechecks the current session under lock. Source regressions authored,
-PostgreSQL contention and mounted verification remain pending.
+revocation rechecks the current session under lock. Single-session revocation
+reads the exact live target under existing fences, requires one affected row
+and verifies the complete expected persisted row before commit. Suppressed
+or changed settlement aborts rather than returning normal false/success.
+SQLite fault-injection regressions authored, unrun. PostgreSQL contention and
+mounted verification remain pending.
+Exact session revocation writes and full-row settlement now also cover both
+logout paths and historical refresh replay; logout verifies after the outbox
+write, and replay preserves the locked row except for the revocation markers
+and predecessor digest removal. A mismatch aborts the owner transaction.
+SQLite fault-injection regression sources are unrun.
+Bulk revocation retains exact expected target rows and the excluded row,
+checks the affected count and full-row settlement, and rejects remaining
+unrevoked targets. Credential-changing owners carry the receipt through
+subsequent mutations and outbox writes and recheck before commit. No additional
+row locks are taken by the final reads. SQLite fault regressions are unrun.
 
 Direct-session rotation records the outgoing hash and its rotation time in
 `session_refresh_history` atomically with replacement. Replay of any recorded
 generation outside grace revokes the current tenant-scoped session. The previous
 hash remains a projection for logout with the immediately preceding cookie;
-history is deleted by the session foreign-key cascade. Migration and regressions
-are authored, unrun.
+history is deleted by the session foreign-key cascade. Rotation no longer
+trusts UPDATE RETURNING as the final row: compare the full expected session
+and matching outgoing history after RBAC resolution and signing before
+commit. Recovery compares the unchanged session and admitted history.
+SQLite AFTER-trigger rollback and same-proof retry source regression is unrun.
+Migration and regressions are authored, unrun.
 
 Cookie-session login, registration and refresh use the remaining persisted
 refresh-session lifetime for cookie Max-Age. Login and registration finalize
-the lifetime after policy resolution and transactional event publication;
-rotation uses the persisted replacement row, and recovery retains its original
+the lifetime after policy resolution and transactional event publication.
+Login and registration verify the exact independently prepared session birth
+before issuance and after event persistence. Login also compares the expected
+account credential/lockout/login state and registration checks validated
+account data and exact Customer membership. Mismatch aborts the transaction.
+Rotation uses the verified replacement row, and recovery retains its original
 deadline. All three reject less than one whole second remaining before commit.
 This is a pre-commit lifetime snapshot, not a guarantee against later commit
 or network latency. Source regressions authored, unrun.
 The absolute 90-day lineage cap
 is not extended when a session is rotated, and unrepresentable persisted
-timestamps fail closed rather than panicking.
+timestamps fail closed rather than panicking. Initial issuance persists
+the earlier sliding or absolute deadline. REST session lists and login
+history and the GraphQL/native lifecycle session projection report the
+effective deadline through the shared session model, including for legacy
+rows with a later stored sliding expiry. Source regressions are unrun.
 
 When `settings.rustok.features.email_verification` is enabled, an unverified
 user cannot use a previously issued direct or delegated access token. The
@@ -898,6 +1470,25 @@ scope never bypasses validation of the selected default, and authorization
 code exchange cannot consume a code with an empty decoded scope list.
 Existing access-token admission and its empty-permission semantics are unchanged
 for well-formed grants.
+Authorization-code issuance independently checks the exact stored code and
+its locked app, user, direct session and applicable consent after code insertion
+and before the final clock check. Unexpected state aborts the transaction,
+including a consent grant made during browser approval.
+Consent grant/re-grant and revocation share exact token/code/consent target
+snapshots under the existing owner locks, affected-count checks and full-row
+readback in bounded batches. Re-grant requires exactly the new expected active
+consent and no pending old credentials. Browser approval repeats the receipt
+check after code insertion, allowing only the separately verified new code.
+Standalone grants recheck the locked app and user. SQLite source regressions
+are unrun.
+OAuth application policy and lifecycle changes retire every outstanding
+access/refresh registration, pending authorization code and active consent
+under the app mutation fence. The revocation writer snapshots the exact
+tenant/app target rows, checks all affected counts and re-reads complete
+terminal rows in bounded batches; any suppressed, rewritten or deleted row
+aborts the enclosing policy/deactivation transaction. It also verifies that
+no live token, unused code or active consent remains. SQLite trigger regressions
+cover all three credential tables; authored, unrun.
 Stored authorization-code and consent scopes are decoded as complete JSON string
 arrays. A malformed element rejects the entire grant, including during locked
 token issuance and access-token consent admission. Consent lookups report an
@@ -909,15 +1500,26 @@ credentials. Reuse detection revokes the scoped OAuth token family; on a
 persistence error it returns `server_error` rather than swallowing the failed
 security effect. Automatic durable retry after the client stops retrying is
 not established. The 30-second reuse grace suppresses family revocation
-for a likely concurrent duplicate, but the request still receives `invalid_grant`;
-the replacement token is not replayed, so a lost successful response cannot
-be recovered from the old refresh token.
+for a likely concurrent duplicate; without proof the request receives
+`invalid_grant` and cannot recover the replacement. Proof-bound recovery
+returns only the matching live successor within the original grace window.
+A proof-bearing request already admitted while live or in grace cannot
+become fresh replay evidence merely by losing the tenant/client issuance
+fence or the consumption CAS. A new post-grace presentation still requires
+replay revocation, even with a proof header. Regression sources unrun.
 
 RBAC cache invalidation serializes local and Redis event application, periodic
 reconciliation and durable watchdog recovery through one runtime-owned gate.
 A tracker offset from before a database restore cannot advance a lower
 durable checkpoint; events beyond the recovered checkpoint trigger a full
 cache clear against the database generation until the tracker catches up.
+Even a contiguous event must corroborate its generation against the current
+database before acknowledging targeted invalidation. If the durable marker or
+shared checkpoint disagrees, clear the entire cache through the observed
+database marker; never acknowledge an event ahead of it. This prevents a
+premature offset from hiding a later committed change with the same number.
+A restored database that already reproduces the same generation is not
+distinguishable by a scalar marker alone; coordinated restore remains required.
 If the durable read itself fails, both listener recovery/reconciliation and
 the watchdog clear permission snapshots and advance cache fill tokens without
 acknowledging an unknown generation. The error remains visible and the last
@@ -946,6 +1548,12 @@ tests for long chains and context-sensitive cycles are present but unrun.
 
 ## Runtime surface
 
+- Generated FBA administration uses the same host delegation handle for
+  GraphQL and native Leptos server functions. It requires the authenticated
+  request scope, revalidates the original credential and module policy, and
+  delegates one tenant-wide owner permission for the resolved user. Each
+  retry runs this check again. The owner controls the transaction and any
+  previously committed receipt.
 - `/api/graphql` and `/api/fn/*` are parallel transport layers; Leptos server functions do not replace the GraphQL API.
 - `/api/graphql/schema.graphql` publishes the assembled SDL schema without tenant context for contract tooling; full introspection is exported via POST request to `/api/graphql`. Both snapshots are part of reference artifacts alongside OpenAPI JSON/YAML.
 - Embedded UI is no longer considered an unconditional part of the backend binary: `rustok-admin` and `rustok-storefront` are linked only with compile-time feature flags `embed-admin` / `embed-storefront`, not merely by their presence in the workspace.
@@ -1033,15 +1641,23 @@ tests for long chains and context-sensitive cycles are present but unrun.
   recheck the signaled stop channel before task admission. These are
   process-local publication protections, not a process-crash shutdown
   guarantee.
-- Once started, the opt-in Product Index, Social Graph Index, and Forum Search
-  contract consumers are required readiness workers. Their durable broker
-  offsets remain uncommitted on terminal delivery failure; the readiness probe
-  therefore turns unhealthy if a consumer exits instead of leaving the HTTP
-  host green while its projection queue is stalled.
-- Forum Search inbox reconciliation and the opt-in Notification outbox-intake,
-  fanout, and candidate workers are also required readiness workers once started.
-  A dead queue/reconciliation task cannot leave the HTTP host green while its
-  durable work remains unprocessed.
+- The opt-in Product Index, Social Graph Index, and Forum Search contract
+  consumers become required readiness workers when their starter elects them,
+  before dependency preparation or task publication. Their durable broker
+  offsets remain uncommitted on terminal delivery failure; missing and exited
+  elected tasks keep readiness unhealthy.
+- Forum Search inbox reconciliation (when its source and PostgreSQL backend
+  support it) and opted-in Notification outbox-intake, fanout, and candidate
+  workers publish the same monotonic requirement independently of their
+  handles. Enabled fanout without a materialized source and enabled candidate
+  without required relation ports remain unready rather than appearing disabled.
+  Requirement decisions survive missing, cancelled, or drained task handles;
+  a fresh runtime is needed to change the composition decision.
+- SEO bulk, sitemap, and index-repair readiness and Prometheus use the same
+  inventory and a single observation of their shared task. Disabled or
+  noncompiled SEO legs retain disabled metrics and noncritical readiness
+  entries. Finite Product Search channel repair is not classified as a
+  permanent worker merely because its task has completed.
 - Notification Outbox intake advances a bounded owner-provided chronological
   keyset cursor after successful selection, even if every selected event fails.
   A selection error preserves the cursor; end-of-scan wraps to pending work.
@@ -1081,6 +1697,11 @@ tests for long chains and context-sensitive cycles are present but unrun.
   repeatedly advancing the same local cache generation. This is a
   per-process ordering guarantee only; other instances still converge
   through the durable generation record.
+- The event runtime composes the cache-generation, local cache gate, and
+  artifact projection chain in `with_delivery_effects`. The independent Iggy
+  consumer can wrap the same acknowledged local delivery target. The active
+  embedded `outbox_iggy` profile still applies those effects in the relay
+  while the route cutover and consumer lifecycle are being verified.
 - Tenant locale generation recovery now serializes local invalidation
   messages, Redis Pub/Sub delivery and periodic reconciliation under one
   per-listener asynchronous transition gate. The shared generation tracker
@@ -1227,7 +1848,7 @@ tests for long chains and context-sensitive cycles are present but unrun.
   latency can still make a link stale; confirmation remains authoritative.
   Source regressions unrun.
 - `host::run` owns YAML configuration loading, database connection and bounded worker shutdown for the pure Axum executable, including ordinary startup and bind failures; `services::server_bootstrap` owns startup validation, default-superadmin initialization, runtime/worker setup and router composition. If the host lifecycle future is cancelled or unwinds, its drop guard schedules worker shutdown on the active Tokio runtime; normal completion awaits the bounded drain. The optional Comments TCP listener and schedule-audit handoff worker use cancellation-safe startup reservations, reject a concurrent in-flight start rather than reporting false success, recheck shutdown before task admission, and do not treat an already-exited task as live. Rate-limit cleanup tasks, the optional Comments TCP listener and schedule-audit handoff worker, DLQ duplicate-alert tasks, Product channel/index workers, Social Graph Index worker/observers, Tenant cache/locale-generation listeners, Cache Redis and field-definition cache tasks, SEO redirect reconciliation, Channel/RBAC invalidation listeners, the RBAC generation watchdog, the Event forwarder, and both Forum Search workers are owned and joined/aborted by that drain. HTTP installer jobs are also held in a runtime-owned `JoinSet` and drained
-before the event forwarder. The Outbox relay supervisor owns and gracefully drains its inner processing task before the host's bounded forced-abort fallback. This cannot guarantee cleanup after process abort/runtime destruction, and lower-level bootstrap callers still own their shutdown lifecycle.
+before the event forwarder. The Outbox relay supervisor directly owns and gracefully drains its admitted pass before the host's bounded forced-abort fallback. This cannot guarantee cleanup after process abort/runtime destruction, and lower-level bootstrap callers still own their shutdown lifecycle.
 - Payment provider-event recovery checks host shutdown before each individual event claim, including after listing a tenant's retryable rows. The current admitted recovery finishes its journal transition; unadmitted rows are left for a subsequent sweep. The Event forwarder treats a closed or already-observed drain signal as terminal without restarting, while still draining its accepted queue. Source regressions authored, unrun.
 - Database selection is explicit: `DATABASE_URL` overrides `database.uri`; otherwise the configured URI is used as-is. The host never switches a PostgreSQL URI to SQLite based on its hostname. Configure `sqlite://...` directly when SQLite is intended.
 - Default SuperAdmin provisioning runs only in `Full`, `Api`, and `AdminSsr` host modes that own administrative authentication surfaces. `StorefrontSsr`, `Worker`, and `RegistryOnly` replicas do not perform this privileged auth-state mutation.
@@ -1288,8 +1909,11 @@ before the event forwarder. The Outbox relay supervisor owns and gracefully drai
 - Production release admission, rollout, activation, recovery, and related
   events are owned by `rustok-modules`; build events contain build facts only.
 - All of `apps/server/src/graphql/**`, including `RootMutation`, RBAC writer, and search rate limiter,
-  accepts explicit runtime dependencies. `services/graphql_schema.rs` also accepts only
-  `ServerRuntimeContext`.
+  accepts explicit runtime dependencies. `services/graphql_schema.rs` consumes only the
+  boot-published `SharedHostRuntimeContext`, `SharedFieldDefinitionCache`, and lifecycle handles;
+  it does not compose host providers or start cache workers.
+- `services/host_runtime.rs` owns the single provider snapshot and explicit serving-only cache
+  service initialization used by GraphQL and background module work.
 - Server event runtime builds the regular and transactional event bus from `ServerRuntimeContext`; `rustok-outbox`
   exposes no framework-specific composition adapter.
 - GraphQL HTTP and WebSocket handlers extract `ServerRuntimeContext`/`ServerAuthRuntime` as Axum
@@ -1334,7 +1958,7 @@ before the event forwarder. The Outbox relay supervisor owns and gracefully drai
 - OAuth RFC 7009 revocation revalidates the authenticated client snapshot (identity, active state, app type, and secret hash) under the app mutation lock before looking up any token. Unknown tokens still succeed for authenticated clients. Source regression unrun.
 - OAuth authorization locks app, subject and direct session in that order, rechecks email policy and credential expiry, and commits browser approval and code issuance together. A stale session cannot grant consent or issue codes. Redirect registration and authorization admission reject callback query names reserved for OAuth responses (`code`, `state`, `error`, `error_description`, `error_uri`), including percent-encoded names. Legacy conflicting callbacks must be corrected before issuing new codes; unrelated query parameters are preserved. Source regressions unrun.
 - OAuth refresh-family resolution rejects nil family IDs, non-root references, mismatched authorization-code lineage, roots newer than their descendants, and future family creation timestamps. Legacy NULL root references remain valid. Both initial resolution and the locked rotation path use the same checks; rejected families are not consumed. Focused source regressions are authored, unrun.
-- OAuth consent re-grant invalidates pending codes for that app, tenant and subject in the same transaction. Code exchange rejects a newer consent epoch and rechecks the refresh grant if a refresh credential was prepared. OAuth replay grace uses the exact elapsed duration and rejects future timestamps. Source regressions unrun.
+- OAuth consent re-grant invalidates pending codes for that app, tenant and subject in the same transaction. Both standalone consent and browser approval reserve exact live tokens, unused codes and active consents in the shared PostgreSQL NOWAIT order before any write; contention aborts the transaction with a typed database error. SQLite retains writer serialization. PostgreSQL writer regressions unrun. Code exchange rejects a newer consent epoch and rechecks the refresh grant if a refresh credential was prepared. OAuth replay grace uses the exact elapsed duration and rejects future timestamps. Source regressions unrun.
 - The common credential extractor rechecks both signed access-token expiry and
   the observed durable credential deadline after asynchronous database and policy
   resolution for every principal kind. For direct users the durable deadline is
@@ -1738,7 +2362,13 @@ preflight`, `install apply`, `install status`, and `seed apply`; apply uses
   `running` INSERT before releasing its process-local slot; a missing row is
   harmless and a different job/session/submission or terminal status is never
   overwritten. This is best-effort when storage is unavailable and never
-  relabels a job after the installer executor has been entered. If shutdown is detected after durable claim
+  relabels a job after the installer executor has been entered. The runtime
+  task registry also checks the terminal stop signal under its admission
+  mutex, before spawning or creating a durable claim, even when the installer
+  drain has not yet started. A rejected request releases its local reservation
+  and receives the existing 503 response. Previously admitted jobs remain
+  owned by the drain. Focused regression sources are unrun.
+  If shutdown is detected after durable claim
   creation but before executor entry, the background owner transitions that
   unstarted job to `failed` and releases the slot, instead of beginning new
   installer side effects. A stop racing after the executor's final admission
@@ -1811,12 +2441,25 @@ preflight`, `install apply`, `install status`, and `seed apply`; apply uses
 
 ## Shared richtext frame assets
 
-When the server hosts the Leptos admin static fallback, `/richtext/frame` and
-`/richtext/frame/<hashed-asset>` are immutable capability assets copied from
-`@rustok/richtext`. The security middleware recognizes this narrow path and
-uses the frame CSP, `X-Frame-Options: SAMEORIGIN`, `no-referrer`, and disabled
-browser capabilities. It does not create a second editor bundle or pass auth,
-tenant, locale, or document data to the frame URL.
+When the server hosts the Leptos admin static fallback, it exposes the
+content-owned `/richtext/frame` router at the site root. An admin-only host
+mounts this router directly; when a storefront is also embedded, the storefront
+composition supplies it once. This is required because the admin shell loads
+`/richtext/frame/leptos-adapter.mjs` as a root-relative URL.
+
+The frame document uses `Cache-Control: no-store`; the stable Leptos adapter
+and asset manifest are revalidated, while only content-addressed frame JS/CSS
+assets receive a one-year immutable cache. The admin fallback applies the same
+rule to its own assets: stable names such as `output.css` are revalidated and
+fingerprinted files may be cached immutably. Static asset validators use weak
+ETags over the complete SHA-256 digest of the decoded asset, since the outer
+HTTP edge may apply different content encodings. GET and HEAD revalidation
+uses weak comparison across all If-None-Match field lines; both 200 and 304
+asset responses declare Vary: Accept-Encoding. Source regressions are authored,
+not run. The security middleware recognizes
+the frame path and uses the frame CSP, `X-Frame-Options: SAMEORIGIN`,
+`no-referrer`, and disabled browser capabilities. It does not create a second
+editor bundle or pass auth, tenant, locale, or document data to the frame URL.
 
 ## Health and runtime guardrails
 
@@ -1945,9 +2588,9 @@ This section describes only the affected host boundaries, not an exhaustive
 whole-crate or workspace audit. Changes require scoped Rust checks and tests
 plus any applicable CI gates before integration.
 
-- The outbox relay supervisor handles both a panicked child task and an
-  unexpected normal task exit before applying its bounded restart delay;
-  it no longer assumes the join result must be an error.
+- The Outbox relay supervisor owns passes directly; it restarts panicked
+  passes only while admission remains open, and propagates an unrecovered
+  panic at shutdown through its own JoinHandle.
 
 ## Acknowledged sealed delivery (2026-11-01; source only)
 
@@ -2137,11 +2780,27 @@ before resolving direct, delegated or service authority, including global
 routes without tenant middleware and requests with an older cached tenant
 projection. Database failures remain internal errors. WebSocket lease
 revalidation uses the same check rather than a duplicate tenant lookup.
-This is an admission-time check, not a transaction-wide deactivation fence;
-an already admitted operation can still finish. Successful service-token
-extractor tests now issue signed credentials and persist matching access rows
-instead of bypassing the registration contract. Regression cases authored,
-unrun by request.
+This is an admission-time check, not a global request-cancellation
+fence; an already admitted non-credential operation can still finish.
+Successful service-token extractor tests now issue signed credentials and
+persist matching access rows instead of bypassing the registration contract.
+Regression cases authored, unrun by request.
+
+## Session credential tenant deactivation fence (2026-11-28)
+
+Registration, login, refresh, and failed-login lockout writes now acquire the
+canonical active tenant row inside their final transaction before any
+user/session row lock or insert, and retain it through commit. If tenant deactivation wins, no new session
+is issued and failed-login state is not mutated. A refresh request that loses
+the fence rolls back and re-reads the user/session under user-then-session
+locks; stale replay outside grace is still revoked, but no replacement token is
+issued. The replay check deliberately re-reads current session state rather
+than trusting a preflight hash snapshot. Logout and explicit revocation remain
+security-reducing operations and do not require an active tenant. See the
+[tenant admission fence ADR](../../../DECISIONS/2026-11-28-auth-session-tenant-admission.md).
+Regression cases authored; full Rust compilation and runtime tests remain
+unverified because the workspace check currently fails earlier in
+`rustok-outbox-storage`.
 
 ## Flex field-definition generation reconciliation
 
@@ -2193,8 +2852,9 @@ at the user's request.
 GraphQL WebSocket handshakes resolve their tenant from `connection_init`, after
 HTTP tenant/channel middleware has run. Channel resolution is therefore deferred
 until the tenant and authenticated principal are known, using the same selector
-parsing, trusted-host policy, cache generation fence, and cross-tenant check as
-HTTP requests. Host, `X-Channel-ID`, `X-Channel-Slug`, and `channel` query
+parsing, trusted-host policy and cross-tenant check as HTTP requests. Deferred
+connections now use an uncached durable-generation snapshot rather than the
+ordinary HTTP cache. Host, `X-Channel-ID`, `X-Channel-Slug`, and `channel` query
 selectors now work for WebSocket connections as well. Source regressions were
 added; tests and formatting were not run at the user's request.
 
@@ -2278,7 +2938,7 @@ also disables process/system proxies and bounds DNS plus the full request
 deadline, but this does not create an atomic external-effect fence or make
 remote timeout outcomes replay-safe. PostgreSQL cross-owner lock
 ordering/contention and deployed worker/runtime evidence remain pending. See
-the [execution capability lease ADR](../../DECISIONS/2026-11-27-artifact-execution-capability-lease.md)
+the [execution capability lease ADR](../../../DECISIONS/2026-11-27-artifact-execution-capability-lease.md)
 and the server [Known Limitations / Pending Implementation](../README.md#known-limitations--pending-implementation).
 
 ## Server follow-up — diagnostic secret redaction and SEO worker startup (2026-11-27)
@@ -2381,3 +3041,119 @@ compare it with the owner read, failing closed on drift or unavailable evidence.
 WebSocket revalidation compares the revision as well as effective grants.
 The original ceiling is never refreshed. Service OAuth, module availability,
 non-scope consumers and in-flight effects are separate; source regressions unrun.
+
+### Continuous static module-policy observation
+
+Composed JWT admissions retain the owner-issued tenant policy identity,
+composition revision and availability alongside the original grant ceiling.
+Scope-aware async checks re-observe those facts without the TTL cache;
+drift or unavailable evidence terminally invalidates the matching scope.
+Final admission and existing WebSocket lease revalidation do not bootstrap
+missing composition. This is observation-based, not a commit-time fence;
+undetected tenant lifecycle ABA, raw-DML continuity and sync-only consumers
+remain open. Source regression authored; compilation and execution pending.
+
+### Durable lifecycle cursor in request module authority (2026-11-27)
+
+The host retains the Modules owner's exact optional `module.lifecycle`
+cursor state (digest and monotonic sequence), plus the active composition
+revision and verified manifest hash. An uncached policy observation brackets
+its evaluation with composition and cursor reads; drift or unreadable evidence
+fails closed. The read-only cursor port sets transaction-local tenant scope,
+never inserts a cursor or locks a writer row, and distinguishes missing from
+issued zero state. The original authenticated scope, including WebSocket lease
+and captured clones, compares the complete owner observation. A canonical
+lifecycle transition/resync ABA is detected even if the final policy digest and
+grants equal those admitted earlier. Conservative invalidation is intentional
+for unrelated tenant lifecycle transitions and first cursor creation.
+
+This is not a transaction-spanning revocation fence. Raw SQL bypass of owner
+transition writers or deletion/recreation of owner generations is not covered
+by the sequence contract; database-level enforcement and PostgreSQL contention
+verification remain open. SQLite source regressions cover read-only absence,
+rollback and cursor ABA without notification; execution is pending.
+
+### Static intent physical change witness (2026-11-27)
+
+Migration `m20261127_000105_static_intent_authority_generation` installs a permanent per-tenant generation maintained transactionally by `tenant_modules` DML triggers. It complements, rather than changes, the lifecycle event cursor: INSERT/DELETE and changed enablement advance the witness; settings-only updates do not. SQLite additionally advances on override ID changes and rejects cross-tenant implicit REPLACE, including rowid conflicts. PostgreSQL forbids TRUNCATE of intent or witness history; both backends reject witness reset, deletion, identity replacement and overflow. Zero is the cutover baseline, not reconstructed history. No tenant FK removes witness history on deletion. RBAC uncached observations bracket policy evaluation with this owner-issued generation in addition to the lifecycle cursor and composition identity. A completed raw-DML ABA invalidates admitted scope and WebSocket leases, without event delivery. The witness is not a policy engine or event producer. DDL/privileged trigger bypass, database restore, composition raw-DML ABA and commit-time authorization fences remain distinct boundaries. Deployment must apply migrations before the new auth reader. Regression sources authored, not executed.
+
+### DLQ replay refusal versus persistence failure (source only)
+
+Under the tenant-scoped source lock, the HTTP replay helper explicitly checks
+for an unresolved dispatch attempt before its conditional FAILED-to-PENDING
+write. Only confirmed missing, stale-generation or ineligible source evidence
+is a terminal command refusal. The UPDATE retains its eligibility predicates;
+a zero or unexpected affected-row count after admission is a persistence
+failure, including a suppressed trigger write, and must not finalize a
+terminal error receipt. Roll back the source transaction, release the exact
+processing receipt for retry only after confirmed outer rollback, and return
+temporary unavailability. Reuse the same Idempotency-Key and generation for
+that retry. The original source, generation and audit remain unchanged until
+a successful atomic requeue/audit/receipt commit. Existing terminal refusals
+are not rewritten; no schema or public API change. SQLite receipt-path and
+PostgreSQL helper regression sources cover suppressed writes and true refusal;
+compilation and runtime verification remain pending.
+
+### Exact replay audit request authority (source only)
+
+HTTP admission and the audit owner share the original replay request
+projection (event, actor, optional client and consumed generation); its
+canonical receipt hash and caller-key framing are unchanged. Audit append
+requires the actual processing lease and checks operation UUID, live lease
+token, tenant/scope, owner, operation and the canonical request hash before
+and after INSERT using the existing receipt lock protocol. A mismatched or
+expired receipt cannot authorize a new audit row through this owner API.
+The caller must lock the receipt before the source and roll back the entire
+owner transaction on error. Exact audit readback, source readback and receipt
+completion remain in the same commit boundary. This does not authenticate
+privileged direct SQL, retrofit historical audit records or change retained
+receipt replay semantics; SQL guards still enforce structural witnesses,
+not the authenticated actor's request hash. No migration or HTTP wire change.
+The storage append API now takes the lease explicitly. SQLite regression
+source covers mismatched actor, client, event, generation, tenant, operation
+and lease token, followed by a successful exact append and settlement.
+Compilation and runtime verification remain pending.
+
+### Replay delivery-history preservation (source only)
+
+Under the existing source lock, the replay owner captures the selected
+source's full dispatch-attempt, route/checkpoint and consumer-receipt history,
+including absent rows. PostgreSQL reserves read relation modes with NOWAIT;
+SQLite uses its existing writer reservation. Each history has a separate
+length-framed SHA-256 comparison witness over complete ordered row projections,
+read in keyset pages of at most 256 rows. These transient witnesses bound
+application memory, not total work or transaction duration, and are not
+external audit proofs. No history content is logged or persisted anew.
+Compare the same witness after requeue, and again after audit append and
+receipt completion in the outer transaction. A mismatch fails retryably;
+rollback preserves the source, generation, audit and delivery history, and
+the exact receipt can be retried after confirmed rollback. Normal ACK and
+attempt writers already share the source ownership fence. This guards the
+selected event, not arbitrary cross-event changes by privileged triggers.
+No migration or HTTP wire change. SQLite regression source injects otherwise
+legal ACK writes at both mutation boundaries. PostgreSQL fixture regression
+source covers nonempty histories, multiple pages and same-count rewrites.
+Compilation and runtime verification remain pending.
+
+### Live operator authority at DLQ replay settlement (source only)
+
+HTTP replay binds the exact admitted credential (tenant, actor, principal,
+session and OAuth client) and uses the existing Auth administration
+transaction authority with the single required logs:manage permission.
+The shared helper preserves direct, delegated-user and service credential
+paths and their scope ceilings. Prepare credential time and module policy
+before transaction admission; receipt admission remains an independent
+short transaction. On the effect transaction acquire the tenant, OAuth app
+when present, user/session or registration, module policy and role fences
+before locking the processing receipt and source. Recheck the deadline and
+admitted permission ceiling immediately before successful or terminal-refusal
+commit. Retained success/error and admission conflicts also require current
+authority before returning. Denial rolls back effects and releases any
+new processing receipt for retry only after confirmed rollback; authorization
+failures are not cached as business refusals. Ambiguous commit remains
+resolved by subsequent receipt admission. No new HTTP wire fields or schema.
+SQLite regression sources cover denial at settlement, rollback and retained
+success/refusal, including a real revoked direct session. The provider reuses
+existing Auth/OAuth fence code; live PostgreSQL contention and delegated/service
+end-to-end execution remain unverified. No external effect or arbitrary
+privileged SQL trigger is covered by this application authority guarantee.

@@ -285,7 +285,8 @@ See the canonical settings contract in
 - Migration `m20261126_000046_reconcile_reply_publication_counters` brings the SQLite
   category guard into parity with PostgreSQL (archived parents contribute no category
   counts) and rebuilds existing topic/category/member counters and `last_reply_at`
-  through their canonical guards. It skips immutable soft-deleted topic rows;
+  through their canonical guards. It installs the category guard even when the
+  preceding Taxonomy table rebuild removed it. It skips immutable soft-deleted topic rows;
   even a no-op aggregate update there would abort the migration. Live archived
   topics still have their own reply projection repaired. Before aggregate repair,
   it removes accepted-solution relations targeting nonpublic/deleted replies while

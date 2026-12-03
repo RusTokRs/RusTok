@@ -1,4 +1,9 @@
-import * as React from 'react';
+'use client';
+
+import { useCallback } from 'react';
+import { useLocale } from '@rustok/next-fluent/client';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import {
   Card,
   CardContent,
@@ -6,39 +11,27 @@ import {
   CardTitle,
   CardDescription
 } from '@/shared/ui/shadcn/card';
-import { listCatalogCategories } from '../api/categories';
-import type {
-  GqlOpts,
-  CreateCatalogCategoryPayload,
-  CatalogCategorySummary
-} from '../api/types';
+import { createCatalogCategory, listCatalogCategories } from '../api/categories';
+import type { CreateCatalogCategoryPayload } from '../api/types';
 import { CategoriesTable } from '../components/categories/categories-table';
 import { CategoryCreateDialog } from '../components/categories/category-create-dialog';
 
-export interface CategoriesPageProps {
-  token: string | null;
-  tenantSlug: string | null;
-  tenantId: string | null;
-  locale?: string;
-  onCreateCategory: (payload: CreateCatalogCategoryPayload) => Promise<void>;
-}
-
-export async function CategoriesPage({
-  token,
-  tenantSlug,
-  tenantId,
-  locale = 'en',
-  onCreateCategory
-}: CategoriesPageProps) {
-  const opts: GqlOpts = { token, tenantSlug, tenantId };
-  let categories: CatalogCategorySummary[] = [];
-  let error: string | null = null;
-
-  try {
-    categories = await listCatalogCategories(opts, locale);
-  } catch (err) {
-    error =
-      err instanceof Error ? err.message : 'Failed to load catalog categories.';
+export function CategoriesPage() {
+  const { scope, graphqlScope, loading } = useDashboardSessionScope();
+  const locale = useLocale();
+  const load = useCallback(async () => {
+    if (!graphqlScope) throw new Error('Sign in to manage categories.');
+    return listCatalogCategories(graphqlScope, locale);
+  }, [graphqlScope, locale]);
+  const { result, reload } = useAdminQuery(load);
+  if (loading || result.status === 'loading') return <p role='status'>Loading categories…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  if (!graphqlScope) return null;
+  const categories = result.data;
+  async function onCreateCategory(payload: CreateCatalogCategoryPayload) {
+    if (!graphqlScope) throw new Error('Sign in to manage categories.');
+    await createCatalogCategory(graphqlScope, payload, locale);
+    reload();
   }
 
   return (
@@ -53,18 +46,12 @@ export async function CategoriesPage({
           </p>
         </div>
         <CategoryCreateDialog
+          key={JSON.stringify([scope?.key, locale])}
           categories={categories}
           onCreateCategory={onCreateCategory}
         />
       </div>
 
-      {error ? (
-        <Card className='border-destructive/50'>
-          <CardContent className='text-destructive py-6 text-sm'>
-            {error}
-          </CardContent>
-        </Card>
-      ) : (
         <Card>
           <CardHeader className='pb-3'>
             <CardTitle className='text-base'>Category Tree</CardTitle>
@@ -76,7 +63,6 @@ export async function CategoriesPage({
             <CategoriesTable categories={categories} />
           </CardContent>
         </Card>
-      )}
     </div>
   );
 }

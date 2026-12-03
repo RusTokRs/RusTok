@@ -1,0 +1,167 @@
+use std::{net::IpAddr, time::Duration};
+
+use rustok_api::{PortContext, PortError};
+use tonic::{
+    Request,
+    metadata::{Ascii, MetadataValue},
+    transport::{Channel, ClientTlsConfig, Endpoint},
+};
+use uuid::Uuid;
+
+use crate::{RecordOperation, RecordPort, RecordView};
+use super::{
+    AUTHORIZATION, LIMIT, RESPONSE_LIMIT, authorization, from_status, id,
+    proto::{Create, Edit, Read, RecordRequest, record_request::Operation, records_client::RecordsClient},
+};
+
+// @publication
+use super::proto::{Publication, PublicationRequest};
+use crate::{IndexReplay, MAX_PUBLICATION_KEYS, PublishedKey, validate_context};
+use rustok_api::PortCallPolicy;
+use rustok_api::localized_index::{LocalizedIndexKey, LocalizedIndexPage};
+use super::replay;
+// @end-publication
+
+#[derive(Clone)]
+pub struct GrpcRecords {
+    pub(super) client: RecordsClient<Channel>,
+    pub(super) credential: MetadataValue<Ascii>,
+    pub(super) actor: Uuid,
+}
+
+impl GrpcRecords {
+    /// Deployment must explicitly permit plaintext for a loopback fixture.
+    pub fn connect_lazy(
+        address: String,
+        secret: &str,
+        actor: Uuid,
+        tls: Option<ClientTlsConfig>,
+        allow_insecure_loopback: bool,
+    ) -> Result<Self, PortError> {
+        if actor.is_nil() {
+            return Err(PortError::validation("record.actor_invalid", "Expected a non-nil service actor"));
+        }
+        Ok(Self {
+            client: connect(address, tls, allow_insecure_loopback)?,
+            credential: authorization(secret)?,
+            actor,
+        })
+    }
+}
+
+pub(super) fn connect(
+    address: String, tls: Option<ClientTlsConfig>, allow_insecure_loopback: bool,
+) -> Result<RecordsClient<Channel>, PortError> {
+    let invalid = || PortError::validation("record.endpoint_invalid", "Invalid record service endpoint or TLS policy");
+    let endpoint = Endpoint::from_shared(address).map_err(|_| invalid())?;
+    let uri = endpoint.uri();
+    if uri.path_and_query().is_some_and(|path| path.as_str() != "/") {
+        return Err(invalid());
+    }
+    let endpoint = match uri.scheme_str() {
+        Some("https") => endpoint.tls_config(
+            tls.unwrap_or_else(|| ClientTlsConfig::new().with_webpki_roots())
+        ).map_err(|_| invalid())?,
+        Some("http") if allow_insecure_loopback && tls.is_none()
+            && uri.host().and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
+                .is_some_and(|ip| ip.is_loopback()) => endpoint,
+        _ => return Err(invalid()),
+    };
+    Ok(RecordsClient::new(endpoint.connect_timeout(Duration::from_secs(3)).connect_lazy())
+        .max_encoding_message_size(LIMIT).max_decoding_message_size(RESPONSE_LIMIT))
+}
+
+#[async_trait::async_trait]
+impl RecordPort for GrpcRecords {
+    async fn execute(&self, context: PortContext, operation: RecordOperation) -> Result<RecordView, PortError> {
+        let deadline_ms = operation.validate_context(&context)?;
+        crate::validate_service_actor(&context, self.actor)?;
+        let mut request = Request::new(encode_request(context, deadline_ms, Some(operation)));
+        request.metadata_mut().insert(AUTHORIZATION, self.credential.clone());
+        let deadline = Duration::from_millis(deadline_ms);
+        request.set_timeout(deadline);
+        let record = tokio_timeout(deadline, self.client.clone().execute(request)).await?;
+        decode_record(record.into_inner())
+    }
+
+    // @publication
+    async fn filter_published(
+        &self, context: PortContext, candidates: Vec<PublishedKey>,
+    ) -> Result<Vec<PublishedKey>, PortError> {
+        let deadline_ms = validate_context(&context, PortCallPolicy::read())?;
+        crate::validate_service_actor(&context, self.actor)?;
+        if candidates.len() > MAX_PUBLICATION_KEYS {
+            return Err(PortError::validation("record.publication_batch_invalid", "Too many publication candidates"));
+        }
+        let mut request = Request::new(PublicationRequest {
+            tenant_id: context.tenant_id, locale: context.locale,
+            correlation_id: context.correlation_id, traceparent: context.traceparent,
+            deadline_ms, candidates: candidates.into_iter().map(Into::into).collect(),
+        });
+        request.metadata_mut().insert(AUTHORIZATION, self.credential.clone());
+        let deadline = Duration::from_millis(deadline_ms);
+        request.set_timeout(deadline);
+        let response = tokio_timeout(deadline, self.client.clone().filter_published(request)).await?;
+        response.into_inner().matches.into_iter().map(TryInto::try_into).collect()
+    }
+
+    async fn replay_index(&self, context: PortContext, operation: IndexReplay) -> Result<LocalizedIndexPage, PortError> {
+        replay::request(self, context, operation).await
+    }
+
+    async fn published_revision(
+        &self, context: PortContext, key: LocalizedIndexKey,
+    ) -> Result<Option<std::num::NonZeroU64>, PortError> {
+        replay::published_revision(self, context, key).await
+    }
+    // @end-publication
+}
+
+pub(super) fn encode_request(
+    context: PortContext, deadline_ms: u64, operation: Option<RecordOperation>,
+) -> RecordRequest {
+    let operation = operation.map(|operation| match operation {
+        RecordOperation::Get { id, fallback_locale } => Operation::Read(Read { id: id.to_string(), fallback_locale }),
+        RecordOperation::Create(input) => Operation::Create(Create { locale: input.locale, title: input.title }),
+        RecordOperation::SaveTitle { id, revision, input } => Operation::Edit(Edit {
+            id: id.to_string(), revision, copy: Some(Create { locale: input.locale, title: input.title }),
+        }),
+        // @publication
+        RecordOperation::SetPublication { id, revision, published, locale } =>
+            Operation::Publication(Publication { id: id.to_string(), revision, published, locale }),
+        RecordOperation::ReadPublished { id } => Operation::ReadPublishedId(id.to_string()),
+        // @end-publication
+    });
+    RecordRequest {
+        tenant_id: context.tenant_id,
+        locale: context.locale,
+        correlation_id: context.correlation_id,
+        traceparent: context.traceparent,
+        idempotency_key: context.idempotency_key,
+        deadline_ms,
+        operation,
+    }
+}
+
+pub(super) fn decode_record(record: super::proto::Record) -> Result<RecordView, PortError> {
+    Ok(RecordView {
+        id: id(&record.id).map_err(|_| PortError::invariant_violation("record.response_identity_invalid", "Invalid record service response"))?,
+        revision: record.revision,
+        // @publication
+        published: record.published,
+        // @end-publication
+        title: record.title,
+        requested_locale: record.requested_locale,
+        effective_locale: record.effective_locale,
+        available_locales: record.available_locales,
+    })
+}
+
+pub(super) async fn tokio_timeout<T>(
+    duration: Duration,
+    future: impl std::future::Future<Output = Result<T, tonic::Status>>,
+) -> Result<T, PortError> {
+    tokio::time::timeout(duration, future).await
+        .map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
+        .map_err(from_status)
+}

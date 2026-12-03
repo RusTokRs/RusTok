@@ -14,8 +14,59 @@ use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
 use unic_langid::LanguageIdentifier;
 
+use crate::datetime::DateTimeCache;
+use crate::decimal::{checked_number, format_fluent_value};
+use crate::dimension::DimensionCache;
 use crate::error::BundleBuildError;
-use crate::locale::{MAX_LOCALE_TAG_LEN, canonicalize_language_identifier};
+use crate::locale::parse_language_identifier;
+use crate::messages::{CatalogSchemas, LocaleSchema, extract_entry_schemas};
+
+/// Maximum UTF-8 source bytes in one FTL resource.
+pub const MAX_FTL_RESOURCE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum aggregate source bytes across all declarations in one catalog.
+pub const MAX_FTL_CATALOG_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum number of declarations (including invalid or duplicate locales).
+pub const MAX_CATALOG_DECLARATIONS: usize = 512;
+
+pub(crate) fn check_resource_size(
+    locale: &str,
+    source: &str,
+) -> Result<(), BundleBuildError> {
+    if source.len() > MAX_FTL_RESOURCE_BYTES {
+        return Err(BundleBuildError::ResourceTooLarge {
+            locale: locale.to_string(),
+            length: source.len(),
+            max_bytes: MAX_FTL_RESOURCE_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// Check the entire declaration envelope before indexing or parsing any entry.
+/// Count duplicate and invalid declarations too, so eager and lazy catalogs
+/// enforce the same policy without depending on loading order.
+pub(crate) fn check_catalog_limits(bundles: &[(&str, &str)]) -> Result<(), BundleBuildError> {
+    if bundles.len() > MAX_CATALOG_DECLARATIONS {
+        return Err(BundleBuildError::TooManyCatalogDeclarations {
+            count: bundles.len(),
+            max_count: MAX_CATALOG_DECLARATIONS,
+        });
+    }
+    let total = bundles.iter().fold(0usize, |sum, (_, source)| {
+        sum.saturating_add(source.len())
+    });
+    if total > MAX_FTL_CATALOG_BYTES {
+        return Err(BundleBuildError::CatalogTooLarge {
+            length: total,
+            max_bytes: MAX_FTL_CATALOG_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// Registered function identities shared with strict catalog schema validation.
+pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
+pub(crate) const DATETIME_FUNCTION: &str = "DATETIME";
 
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
@@ -63,47 +114,74 @@ impl FluentCatalogBuildReport {
     }
 }
 
-pub(crate) fn parse_language_identifier(
-    locale: &str,
-) -> Result<LanguageIdentifier, BundleBuildError> {
-    if locale.len() > MAX_LOCALE_TAG_LEN {
-        return Err(BundleBuildError::LocaleTooLong {
-            length: locale.len(),
-            max_len: MAX_LOCALE_TAG_LEN,
-        });
-    }
-
-    let trimmed = locale.trim();
-    let normalized = trimmed.replace('_', "-");
-    normalized
-        .parse()
-        .map(canonicalize_language_identifier)
-        .map_err(|source| BundleBuildError::InvalidLocale {
-            locale: locale.to_string(),
-            source,
-        })
-}
-
-fn build_fluent_bundle_from_parsed(
+pub(crate) fn build_fluent_bundle_from_parsed(
     langid: LanguageIdentifier,
     normalized_locale: &str,
     ftl_source: &str,
 ) -> Result<FluentBundle<FluentResource>, BundleBuildError> {
+    build_fluent_bundle_with_schema(langid, normalized_locale, ftl_source)
+        .map(|(bundle, _)| bundle)
+}
+
+fn build_fluent_bundle_with_schema(
+    langid: LanguageIdentifier,
+    normalized_locale: &str,
+    ftl_source: &str,
+) -> Result<(FluentBundle<FluentResource>, LocaleSchema), BundleBuildError> {
+    check_resource_size(normalized_locale, ftl_source)?;
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
+    bundle.set_formatter(Some(format_fluent_value));
+    let dimensions = DimensionCache::new(normalized_locale);
+    bundle
+        .add_function(NUMBER_FUNCTION, move |positional, named| {
+            checked_number(&dimensions, positional, named)
+        })
+        .map_err(|error| BundleBuildError::AddResource {
+            locale: normalized_locale.to_string(),
+            errors: vec![error],
+        })?;
+    let datetime = DateTimeCache::new(normalized_locale);
+    bundle
+        .add_function(DATETIME_FUNCTION, move |positional, named| datetime.format(positional, named))
+        .map_err(|error| BundleBuildError::AddResource {
+            locale: normalized_locale.to_string(),
+            errors: vec![error],
+        })?;
     let resource = FluentResource::try_new(ftl_source.to_string()).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: normalized_locale.to_string(),
             errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
         }
     })?;
+    // The runtime parser strips comments without checking their syntax. Keep
+    // full-parser diagnostics for suspicious comment declarations without
+    // re-parsing ordinary resources.
+    if ftl_source.lines().any(|line| {
+        line.starts_with('#')
+            && !["#", "##", "###"].iter().any(|prefix| {
+                line.strip_prefix(*prefix)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+    }) {
+        fluent_syntax::parser::parse(ftl_source).map_err(|(_, errors)| {
+            BundleBuildError::FluentParse {
+                locale: normalized_locale.to_string(),
+                errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
+            }
+        })?;
+    }
+
+    let schemas = extract_entry_schemas(normalized_locale, resource.entries());
+    // Retain Fluent's established AddResource diagnostic for conflicts in
+    // its identifier namespace, including registered functions.
     bundle
         .add_resource(resource)
         .map_err(|errors| BundleBuildError::AddResource {
             locale: normalized_locale.to_string(),
             errors,
         })?;
-    Ok(bundle)
+    Ok((bundle, schemas?))
 }
 
 /// Builds a concurrent `FluentBundle` from raw FTL source string.
@@ -134,7 +212,15 @@ pub fn build_fluent_bundle(
 pub fn try_build_fluent_catalog(
     bundles: &[(&str, &str)],
 ) -> Result<FluentCatalog, BundleBuildError> {
+    try_build_fluent_catalog_with_schemas(bundles).map(|(catalog, _)| catalog)
+}
+
+pub(crate) fn try_build_fluent_catalog_with_schemas(
+    bundles: &[(&str, &str)],
+) -> Result<(FluentCatalog, CatalogSchemas), BundleBuildError> {
+    check_catalog_limits(bundles)?;
     let mut catalog = FluentCatalog::new();
+    let mut schemas = CatalogSchemas::new();
 
     for (locale, ftl_source) in bundles {
         let langid = parse_language_identifier(locale)?;
@@ -143,11 +229,12 @@ pub fn try_build_fluent_catalog(
             return Err(BundleBuildError::DuplicateLocale { locale: normalized });
         }
 
-        let bundle = build_fluent_bundle_from_parsed(langid, &normalized, ftl_source)?;
+        let (bundle, schema) = build_fluent_bundle_with_schema(langid, &normalized, ftl_source)?;
+        schemas.insert(normalized.clone(), schema);
         catalog.insert(normalized, bundle);
     }
 
-    Ok(catalog)
+    Ok((catalog, schemas))
 }
 
 /// Builds an immutable, concurrent `FluentCatalog` using lenient UI semantics.
@@ -175,6 +262,11 @@ pub fn build_fluent_catalog_report(bundles: &[(&str, &str)]) -> FluentCatalogBui
     let mut catalog = FluentCatalog::new();
     let mut seen_locales = BTreeSet::new();
     let mut diagnostics = Vec::new();
+
+    if let Err(error) = check_catalog_limits(bundles) {
+        diagnostics.push(error);
+        return FluentCatalogBuildReport { catalog, diagnostics };
+    }
 
     for (locale, ftl_source) in bundles {
         let langid = match parse_language_identifier(locale) {

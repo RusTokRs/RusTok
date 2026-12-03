@@ -602,7 +602,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
                     [id.into(), tenant_id.into(), key.into()],
                 ),
             };
-            let _ = txn.execute_raw(insert_stmt).await;
+            txn.execute_raw(insert_stmt).await?;
             ids.push(id);
         }
         Ok(ids)
@@ -632,7 +632,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
                 [id.into(), tenant_id.into(), canonical_key.clone().into()],
             ),
         };
-        let _ = txn.execute_raw(insert_stmt).await;
+        txn.execute_raw(insert_stmt).await?;
         Ok(BlogTaxonomyCreatedTag { id, canonical_key })
     }
 
@@ -658,7 +658,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
                     [slug.clone().into(), tenant_id.into(), tag_id.into()],
                 ),
             };
-            let _ = txn.execute_raw(update_stmt).await;
+            txn.execute_raw(update_stmt).await?;
             slug
         } else {
             let find_stmt = match backend {

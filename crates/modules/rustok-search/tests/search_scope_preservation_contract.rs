@@ -28,9 +28,10 @@ fn full_ingestion_rebuild_keeps_source_order_and_atomic_external_replacements() 
         .find("self.projector.rebuild_tenant")
         .expect("core Search scopes should rebuild first");
     let owners = rebuild
-        .find("self.owner_drivers()")
+        .find(".owner_drivers()")
         .expect("owner sources should rebuild after the core scopes");
     assert!(core < owners);
+    assert!(rebuild.contains(".chain(self.additional_drivers.values())"));
     // The Blog scope is an owner source now, so the rebuild loop above is the only
     // place that reaches it; a module-named writer in the ingestion path would put
     // the old private projector back.
@@ -38,7 +39,7 @@ fn full_ingestion_rebuild_keeps_source_order_and_atomic_external_replacements() 
     assert!(!INGESTION.contains("BlogSearchProjector"));
 
     for marker in [
-        "let tx = self.db.begin().await.map_err(Error::Database)?",
+        "let tx = self.begin_scope_transaction(tenant_id).await?",
         "self.create_stage(&tx).await?",
         "self.delete_scope(&tx, tenant_id).await?",
         "tx.commit().await.map_err(Error::Database)",
@@ -49,26 +50,15 @@ fn full_ingestion_rebuild_keeps_source_order_and_atomic_external_replacements() 
         );
     }
     // A scope delete must be bounded by the source module, never by a module name.
-    assert!(
-        PROJECTION_DRIVER
-            .contains("DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2")
-    );
+    assert!(PROJECTION_DRIVER.contains(
+        "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2"
+    ));
 }
 
 #[test]
 fn bootstrap_presence_check_ignores_external_only_documents() {
-    assert!(ACTIVE_PROJECTOR.contains("entity_type IN ('node', 'product')"));
-    for external_entity in ["blog_post", "forum_category", "forum_topic"] {
-        assert!(
-            !ACTIVE_PROJECTOR
-                .split("const CORE_SCOPE_COUNT_SQL")
-                .nth(1)
-                .expect("core count SQL should exist")
-                .split("\"#;")
-                .next()
-                .expect("core count SQL should terminate")
-                .contains(external_entity),
-            "bootstrap count must ignore {external_entity}"
-        );
-    }
+    assert!(CORE_PROJECTOR.contains("{CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL}"));
+    assert!(ACTIVE_PROJECTOR.contains("sd.document_key = CONCAT('node:'"));
+    assert!(ACTIVE_PROJECTOR.contains("sd.document_key = CONCAT('product:'"));
+    assert!(PROJECTION_DRIVER.contains("NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"));
 }

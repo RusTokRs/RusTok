@@ -221,7 +221,10 @@ fn catalog_controls() {
 }
 `);
   writeFixtureFile(root, "crates/modules/rustok-search/admin/src/transport/mod.rs", "mod native_server_adapter;\npub type TransportError = native_server_adapter::ApiError;\npub async fn fetch_bootstrap() {}\npub async fn fetch_search_preview() { let _ = native_server_adapter::fetch_search_preview; }\npub async fn fetch_search_analytics() {}\npub async fn fetch_dictionary_snapshot() {}\npub async fn update_search_settings() {}\n");
-  writeFixtureFile(root, "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs", "pub enum ApiError {}\npub struct SearchAttributeFilterInput {}\n#[server]\npub async fn endpoint() {}\nexpect_context::<HostRuntimeContext>();\nshared_get::<rustok_outbox::TransactionalEventBus>();\npub fn fetch_search_preview() { let _ = channel_id: filters.channel_id; let _ = parse_optional_uuid(input.channel_id.as_deref()); let _ = normalize_uuid_values(\"category_ids\", input.category_ids); let _ = normalize_attribute_filters(input.attribute_filters); let _ = normalize_attribute_code(input.sort_attribute_code); let _ = sort_desc: input.sort_desc.unwrap_or(false); let _ = label: bucket.label; let _ = count: bucket.count; }\n");
+  writeFixtureFile(root, "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs", "pub enum ApiError {}\npub struct SearchAttributeFilterInput {}\n#[server]\npub async fn endpoint() {}\nexpect_context::<HostRuntimeContext>();\nshared_get::<rustok_outbox::TransactionalEventBus>();\npub fn fetch_search_preview() { let _ = channel_id: filters.channel_id; let _ = parse_optional_uuid(input.channel_id.as_deref()); let _ = normalize_uuid_values(\"category_ids\", input.category_ids); let _ = normalize_attribute_filters(input.attribute_filters); let _ = normalize_attribute_code(input.sort_attribute_code); let _ = sort_desc: input.sort_desc.unwrap_or(false); map_search_preview_payload(); }\n");
+  writeFixtureFile(root, "crates/modules/rustok-search/admin/src/transport/native_server_adapter/mapping.rs", `
+fn map_search_preview_payload(bucket: Bucket) { Bucket { value: bucket.value, label: bucket.label, count: bucket.count } }
+`);
   if (options.legacyAdminApi) {
     writeFixtureFile(root, "crates/modules/rustok-search/admin/src/api.rs", "pub async fn fetch_search_preview() {}\n");
   }
@@ -304,13 +307,16 @@ function CatalogField(props: { options?: SearchCatalogFilterOption[] }) {
 }
 `);
   writeFixtureFile(root, "apps/next-admin/packages/rustok-product/src/index.ts", `
-export type ProductCatalogSearchOption = { value: string; label: string };
+import type { ProductCatalogSearchOption } from "./api/types";
 const ATTRIBUTE_QUERY = "productAttributes(tenantId: $tenantId, locale: $locale)";
 const CATEGORY_QUERY = "catalogCategories(tenantId: $tenantId, locale: $locale)";
 export async function listCatalogCategorySearchOptions() {}
 export async function listCatalogAttributeSearchOptions() {
-  return items.filter((attribute) => attribute.isFilterable || attribute.isSortable);
+  return items.filter((attribute) => attribute.isFilterable && (attribute.scope === 'product' || attribute.scope === 'both'));
 }
+`);
+  writeFixtureFile(root, "apps/next-admin/packages/rustok-product/src/api/types.ts", `
+export interface ProductCatalogSearchOption { value: string; label: string }
 `);
   writeFixtureFile(root, "apps/next-frontend/packages/rustok-product/src/index.tsx", `
 export type ProductCatalogSearchOption = { value: string; label: string };
@@ -327,15 +333,20 @@ export async function fetchCatalogSearchOptions(request) {
 `);
   writeFixtureFile(root, "apps/next-admin/src/app/dashboard/search/page.tsx", `
 import { getLocale } from '@rustok/next-fluent/server';
-import { listCatalogAttributeSearchOptions, listCatalogCategorySearchOptions } from '../../../../packages/rustok-product/src';
-async function loadCatalogSearchOptions() {
+async function Page() {
   const locale = await getLocale();
-  const categoryOptions = await listCatalogCategorySearchOptions({ locale });
-  const attributeOptions = await listCatalogAttributeSearchOptions({ locale });
-  return { categoryOptions, attributeOptions };
+  return <SearchAdminClient locale={locale} />;
 }
-function Page() {
-  return <SearchAdminPage categoryOptions={categoryOptions} attributeOptions={attributeOptions} />;
+`);
+  writeFixtureFile(root, "apps/next-admin/src/modules/search-admin-client.tsx", `
+function SearchAdminClient({ locale }) {
+  const { scope } = useDashboardSessionScope();
+  const product = enabledModules.includes('product');
+  const opts = { expectedSessionId: scope.sessionId };
+  const categoryOptions = listCatalogCategorySearchOptions(opts, locale);
+  const attributeOptions = listCatalogAttributeSearchOptions(opts, locale);
+  const options = { categoryOptions, attributeOptions };
+  return <SearchAdminPage categoryOptions={options?.categoryOptions} attributeOptions={options?.attributeOptions} />;
 }
 `);
   writeFixtureFile(root, "apps/next-frontend/src/features/search/components/search-section.tsx", options.omitNextStorefrontHostComposition ? "" : `
@@ -376,13 +387,13 @@ pub struct ProductCatalogSearchOptions {
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/admin/src/transport.rs", `
 use crate::model::{ProductCatalogSearchOption, ProductCatalogSearchOptions};
-${options.omitProductLeptosMetadata ? "" : `pub async fn fetch_catalog_search_options() {
-  if let Ok(options) = native_server_adapter::fetch_catalog_search_options(locale.clone()) { return Ok(options); }
+${options.omitProductLeptosMetadata ? "" : `pub(crate) async fn fetch_catalog_search_options() {
+  native_server_adapter::fetch_catalog_search_options(locale);
   let bootstrap = graphql_adapter::fetch_bootstrap(token.clone(), tenant_slug.clone());
   let tenant_id = bootstrap.current_tenant.id;
   let categories = graphql_adapter::fetch_catalog_categories(token.clone(), tenant_slug.clone(), tenant_id.clone(), locale.clone());
   let attributes = graphql_adapter::fetch_product_attributes(token, tenant_slug, tenant_id, locale);
-  let _ = items.filter(|attribute| attribute.is_filterable || attribute.is_sortable);
+  let _ = items.filter(|attribute| attribute.is_filterable && matches!(attribute.scope.as_str(), "product" | "both"));
 }`}
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/admin/src/transport/native_server_adapter.rs", `
@@ -395,12 +406,15 @@ async fn product_admin_catalog_search_options_native(locale: String) {
   let _ = Permission::PRODUCTS_READ;
   let _ = list_categories(tenant.id, locale.trim());
   let _ = list_attributes(tenant.id, locale.trim());
-  let _ = items.filter(|attribute| attribute.is_filterable || attribute.is_sortable);
+  let _ = items.filter(|attribute| attribute.is_filterable && matches!(attribute.scope.as_str(), "product" | "both"));
 }
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/admin/src/lib.rs", `
 pub use model::{ProductCatalogSearchOption, ProductCatalogSearchOptions};
-pub use transport::fetch_catalog_search_options;
+pub use catalog_transport::fetch_catalog_search_options;
+`);
+  writeFixtureFile(root, "crates/modules/rustok-product/admin/src/catalog_transport.rs", `
+pub async fn fetch_catalog_search_options() { legacy::fetch_catalog_search_options(); }
 `);
   writeFixtureFile(root, "apps/admin/build.rs", `
 fn render(entry: Entry) {
@@ -448,12 +462,13 @@ pub async fn fetch_catalog_search_options(locale: String) {
 }
 #[server(prefix = "/api/fn", endpoint = "product/storefront/catalog-search-options")]
 async fn storefront_catalog_search_options_native(locale: String) {
-  if locale.trim().is_empty() { return Err("locale is required"); }
-  let tenant = extract::<TenantContext>();
-  let service = ProductCatalogSchemaService;
-  let _ = list_categories(tenant.id, locale.trim());
-  let _ = list_attributes(tenant.id, locale.trim());
-  let _ = items.filter(|attribute| attribute.is_filterable || attribute.is_sortable);
+  let scope = product_buyer_scope("storefront_catalog_search_options");
+  let locale = normalize_locale_tag(&locale);
+  let service = scope.schema_read_port();
+  service.list_categories(context.clone());
+  service.list_attributes(context);
+  let _ = category.into_search_filter_option();
+  let _ = attribute.into_search_filter_option();
 }
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/storefront/src/transport/graphql_adapter.rs", `
@@ -464,16 +479,22 @@ pub async fn fetch_catalog_search_options() {}
 pub use model::{ProductCatalogSearchOption, ProductCatalogSearchOptions};
 pub use transport::fetch_catalog_search_options;
 `);
+  writeFixtureFile(root, "crates/modules/rustok-product/src/services/catalog_schema_service.rs", `
+if self.kind != CatalogCategoryKind::Structural { return None; }
+if !self.is_filterable || !matches!(self.scope.as_str(), "product" | "both") { return None; }
+`);
   writeFixtureFile(root, "crates/modules/rustok-commerce/src/graphql/query.rs", `
 async fn storefront_catalog_search_options(ctx: Context, locale: String) {
   require_module_enabled(ctx, PRODUCT_MODULE_SLUG);
   require_storefront_channel_enabled(ctx);
-  if locale.is_empty() { return Err("locale is required"); }
+  if locale.trim().is_empty() { return Err("locale is required"); }
+  let locale = rustok_api::normalize_locale_tag(&locale);
   let tenant = ctx.data::<TenantContext>();
   let schema_read_port = ctx.data::<ProductCatalogSchemaReadPort>();
   let _ = schema_read_port.list_categories(port_context, locale.trim());
   let _ = schema_read_port.list_attributes(port_context, locale.trim());
-  let _ = items.filter(|attribute| attribute.is_filterable || attribute.is_sortable);
+  let _ = category.into_search_filter_option();
+  ${options.omitGraphqlSearchFilterProjection ? "" : "let _ = attribute.into_search_filter_option();"}
 }
 `);
   writeFixtureFile(root, "crates/modules/rustok-commerce/src/graphql/types.rs", `
@@ -660,6 +681,18 @@ test("search UI boundary verifier rejects missing Next storefront host catalog c
     const result = runVerifier(root);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Next storefront host catalog composition marker missing/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("search UI boundary verifier rejects a storefront GraphQL adapter that bypasses the owner filters", () => {
+  const root = withFixture({ omitGraphqlSearchFilterProjection: true });
+  try {
+    const result = runVerifier(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /public storefront catalog metadata GraphQL marker missing attribute\.into_search_filter_option/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

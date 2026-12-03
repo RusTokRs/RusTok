@@ -37,18 +37,18 @@ const METRICS_INITIAL: CommerceMetricsState = {
 function useCommerceMetrics(context: AdminRenderContext): CommerceMetricsState {
   const [state, setState] = React.useState<CommerceMetricsState>(METRICS_INITIAL);
 
-  const token = context.token;
+  const expectedSessionId = context.expectedSessionId;
   const tenantSlug = context.tenantSlug;
   const tenantId = context.tenantId;
 
   React.useEffect(() => {
-    if (!token || !tenantSlug || !tenantId) {
+    if (!expectedSessionId || !tenantSlug || !tenantId) {
       setState({ ...METRICS_INITIAL, failed: true });
       return;
     }
 
     let cancelled = false;
-    const opts = { token, tenantSlug, tenantId };
+    const opts = { expectedSessionId, tenantSlug, tenantId };
 
     void (async () => {
       try {
@@ -72,7 +72,7 @@ function useCommerceMetrics(context: AdminRenderContext): CommerceMetricsState {
     return () => {
       cancelled = true;
     };
-  }, [token, tenantSlug, tenantId]);
+  }, [expectedSessionId, tenantSlug, tenantId]);
 
   return state;
 }
@@ -163,12 +163,12 @@ export function CommerceRecentOrdersWidget({
   const [orders, setOrders] = React.useState<OrderListItem[] | null>(null);
   const [failed, setFailed] = React.useState(false);
 
-  const token = context.token;
+  const expectedSessionId = context.expectedSessionId;
   const tenantSlug = context.tenantSlug;
   const tenantId = context.tenantId;
 
   React.useEffect(() => {
-    if (!token || !tenantSlug || !tenantId) {
+    if (!expectedSessionId || !tenantSlug || !tenantId) {
       setFailed(true);
       return;
     }
@@ -177,7 +177,7 @@ export function CommerceRecentOrdersWidget({
     void (async () => {
       try {
         const result = await listOrders(
-          { token, tenantSlug, tenantId },
+          { expectedSessionId, tenantSlug, tenantId },
           { page: 1, perPage: 5 }
         );
         if (!cancelled) setOrders(result.items);
@@ -189,7 +189,7 @@ export function CommerceRecentOrdersWidget({
     return () => {
       cancelled = true;
     };
-  }, [token, tenantSlug, tenantId]);
+  }, [expectedSessionId, tenantSlug, tenantId]);
 
   return (
     <Card>

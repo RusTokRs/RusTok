@@ -1,3 +1,5 @@
+mod support;
+
 #[test]
 fn checkout_does_not_execute_fulfillment_labels_before_payment() {
     let checkout = include_str!("../src/services/checkout.rs");
@@ -21,7 +23,170 @@ fn paid_order_recovery_owns_fulfillment_label_execution() {
     assert!(handler.contains("DomainEvent::OrderStatusChanged"));
     assert!(handler.contains("new_status == \"paid\""));
     assert!(recovery.contains(".execute_create_label("));
-    assert!(recovery.contains("claim_execution("));
-    assert!(recovery.contains("mark_provider_succeeded("));
+    assert!(recovery.contains("claim_execution_snapshot("));
+    assert!(recovery.contains("mark_provider_succeeded_snapshot("));
     assert!(sweep.contains("PaidOrderCreateLabelSweepService"));
+    assert!(!handler.contains("entities::"));
+    assert!(!recovery.contains("entities::"));
+    assert!(!sweep.contains("entities::"));
+}
+
+#[tokio::test]
+async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans() {
+    use chrono::Duration;
+    use rust_decimal::Decimal;
+    use rustok_commerce::services::{
+        PaidOrderCreateLabelSweepReport, PaidOrderCreateLabelSweepService,
+    };
+    use rustok_fulfillment::PROVIDER_OPERATION_PENDING;
+    use rustok_fulfillment::entities::{fulfillment, provider_operation};
+    use rustok_fulfillment::providers::{
+        FulfillmentProviderOperationRequest, FulfillmentProviderRegistry,
+    };
+    use rustok_order::entities::order;
+    use sea_orm::{ActiveModelTrait, Database, Set};
+    use uuid::Uuid;
+
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    support::ensure_commerce_schema(&db).await;
+
+    let tenant_id = Uuid::new_v4();
+    let order_id = Uuid::new_v4();
+    let fulfillment_id = Uuid::new_v4();
+    let t0 = chrono::Utc::now().fixed_offset();
+    let t1 = t0 + Duration::seconds(10);
+    let t2 = t0 + Duration::seconds(20);
+
+    order::ActiveModel {
+        id: Set(order_id),
+        tenant_id: Set(tenant_id),
+        channel_id: Set(None),
+        channel_slug: Set(None),
+        customer_id: Set(None),
+        status: Set("paid".to_string()),
+        currency_code: Set("USD".to_string()),
+        shipping_total: Set(Decimal::ZERO),
+        total_amount: Set(Decimal::new(1000, 2)),
+        tax_total: Set(Decimal::ZERO),
+        tax_included: Set(false),
+        metadata: Set(serde_json::json!({})),
+        payment_id: Set(None),
+        payment_method: Set(None),
+        tracking_number: Set(None),
+        carrier: Set(None),
+        cancellation_reason: Set(None),
+        delivered_signature: Set(None),
+        created_at: Set(t0),
+        updated_at: Set(t0),
+        confirmed_at: Set(Some(t0)),
+        paid_at: Set(Some(t0)),
+        shipped_at: Set(None),
+        delivered_at: Set(None),
+        cancelled_at: Set(None),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    fulfillment::ActiveModel {
+        id: Set(fulfillment_id),
+        tenant_id: Set(tenant_id),
+        order_id: Set(order_id),
+        shipping_option_id: Set(None),
+        customer_id: Set(None),
+        checkout_operation_id: Set(None),
+        checkout_fulfillment_index: Set(None),
+        checkout_plan_hash: Set(None),
+        status: Set("pending".to_string()),
+        carrier: Set(None),
+        tracking_number: Set(None),
+        delivered_note: Set(None),
+        cancellation_reason: Set(None),
+        metadata: Set(serde_json::json!({})),
+        created_at: Set(t0),
+        updated_at: Set(t0),
+        shipped_at: Set(None),
+        delivered_at: Set(None),
+        cancelled_at: Set(None),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let req = FulfillmentProviderOperationRequest {
+        tenant_id,
+        fulfillment_id,
+        idempotency_key: Some("ready-k1".to_string()),
+        metadata: serde_json::json!({}),
+    };
+    provider_operation::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(tenant_id),
+        fulfillment_id: Set(fulfillment_id),
+        operation: Set("create_label".to_string()),
+        provider_id: Set("manual".to_string()),
+        idempotency_key: Set("ready-k1".to_string()),
+        status: Set(PROVIDER_OPERATION_PENDING.to_string()),
+        request_payload: Set(serde_json::to_value(&req).unwrap()),
+        provider_reference: Set(None),
+        provider_result: Set(None),
+        error_message: Set(None),
+        created_at: Set(t0),
+        updated_at: Set(t0),
+        provider_completed_at: Set(None),
+        committed_at: Set(None),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    for (key, ts) in [("orphan-k1", t1), ("orphan-k2", t2)] {
+        provider_operation::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant_id),
+            fulfillment_id: Set(Uuid::new_v4()),
+            operation: Set("create_label".to_string()),
+            provider_id: Set("manual".to_string()),
+            idempotency_key: Set(key.to_string()),
+            status: Set(PROVIDER_OPERATION_PENDING.to_string()),
+            request_payload: Set(serde_json::json!({})),
+            provider_reference: Set(None),
+            provider_result: Set(None),
+            error_message: Set(None),
+            created_at: Set(ts),
+            updated_at: Set(ts),
+            provider_completed_at: Set(None),
+            committed_at: Set(None),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+    }
+
+    let sweep = PaidOrderCreateLabelSweepService::new(
+        db,
+        FulfillmentProviderRegistry::with_manual_provider(),
+    );
+
+    let first_report = sweep.process_pending_once(1).await.unwrap();
+    assert_eq!(
+        first_report,
+        PaidOrderCreateLabelSweepReport {
+            examined: 1,
+            dispatched: 1,
+            skipped_unpaid: 0,
+            failed: 0,
+        }
+    );
+
+    let second_report = sweep.process_pending_once(1).await.unwrap();
+    assert_eq!(
+        second_report,
+        PaidOrderCreateLabelSweepReport {
+            examined: 1,
+            dispatched: 0,
+            skipped_unpaid: 0,
+            failed: 1,
+        }
+    );
 }

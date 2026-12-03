@@ -87,6 +87,7 @@ mod config_tests {
                 stream_name: "production".to_string(),
                 domain_partitions: 32,
                 replication_factor: 3,
+                ..TopologyConfig::default()
             },
             retention: RetentionConfig {
                 domain_max_age_days: 90,
@@ -135,7 +136,7 @@ topology:
         let config = BundledConfig::default();
 
         assert_eq!(config.executable, "iggy-server");
-        assert_eq!(config.data_dir, "./data/iggy");
+        assert_eq!(config.data_dir, "./data/iggy-v010");
         assert_eq!(config.tcp_port, 8090);
         assert_eq!(config.http_port, 3000);
     }
@@ -206,7 +207,7 @@ mod serialization_tests {
 }
 
 mod partitioning_tests {
-    use rustok_iggy::partitioning::{calculate_partition, partition_key};
+    use rustok_iggy::partitioning::{partition_key, tenant_partition_index};
     use uuid::Uuid;
 
     #[test]
@@ -220,8 +221,8 @@ mod partitioning_tests {
     #[test]
     fn partition_calculation_is_deterministic() {
         let key = "tenant-123";
-        let p1 = calculate_partition(key, 8);
-        let p2 = calculate_partition(key, 8);
+        let p1 = tenant_partition_index(key, 8);
+        let p2 = tenant_partition_index(key, 8);
 
         assert_eq!(p1, p2);
     }
@@ -230,7 +231,7 @@ mod partitioning_tests {
     fn partition_is_within_range() {
         for i in 0..1000 {
             let key = format!("tenant-{}", i);
-            let partition = calculate_partition(&key, 16);
+            let partition = tenant_partition_index(&key, 16).unwrap();
             assert!(partition < 16, "Partition {} out of range", partition);
         }
     }

@@ -4,7 +4,7 @@ import type {
   OAuthApp,
   UpdateOAuthAppInput
 } from '@/entities/oauth-app';
-import { graphqlRequest } from './graphql';
+import { graphqlRequest, type GraphqlRequestOptions } from './graphql';
 
 const OAUTH_APP_FIELDS = `
   id
@@ -173,23 +173,26 @@ function mapOAuthApp(app: OAuthAppGraphql): OAuthApp {
   };
 }
 
+export type OAuthAppSession = Required<Pick<GraphqlRequestOptions, 'tenantId' | 'expectedSessionId'>> & {
+  tenantSlug: string;
+};
+
 export async function listOAuthApps(
-  token: string,
-  tenantSlug?: string | null
+  session: OAuthAppSession
 ): Promise<OAuthApp[]> {
   const data = await graphqlRequest<{ limit: number }, OAuthAppsResponse>(
     OAUTH_APPS_QUERY,
     { limit: 100 },
-    token,
-    tenantSlug
+    undefined,
+    session.tenantSlug,
+    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
   );
 
   return data.oauthApps.map(mapOAuthApp);
 }
 
 export async function createOAuthApp(
-  token: string,
-  tenantSlug: string | null | undefined,
+  session: OAuthAppSession,
   input: CreateOAuthAppInput
 ): Promise<CreateOAuthAppResult> {
   const data = await graphqlRequest<
@@ -220,8 +223,9 @@ export async function createOAuthApp(
         grantTypes: input.grantTypes
       }
     },
-    token,
-    tenantSlug
+    undefined,
+    session.tenantSlug,
+    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
   );
 
   return {
@@ -231,8 +235,7 @@ export async function createOAuthApp(
 }
 
 export async function updateOAuthApp(
-  token: string,
-  tenantSlug: string | null | undefined,
+  session: OAuthAppSession,
   id: string,
   input: UpdateOAuthAppInput
 ): Promise<OAuthApp> {
@@ -262,23 +265,24 @@ export async function updateOAuthApp(
         grantTypes: input.grantTypes
       }
     },
-    token,
-    tenantSlug
+    undefined,
+    session.tenantSlug,
+    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
   );
 
   return mapOAuthApp(data.updateOAuthApp);
 }
 
 export async function rotateOAuthAppSecret(
-  token: string,
-  tenantSlug: string | null | undefined,
+  session: OAuthAppSession,
   id: string
 ): Promise<CreateOAuthAppResult> {
   const data = await graphqlRequest<{ id: string }, RotateSecretResponse>(
     ROTATE_SECRET_MUTATION,
     { id },
-    token,
-    tenantSlug
+    undefined,
+    session.tenantSlug,
+    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
   );
 
   return {
@@ -288,14 +292,14 @@ export async function rotateOAuthAppSecret(
 }
 
 export async function revokeOAuthApp(
-  token: string,
-  tenantSlug: string | null | undefined,
+  session: OAuthAppSession,
   id: string
 ): Promise<void> {
   await graphqlRequest<{ id: string }, { revokeOAuthApp: { id: string } }>(
     REVOKE_APP_MUTATION,
     { id },
-    token,
-    tenantSlug
+    undefined,
+    session.tenantSlug,
+    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
   );
 }

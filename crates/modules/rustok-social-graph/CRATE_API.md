@@ -187,6 +187,20 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - `SocialGraphIndexProjector` registers the owner schema, persists or exactly recognizes the
   tenant contract through `PostgresSchemaRegistrationStore`, and applies through
   `PostgresMutationStore`.
+- `SocialGraphIndexConsumer::open` registers required Outbox consumer
+  `rustok-social-graph-index` for the exact event type
+  `social_graph.relation.state_changed` before opening persistent group
+  `rustok-social-graph-index` on topic `domain`.
+- The Index inbox/projection and exact tenant/type/payload-verified Outbox ACK
+  commit in one caller-owned SQL transaction through
+  `PostgresMutationStore::apply_in_transaction`.
+- Consumer startup backfills applied Index inbox and terminal DLQ receipts in
+  bounded keyset pages after registering the exact event type and before opening
+  the persistent group/host retention worker.
+- Live new-effect ACK requires the canonical source row. Post-commit cursor retry
+  may use terminal backfill only after verifying the exact durable Index/DLQ receipt;
+  a pre-registration message with no terminal owner receipt and a missing source
+  remains fail-closed for operator reconciliation.
 - Schema persistence is tenant-scoped, exact-version idempotent, monotonic, and fail-closed
   for drift, retired state, invalid tenant, unsupported backend, or storage failure.
 - `SocialGraphIndexConsumer` opens persistent group `rustok-social-graph-index` on topic
@@ -197,8 +211,11 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
   across bounded retries.
 - The decoded path is result-first: it checks durable DLQ state before projection and
   acknowledges only after a terminal Index or DLQ result exists and that result is committed.
-- `acknowledge_decode_failure` commits only the exact raw-delivery cursor after the server
-  establishes durable neutral poison state. It performs no projection or identity inference.
+- `acknowledge_decode_failure` commits the exact raw-delivery cursor only after durable
+  neutral poison state. A schema-validation failure may carry candidate envelope
+  tenant/UUID/type/payload, but the Outbox ACK is written only after all facts match
+  the canonical source row. Pure deserialization failures carry no candidate and do
+  not release Outbox retention.
 - `process_next()` remains the direct validated-event compatibility path and durably projects
   before source acknowledgement.
 - `Applied`, `Duplicate`, and `StaleIgnored` are terminal outcomes.
@@ -221,12 +238,12 @@ receipt, broker, or lag state.
   publication retries.
 - Published or acknowledged receipts skip projection and republication and enter
   acknowledgement-only recovery.
-- Source acknowledgement precedes best-effort acknowledged bookkeeping; bookkeeping failure
-  cannot reverse a committed cursor.
+- The exact Outbox retention ACK is committed before the source cursor. The later
+  acknowledged DLQ bookkeeping remains best-effort and cannot reverse a committed cursor.
 - Broker success before durable `published` remains an explicit duplicate ambiguity; no
   exactly-once claim is made without retained broker deduplication evidence.
-- Raw decode failures retain exact bytes and coordinates without inventing tenant or event
-  facts.
+- Raw deserialization failures retain exact bytes and coordinates without inventing tenant
+  or event facts; they cannot release Outbox retention without a decoded candidate envelope.
 - Neutral raw poison receipts do not publish, acknowledge, authorize, or choose policy.
 - Decoded or raw poison state must not authorize Profiles privacy or presentation.
 

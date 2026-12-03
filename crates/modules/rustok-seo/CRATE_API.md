@@ -24,7 +24,7 @@ Deliberate public modules and exports:
   - `SEO_GENERATE`
   - `SEO_MANAGE`
 - **Event Listeners**:
-  - `SeoCanonicalUrlRedirectHandler`: Automatically handles URL redirects upon content slug changes.
+  - `SeoCanonicalUrlRedirectHandler`: Automatically handles URL redirects upon content slug changes. The exact tenant/source event UUID is reserved in `seo_canonical_redirect_receipts` in the same transaction as redirect changes and outgoing events. Committed replays (including no-op policy decisions) do not repeat mutations; failed transactions do not retain receipts.
 - **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs` (10 migrations covering redirects, metadata, structured data, and sitemaps).
 
 ## Domain Collaborations

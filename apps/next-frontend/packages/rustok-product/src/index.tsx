@@ -72,6 +72,7 @@ export {
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
   fetchStorefrontProducts,
+  loadStorefrontCatalog,
 } from "./api/products";
 
 export { CatalogSection } from "./components/catalog-section";

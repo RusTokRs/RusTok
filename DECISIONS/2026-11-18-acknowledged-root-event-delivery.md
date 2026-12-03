@@ -34,13 +34,22 @@ handler before returning success to the relay.
   matching local module handler.
 - Handler retries use the existing dispatcher configuration and bounded
   handler capacity. Handler, capacity, task, and shutdown failures propagate
-  to the Outbox relay.
+  to the Outbox relay. Acknowledged listener predicates, handler invocation
+  and root error-hook unwinds return external delivery refusals, without panic
+  payloads in returned errors or inline panic retry. Concurrent root peers are
+  joined before refusal; partial effects still require idempotent durable replay.
 - The single-node `outbox` profile acknowledges a root event only after local
   module handlers complete.
 - The `outbox_iggy` profile sends the unchanged envelope to the configured
   primary first, then awaits local module handlers. If local delivery fails,
   the Outbox row remains retryable and the same event identity may be sent to
   Iggy again.
+- Cooperative dispatcher shutdown closes acknowledged delivery admission and
+  waits for admitted direct root/sealed handler futures and root child
+  cancellation cleanup before reporting completion. A closed registration
+  cannot be replaced while its direct delivery guards are held. The existing
+  final active check retains an ambiguous shutdown-raced delivery for replay.
+  Forced dispatcher abort is not cancellation of independent publishers.
 - The generic `EventBus.publish_envelope` broadcast API remains best-effort.
   The stronger guarantee applies only to the Outbox relay's
   `publish_root_envelope_and_wait` path and registered local module handlers.

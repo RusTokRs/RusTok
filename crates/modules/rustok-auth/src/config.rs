@@ -79,12 +79,12 @@ struct Rs256KeyPairProbe {
 pub struct AuthConfig {
     root: Arc<str>,
     key_state: JwtKeySource,
-    pub access_expiration: u64,
-    pub refresh_expiration: u64,
-    pub issuer: String,
-    pub audience: String,
+    access_expiration: u64,
+    refresh_expiration: u64,
+    issuer: String,
+    audience: String,
     /// Minimum password length (in chars) enforced for new credentials.
-    pub min_password_length: usize,
+    min_password_length: usize,
 }
 
 /// The immutable raw inputs and their once-only prepared result share the
@@ -285,6 +285,41 @@ impl AuthConfig {
         &self.root
     }
 
+    /// Read the validated access-token lifetime.
+    pub fn access_expiration(&self) -> u64 {
+        self.access_expiration
+    }
+
+    /// Read the validated refresh-token lifetime.
+    pub fn refresh_expiration(&self) -> u64 {
+        self.refresh_expiration
+    }
+
+    /// Read the validated JWT issuer.
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    /// Read the validated JWT audience.
+    pub fn audience(&self) -> &str {
+        &self.audience
+    }
+
+    /// Read the validated minimum password length.
+    pub fn min_password_length(&self) -> usize {
+        self.min_password_length
+    }
+
+    fn ensure_policy_mutable(&self) -> Result<()> {
+        if matches!(&self.key_state, JwtKeySource::Live(_)) {
+            return Err(AuthError::Validation(
+                "Auth policy cannot be changed after the JWT runtime is promoted to a live generation"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Enforce the stronger deployment-only MAC root policy without exporting
     /// the raw root to host composition or other dependent crates.
     pub fn validate_production_mac_root(&self) -> Result<()> {
@@ -370,7 +405,19 @@ impl AuthConfig {
             JwtKeySource::Fixed(keys) => operation(keys.prepared(self.secret())?),
             JwtKeySource::Live(current) => {
                 let guard = current.read().map_err(|_| keyring_runtime_error())?;
-                let authorized = || guard.permits_crypto_at(now());
+                let authorized = || {
+                    let sample = if guard.lease_required {
+                        // Direct decoders must observe the same high-water
+                        // mark as higher-level credential admission.
+                        let Some(sample) = guard.clock.credential_sample(&now) else {
+                            return false;
+                        };
+                        sample
+                    } else {
+                        now()
+                    };
+                    guard.permits_crypto_at(sample)
+                };
                 if !authorized() {
                     return Err(keyring_runtime_error());
                 }
@@ -483,25 +530,38 @@ impl AuthConfig {
         Ok((self, publisher))
     }
 
-    pub fn with_expiration(mut self, access: u64, refresh: u64) -> Self {
+    /// Return a fixed configuration with a validated token-lifetime policy.
+    /// Live runtimes cannot change policy independently of their admitted generation.
+    pub fn with_expiration(mut self, access: u64, refresh: u64) -> Result<Self> {
+        self.ensure_policy_mutable()?;
         self.access_expiration = access;
         self.refresh_expiration = refresh;
-        self
+        validate_auth_policy(&self)?;
+        Ok(self)
     }
 
-    pub fn with_issuer(mut self, issuer: impl Into<String>) -> Self {
+    /// Return a fixed configuration with a validated issuer.
+    pub fn with_issuer(mut self, issuer: impl Into<String>) -> Result<Self> {
+        self.ensure_policy_mutable()?;
         self.issuer = issuer.into();
-        self
+        validate_auth_policy(&self)?;
+        Ok(self)
     }
 
-    pub fn with_audience(mut self, audience: impl Into<String>) -> Self {
+    /// Return a fixed configuration with a validated audience.
+    pub fn with_audience(mut self, audience: impl Into<String>) -> Result<Self> {
+        self.ensure_policy_mutable()?;
         self.audience = audience.into();
-        self
+        validate_auth_policy(&self)?;
+        Ok(self)
     }
 
-    pub fn with_min_password_length(mut self, min_password_length: usize) -> Self {
+    /// Return a fixed configuration with a validated password-length floor.
+    pub fn with_min_password_length(mut self, min_password_length: usize) -> Result<Self> {
+        self.ensure_policy_mutable()?;
         self.min_password_length = min_password_length;
-        self
+        validate_auth_policy(&self)?;
+        Ok(self)
     }
 }
 
@@ -819,57 +879,39 @@ pub fn build_auth_config_from_document(
 }
 
 /// Validate auth config invariants owned by `rustok-auth`.
-pub fn validate_auth_config(config: &AuthConfig) -> Result<()> {
+fn validate_auth_policy(config: &AuthConfig) -> Result<()> {
     tracing::debug!(
         issuer = %config.issuer,
         audience = %config.audience,
         "Validating auth configuration"
     );
     if config.issuer.trim().is_empty() {
-        return Err(AuthError::Internal(
-            "JWT issuer must not be empty".to_string(),
-        ));
+        return Err(AuthError::Internal("JWT issuer must not be empty".to_string()));
     }
     if config.audience.trim().is_empty() {
-        return Err(AuthError::Internal(
-            "JWT audience must not be empty".to_string(),
-        ));
+        return Err(AuthError::Internal("JWT audience must not be empty".to_string()));
     }
-    if !(MIN_ACCESS_EXPIRATION_SECS..=MAX_ACCESS_EXPIRATION_SECS)
-        .contains(&config.access_expiration)
-    {
-        return Err(AuthError::Internal(format!(
-            "JWT access_expiration must be between {MIN_ACCESS_EXPIRATION_SECS} and {MAX_ACCESS_EXPIRATION_SECS} seconds"
-        )));
+    if !(MIN_ACCESS_EXPIRATION_SECS..=MAX_ACCESS_EXPIRATION_SECS).contains(&config.access_expiration) {
+        return Err(AuthError::Internal(format!("JWT access_expiration must be between {MIN_ACCESS_EXPIRATION_SECS} and {MAX_ACCESS_EXPIRATION_SECS} seconds")));
     }
-    if !(MIN_REFRESH_EXPIRATION_SECS..=MAX_REFRESH_EXPIRATION_SECS)
-        .contains(&config.refresh_expiration)
-    {
-        return Err(AuthError::Internal(format!(
-            "JWT refresh_expiration must be between {MIN_REFRESH_EXPIRATION_SECS} and {MAX_REFRESH_EXPIRATION_SECS} seconds"
-        )));
+    if !(MIN_REFRESH_EXPIRATION_SECS..=MAX_REFRESH_EXPIRATION_SECS).contains(&config.refresh_expiration) {
+        return Err(AuthError::Internal(format!("JWT refresh_expiration must be between {MIN_REFRESH_EXPIRATION_SECS} and {MAX_REFRESH_EXPIRATION_SECS} seconds")));
     }
     if config.refresh_expiration < config.access_expiration {
-        return Err(AuthError::Internal(
-            "JWT refresh_expiration must be greater than or equal to access_expiration".to_string(),
-        ));
+        return Err(AuthError::Internal("JWT refresh_expiration must be greater than or equal to access_expiration".to_string()));
     }
-    if !(MIN_PASSWORD_LENGTH_FLOOR_CHARS..=MAX_MIN_PASSWORD_LENGTH_CHARS)
-        .contains(&config.min_password_length)
-    {
-        return Err(AuthError::Internal(format!(
-            "min_password_length must be between {MIN_PASSWORD_LENGTH_FLOOR_CHARS} and {MAX_MIN_PASSWORD_LENGTH_CHARS} chars"
-        )));
+    if !(MIN_PASSWORD_LENGTH_FLOOR_CHARS..=MAX_MIN_PASSWORD_LENGTH_CHARS).contains(&config.min_password_length) {
+        return Err(AuthError::Internal(format!("min_password_length must be between {MIN_PASSWORD_LENGTH_FLOOR_CHARS} and {MAX_MIN_PASSWORD_LENGTH_CHARS} chars")));
     }
-
-    // Host proofs and durable authority use an independent symmetric root,
-    // even when JWT signing uses RSA.
     if !mac_root_is_valid(config.secret()) {
-        return Err(AuthError::Internal(format!(
-            "Auth MAC root must contain at least {MIN_SYMMETRIC_SECRET_BYTES} non-whitespace bytes and must not contain PEM key material"
-        )));
+        return Err(AuthError::Internal(format!("Auth MAC root must contain at least {MIN_SYMMETRIC_SECRET_BYTES} non-whitespace bytes and must not contain PEM key material")));
     }
+    Ok(())
+}
 
+/// Validate the policy and prepared keyring material for an Auth configuration.
+pub fn validate_auth_config(config: &AuthConfig) -> Result<()> {
+    validate_auth_policy(config)?;
     config.with_prepared_jwt(|_| Ok(()))
 }
 
@@ -997,6 +1039,48 @@ mod tests {
         publisher.revoke_lease();
         assert!(!readiness.is_ready());
         assert!(config.with_jwt_operation(|_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn managed_crypto_latches_rollback_before_and_after_operation() {
+        use std::cell::Cell;
+
+        let fixture = JwtKeyringFixture::generate().unwrap();
+        let (config, publisher) = rsa_config(secret(), &fixture).into_cluster_jwt(1).unwrap();
+        let authority = Arc::new(ClockGuard::new());
+        let start = ClockSample::now();
+        let lease = LeaseDeadline::new(start, Duration::from_secs(60), authority).unwrap();
+        assert!(publisher.install_lease(1, lease).unwrap());
+
+        let later = start.checked_add(Duration::from_millis(500)).unwrap();
+        let earlier = start.checked_add(Duration::from_millis(400)).unwrap();
+        let clock = Cell::new(later);
+        let calls = Cell::new(0);
+        let result = config.with_jwt_operation_at(
+            || clock.get(),
+            |_| {
+                calls.set(calls.get() + 1);
+                clock.set(earlier);
+                Ok(123_u32)
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls.get(), 1);
+        assert!(!publisher.lease_readiness().unwrap().is_ready());
+
+        let recovered = start.checked_add(Duration::from_secs(1)).unwrap();
+        assert!(
+            config
+                .with_jwt_operation_at(
+                    || recovered,
+                    |_| {
+                        calls.set(calls.get() + 1);
+                        Ok(())
+                    },
+                )
+                .is_err()
+        );
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]
@@ -1575,7 +1659,10 @@ mod tests {
             prepared,
             before_first_use.prepared_jwt().unwrap()
         ));
-        let policy_only = original.clone().with_issuer("other-issuer");
+        let policy_only = original
+            .clone()
+            .with_issuer("other-issuer")
+            .expect("fixed policy update must remain valid");
         assert!(std::ptr::eq(prepared, policy_only.prepared_jwt().unwrap()));
         let next_key = RsaKeyPairFixture::generate().unwrap();
         let (_, candidate) = original
@@ -1588,6 +1675,25 @@ mod tests {
         let candidate_prepared = candidate.prepared_jwt().unwrap();
         assert!(!std::ptr::eq(prepared, candidate_prepared));
         assert!(std::ptr::eq(prepared, original.prepared_jwt().unwrap()));
+    }
+
+    #[test]
+    fn policy_builders_validate_bounds_and_reject_live_runtime_mutation() {
+        let fixture = JwtKeyringFixture::generate().unwrap();
+        let config = rsa_config(secret(), &fixture);
+
+        assert!(config.clone().with_expiration(0, 900).is_err());
+        assert!(config.clone().with_issuer(" ").is_err());
+        assert!(config.clone().with_audience("").is_err());
+        assert!(config.clone().with_min_password_length(MIN_PASSWORD_LENGTH_FLOOR_CHARS - 1).is_err());
+        let updated = config.clone().with_min_password_length(16).expect("a valid fixed policy update must succeed");
+        assert_eq!(updated.min_password_length(), 16);
+
+        let (live, _publisher) = config.into_cluster_jwt(1).expect("valid fixed config must promote to a live runtime");
+        assert!(live.clone().with_issuer("other-issuer").is_err());
+        assert!(live.clone().with_audience("other-audience").is_err());
+        assert!(live.clone().with_expiration(1800, 86_400).is_err());
+        assert!(live.clone().with_min_password_length(16).is_err());
     }
 
     #[test]

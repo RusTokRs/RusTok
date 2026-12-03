@@ -225,7 +225,7 @@ Source guards retain:
 - Shadow continuation open/seal through deployment keyring and frozen source scope;
 - one current unversioned continuation envelope with no legacy decoder family;
 - merged GraphQL schema registration through the existing `IndexReplayMutation` object;
-- one shared lifecycle handle and API-host watch keepalive for durable Full only;
+- one boot-owned lifecycle handle for durable Full, with shutdown state retained before subscription;
 - no direct database/source/scheduler access from GraphQL and no `.stop()` call from transport.
 
 GraphQL execution, actual Targeted/Shadow source execution, PostgreSQL Targeted behavior, continuation

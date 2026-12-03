@@ -45,6 +45,14 @@ readiness timeout is a configuration or connection error. The bundled artifact
 is owned by connector-module installation; an external-only distribution does
 not install it.
 
+The packaged `iggy-server` executable is an optional deployment component.
+Operators install it independently by placing it at the configured executable
+path. The connector admin exposes installation instructions when the component
+is absent and a mode activation action when installed. The action stages the
+desired connector mode. The existing Events delivery profile and controlled
+restart still govern when the process runs. The default Compose stack starts
+without its separately managed Iggy service.
+
 ## Consequences
 
 - Bundled mode is valid for durable single-node production deployments, provided

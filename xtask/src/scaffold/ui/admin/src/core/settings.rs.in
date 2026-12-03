@@ -32,6 +32,11 @@ pub(crate) struct SaveSettings {
 }
 
 impl Settings {
+    #[cfg(feature = "ssr")]
+    pub fn revision(&self) -> i64 {
+        self.revision
+    }
+
     pub fn from_view(view: StaticTenantModuleView) -> Option<Self> {
         if view.module_slug != "__SLUG__" || view.revision < 0 {
             return None;
@@ -80,6 +85,9 @@ impl Settings {
                     ),
                 )
             })?;
+        // Extend the manifest schema and SettingsFields in both clients first.
+        // Example: values.insert("show_record_id".to_owned(), json!(fields.show_record_id));
+        // Include each edited key in applied() and keep all other settings.
         let mut values = self.values.clone();
         values.insert(PAGE_SIZE.to_owned(), json!(size));
         values.insert(PUBLIC_DISCOVERY.to_owned(), json!(fields.public_discovery));

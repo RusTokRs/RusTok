@@ -18,26 +18,27 @@ use rustok_rbac::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, Statement, TransactionTrait,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::auth::{AuthConfig, hash_password_async};
-use crate::models::{
-    auth_email_change_requests, auth_invite_consumptions, auth_invites, oauth_apps, oauth_tokens,
-    tenants, users,
-};
+use crate::models::{auth_invite_consumptions, auth_invites, oauth_apps, oauth_tokens, users};
 use crate::services::auth_invite::{
-    InviteLookup, invite_token_hash, issuer_may_issue_invite, lock_invite_for_mutation,
-    validate_invite_role_grant_on,
+    InviteLookup, invite_token_hash, issuer_may_issue_invite, lock_active_auth_tenant,
+    lock_invite_for_mutation, validate_invite_role_grant_on,
 };
-use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
+use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, BulkSessionRevocation};
 use crate::services::flex_attached_values::FlexAttachedValuesService;
 use crate::services::rbac_cache_invalidation::publish_user_rbac_invalidation;
-use crate::services::rbac_invalidation_generation::reserve_rbac_invalidation_generation;
+use crate::services::rbac_committed_mutations::fence_unconfirmed_user_rbac_commit;
+use crate::services::rbac_invalidation_generation::{
+    flush_rbac_static_relation_generation, reserve_rbac_invalidation_generation,
+};
 use crate::services::rbac_request_scope::{
-    OAuthCredentialEvidence, credential_for_admin, permissions_for, role_for,
+    OAuthCredentialEvidence, credential_for_admin, ensure_admin_email_verification,
+    permissions_for, role_for,
 };
 use crate::services::rbac_service::RbacService;
 
@@ -92,6 +93,23 @@ fn invite_expiration_from_token(
     })
 }
 
+/// Only statement errors before event publication reach this boundary.
+/// Ok means the complete transaction has been rolled back and may retry.
+async fn retry_invite_statement(
+    tx: sea_orm::DatabaseTransaction,
+    error: sea_orm::DbErr,
+    attempt: u32,
+) -> Result<(), AuthAdminMutationError> {
+    if rustok_core::resilience::retry::rollback_for_transaction_retry(tx, &error, attempt)
+        .await
+        .map_err(super::internal_admin_error)?
+    {
+        Ok(())
+    } else {
+        Err(super::internal_admin_error(error))
+    }
+}
+
 fn invite_record(invite: auth_invites::Model) -> UserInviteRecord {
     UserInviteRecord {
         id: invite.id,
@@ -142,10 +160,11 @@ impl RolePlan {
     fn integration_event(
         &self,
         durable_generation: u64,
-    ) -> Result<rustok_events::RbacRoleMutationEvent, AuthAdminMutationError> {
+    ) -> Result<Option<rustok_events::RbacRoleMutationEvent>, AuthAdminMutationError> {
         match self {
             RolePlan::Builtin(plan) => plan
                 .integration_event(durable_generation)
+                .map(Some)
                 .map_err(map_role_mutation_policy_error),
             RolePlan::Custom(plan) => plan
                 .integration_event(durable_generation)
@@ -183,16 +202,20 @@ fn ensure_custom_field_snapshot_is_current(
     Ok(())
 }
 
+fn display_name_changed(current: &Option<String>, requested: Option<&Option<String>>) -> bool {
+    requested.is_some_and(|name| name != current)
+}
+
 fn user_row_update_requested(
-    email_requested: bool,
-    name_requested: bool,
+    email_changed: bool,
+    name_changed: bool,
     status_changed: bool,
     password_requested: bool,
     prepared_metadata: bool,
     prepared_localized_values: bool,
 ) -> bool {
-    email_requested
-        || name_requested
+    email_changed
+        || name_changed
         || status_changed
         || password_requested
         || prepared_metadata
@@ -220,7 +243,7 @@ fn validate_admin_password(
     config: &AuthConfig,
     password: &str,
 ) -> Result<(), AuthAdminMutationError> {
-    rustok_auth::validate_password_policy(password, config.min_password_length)
+    rustok_auth::validate_password_policy(password, config.min_password_length())
         .map_err(map_auth_input_error)
 }
 
@@ -267,6 +290,8 @@ pub(super) fn map_role_mutation_policy_error(
         RbacRoleMutationPolicyError::CannotAssignPeerOrHigherRole
         | RbacRoleMutationPolicyError::RequestAuthorityCeiling { .. }
         | RbacRoleMutationPolicyError::CustomRequestAuthorityCeiling { .. }
+        | RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden
+        | RbacRoleMutationPolicyError::ArtifactUserManagementForbidden
         | RbacRoleMutationPolicyError::BuiltInRoleRequiresCanonicalPath(_)
         | RbacRoleMutationPolicyError::CannotManagePeerOrHigherUser
         | RbacRoleMutationPolicyError::ActorTenantMismatch
@@ -339,41 +364,11 @@ impl ServerAuthAdminMutationProvider {
             ),
             _ => None,
         };
-        match tx.get_database_backend() {
-            DbBackend::Postgres => {
-                let tenant = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        // KEY SHARE protects only identity/FKs, not a change to is_active.
-                        "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
-                        [context.tenant_id.into()],
-                    ))
-                    .await
-                    .map_err(super::internal_admin_error)?;
-                if tenant.is_none() {
-                    return Err(AuthAdminMutationError::Unauthorized);
-                }
-            }
-            DbBackend::Sqlite => {
-                let locked = tenants::Entity::update_many()
-                    .col_expr(
-                        tenants::Column::UpdatedAt,
-                        sea_orm::sea_query::Expr::col(tenants::Column::UpdatedAt),
-                    )
-                    .filter(tenants::Column::Id.eq(context.tenant_id))
-                    .filter(tenants::Column::IsActive.eq(true))
-                    .exec(tx)
-                    .await
-                    .map_err(super::internal_admin_error)?;
-                if locked.rows_affected != 1 {
-                    return Err(AuthAdminMutationError::Unauthorized);
-                }
-            }
-            _ => {
-                return Err(AuthAdminMutationError::Internal(
-                    "Unsupported credential transaction backend".to_string(),
-                ));
-            }
+        if !lock_active_auth_tenant(tx, context.tenant_id)
+            .await
+            .map_err(super::internal_admin_error)?
+        {
+            return Err(AuthAdminMutationError::Unauthorized);
         }
         let mut ids = Vec::new();
         if let Some(id) = target_id {
@@ -526,6 +521,7 @@ impl ServerAuthAdminMutationProvider {
         {
             return Err(AuthAdminMutationError::Unauthorized);
         }
+        ensure_admin_email_verification(context, actor.is_email_verified())?;
         let mut deadline = evidence.expires_at;
         if evidence.principal_kind == AuthPrincipalKind::DirectUser {
             let session = AuthLifecycleService::find_session_by_id_for_update_in_tx(
@@ -590,6 +586,25 @@ impl ServerAuthAdminMutationProvider {
         Ok(())
     }
 
+    /// Settlement reuses the already locked authority and the original
+    /// request ceiling. A deadline alone is insufficient: the scope can
+    /// become terminally invalid while waiting on writes or outbox I/O.
+    /// No earlier-ranked locks or new pool checkout are allowed here.
+    pub(super) async fn ensure_admin_settlement(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<(), AuthAdminMutationError> {
+        credential_for_admin(context)?;
+        self.ensure_user_admin_credential_deadline(tx, deadline)
+            .await?;
+        // The clock/signer observation itself awaited the database. Check
+        // the exact admitted credential again after that last await.
+        credential_for_admin(context)?;
+        Ok(())
+    }
+
     /// Lock the active tenant and any delegated app first, then all existing users
     /// before module and role state. Request evidence
     /// remains a ceiling; the independently resolved live actor must also
@@ -608,6 +623,7 @@ impl ServerAuthAdminMutationProvider {
             UserRole,
             Vec<Permission>,
             Option<DateTime<Utc>>,
+            Option<rustok_rbac::PermissionAvailability>,
         ),
         AuthAdminMutationError,
     > {
@@ -698,8 +714,8 @@ impl ServerAuthAdminMutationProvider {
         )
         .await
         .map_err(super::internal_admin_error)?;
-        if let Some(availability) = availability {
-            permissions = availability.active_permissions(&permissions);
+        if let Some(snapshot) = availability.as_ref() {
+            permissions = snapshot.active_permissions(&permissions);
         }
         let permissions = scope_live_admin_permissions(context, permissions)?;
         if !required.iter().any(|permission| {
@@ -709,13 +725,50 @@ impl ServerAuthAdminMutationProvider {
                 "current user administration permission is required".to_string(),
             ));
         }
-        let role =
-            RbacService::get_user_role_authoritative(tx, &context.tenant_id, &context.actor_id)
+        // Both existing and requested authority must be protected. A
+        // password/email change can transfer current dynamic permissions
+        // without assigning a new role; status and deletion can control
+        // the same authority. The ordered role union is already locked.
+        if target_id.is_some() || requested_slug.is_some() {
+            let principal_kind =
+                credential_for_admin(context)?.map(|evidence| evidence.principal_kind);
+            let admitted_permissions = self.request_permissions(context)?;
+            if let Some(user_id) = target_id {
+                rustok_rbac::ensure_user_artifact_management_on(
+                    tx,
+                    context.tenant_id,
+                    user_id,
+                    principal_kind,
+                    &admitted_permissions,
+                    &permissions,
+                )
                 .await
-                .map_err(super::internal_admin_error)?;
-        self.ensure_user_admin_credential_deadline(tx, credential_deadline)
+                .map_err(super::super_admin_guard::persistence_error)?;
+            }
+            if let Some(slug) = requested_slug {
+                rustok_rbac::ensure_role_artifact_delegation_on(
+                    tx,
+                    context.tenant_id,
+                    slug,
+                    principal_kind,
+                    &admitted_permissions,
+                    &permissions,
+                )
+                .await
+                .map_err(super::super_admin_guard::persistence_error)?;
+            }
+        }
+        let role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+            tx,
+            context.tenant_id,
+            context.actor_id,
+            &permissions,
+        )
+        .await
+        .map_err(super::super_admin_guard::persistence_error)?;
+        self.ensure_admin_settlement(tx, context, credential_deadline)
             .await?;
-        Ok((target, role, permissions, credential_deadline))
+        Ok((target, role, permissions, credential_deadline, availability))
     }
 
     async fn user_role<C>(
@@ -723,13 +776,26 @@ impl ServerAuthAdminMutationProvider {
         db: &C,
         tenant_id: Uuid,
         user_id: Uuid,
+        availability: Option<&rustok_rbac::PermissionAvailability>,
     ) -> Result<UserRole, AuthAdminMutationError>
     where
         C: ConnectionTrait,
     {
-        rustok_rbac::resolve_role_hierarchy_on(db, tenant_id, user_id)
-            .await
-            .map_err(super::super_admin_guard::persistence_error)
+        let mut permissions =
+            RbacService::get_user_permissions_authoritative(db, &tenant_id, &user_id)
+                .await
+                .map_err(super::internal_admin_error)?;
+        if let Some(availability) = availability {
+            permissions = availability.active_permissions(&permissions);
+        }
+        rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+            db,
+            tenant_id,
+            user_id,
+            &permissions,
+        )
+        .await
+        .map_err(super::super_admin_guard::persistence_error)
     }
 
     async fn user_role_slug<C>(
@@ -757,24 +823,40 @@ impl ServerAuthAdminMutationProvider {
     }
 }
 
-async fn revoke_active_sessions<C>(
-    db: &C,
+async fn revoke_active_sessions(
+    db: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     user_id: Uuid,
-) -> Result<(), AuthAdminMutationError>
-where
-    C: ConnectionTrait,
-{
-    let now = Utc::now();
-    AuthLifecycleService::revoke_user_sessions_db_with_connection(db, tenant_id, user_id, None)
-        .await
-        .map_err(map_lifecycle_error)?;
+    now: DateTime<Utc>,
+) -> Result<BulkSessionRevocation, AuthAdminMutationError> {
+    let sessions = AuthLifecycleService::revoke_user_sessions_db_with_connection(
+        db, tenant_id, user_id, None, now,
+    )
+    .await
+    .map_err(map_lifecycle_error)?;
     let _revoked_oauth_tokens =
         crate::services::oauth_token_service::revoke_user_delegated_tokens_in_tx(
             db, tenant_id, user_id, now,
         )
         .await
         .map_err(super::internal_admin_error)?;
+    Ok(sessions)
+}
+
+/// All scopes have already been locked and invalidated by the owner.
+async fn verify_admin_revocation_settlement(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    sessions: &BulkSessionRevocation,
+) -> Result<(), AuthAdminMutationError> {
+    sessions.verify(tx).await.map_err(map_lifecycle_error)?;
+    crate::services::oauth_token_service::verify_user_delegated_revocation_settlement(
+        tx, tenant_id, user_id,
+    ).await.map_err(super::internal_admin_error)?;
+    crate::services::auth_email_change::verify_email_change_cleanup_settlement(
+        tx, tenant_id, user_id,
+    ).await.map_err(super::internal_admin_error)?;
     Ok(())
 }
 
@@ -849,12 +931,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .locale
             .as_deref()
             .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
-        let prepared = FlexAttachedValuesService::prepare_create(
+        let mut prepared = FlexAttachedValuesService::prepare_create(
             &self.db,
             context.tenant_id,
             "user",
             locale,
-            command.custom_fields,
+            command.custom_fields.clone(),
         )
         .await
         .map_err(map_custom_field_error)?;
@@ -864,12 +946,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             &command.email,
             &command.password,
             command.name,
-            self.auth_config.min_password_length,
+            self.auth_config.min_password_length(),
         )
         .await
         .map_err(map_lifecycle_error)?;
-        let actor_permissions = self.request_permissions(context)?;
-        let request_role = self.actor_role(context).await?;
         let privileged = custom_slug.is_some()
             || role != UserRole::Customer
             || status
@@ -880,114 +960,163 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         } else {
             &[Permission::USERS_CREATE, Permission::USERS_MANAGE]
         };
-        let tx = self.prepare_admin_transaction(true).await?;
-        let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
-        let (_, current_role, current_permissions, credential_deadline) = self
-            .lock_user_admin_authority(
+        let mut attempt = 1;
+        loop {
+            // Only insertion/role assignment statement failures can enter this
+            // retry. No event has been published, and Argon2 stays outside locks.
+            self.authorize_user(
+                context,
+                required,
+                "current user creation permission is required",
+            )
+            .await?;
+            let actor_permissions = self.request_permissions(context)?;
+            let request_role = self.actor_role(context).await?;
+            // The validation result from an abandoned attempt is not authoritative.
+            // Re-read Flex definitions before opening a new transaction.
+            if attempt > 1 {
+                prepared = FlexAttachedValuesService::prepare_create(
+                    &self.db,
+                    context.tenant_id,
+                    "user",
+                    locale,
+                    command.custom_fields.clone(),
+                )
+                .await
+                .map_err(map_custom_field_error)?;
+            }
+            let tx = self.prepare_admin_transaction(true).await?;
+            let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
+            let (_, current_role, current_permissions, credential_deadline, _availability) = self
+                .lock_user_admin_authority(
+                    &tx,
+                    context,
+                    None,
+                    if custom_slug.is_none() {
+                        Some(&role)
+                    } else {
+                        None
+                    },
+                    Some(&target_slug),
+                    required,
+                )
+                .await?;
+            let user_result = if let Some(slug) = custom_slug.as_deref() {
+                validate_custom_role_grant_on(
+                    &tx,
+                    context.tenant_id,
+                    &request_role,
+                    &actor_permissions,
+                    slug,
+                )
+                .await
+                .map_err(super::super_admin_guard::persistence_error)?;
+                let target_slug = validate_custom_role_grant_on(
+                    &tx,
+                    context.tenant_id,
+                    &current_role,
+                    &current_permissions,
+                    slug,
+                )
+                .await
+                .map_err(super::super_admin_guard::persistence_error)?;
+                AuthLifecycleService::create_user_with_custom_role_in_tx(
+                    &tx,
+                    context.tenant_id,
+                    prepared_user.clone(),
+                    &target_slug,
+                    status.clone(),
+                )
+                .await
+            } else {
+                if role != UserRole::Customer {
+                    rustok_rbac::require_role_assignment(&current_role, &role)
+                        .map_err(map_role_mutation_policy_error)?;
+                }
+                for ceiling in [&actor_permissions, &current_permissions] {
+                    validate_persisted_role_grant_on(&tx, context.tenant_id, ceiling, &target_slug)
+                        .await
+                        .map_err(super::super_admin_guard::persistence_error)?;
+                }
+                AuthLifecycleService::create_user_in_tx(
+                    &tx,
+                    context.tenant_id,
+                    prepared_user.clone(),
+                    role.clone(),
+                    status.clone(),
+                )
+                .await
+            };
+            let mut user = match user_result {
+                Ok(user) => user,
+                Err(AuthLifecycleError::Internal(crate::error::Error::Database(error))) => {
+                    if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                        tx, &error, attempt,
+                    )
+                    .await
+                    .map_err(super::internal_admin_error)?
+                    {
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(super::internal_admin_error(error));
+                }
+                Err(error) => {
+                    tx.rollback().await.map_err(super::internal_admin_error)?;
+                    return Err(map_lifecycle_error(error));
+                }
+            };
+
+            if let Some(metadata) = prepared.metadata {
+                let mut active: users::ActiveModel = user.into();
+                active.metadata = Set(metadata);
+                user = active
+                    .update(&tx)
+                    .await
+                    .map_err(super::internal_admin_error)?;
+            }
+            if let (Some(locale), Some(values)) = (
+                prepared.locale.as_deref(),
+                prepared.localized_values.as_ref(),
+            ) {
+                FlexAttachedValuesService::persist_localized_values(
+                    &tx,
+                    context.tenant_id,
+                    "user",
+                    user.id,
+                    locale,
+                    values,
+                )
+                .await
+                .map_err(map_custom_field_error)?;
+            }
+            let final_role = if custom_slug.is_some() {
+                self.user_role_slug(&tx, context.tenant_id, user.id).await?
+            } else {
+                role.to_string()
+            };
+            let tenant_name = self.tenant_name(&tx, context.tenant_id).await?;
+            self.publish_admin_event_in_tx(
                 &tx,
                 context,
-                None,
-                if custom_slug.is_none() {
-                    Some(&role)
-                } else {
-                    None
-                },
-                Some(&target_slug),
-                required,
+                DomainEvent::UserAccountRegistered { user_id: user.id },
             )
             .await?;
-        let mut user = if let Some(slug) = custom_slug.as_deref() {
-            validate_custom_role_grant_on(
-                &tx,
-                context.tenant_id,
-                &request_role,
-                &actor_permissions,
-                slug,
-            )
-            .await
-            .map_err(super::super_admin_guard::persistence_error)?;
-            let target_slug = validate_custom_role_grant_on(
-                &tx,
-                context.tenant_id,
-                &current_role,
-                &current_permissions,
-                slug,
-            )
-            .await
-            .map_err(super::super_admin_guard::persistence_error)?;
-            AuthLifecycleService::create_user_with_custom_role_in_tx(
-                &tx,
-                context.tenant_id,
-                prepared_user,
-                &target_slug,
-                status.clone(),
-            )
-            .await
-            .map_err(map_lifecycle_error)?
-        } else {
-            if role != UserRole::Customer {
-                rustok_rbac::require_role_assignment(&current_role, &role)
-                    .map_err(map_role_mutation_policy_error)?;
-            }
-            for ceiling in [&actor_permissions, &current_permissions] {
-                validate_persisted_role_grant_on(&tx, context.tenant_id, ceiling, &target_slug)
-                    .await
-                    .map_err(super::super_admin_guard::persistence_error)?;
-            }
-            AuthLifecycleService::create_user_in_tx(
-                &tx,
-                context.tenant_id,
-                prepared_user,
-                role.clone(),
-                status.clone(),
-            )
-            .await
-            .map_err(map_lifecycle_error)?
-        };
-
-        if let Some(metadata) = prepared.metadata {
-            let mut active: users::ActiveModel = user.into();
-            active.metadata = Set(metadata);
-            user = active
-                .update(&tx)
+            let user = prepared_user.verify_creation_settlement(
+                &tx, context.tenant_id, user.id,
+                &status.clone().unwrap_or(UserStatus::Active), &target_slug,
+            ).await.map_err(map_lifecycle_error)?;
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
+                .await?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user")
                 .await
                 .map_err(super::internal_admin_error)?;
+            return Ok(ServerAuthAdminMutationProvider::user_record(
+                user,
+                final_role,
+                tenant_name,
+            ));
         }
-        if let (Some(locale), Some(values)) = (
-            prepared.locale.as_deref(),
-            prepared.localized_values.as_ref(),
-        ) {
-            FlexAttachedValuesService::persist_localized_values(
-                &tx,
-                context.tenant_id,
-                "user",
-                user.id,
-                locale,
-                values,
-            )
-            .await
-            .map_err(map_custom_field_error)?;
-        }
-        let final_role = if custom_slug.is_some() {
-            self.user_role_slug(&tx, context.tenant_id, user.id).await?
-        } else {
-            role.to_string()
-        };
-        let tenant_name = self.tenant_name(&tx, context.tenant_id).await?;
-        self.publish_admin_event_in_tx(
-            &tx,
-            context,
-            DomainEvent::UserAccountRegistered { user_id: user.id },
-        )
-        .await?;
-        self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
-            .await?;
-        tx.commit().await.map_err(super::internal_admin_error)?;
-        Ok(ServerAuthAdminMutationProvider::user_record(
-            user,
-            final_role,
-            tenant_name,
-        ))
     }
 
     async fn update_user(
@@ -1092,8 +1221,6 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             None => None,
         };
 
-        let request_role = self.actor_role(context).await?;
-        let request_permissions = self.request_permissions(context)?;
         let required: &[Permission] = if command.role.is_some() || command.status.is_some() {
             &[Permission::USERS_MANAGE]
         } else {
@@ -1102,268 +1229,398 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         let requested_slug = requested_custom_slug
             .clone()
             .or_else(|| requested_role.as_ref().map(ToString::to_string));
-        let tx = self.prepare_admin_transaction(true).await?;
-        let (locked_user, live_actor_role, live_permissions, credential_deadline) = self
-            .lock_user_admin_authority(
-                &tx,
+        let mut attempt = 1;
+        loop {
+            // Keep the original metadata baseline: a retry must not erase
+            // the concurrent-patch check. Recompute all locked plans and Flex
+            // localized values; the prepared password hash is input only.
+            self.authorize_user(
                 context,
-                Some(command.id),
-                requested_role.as_ref(),
-                requested_slug.as_deref(),
                 required,
+                "current user update permission is required",
             )
             .await?;
-        let locked_user =
-            locked_user.ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?;
-        let email_changed = email_identity_changed(&locked_user.email, normalized_email.as_deref());
-        let current_role = self
-            .user_role(&tx, context.tenant_id, locked_user.id)
-            .await?;
-        // Both the original request ceiling and the live hierarchy must
-        // authorize the exact target, including profile-only updates.
-        for actor_role in [&request_role, &live_actor_role] {
-            rustok_rbac::require_user_management(
-                context.actor_id,
+            let request_role = self.actor_role(context).await?;
+            let request_permissions = self.request_permissions(context)?;
+            let tx = self.prepare_admin_transaction(true).await?;
+            let (locked_user, live_actor_role, live_permissions, credential_deadline, availability) =
+                self.lock_user_admin_authority(
+                    &tx,
+                    context,
+                    Some(command.id),
+                    requested_role.as_ref(),
+                    requested_slug.as_deref(),
+                    required,
+                )
+                .await?;
+            let locked_user =
+                locked_user.ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?;
+            let email_changed =
+                email_identity_changed(&locked_user.email, normalized_email.as_deref());
+            let current_role = self
+                .user_role(
+                    &tx,
+                    context.tenant_id,
+                    locked_user.id,
+                    availability.as_ref(),
+                )
+                .await?;
+            // Both the original request ceiling and the live hierarchy must
+            // authorize the exact target, including profile-only updates.
+            for actor_role in [&request_role, &live_actor_role] {
+                rustok_rbac::require_user_management(
+                    context.actor_id,
+                    locked_user.id,
+                    actor_role,
+                    &current_role,
+                )
+                .map_err(map_role_mutation_policy_error)?;
+            }
+            ensure_custom_field_snapshot_is_current(
+                &initial_user.metadata,
+                &locked_user.metadata,
+                custom_fields_updated,
+            )?;
+            let prepared = FlexAttachedValuesService::prepare_user_update(
+                &tx,
+                context.tenant_id,
                 locked_user.id,
-                actor_role,
-                &current_role,
+                locale,
+                &locked_user.metadata,
+                command.custom_fields.clone(),
             )
-            .map_err(map_role_mutation_policy_error)?;
-        }
-        ensure_custom_field_snapshot_is_current(
-            &initial_user.metadata,
-            &locked_user.metadata,
-            custom_fields_updated,
-        )?;
-        let prepared = FlexAttachedValuesService::prepare_user_update(
-            &tx,
-            context.tenant_id,
-            locked_user.id,
-            locale,
-            &locked_user.metadata,
-            command.custom_fields,
-        )
-        .await
-        .map_err(map_custom_field_error)?;
-        let user_id = locked_user.id;
-        let target_status = locked_user.status.clone();
-        let status_changed = status_change_requested(&target_status, requested_status.as_ref());
+            .await
+            .map_err(map_custom_field_error)?;
+            let user_id = locked_user.id;
+            let target_status = locked_user.status.clone();
+            let status_changed = status_change_requested(&target_status, requested_status.as_ref());
 
-        let role_mutation_plan: Option<RolePlan> =
-            if let Some(requested_role) = requested_role.as_ref() {
-                rustok_rbac::require_role_assignment(&request_role, requested_role)
-                    .map_err(map_role_mutation_policy_error)?;
-                for ceiling in [&request_permissions, &live_permissions] {
-                    validate_persisted_role_grant_on(
+            let role_mutation_plan: Option<RolePlan> =
+                if let Some(requested_role) = requested_role.as_ref() {
+                    rustok_rbac::require_role_assignment(&request_role, requested_role)
+                        .map_err(map_role_mutation_policy_error)?;
+                    for ceiling in [&request_permissions, &live_permissions] {
+                        validate_persisted_role_grant_on(
+                            &tx,
+                            context.tenant_id,
+                            ceiling,
+                            &requested_role.to_string(),
+                        )
+                        .await
+                        .map_err(super::super_admin_guard::persistence_error)?;
+                    }
+                    match plan_persisted_user_role_mutation_on(
+                        &tx,
+                        RbacUserRoleMutationRequest {
+                            tenant_id: context.tenant_id,
+                            actor_id: context.actor_id,
+                            actor_tenant_id: context.tenant_id,
+                            actor_role: live_actor_role.clone(),
+                            target_user_id: user_id,
+                            requested_role: requested_role.clone(),
+                            resulting_status: requested_status.clone(),
+                        },
+                    )
+                    .await
+                    .map_err(super::super_admin_guard::persistence_error)?
+                    {
+                        RbacRoleMutationOutcome::Noop => None,
+                        RbacRoleMutationOutcome::Apply(plan) => Some(RolePlan::Builtin(plan)),
+                    }
+                } else if let Some(slug) = requested_custom_slug.as_ref() {
+                    validate_custom_role_grant_on(
                         &tx,
                         context.tenant_id,
-                        ceiling,
-                        &requested_role.to_string(),
+                        &request_role,
+                        &request_permissions,
+                        slug,
+                    )
+                    .await
+                    .map_err(super::super_admin_guard::persistence_error)?;
+                    plan_persisted_custom_role_assignment_on(
+                        &tx,
+                        RbacCustomRoleAssignmentRequest {
+                            tenant_id: context.tenant_id,
+                            actor_id: context.actor_id,
+                            actor_tenant_id: context.tenant_id,
+                            actor_role: live_actor_role,
+                            actor_permissions: live_permissions,
+                            target_user_id: user_id,
+                            requested_role_slug: slug.clone(),
+                            resulting_status: requested_status.clone(),
+                        },
+                    )
+                    .await
+                    .map_err(super::super_admin_guard::persistence_error)?
+                    .map(RolePlan::Custom)
+                } else {
+                    None
+                };
+
+            // Compare normalized scalar inputs against locked persistence,
+            // not request field presence. Keep explicit name clearing distinct
+            // from omission and retain password/Flex mutation semantics.
+            let name_changed = display_name_changed(&locked_user.name, normalized_name.as_ref());
+            let metadata_changed = prepared
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata != &locked_user.metadata);
+            let user_row_update_requested = user_row_update_requested(
+                email_changed,
+                name_changed,
+                status_changed,
+                password_changed,
+                metadata_changed,
+                prepared.localized_values.is_some(),
+            );
+            // Use one corroborated transition time for identity/security
+            // changes and all credential invalidation in this transaction.
+            let transition_at = if password_changed || status_changed || email_changed {
+                rustok_auth::application_clock::verified_now(&tx)
+                    .await
+                    .map_err(super::internal_admin_error)?
+            } else {
+                Utc::now()
+            };
+            // Build expected credential authority from the locked predecessor,
+            // not from UPDATE RETURNING (SQLite AFTER triggers run later).
+            // A compound identity update advances the revision once.
+            let expected_authority = if password_changed || status_changed || email_changed {
+                let mut expected = locked_user.clone();
+                if email_changed {
+                    expected.email = normalized_email.clone().ok_or_else(|| {
+                        AuthAdminMutationError::Internal("Missing normalized email".into())
+                    })?;
+                    expected.email_verified_at = None;
+                }
+                if status_changed {
+                    expected.status = requested_status.clone().ok_or_else(|| {
+                        AuthAdminMutationError::Internal("Missing requested account status".into())
+                    })?;
+                }
+                if let Some(password_hash) = new_password_hash.as_ref() {
+                    expected.password_hash = password_hash.clone();
+                    expected.password_changed_at = Some(
+                        crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, transition_at)
+                            .map_err(map_lifecycle_error)?,
+                    );
+                    expected.failed_login_count = 0;
+                    expected.locked_until = None;
+                }
+                if expected.email != locked_user.email
+                    || expected.password_hash != locked_user.password_hash
+                    || expected.status != locked_user.status
+                    || (locked_user.email_verified_at.is_some() && expected.email_verified_at.is_none())
+                {
+                    expected.recovery_revision = expected.recovery_revision.checked_add(1)
+                        .ok_or_else(|| AuthAdminMutationError::Internal("Recovery revision exhausted".into()))?;
+                }
+                Some(expected)
+            } else {
+                None
+            };
+            let mut active: users::ActiveModel = locked_user.clone().into();
+            if user_row_update_requested {
+                active.updated_at = Set(transition_at.into());
+            }
+            if email_changed {
+                // A different address has not proven mailbox control; never carry
+                // the previous address's verification or existing sessions over.
+                active.email_verified_at = Set(None);
+            }
+            if email_changed && let Some(email) = normalized_email.clone() {
+                active.email = Set(email);
+            }
+            if name_changed && let Some(name) = normalized_name.clone() {
+                active.name = Set(name);
+            }
+            if status_changed && let Some(status) = requested_status.as_ref() {
+                active.status = Set(status.clone());
+            }
+            if let Some(password_hash) = new_password_hash.clone() {
+                active.set_replacement_password(password_hash, transition_at);
+            }
+            if metadata_changed && let Some(metadata) = prepared.metadata {
+                active.metadata = Set(metadata);
+            }
+
+            if requested_role.is_none() && requested_custom_slug.is_none() {
+                let effective_requested_status = if status_changed {
+                    requested_status.as_ref()
+                } else {
+                    None
+                };
+                ensure_active_super_admin_continuity(
+                    &tx,
+                    context.tenant_id,
+                    user_id,
+                    None,
+                    effective_requested_status,
+                    false,
+                )
+                .await?;
+            }
+            let user = if user_row_update_requested {
+                active.update(&tx).await.map_err(|error| {
+                    // The uniqueness pre-check above runs outside this
+                    // transaction; a concurrent claim of the same email loses
+                    // here and must surface as Conflict, not Internal.
+                    if matches!(
+                        error.sql_err(),
+                        Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+                    ) {
+                        AuthAdminMutationError::Conflict("user email already exists".to_string())
+                    } else {
+                        super::internal_admin_error(error)
+                    }
+                })?
+            } else {
+                locked_user
+            };
+            match role_mutation_plan.as_ref() {
+                Some(RolePlan::Builtin(plan)) => {
+                    RbacService::replace_user_role_in_transaction(
+                        &tx,
+                        &user.id,
+                        &context.tenant_id,
+                        plan.new_role().clone(),
+                    )
+                    .await
+                    .map_err(super::internal_admin_error)?;
+                }
+                Some(RolePlan::Custom(plan)) => {
+                    replace_persisted_user_role_by_slug_on(
+                        &tx,
+                        context.tenant_id,
+                        user.id,
+                        plan.role_slug(),
                     )
                     .await
                     .map_err(super::super_admin_guard::persistence_error)?;
                 }
-                match plan_persisted_user_role_mutation_on(
-                    &tx,
-                    RbacUserRoleMutationRequest {
-                        tenant_id: context.tenant_id,
-                        actor_id: context.actor_id,
-                        actor_tenant_id: context.tenant_id,
-                        actor_role: live_actor_role.clone(),
-                        target_user_id: user_id,
-                        requested_role: requested_role.clone(),
-                        resulting_status: requested_status.clone(),
-                    },
-                )
-                .await
-                .map_err(super::super_admin_guard::persistence_error)?
-                {
-                    RbacRoleMutationOutcome::Noop => None,
-                    RbacRoleMutationOutcome::Apply(plan) => Some(RolePlan::Builtin(plan)),
-                }
-            } else if let Some(slug) = requested_custom_slug.as_ref() {
-                validate_custom_role_grant_on(
-                    &tx,
-                    context.tenant_id,
-                    &request_role,
-                    &request_permissions,
-                    slug,
-                )
-                .await
-                .map_err(super::super_admin_guard::persistence_error)?;
-                plan_persisted_custom_role_assignment_on(
-                    &tx,
-                    RbacCustomRoleAssignmentRequest {
-                        tenant_id: context.tenant_id,
-                        actor_id: context.actor_id,
-                        actor_tenant_id: context.tenant_id,
-                        actor_role: live_actor_role,
-                        actor_permissions: live_permissions,
-                        target_user_id: user_id,
-                        requested_role_slug: slug.clone(),
-                        resulting_status: requested_status.clone(),
-                    },
-                )
-                .await
-                .map_err(super::super_admin_guard::persistence_error)?
-                .map(RolePlan::Custom)
-            } else {
-                None
-            };
-
-        let user_row_update_requested = user_row_update_requested(
-            command.email.is_some(),
-            command.name.is_some(),
-            status_changed,
-            password_changed,
-            prepared.metadata.is_some(),
-            prepared.localized_values.is_some(),
-        );
-        let mut active: users::ActiveModel = locked_user.clone().into();
-        if user_row_update_requested {
-            active.updated_at = Set(Utc::now().into());
-        }
-        if email_changed {
-            // A different address has not proven mailbox control; never carry
-            // the previous address's verification or existing sessions over.
-            active.email_verified_at = Set(None);
-        }
-        if let Some(email) = normalized_email {
-            active.email = Set(email);
-        }
-        if let Some(name) = normalized_name {
-            active.name = Set(name);
-        }
-        if status_changed && let Some(status) = requested_status.as_ref() {
-            active.status = Set(status.clone());
-        }
-        if let Some(password_hash) = new_password_hash {
-            active.set_replacement_password(password_hash, Utc::now());
-        }
-        if let Some(metadata) = prepared.metadata {
-            active.metadata = Set(metadata);
-        }
-
-        if requested_role.is_none() && requested_custom_slug.is_none() {
-            let effective_requested_status = if status_changed {
-                requested_status.as_ref()
-            } else {
-                None
-            };
-            ensure_active_super_admin_continuity(
-                &tx,
-                context.tenant_id,
-                user_id,
-                None,
-                effective_requested_status,
-                false,
-            )
-            .await?;
-        }
-        let user = if user_row_update_requested {
-            active.update(&tx).await.map_err(|error| {
-                // The uniqueness pre-check above runs outside this
-                // transaction; a concurrent claim of the same email loses
-                // here and must surface as Conflict, not Internal.
-                if matches!(
-                    error.sql_err(),
-                    Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
-                ) {
-                    AuthAdminMutationError::Conflict("user email already exists".to_string())
-                } else {
-                    super::internal_admin_error(error)
-                }
-            })?
-        } else {
-            locked_user
-        };
-        match role_mutation_plan.as_ref() {
-            Some(RolePlan::Builtin(plan)) => {
-                RbacService::replace_user_role_in_transaction(
-                    &tx,
-                    &user.id,
-                    &context.tenant_id,
-                    plan.new_role().clone(),
-                )
-                .await
-                .map_err(super::internal_admin_error)?;
+                None => {}
             }
-            Some(RolePlan::Custom(plan)) => {
-                replace_persisted_user_role_by_slug_on(
+            let status_disables_user = status_changed
+                && requested_status
+                    .as_ref()
+                    .is_some_and(|status| status != &UserStatus::Active);
+            // A stale refresh token must not become usable again after a new
+            // mailbox is verified. Revoke browser sessions and delegated OAuth
+            // credentials in the same transaction as the identity change.
+            let revokes_credentials = password_changed || status_disables_user || email_changed;
+            let revoked_sessions = if revokes_credentials {
+                let receipt = revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
+                crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
                     &tx,
                     context.tenant_id,
                     user.id,
-                    plan.role_slug(),
                 )
-                .await
-                .map_err(super::super_admin_guard::persistence_error)?;
-            }
-            None => {}
-        }
-        let status_disables_user = status_changed
-            && requested_status
-                .as_ref()
-                .is_some_and(|status| status != &UserStatus::Active);
-        // A stale refresh token must not become usable again after a new
-        // mailbox is verified. Revoke browser sessions and delegated OAuth
-        // credentials in the same transaction as the identity change.
-        if password_changed || status_disables_user || email_changed {
-            revoke_active_sessions(&tx, context.tenant_id, user.id).await?;
-            auth_email_change_requests::Entity::delete_many()
-                .filter(auth_email_change_requests::Column::TenantId.eq(context.tenant_id))
-                .filter(auth_email_change_requests::Column::UserId.eq(user.id))
-                .exec(&tx)
                 .await
                 .map_err(super::internal_admin_error)?;
-        }
-        if let (Some(locale), Some(values)) = (
-            prepared.locale.as_deref(),
-            prepared.localized_values.as_ref(),
-        ) {
-            FlexAttachedValuesService::persist_localized_values(
-                &tx,
-                context.tenant_id,
-                "user",
-                user_id,
-                locale,
-                values,
-            )
-            .await
-            .map_err(map_custom_field_error)?;
-        }
-        // Finish domain response reads before taking the global recovery
-        // watermark. Only fresh outbox writes and the live deadline check
-        // follow reservation; no new earlier-ranked domain identity may enter.
-        let tenant_name = self.tenant_name(&tx, context.tenant_id).await?;
-        let final_role = match role_mutation_plan.as_ref() {
-            Some(RolePlan::Builtin(plan)) => plan.new_role().to_string(),
-            Some(RolePlan::Custom(_)) | None => {
-                self.user_role_slug(&tx, context.tenant_id, user.id).await?
-            }
-        };
-        let invalidates_authorization = role_mutation_plan.is_some() || status_changed;
-        let durable_generation = if invalidates_authorization {
-            Some(
-                reserve_rbac_invalidation_generation(&tx)
-                    .await
-                    .map_err(super::internal_admin_error)?,
-            )
-        } else {
-            None
-        };
-
-        let event_bus = &self.event_bus;
-
-        if let Some(plan) = role_mutation_plan.as_ref() {
-            let generation = durable_generation.ok_or_else(|| {
-                AuthAdminMutationError::Internal(
-                    "RBAC role mutation did not reserve a durable generation".to_string(),
+                Some(receipt)
+            } else {
+                None
+            };
+            if let (Some(locale), Some(values)) = (
+                prepared.locale.as_deref(),
+                prepared.localized_values.as_ref(),
+            ) {
+                FlexAttachedValuesService::persist_localized_values(
+                    &tx,
+                    context.tenant_id,
+                    "user",
+                    user_id,
+                    locale,
+                    values,
                 )
-            })?;
-            let event = plan.integration_event(generation)?;
-            if let Err(error) = event_bus
-                .publish_contract_in_tx(&tx, plan.tenant_id(), Some(plan.actor_id()), event)
                 .await
+                .map_err(map_custom_field_error)?;
+            }
+            // Finish domain response reads before taking the global recovery
+            // watermark. Only fresh outbox writes and the live deadline check
+            // follow reservation; no new earlier-ranked domain identity may enter.
+            let tenant_name = self.tenant_name(&tx, context.tenant_id).await?;
+            // Derive the expected target from the request, not the current
+            // projection, which can hide a missing or additional membership.
+            let expected_role = requested_role.as_ref().map(ToString::to_string)
+                .or_else(|| requested_custom_slug.clone());
+            let final_role = match expected_role.as_ref() {
+                Some(slug) => slug.clone(),
+                None => self.user_role_slug(&tx, context.tenant_id, user.id).await?,
+            };
+            let invalidates_authorization = role_mutation_plan.is_some() || status_changed;
+            let durable_generation = if invalidates_authorization {
+                let generation = if role_mutation_plan.is_some() {
+                    flush_rbac_static_relation_generation(&tx).await
+                } else {
+                    reserve_rbac_invalidation_generation(&tx).await
+                };
+                match generation {
+                    Ok(generation) => Some(generation),
+                    Err(crate::error::Error::Database(error)) => {
+                        if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                            tx, &error, attempt,
+                        )
+                        .await
+                        .map_err(super::internal_admin_error)?
+                        {
+                            attempt += 1;
+                            continue;
+                        }
+                        return Err(super::internal_admin_error(error));
+                    }
+                    Err(error) => {
+                        tx.rollback().await.map_err(super::internal_admin_error)?;
+                        return Err(super::internal_admin_error(error));
+                    }
+                }
+            } else {
+                None
+            };
+
+            let event_bus = &self.event_bus;
+
+            if let Some(plan) = role_mutation_plan.as_ref() {
+                let generation = durable_generation.ok_or_else(|| {
+                    AuthAdminMutationError::Internal(
+                        "RBAC role mutation did not reserve a durable generation".to_string(),
+                    )
+                })?;
+                if let Some(event) = plan.integration_event(generation)? {
+                    if let Err(error) = event_bus
+                        .publish_contract_in_tx(
+                            &tx,
+                            plan.tenant_id(),
+                            Some(plan.actor_id()),
+                            event,
+                        )
+                        .await
+                    {
+                        let rollback_error = tx.rollback().await.err();
+                        tracing::error!(
+                            %error,
+                            ?rollback_error,
+                            tenant_id = %context.tenant_id,
+                            actor_id = %context.actor_id,
+                            user_id = %user.id,
+                            "Durable RBAC role mutation event publication failed; user update rolled back"
+                        );
+                        return Err(AuthAdminMutationError::Internal(
+                            "durable RBAC role mutation event is unavailable".to_string(),
+                        ));
+                    }
+                }
+            }
+
+            if (user_row_update_requested || role_mutation_plan.is_some())
+                && let Err(error) = event_bus
+                    .publish_in_tx(
+                        &tx,
+                        context.tenant_id,
+                        Some(context.actor_id),
+                        DomainEvent::UserUpdated { user_id: user.id },
+                    )
+                    .await
             {
                 let rollback_error = tx.rollback().await.err();
                 tracing::error!(
@@ -1372,55 +1629,55 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     tenant_id = %context.tenant_id,
                     actor_id = %context.actor_id,
                     user_id = %user.id,
-                    "Durable RBAC role mutation event publication failed; user update rolled back"
+                    "Durable UserUpdated publication failed; user update rolled back"
                 );
                 return Err(AuthAdminMutationError::Internal(
-                    "durable RBAC role mutation event is unavailable".to_string(),
+                    "durable UserUpdated event is unavailable".to_string(),
                 ));
             }
-        }
 
-        if (user_row_update_requested || role_mutation_plan.is_some())
-            && let Err(error) = event_bus
-                .publish_in_tx(
-                    &tx,
+            // Only re-read the already locked target; do not acquire a new
+            // earlier-ranked identity after the durable generation reservation.
+            if let Some(expected) = expected_authority.as_ref() {
+                crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, expected)
+                    .await
+                    .map_err(map_lifecycle_error)?;
+            }
+            if let Some(slug) = expected_role.as_deref() {
+                crate::services::auth_lifecycle::verify_exact_role_settlement(
+                    &tx, context.tenant_id, user.id, slug,
+                ).await.map_err(map_lifecycle_error)?;
+            }
+            if let Some(receipt) = revoked_sessions.as_ref() {
+                verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, receipt).await?;
+            }
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
+                .await?;
+            let settlement =
+                crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_user").await;
+            fence_unconfirmed_user_rbac_commit(
+                settlement,
+                &context.tenant_id,
+                &user.id,
+                durable_generation.is_some(),
+            )
+            .await
+            .map_err(super::internal_admin_error)?;
+            if let Some(durable_generation) = durable_generation {
+                publish_committed_user_invalidation(
+                    &self.cache_service,
                     context.tenant_id,
-                    Some(context.actor_id),
-                    DomainEvent::UserUpdated { user_id: user.id },
+                    user.id,
+                    durable_generation,
                 )
-                .await
-        {
-            let rollback_error = tx.rollback().await.err();
-            tracing::error!(
-                %error,
-                ?rollback_error,
-                tenant_id = %context.tenant_id,
-                actor_id = %context.actor_id,
-                user_id = %user.id,
-                "Durable UserUpdated publication failed; user update rolled back"
-            );
-            return Err(AuthAdminMutationError::Internal(
-                "durable UserUpdated event is unavailable".to_string(),
+                .await;
+            }
+            return Ok(ServerAuthAdminMutationProvider::user_record(
+                user,
+                final_role,
+                tenant_name,
             ));
         }
-
-        self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
-            .await?;
-        tx.commit().await.map_err(super::internal_admin_error)?;
-        if let Some(durable_generation) = durable_generation {
-            publish_committed_user_invalidation(
-                &self.cache_service,
-                context.tenant_id,
-                user.id,
-                durable_generation,
-            )
-            .await;
-        }
-        Ok(ServerAuthAdminMutationProvider::user_record(
-            user,
-            final_role,
-            tenant_name,
-        ))
     }
 
     async fn delete_user(
@@ -1428,92 +1685,140 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         user_id: Uuid,
     ) -> Result<(), AuthAdminMutationError> {
-        self.authorize_user(
-            context,
-            &[Permission::USERS_MANAGE],
-            "users:manage required",
-        )
-        .await?;
-
-        let request_role = self.actor_role(context).await?;
-        let event_bus = &self.event_bus;
-        let tx = self.prepare_admin_transaction(true).await?;
-        let (user, live_actor_role, _, credential_deadline) = self
-            .lock_user_admin_authority(
-                &tx,
+        let mut attempt = 1;
+        loop {
+            // Recheck the admitted ceiling, clock, tenant, live credential and
+            // locked grants on every retry, not just the target mutation.
+            self.authorize_user(
                 context,
-                Some(user_id),
-                None,
-                None,
                 &[Permission::USERS_MANAGE],
+                "users:manage required",
             )
             .await?;
-        let user = user.ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?;
-        let current_role = self.user_role(&tx, context.tenant_id, user.id).await?;
-        for actor_role in [&request_role, &live_actor_role] {
-            rustok_rbac::require_user_management(
-                context.actor_id,
-                user.id,
-                actor_role,
-                &current_role,
-            )
-            .map_err(map_role_mutation_policy_error)?;
-        }
-        ensure_active_super_admin_continuity(&tx, context.tenant_id, user.id, None, None, true)
-            .await?;
-        AuthLifecycleService::deactivate_user_in_tx(&tx, context.tenant_id, user.id)
-            .await
-            .map_err(map_lifecycle_error)?;
-        #[cfg(feature = "mod-profiles")]
-        rustok_profiles::redact_profile_for_account_deactivation_in_tx(
-            &tx,
-            context.tenant_id,
-            user.id,
-        )
-        .await
-        .map_err(super::internal_admin_error)?;
-        revoke_active_sessions(&tx, context.tenant_id, user.id).await?;
-        auth_email_change_requests::Entity::delete_many()
-            .filter(auth_email_change_requests::Column::TenantId.eq(context.tenant_id))
-            .filter(auth_email_change_requests::Column::UserId.eq(user.id))
-            .exec(&tx)
-            .await
-            .map_err(super::internal_admin_error)?;
-        let durable_generation = reserve_rbac_invalidation_generation(&tx)
-            .await
-            .map_err(super::internal_admin_error)?;
-        if let Err(error) = event_bus
-            .publish_in_tx(
+
+            let request_role = self.actor_role(context).await?;
+            let event_bus = &self.event_bus;
+            let tx = self.prepare_admin_transaction(true).await?;
+            let (user, live_actor_role, _, credential_deadline, availability) = self
+                .lock_user_admin_authority(
+                    &tx,
+                    context,
+                    Some(user_id),
+                    None,
+                    None,
+                    &[Permission::USERS_MANAGE],
+                )
+                .await?;
+            let user = user.ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?;
+            let current_role = self
+                .user_role(
+                    &tx,
+                    context.tenant_id,
+                    user.id,
+                    availability.as_ref(),
+                )
+                .await?;
+            for actor_role in [&request_role, &live_actor_role] {
+                rustok_rbac::require_user_management(
+                    context.actor_id,
+                    user.id,
+                    actor_role,
+                    &current_role,
+                )
+                .map_err(map_role_mutation_policy_error)?;
+            }
+            ensure_active_super_admin_continuity(&tx, context.tenant_id, user.id, None, None, true)
+                .await?;
+            let mut expected = user.clone();
+            if expected.status != UserStatus::Inactive {
+                expected.status = UserStatus::Inactive;
+                expected.recovery_revision = expected.recovery_revision.checked_add(1)
+                    .ok_or_else(|| AuthAdminMutationError::Internal("Recovery revision exhausted".into()))?;
+            }
+            AuthLifecycleService::deactivate_user_in_tx(&tx, context.tenant_id, user.id)
+                .await
+                .map_err(map_lifecycle_error)?;
+            #[cfg(feature = "mod-profiles")]
+            rustok_profiles::redact_profile_for_account_deactivation_in_tx(
                 &tx,
                 context.tenant_id,
-                Some(context.actor_id),
-                DomainEvent::UserDeleted { user_id: user.id },
+                user.id,
             )
             .await
-        {
-            let rollback_error = tx.rollback().await.err();
-            tracing::error!(
-                %error,
-                ?rollback_error,
-                tenant_id = %context.tenant_id,
-                user_id = %user.id,
-                "Durable UserDeleted publication failed; account deactivation rolled back"
-            );
-            return Err(AuthAdminMutationError::Internal(
-                "durable user deletion invalidation is unavailable".to_string(),
-            ));
+            .map_err(super::internal_admin_error)?;
+            let transition_at = rustok_auth::application_clock::verified_now(&tx)
+                .await
+                .map_err(super::internal_admin_error)?;
+            let revoked_sessions = revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
+            crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
+                &tx,
+                context.tenant_id,
+                user.id,
+            )
+            .await
+            .map_err(super::internal_admin_error)?;
+            let durable_generation = match reserve_rbac_invalidation_generation(&tx).await {
+                Ok(generation) => generation,
+                Err(crate::error::Error::Database(error)) => {
+                    // Only the explicitly SQL-only pre-publication boundary is
+                    // retryable. Discard every locked fact before a fresh attempt.
+                    if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                        tx, &error, attempt,
+                    )
+                    .await
+                    .map_err(super::internal_admin_error)?
+                    {
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(super::internal_admin_error(error));
+                }
+                Err(error) => {
+                    tx.rollback().await.map_err(super::internal_admin_error)?;
+                    return Err(super::internal_admin_error(error));
+                }
+            };
+            if let Err(error) = event_bus
+                .publish_in_tx(
+                    &tx,
+                    context.tenant_id,
+                    Some(context.actor_id),
+                    DomainEvent::UserDeleted { user_id: user.id },
+                )
+                .await
+            {
+                let rollback_error = tx.rollback().await.err();
+                tracing::error!(
+                    %error,
+                    ?rollback_error,
+                    tenant_id = %context.tenant_id,
+                    user_id = %user.id,
+                    "Durable UserDeleted publication failed; account deactivation rolled back"
+                );
+                return Err(AuthAdminMutationError::Internal(
+                    "durable user deletion invalidation is unavailable".to_string(),
+                ));
+            }
+            crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected)
+                .await.map_err(map_lifecycle_error)?;
+            verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, &revoked_sessions).await?;
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
+                .await?;
+            // Commit errors are never retried, including a lost commit response.
+            let settlement =
+                crate::services::auth_lifecycle::commit_auth_transaction(tx, "delete_user").await;
+            fence_unconfirmed_user_rbac_commit(settlement, &context.tenant_id, &user.id, true)
+                .await
+                .map_err(super::internal_admin_error)?;
+            publish_committed_user_invalidation(
+                &self.cache_service,
+                context.tenant_id,
+                user.id,
+                durable_generation,
+            )
+            .await;
+            return Ok(());
         }
-        self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
-            .await?;
-        tx.commit().await.map_err(super::internal_admin_error)?;
-        publish_committed_user_invalidation(
-            &self.cache_service,
-            context.tenant_id,
-            user.id,
-            durable_generation,
-        )
-        .await;
-        Ok(())
     }
 
     async fn issue_user_invite(
@@ -1523,179 +1828,203 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
     ) -> Result<IssuedUserInviteResult, AuthAdminMutationError> {
         // Preserve the authenticated request's ceiling even if persisted
         // authority has expanded since this request was admitted.
-        let request_permissions = self.request_permissions(context)?;
-        let request_role = self.actor_role(context).await?;
-        let (role, custom_slug) =
-            parse_requested_role(command.role.as_deref().unwrap_or("customer"))?;
-        if !issuer_may_issue_invite(&request_permissions, &role, custom_slug.is_some()) {
-            return Err(AuthAdminMutationError::Forbidden(
-                "current invitation permission is required".to_string(),
-            ));
-        }
+        let mut attempt = 1;
+        loop {
+            // A discarded attempt never publishes its token or ledger identity.
+            let request_permissions = self.request_permissions(context)?;
+            let request_role = self.actor_role(context).await?;
+            let (role, custom_slug) =
+                parse_requested_role(command.role.as_deref().unwrap_or("customer"))?;
+            if !issuer_may_issue_invite(&request_permissions, &role, custom_slug.is_some()) {
+                return Err(AuthAdminMutationError::Forbidden(
+                    "current invitation permission is required".to_string(),
+                ));
+            }
 
-        let email = rustok_auth::normalize_email(&command.email)
-            .map_err(|error| AuthAdminMutationError::Validation(error.to_string()))?;
-
-        let tx = self.prepare_admin_transaction(true).await?;
-        let delegated_app = self.lock_admin_oauth_apps(&tx, context, None).await?.1;
-        // Membership and account-status writers serialize on this user
-        // fence. Do not issue a durable invitation for a removed, disabled
-        // or demoted actor based solely on a stale request snapshot.
-        let issuer =
-            AuthLifecycleService::lock_user_for_mutation(&tx, context.tenant_id, context.actor_id)
-                .await
-                .map_err(super::internal_admin_error)?
-                .filter(|user| user.is_active() && user.recovery_revision >= 0)
-                .ok_or_else(|| {
-                    AuthAdminMutationError::Forbidden(
-                        "active invitation issuer is required".to_string(),
-                    )
-                })?;
-        let credential_deadline = self
-            .lock_user_admin_credential(&tx, context, &issuer, delegated_app.as_ref())
-            .await?;
-        let (module_policy_binding, availability) =
-            crate::services::rbac_module_availability::lock_invite_module_policy(
-                &self.db,
+            let email = rustok_auth::normalize_email(&command.email)
+                .map_err(|error| AuthAdminMutationError::Validation(error.to_string()))?;
+            let tx = self.prepare_admin_transaction(true).await?;
+            let delegated_app = self.lock_admin_oauth_apps(&tx, context, None).await?.1;
+            // Membership and account-status writers serialize on this user
+            // fence. Do not issue a durable invitation for a removed, disabled
+            // or demoted actor based solely on a stale request snapshot.
+            let issuer = AuthLifecycleService::lock_user_for_mutation(
                 &tx,
-                self.invite_registry.as_ref(),
                 context.tenant_id,
+                context.actor_id,
+            )
+            .await
+            .map_err(super::internal_admin_error)?
+            .filter(|user| user.is_active() && user.recovery_revision >= 0)
+            .ok_or_else(|| {
+                AuthAdminMutationError::Forbidden(
+                    "active invitation issuer is required".to_string(),
+                )
+            })?;
+            let credential_deadline = self
+                .lock_user_admin_credential(&tx, context, &issuer, delegated_app.as_ref())
+                .await?;
+            let (module_policy_binding, availability) =
+                crate::services::rbac_module_availability::lock_invite_module_policy(
+                    &self.db,
+                    &tx,
+                    self.invite_registry.as_ref(),
+                    context.tenant_id,
+                )
+                .await
+                .map_err(super::internal_admin_error)?;
+            let membership_revision = rustok_rbac::read_user_membership_revision_on(
+                &tx,
+                context.tenant_id,
+                context.actor_id,
             )
             .await
             .map_err(super::internal_admin_error)?;
-        let membership_revision =
-            rustok_rbac::read_user_membership_revision_on(&tx, context.tenant_id, context.actor_id)
+            if custom_slug.is_none() {
+                rustok_rbac::RbacRoleAssignmentDbWriter::ensure_builtin_role_definition_on(
+                    &tx,
+                    context.tenant_id,
+                    &role,
+                )
                 .await
                 .map_err(super::internal_admin_error)?;
-        if custom_slug.is_none() {
-            rustok_rbac::RbacRoleAssignmentDbWriter::ensure_builtin_role_definition_on(
+            }
+            let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
+            let role_binding = rustok_rbac::lock_invite_role_grant_binding_on(
                 &tx,
                 context.tenant_id,
+                context.actor_id,
+                &target_slug,
+            )
+            .await
+            .map_err(super::internal_admin_error)?
+            .ok_or_else(|| AuthAdminMutationError::NotFound("invitation role".to_string()))?;
+            let mut persisted_permissions = RbacService::get_user_permissions_authoritative(
+                &tx,
+                &context.tenant_id,
+                &context.actor_id,
+            )
+            .await
+            .map_err(super::internal_admin_error)?;
+            if let Some(availability) = availability {
+                persisted_permissions = availability.active_permissions(&persisted_permissions);
+            }
+            let persisted_permissions =
+                scope_live_admin_permissions(context, persisted_permissions)?;
+            let persisted_role =
+                rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                    &tx,
+                    context.tenant_id,
+                    context.actor_id,
+                    &persisted_permissions,
+                )
+                .await
+                .map_err(super::super_admin_guard::persistence_error)?;
+            if !issuer_may_issue_invite(&persisted_permissions, &role, custom_slug.is_some()) {
+                return Err(AuthAdminMutationError::Forbidden(
+                    "current invitation permission is required".to_string(),
+                ));
+            }
+
+            // Both views must independently authorize the exact target grants.
+            // A newly granted permission must not expand an older request and
+            // an older request must not retain a permission already removed.
+            validate_invite_role_grant_on(
+                &tx,
+                context.tenant_id,
+                &request_role,
+                &request_permissions,
                 &role,
+                custom_slug.as_deref(),
             )
             .await
-            .map_err(super::internal_admin_error)?;
-        }
-        let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
-        let role_binding = rustok_rbac::lock_invite_role_grant_binding_on(
-            &tx,
-            context.tenant_id,
-            context.actor_id,
-            &target_slug,
-        )
-        .await
-        .map_err(super::internal_admin_error)?
-        .ok_or_else(|| AuthAdminMutationError::NotFound("invitation role".to_string()))?;
-        let mut persisted_permissions = RbacService::get_user_permissions_authoritative(
-            &tx,
-            &context.tenant_id,
-            &context.actor_id,
-        )
-        .await
-        .map_err(super::internal_admin_error)?;
-        if let Some(availability) = availability {
-            persisted_permissions = availability.active_permissions(&persisted_permissions);
-        }
-        let persisted_permissions = scope_live_admin_permissions(context, persisted_permissions)?;
-        let persisted_role =
-            RbacService::get_user_role_authoritative(&tx, &context.tenant_id, &context.actor_id)
+            .map_err(super::super_admin_guard::persistence_error)?;
+            let ledger_role = validate_invite_role_grant_on(
+                &tx,
+                context.tenant_id,
+                &persisted_role,
+                &persisted_permissions,
+                &role,
+                custom_slug.as_deref(),
+            )
+            .await
+            .map_err(super::super_admin_guard::persistence_error)?;
+
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
+                .await?;
+            // Start the signed lifetime after account and delegation checks.
+            let now = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(super::internal_admin_error)?;
-        if !issuer_may_issue_invite(&persisted_permissions, &role, custom_slug.is_some()) {
-            return Err(AuthAdminMutationError::Forbidden(
-                "current invitation permission is required".to_string(),
-            ));
-        }
-
-        // Both views must independently authorize the exact target grants.
-        // A newly granted permission must not expand an older request and
-        // an older request must not retain a permission already removed.
-        validate_invite_role_grant_on(
-            &tx,
-            context.tenant_id,
-            &request_role,
-            &request_permissions,
-            &role,
-            custom_slug.as_deref(),
-        )
-        .await
-        .map_err(super::super_admin_guard::persistence_error)?;
-        let ledger_role = validate_invite_role_grant_on(
-            &tx,
-            context.tenant_id,
-            &persisted_role,
-            &persisted_permissions,
-            &role,
-            custom_slug.as_deref(),
-        )
-        .await
-        .map_err(super::super_admin_guard::persistence_error)?;
-
-        self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
-            .await?;
-        // Start the signed lifetime after account and delegation checks.
-        let now = rustok_auth::application_clock::verified_now(&tx)
-            .await
+            let token = crate::auth::encode_invite_token(
+                &self.auth_config,
+                context.tenant_id,
+                &email,
+                role.clone(),
+                custom_slug.clone(),
+                INVITE_TOKEN_TTL_SECS,
+            )
             .map_err(super::internal_admin_error)?;
-        let token = crate::auth::encode_invite_token(
-            &self.auth_config,
-            context.tenant_id,
-            &email,
-            role.clone(),
-            custom_slug.clone(),
-            INVITE_TOKEN_TTL_SECS,
-        )
-        .map_err(super::internal_admin_error)?;
-        let expires_at = invite_expiration_from_token(&self.auth_config, &token)?;
+            let expires_at = invite_expiration_from_token(&self.auth_config, &token)?;
 
-        let invite = auth_invites::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(context.tenant_id),
-            token_hash: Set(invite_token_hash(&token)),
-            email: Set(email),
-            role: Set(ledger_role),
-            issued_by: Set(Some(context.actor_id)),
-            issuer_recovery_revision: Set(Some(issuer.recovery_revision)),
-            issuer_membership_revision: Set(Some(membership_revision)),
-            role_grant_binding: Set(Some(role_binding)),
-            module_policy_binding: Set(Some(module_policy_binding)),
-            expires_at: Set(expires_at.into()),
-            revoked_at: Set(None),
-            created_at: Set(now.into()),
-        }
-        .insert(&tx)
-        .await
-        .map_err(super::internal_admin_error)?;
+            let inserted = auth_invites::ActiveModel {
+                id: Set(Uuid::new_v4()),
+                tenant_id: Set(context.tenant_id),
+                token_hash: Set(invite_token_hash(&token)),
+                email: Set(email.clone()),
+                role: Set(ledger_role),
+                issued_by: Set(Some(context.actor_id)),
+                issuer_recovery_revision: Set(Some(issuer.recovery_revision)),
+                issuer_membership_revision: Set(Some(membership_revision)),
+                role_grant_binding: Set(Some(role_binding)),
+                module_policy_binding: Set(Some(module_policy_binding)),
+                expires_at: Set(expires_at.into()),
+                revoked_at: Set(None),
+                created_at: Set(now.into()),
+            }
+            .insert(&tx)
+            .await;
+            let invite = match inserted {
+                Ok(invite) => invite,
+                Err(error) => {
+                    retry_invite_statement(tx, error, attempt).await?;
+                    attempt += 1;
+                    continue;
+                }
+            };
 
-        self.publish_admin_event_in_tx(
-            &tx,
-            context,
-            DomainEvent::UserInviteIssued {
-                invite_id: invite.id,
-                issued_by: Some(context.actor_id),
-            },
-        )
-        .await?;
-        let final_now = rustok_auth::application_clock::verified_now(&tx)
-            .await
-            .map_err(super::internal_admin_error)?;
-        if final_now >= expires_at {
-            tx.rollback().await.map_err(super::internal_admin_error)?;
-            return Err(AuthAdminMutationError::Validation(
-                "Invite expired before issuance".to_string(),
-            ));
-        }
-        // Do not publish an invitation signed by a key that became unusable
-        // while the ledger and outbox writes were waiting.
-        invite_expiration_from_token(&self.auth_config, &token)?;
-        self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.publish_admin_event_in_tx(
+                &tx,
+                context,
+                DomainEvent::UserInviteIssued {
+                    invite_id: invite.id,
+                    issued_by: Some(context.actor_id),
+                },
+            )
             .await?;
-        tx.commit().await.map_err(super::internal_admin_error)?;
+            let final_now = rustok_auth::application_clock::verified_now(&tx)
+                .await
+                .map_err(super::internal_admin_error)?;
+            if final_now >= expires_at {
+                tx.rollback().await.map_err(super::internal_admin_error)?;
+                return Err(AuthAdminMutationError::Validation(
+                    "Invite expired before issuance".to_string(),
+                ));
+            }
+            // Do not publish an invitation signed by a key that became unusable
+            // while the ledger and outbox writes were waiting.
+            invite_expiration_from_token(&self.auth_config, &token)?;
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
+                .await?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "issue_user_invite")
+                .await
+                .map_err(super::internal_admin_error)?;
 
-        Ok(IssuedUserInviteResult {
-            invite: invite_record(invite),
-            token,
-        })
+            return Ok(IssuedUserInviteResult {
+                invite: invite_record(invite),
+                token,
+            });
+        }
     }
 
     async fn list_user_invites(
@@ -1726,120 +2055,163 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         invite_id: Uuid,
     ) -> Result<UserInviteRecord, AuthAdminMutationError> {
-        self.authorize_user(
-            context,
-            &[Permission::USERS_MANAGE],
-            "users:manage required",
-        )
-        .await?;
-
-        // Acquire the active tenant and any delegated OAuth app fence before
-        // the acceptance-compatible actor -> invite -> policy -> roles order.
-        // Revoking an invite does not require its original issuer or
-        // destination role to remain valid.
-        let tx = self.prepare_admin_transaction(true).await?;
-        let delegated_app = self.lock_admin_oauth_apps(&tx, context, None).await?.1;
-        let actor =
-            AuthLifecycleService::lock_user_for_mutation(&tx, context.tenant_id, context.actor_id)
-                .await
-                .map_err(super::internal_admin_error)?
-                .filter(|actor| actor.is_active())
-                .ok_or_else(|| {
-                    AuthAdminMutationError::Forbidden(
-                        "active invitation administrator is required".to_string(),
-                    )
-                })?;
-        let credential_deadline = self
-            .lock_user_admin_credential(&tx, context, &actor, delegated_app.as_ref())
+        let mut attempt = 1;
+        loop {
+            // Recheck the request ceiling, credential and receipt on retry.
+            self.authorize_user(
+                context,
+                &[Permission::USERS_MANAGE],
+                "users:manage required",
+            )
             .await?;
-        let invite = lock_invite_for_mutation(&tx, context.tenant_id, InviteLookup::Id(invite_id))
-            .await
-            .map_err(super::internal_admin_error)?;
 
-        // The request ceiling was checked above. Independently re-read
-        // live persisted authority under the mutation fences, including
-        // for idempotent retries and accepted-invite conflicts.
-        let (_, availability) =
-            crate::services::rbac_module_availability::lock_invite_module_policy(
-                &self.db,
+            // Acquire the active tenant and any delegated OAuth app fence before
+            // the acceptance-compatible actor -> invite -> policy -> roles order.
+            // Revoking an invite does not require its original issuer or
+            // destination role to remain valid.
+            let tx = self.prepare_admin_transaction(true).await?;
+            let delegated_app = self.lock_admin_oauth_apps(&tx, context, None).await?.1;
+            let actor = AuthLifecycleService::lock_user_for_mutation(
                 &tx,
-                self.invite_registry.as_ref(),
                 context.tenant_id,
+                context.actor_id,
+            )
+            .await
+            .map_err(super::internal_admin_error)?
+            .filter(|actor| actor.is_active())
+            .ok_or_else(|| {
+                AuthAdminMutationError::Forbidden(
+                    "active invitation administrator is required".to_string(),
+                )
+            })?;
+            let credential_deadline = self
+                .lock_user_admin_credential(&tx, context, &actor, delegated_app.as_ref())
+                .await?;
+            let invite =
+                match lock_invite_for_mutation(&tx, context.tenant_id, InviteLookup::Id(invite_id))
+                    .await
+                {
+                    Ok(invite) => invite,
+                    Err(error) => {
+                        retry_invite_statement(tx, error, attempt).await?;
+                        attempt += 1;
+                        continue;
+                    }
+                };
+
+            // The request ceiling was checked above. Independently re-read
+            // live persisted authority under the mutation fences, including
+            // for idempotent retries and accepted-invite conflicts.
+            let (_, availability) =
+                crate::services::rbac_module_availability::lock_invite_module_policy(
+                    &self.db,
+                    &tx,
+                    self.invite_registry.as_ref(),
+                    context.tenant_id,
+                )
+                .await
+                .map_err(super::internal_admin_error)?;
+            rustok_rbac::lock_actor_role_grants_on(&tx, context.tenant_id, context.actor_id)
+                .await
+                .map_err(super::internal_admin_error)?;
+            let mut permissions = RbacService::get_user_permissions_authoritative(
+                &tx,
+                &context.tenant_id,
+                &context.actor_id,
             )
             .await
             .map_err(super::internal_admin_error)?;
-        rustok_rbac::lock_actor_role_grants_on(&tx, context.tenant_id, context.actor_id)
-            .await
-            .map_err(super::internal_admin_error)?;
-        let mut permissions = RbacService::get_user_permissions_authoritative(
-            &tx,
-            &context.tenant_id,
-            &context.actor_id,
-        )
-        .await
-        .map_err(super::internal_admin_error)?;
-        if let Some(availability) = availability {
-            permissions = availability.active_permissions(&permissions);
-        }
-        let permissions = scope_live_admin_permissions(context, permissions)?;
-        if !rustok_rbac::has_effective_permission_in_set(&permissions, &Permission::USERS_MANAGE) {
-            return Err(AuthAdminMutationError::Forbidden(
-                "current users:manage required".to_string(),
-            ));
-        }
+            if let Some(availability) = availability {
+                permissions = availability.active_permissions(&permissions);
+            }
+            let permissions = scope_live_admin_permissions(context, permissions)?;
+            if !rustok_rbac::has_effective_permission_in_set(
+                &permissions,
+                &Permission::USERS_MANAGE,
+            ) {
+                return Err(AuthAdminMutationError::Forbidden(
+                    "current users:manage required".to_string(),
+                ));
+            }
 
-        self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
-            .await?;
-
-        // Do not disclose whether the invite exists to an actor whose
-        // current permission was removed after request admission.
-        let invite =
-            invite.ok_or_else(|| AuthAdminMutationError::NotFound("user invite".to_string()))?;
-
-        // The same ledger lock serializes with acceptance: a committed
-        // revocation prevents acceptance, and an accepted invite cannot
-        // emit a subsequent revocation event.
-        if invite.revoked_at.is_some() {
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
-            tx.commit().await.map_err(super::internal_admin_error)?;
-            return Ok(invite_record(invite));
-        }
 
-        let consumed = auth_invite_consumptions::Entity::find()
-            .filter(auth_invite_consumptions::Column::TenantId.eq(context.tenant_id))
-            .filter(auth_invite_consumptions::Column::TokenHash.eq(&invite.token_hash))
-            .one(&tx)
-            .await
-            .map_err(super::internal_admin_error)?;
-        if consumed.is_some() {
-            tx.rollback().await.map_err(super::internal_admin_error)?;
-            return Err(AuthAdminMutationError::Conflict(
-                "user invite has already been accepted".to_string(),
-            ));
-        }
+            // Do not disclose whether the invite exists to an actor whose
+            // current permission was removed after request admission.
+            let invite = invite
+                .ok_or_else(|| AuthAdminMutationError::NotFound("user invite".to_string()))?;
 
-        let mut active: auth_invites::ActiveModel = invite.into();
-        active.revoked_at = Set(Some(Utc::now().into()));
-        let updated = active
-            .update(&tx)
-            .await
-            .map_err(super::internal_admin_error)?;
+            // The same ledger lock serializes with acceptance: a committed
+            // revocation prevents acceptance, and an accepted invite cannot
+            // emit a subsequent revocation event.
+            if invite.revoked_at.is_some() {
+                self.ensure_admin_settlement(&tx, context, credential_deadline)
+                    .await?;
+                crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite")
+                    .await
+                    .map_err(super::internal_admin_error)?;
+                return Ok(invite_record(invite));
+            }
 
-        self.publish_admin_event_in_tx(
-            &tx,
-            context,
-            DomainEvent::UserInviteRevoked {
-                invite_id: updated.id,
-                revoked_by: Some(context.actor_id),
-            },
-        )
-        .await?;
-        self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            if let Err(error) =
+                crate::services::auth_invite::fence_invite_receipt(&tx, &invite.token_hash).await
+            {
+                retry_invite_statement(tx, error, attempt).await?;
+                attempt += 1;
+                continue;
+            }
+            let consumed = match auth_invite_consumptions::Entity::find()
+                .filter(auth_invite_consumptions::Column::TenantId.eq(context.tenant_id))
+                .filter(auth_invite_consumptions::Column::TokenHash.eq(&invite.token_hash))
+                .one(&tx)
+                .await
+            {
+                Ok(consumed) => consumed,
+                Err(error) => {
+                    retry_invite_statement(tx, error, attempt).await?;
+                    attempt += 1;
+                    continue;
+                }
+            };
+            if consumed.is_some() {
+                tx.rollback().await.map_err(super::internal_admin_error)?;
+                return Err(AuthAdminMutationError::Conflict(
+                    "user invite has already been accepted".to_string(),
+                ));
+            }
+
+            let mut active: auth_invites::ActiveModel = invite.into();
+            let now = rustok_auth::application_clock::verified_now(&tx)
+                .await
+                .map_err(super::internal_admin_error)?;
+            active.revoked_at = Set(Some(now.into()));
+            let updated = match active.update(&tx).await {
+                Ok(updated) => updated,
+                Err(error) => {
+                    retry_invite_statement(tx, error, attempt).await?;
+                    attempt += 1;
+                    continue;
+                }
+            };
+
+            self.publish_admin_event_in_tx(
+                &tx,
+                context,
+                DomainEvent::UserInviteRevoked {
+                    invite_id: updated.id,
+                    revoked_by: Some(context.actor_id),
+                },
+            )
             .await?;
-        tx.commit().await.map_err(super::internal_admin_error)?;
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
+                .await?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite")
+                .await
+                .map_err(super::internal_admin_error)?;
 
-        Ok(invite_record(updated))
+            return Ok(invite_record(updated));
+        }
     }
 }
 
@@ -1855,18 +2227,48 @@ mod tests {
     use rustok_rbac::RbacRoleMutationPolicyError;
 
     #[tokio::test]
+    async fn invite_retry_does_not_replay_synthetic_sqlstate_and_rolls_back() {
+        use sea_orm::{ConnectionTrait, TransactionTrait};
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE invite_retry_probe (id INTEGER PRIMARY KEY)")
+            .await
+            .unwrap();
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared("INSERT INTO invite_retry_probe VALUES (1)")
+            .await
+            .unwrap();
+        assert!(
+            super::retry_invite_statement(tx, sea_orm::DbErr::Custom("55P03".into()), 1,)
+                .await
+                .is_err()
+        );
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS cnt FROM invite_retry_probe",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "cnt").unwrap(), 0);
+    }
+
+    #[tokio::test]
     async fn custom_role_provisioning_requires_live_actor_and_assigns_only_target() {
         use crate::models::_entities::{roles, user_roles};
         use crate::models::{tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
         use crate::services::server_runtime_context::ServerRuntimeContext;
         use rustok_api::Permission;
-        use rustok_auth::{AuthAdminMutationContext, CreateUserCommand, UserAdminMutationPort};
+        use rustok_auth::{
+            AuthAdminMutationContext, CreateUserCommand, UpdateUserCommand, UserAdminMutationPort,
+        };
         use rustok_migrations::SqliteTestMigrator;
         use rustok_outbox::entity as sys_events;
         use rustok_test_utils::db::setup_test_db_with_migrations;
         use sea_orm::{
-            ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
+            ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+            QueryFilter, Set, TransactionTrait,
         };
         use uuid::Uuid;
 
@@ -1884,6 +2286,19 @@ mod tests {
             tenant_id: Set(tenant.id),
             name: Set("Content editor".to_string()),
             slug: Set("content_editor".to_string()),
+            description: Set(None),
+            is_system: Set(false),
+            created_at: Set(chrono::Utc::now().into()),
+            updated_at: Set(chrono::Utc::now().into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let second_role = roles::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            name: Set("Content moderator".to_string()),
+            slug: Set("content_moderator".to_string()),
             description: Set(None),
             is_system: Set(false),
             created_at: Set(chrono::Utc::now().into()),
@@ -1944,6 +2359,23 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        // A successful role INSERT that loses its membership must not
+        // commit a roleless account or its registration event.
+        db.execute_unprepared(
+            "CREATE TRIGGER creation_membership_fault AFTER INSERT ON user_roles
+             BEGIN DELETE FROM user_roles WHERE id = NEW.id; END"
+        ).await.unwrap();
+        let failed = with_rbac_request_scope(Some(scope()), async {
+            provider.create_user(&context, command()).await
+        }).await;
+        assert!(failed.is_err());
+        assert!(users::Entity::find_by_email(&db, tenant.id, "editor@example.test")
+            .await.unwrap().is_none());
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.account_registered"))
+            .count(&db).await.unwrap(), 0);
+        db.execute_unprepared("DROP TRIGGER creation_membership_fault").await.unwrap();
         let created = with_rbac_request_scope(Some(scope()), async {
             provider.create_user(&context, command()).await
         })
@@ -1985,6 +2417,42 @@ mod tests {
             1
         );
         tx.rollback().await.unwrap();
+
+        let updated = with_rbac_request_scope(Some(scope()), async {
+            provider
+                .update_user(
+                    &context,
+                    UpdateUserCommand {
+                        id: created.id,
+                        email: None,
+                        password: None,
+                        name: None,
+                        role: Some(second_role.slug.clone()),
+                        status: None,
+                        custom_fields: None,
+                    },
+                )
+                .await
+        })
+        .await
+        .expect("custom role replacement must not use the built-in role event contract");
+        assert_eq!(updated.role, second_role.slug);
+        let updated_memberships = user_roles::Entity::find()
+            .filter(user_roles::Column::UserId.eq(created.id))
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(updated_memberships.len(), 1);
+        assert_eq!(updated_memberships[0].role_id, second_role.id);
+        assert_eq!(
+            sys_events::Entity::find()
+                .filter(sys_events::Column::TenantId.eq(tenant.id))
+                .count(&db)
+                .await
+                .unwrap(),
+            2,
+            "custom role replacement must publish UserUpdated without a built-in-only RBAC event"
+        );
 
         users::ActiveModel {
             id: Set(actor.id),
@@ -2115,7 +2583,15 @@ mod tests {
             scopes: Vec::new(),
             grant_type: "direct".to_string(),
             access_token_expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+            rbac_epoch: crate::services::rbac_runtime::request_authority_epoch(tenant.id, actor.id)
+                .unwrap(),
+            static_authority_revision: Some(std::sync::Arc::new(
+                rustok_rbac::read_static_actor_authority_revision_on(&db, tenant.id, actor.id)
+                    .await
+                    .unwrap(),
+            )),
             oauth_credential: None,
+            module_policy_authority: None,
         };
         let authenticated = |deadline| RbacRequestScope::authenticated(&current, deadline);
         let authenticated_context = |deadline| AuthAdminMutationContext {
@@ -2380,7 +2856,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invite_revocation_rolls_back_when_runtime_event_transport_fails() {
+    async fn invite_revocation_rolls_back_on_event_failure_or_late_scope_invalidation() {
         use crate::models::{auth_invite_consumptions, auth_invites, tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
         use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -2397,7 +2873,7 @@ mod tests {
         };
         use uuid::Uuid;
 
-        struct FailingTransport(AtomicUsize, AtomicBool);
+        struct FailingTransport(AtomicUsize, AtomicBool, AtomicBool);
 
         #[async_trait::async_trait]
         impl EventTransport for FailingTransport {
@@ -2415,6 +2891,9 @@ mod tests {
                 _event: EventEnvelope,
             ) -> rustok_core::Result<()> {
                 self.0.fetch_add(1, Ordering::SeqCst);
+                if self.2.load(Ordering::SeqCst) {
+                    crate::services::rbac_request_scope::invalidate_current_rbac_request_scope_for_all();
+                }
                 if self.1.load(Ordering::SeqCst) {
                     Err(rustok_core::Error::Validation(
                         "injected outbox failure".to_string(),
@@ -2464,7 +2943,11 @@ mod tests {
         .await
         .expect("invite");
         let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
-        let failing = Arc::new(FailingTransport(AtomicUsize::new(0), AtomicBool::new(true)));
+        let failing = Arc::new(FailingTransport(
+            AtomicUsize::new(0),
+            AtomicBool::new(true),
+            AtomicBool::new(false),
+        ));
         runtime.shared_insert(failing.clone() as Arc<dyn EventTransport>);
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
@@ -2522,10 +3005,31 @@ mod tests {
             .expect("invite retained");
         assert!(persisted.revoked_at.is_none());
 
-        // A successful retry emits one event; idempotent retries do not.
+        // A transactional event write can succeed while the request
+        // authority becomes invalid. Its successful result must not
+        // authorize settlement of the pending ledger update.
+        failing.1.store(false, Ordering::SeqCst);
+        failing.2.store(true, Ordering::SeqCst);
+        let invalidated = with_rbac_request_scope(Some(scope()), async {
+            provider.revoke_user_invite(&context, invite_id).await
+        })
+        .await;
+        assert!(matches!(
+            invalidated,
+            Err(AuthAdminMutationError::Unauthorized)
+        ));
+        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        let persisted = auth_invites::Entity::find_by_id(invite_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(persisted.revoked_at.is_none());
+
+        // A fresh admitted retry emits one event; idempotent retries do not.
         // The ledger has no issuer or target-role binding and can still
         // be revoked by a current administrator.
-        failing.1.store(false, Ordering::SeqCst);
+        failing.2.store(false, Ordering::SeqCst);
         let revoked = with_rbac_request_scope(Some(scope()), async {
             provider.revoke_user_invite(&context, invite_id).await
         })
@@ -2538,7 +3042,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(retry.revoked_at, revoked.revoked_at);
-        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        assert_eq!(failing.0.load(Ordering::SeqCst), 3);
 
         // A committed acceptance receipt is terminal under the same fence.
         let consumed_invite = auth_invites::ActiveModel {
@@ -2579,7 +3083,7 @@ mod tests {
         })
         .await;
         assert!(matches!(result, Err(AuthAdminMutationError::Conflict(_))));
-        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        assert_eq!(failing.0.load(Ordering::SeqCst), 3);
 
         // Losing the account fence also denies a previously idempotent retry.
         users::ActiveModel {
@@ -2595,7 +3099,7 @@ mod tests {
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
-        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        assert_eq!(failing.0.load(Ordering::SeqCst), 3);
     }
 
     #[test]
@@ -2662,6 +3166,244 @@ mod tests {
             map_role_mutation_policy_error(RbacRoleMutationPolicyError::LastActiveSuperAdmin),
             AuthAdminMutationError::Conflict(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn repeated_normalized_user_update_does_not_write_or_emit_event() {
+        use crate::models::{tenants, users};
+        use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_api::{AuthPrincipalKind, Permission};
+        use rustok_auth::{AuthAdminMutationContext, UpdateUserCommand, UserAdminMutationPort};
+        use rustok_core::events::{EventTransport, ReliabilityLevel};
+        use rustok_events::EventEnvelope;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, TransactionTrait};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        #[derive(Default)]
+        struct CountingTransport(AtomicUsize);
+        #[async_trait::async_trait]
+        impl EventTransport for CountingTransport {
+            async fn publish(&self, _: EventEnvelope) -> rustok_core::Result<()> {
+                panic!("admin update must use transactional events");
+            }
+            fn supports_transactional_writes(&self) -> bool {
+                true
+            }
+            async fn write_root_in_transaction(
+                &self,
+                _: &sea_orm::DatabaseTransaction,
+                _: EventEnvelope,
+            ) -> rustok_core::Result<()> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+            fn reliability_level(&self) -> ReliabilityLevel {
+                ReliabilityLevel::Outbox
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Replay tenant", "admin-update-replay")
+            .insert(&db)
+            .await
+            .unwrap();
+        let actor = users::ActiveModel::new(tenant.id, "actor@example.test", "hash")
+            .insert(&db)
+            .await
+            .unwrap();
+        let target = users::ActiveModel::new(tenant.id, "target@example.test", "hash")
+            .insert(&db)
+            .await
+            .unwrap();
+        let tx = db.begin().await.unwrap();
+        for (id, role) in [(actor.id, UserRole::Admin), (target.id, UserRole::Customer)] {
+            rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant.id, id, role)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let transport = Arc::new(CountingTransport::default());
+        runtime.shared_insert(transport.clone() as Arc<dyn EventTransport>);
+        let provider = super::ServerAuthAdminMutationProvider::new(
+            &runtime,
+            crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
+        );
+        let context = AuthAdminMutationContext {
+            actor_id: actor.id,
+            tenant_id: tenant.id,
+            request_id: None,
+            locale: Some("en".into()),
+            principal_kind: Some(AuthPrincipalKind::DirectUser),
+            credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
+        };
+        let scope = || {
+            RbacRequestScope::new(
+                tenant.id,
+                actor.id,
+                vec![Permission::USERS_MANAGE],
+                UserRole::Admin,
+            )
+        };
+        let command = |name: &str| UpdateUserCommand {
+            id: target.id,
+            email: Some("target@example.test".into()),
+            name: Some(name.into()),
+            password: None,
+            role: None,
+            status: None,
+            custom_fields: None,
+        };
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap();
+        with_rbac_request_scope(
+            Some(scope()),
+            provider.update_user(&context, command("Alice")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(transport.0.load(Ordering::SeqCst), 1);
+        let before = users::Entity::find_by_id(target.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        // Reject even an equal-value scalar UPDATE, but permit the owner
+        // SQLite writer fence (UPDATE updated_at = updated_at).
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_scalar_replay BEFORE UPDATE OF email, name ON users
+             BEGIN SELECT RAISE(ABORT, 'unexpected scalar update'); END",
+        )
+        .await
+        .unwrap();
+        with_rbac_request_scope(
+            Some(scope()),
+            provider.update_user(&context, command(" Alice ")),
+        )
+        .await
+        .unwrap();
+        let after = users::Entity::find_by_id(target.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(before.updated_at, after.updated_at);
+        assert_eq!(before.recovery_revision, after.recovery_revision);
+        assert_eq!(transport.0.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            generation
+        );
+
+        db.execute_unprepared("DROP TRIGGER reject_scalar_replay")
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            with_rbac_request_scope(Some(scope()), provider.update_user(&context, command(" ")))
+                .await
+                .unwrap();
+        }
+        assert!(
+            users::Entity::find_by_id(target.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .name
+                .is_none()
+        );
+        assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn admin_deactivation_rolls_back_if_outbox_write_restores_session() {
+        use crate::models::{sessions, tenants, users};
+        use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_api::{AuthPrincipalKind, Permission};
+        use rustok_auth::{AuthAdminMutationContext, UserAdminMutationPort};
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_outbox::entity as sys_events;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+            QueryFilter, TransactionTrait};
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "admin-revocation-settlement")
+            .insert(&db).await.unwrap();
+        let actor = users::ActiveModel::new(tenant.id, "actor@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let target = users::ActiveModel::new(tenant.id, "target@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        for (id, role) in [(actor.id, UserRole::Admin), (target.id, UserRole::Customer)] {
+            rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant.id, id, role)
+                .await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let session = sessions::ActiveModel::new(
+            tenant.id, target.id, "admin-revocation-settlement-digest".into(),
+            Utc::now() + chrono::Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let provider = super::ServerAuthAdminMutationProvider::new(
+            &runtime, crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
+        );
+        let context = AuthAdminMutationContext {
+            actor_id: actor.id, tenant_id: tenant.id, request_id: None, locale: Some("en".into()),
+            principal_kind: Some(AuthPrincipalKind::DirectUser),
+            credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
+        };
+        let scope = || RbacRequestScope::new(
+            tenant.id, actor.id, vec![Permission::USERS_MANAGE], UserRole::Admin,
+        );
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+        // Fault after the initial revocation postcondition and durable
+        // generation reservation, during the transactional event write.
+        db.execute_unprepared(
+            "CREATE TRIGGER admin_revoke_settlement_fault AFTER INSERT ON sys_events
+             WHEN NEW.event_type = 'user.deleted'
+             BEGIN UPDATE sessions SET revoked_at = NULL
+             WHERE token_hash = 'admin-revocation-settlement-digest'; END"
+        ).await.unwrap();
+        let failed = with_rbac_request_scope(Some(scope()), provider.delete_user(&context, target.id))
+            .await;
+        assert!(matches!(failed, Err(AuthAdminMutationError::Internal(_))));
+        let retained = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(retained.status, target.status);
+        assert_eq!(retained.recovery_revision, target.recovery_revision);
+        assert!(sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_none());
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.deleted"))
+            .count(&db).await.unwrap(), 0);
+
+        db.execute_unprepared("DROP TRIGGER admin_revoke_settlement_fault").await.unwrap();
+        with_rbac_request_scope(Some(scope()), provider.delete_user(&context, target.id))
+            .await.expect("deactivation after rollback");
+        let retained = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(retained.status, UserStatus::Inactive);
+        assert_eq!(retained.recovery_revision, target.recovery_revision + 1);
+        assert!(sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_some());
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.deleted"))
+            .count(&db).await.unwrap(), 1);
     }
 
     #[test]

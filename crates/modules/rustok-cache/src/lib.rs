@@ -138,3 +138,10 @@ pub use tenant_generation_observability::{
     record_tenant_generation_listener_metrics,
 };
 pub use typed::{TypedCacheLoadOptions, TypedCacheLoadResult};
+
+/// The host's cache service and deployment namespace, shared by module adapters.
+#[derive(Clone)]
+pub struct CacheRuntime {
+    pub service: CacheService,
+    pub environment: String,
+}

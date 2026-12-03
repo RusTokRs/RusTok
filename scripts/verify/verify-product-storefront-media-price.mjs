@@ -78,7 +78,7 @@ const ffaProductsPath =
   'apps/next-admin/packages/rustok-product/src/api/products.ts';
 const ffaEditorPath =
   'apps/next-admin/packages/rustok-product/src/pages/product-editor-page.tsx';
-const ffaActionsPath = 'apps/next-admin/src/app/dashboard/product/actions.ts';
+const ffaActionsPath = 'apps/next-admin/packages/rustok-product/src/transport/editor-commands.ts';
 const productPortPath = 'crates/modules/rustok-product/src/media_reference.rs';
 const productRuntimePath = 'crates/modules/rustok-product/src/runtime.rs';
 const hostAdapterPath = 'apps/server/src/services/product_media_reference.rs';
@@ -175,7 +175,7 @@ assertContains(
 );
 assertContains(
   pricingPort,
-  'left.amount.cmp(&right.amount)',
+  /left\.amount\s*\.cmp\(&right\.amount\)/,
   'crates/modules/rustok-pricing/src/integrations/product_pricing_port.rs: from price must be the minimum storefront candidate'
 );
 assertContains(
@@ -383,8 +383,8 @@ assertContains(
 );
 assertContains(
   ffaProducts,
-  'const idempotencyKey = crypto.randomUUID();\n  const executor = opts.graphql ?? graphqlRequest;',
-  `${ffaProductsPath}: save-attribute-values must generate a fresh idempotency key`
+  /async function saveProductAttributeValues\([^)]*\bidempotencyKey: string = crypto\.randomUUID\(\)/,
+  `${ffaProductsPath}: save-attribute-values must generate a key when the caller has none`
 );
 assertContains(
   ffaActions,

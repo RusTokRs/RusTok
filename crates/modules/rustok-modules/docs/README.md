@@ -4,6 +4,23 @@ New to the crate? Start with the [architecture guide](./architecture.md) for
 the subsystem map, the main command flows, and the invariants to respect
 before changing durable behavior.
 
+
+Permission registration and serving selection (source only): the installer
+now sends empty declarations to the RBAC admission/projection port as well.
+A successful zero-key registration is `registered`; legacy `not_required`
+remains a no-grants serving baseline and is not a seal witness. Fresh
+activation and direct-predecessor rollback re-read the target's durable
+permission registration under the serving fence and compare the observed
+status in the activation CAS. Pending or contradictory permission-bearing
+targets are rejected. Migration `m20261201_000224_require_sealed_permission_registration` conservatively resets old
+`registered` acknowledgements to `pending`; drain old writers and replay
+the original immutable admission commands to re-register from their stored
+descriptors. Existing active selections, grants, revisions and receipts are
+not rewritten. The status is still an owner-port acknowledgement, not
+independent proof of grant continuity. Actual stable grant carry and rollback
+reconciliation remain unimplemented; no old grant rows are copied by this
+change. Regression execution is pending.
+
 ## Purpose
 
 This Core module owns the module platform control plane and artifact lifecycle.
@@ -437,12 +454,15 @@ reference, revision, and purpose; resolver keys, values, and consumer output are
 not serializable through this boundary.
 The production server registers this capability through
 `ModuleControlPlane::artifact_secret_handle_policy`. The dynamic resolver first
-checks the exact active installation and durable grant, and the policy repeats
-that check immediately before the binding read so a lifecycle or
-capability-revision change cannot leave a stale broker authorized. The repeated
-check derives installation-backed capability authority and the independently
-persisted opaque secret instance from owner installation state. Neither the
-guest nor a secret resolver supplies this identity; no data contract is required.
+checks the exact active installation and durable grant; the handle read then
+locks the binding row and the same execution-authority fence in one short
+transaction. Secret value use reloads the exact revision, closes the transaction
+before calling the external resolver, then re-locks and compares the binding
+facts and reauthorizes immediately before the fixed-purpose consumer. No SQL
+row lock spans the resolver or consumer. The repeated checks derive
+installation-backed capability authority and the independently persisted
+opaque secret instance from owner installation state. Neither the guest nor a
+secret resolver supplies this identity; no data contract is required.
 
 `OciDistributionArtifactRegistry` resolves only digest-pinned references. It
 requires the returned manifest digest to match the requested reference, reads
@@ -967,11 +987,13 @@ and production value-use authorization remain required.
 MCP now consumes the shared installation-backed `ArtifactCapabilityScope`,
 binding tenant, stable owner, exact release, installation, and grant revision.
 It does not require a data contract or namespace. Its broker and server invoker
-match the complete admitted subject instead of only the slug. The data broker
-uses that same immutable authority binding before adding its own persistence
-scope. Stateless MCP runtime verification remains pending. Secrets add only
-their independently persisted opaque secret instance to this authority; they
-do not require a data persistence scope.
+match the complete admitted subject instead of only the slug. The artifact
+server exposes a separate explicit read-only registry tool allowlist, rather
+than inheriting every tool later added to the general MCP registry. Calls use
+a short execution-authority admission transaction and the result is revalidated
+before release. Stateless MCP runtime verification remains pending. Secrets
+add only their independently persisted opaque secret instance to this
+authority; they do not require a data persistence scope.
 
 Owner maintenance commands share `ArtifactDataNamespace` facts and the same
 serialized root reader. Checked tenant/owner/instance/contract/revision facts
@@ -1163,8 +1185,10 @@ PostgreSQL transactions use READ COMMITTED so post-lock checks see commits made
 while waiting. The platform lock serializes all tenants of a slug, a deliberate
 concurrency cost. On PostgreSQL, migration 000098 requires the transaction
 advisory gate before the permanent platform activation row. The registry
-BEFORE ROW guard tries the same gate and uses NOWAIT on an existing row;
-a competing late writer fails with SQLSTATE 55P03 and must roll back.
+BEFORE ROW guard verifies the slug advisory gate, activation-table lock and
+pre-reserved witness-table lock through `pg_locks`; it never acquires an
+earlier-ranked lock after the release tuple has been locked. A raw writer that
+did not use the canonical owner fence fails with SQLSTATE 55P03.
 The AFTER trigger advances only the exact registry witness. Migration 000101
 also makes witness identities permanent and their integer revisions strictly
 successive; deletion, truncation, regression, and SQLite REPLACE of existing
@@ -1174,9 +1198,36 @@ rowid. This prevents REPLACE from silently deleting another release or witness
 and cascading receipt deletion without a continuity update, even with recursive
 triggers disabled. Canonical publication uses plain INSERT and later changes use
 UPDATE. Direct monotonic witness advancement can only invalidate
-old evidence; it is not a supported release writer. PostgreSQL raw witness
-writes share the nonblocking slug advisory gate. The release guards also
-acquire their required table locks and existing witness row without waiting.
+old evidence; it is not a supported release writer. PostgreSQL raw witness writes without the owner-first platform and witness
+fences are rejected. Canonical owners reserve the witness relation and exact
+existing row before the release tuple; triggers only verify those reservations
+and advance the exact successor.
+Migration `m20261201_000218_require_registry_witness_effect` verifies that the fence and witness writes
+actually occurred; suppressed writes abort the release statement on both
+backends. PostgreSQL rejects active RLS on these internal tables and checks
+UPDATE/INSERT RETURNING against the expected successor. SQLite checks affected
+rows and required row existence under the writer. Cutover rejects missing or
+invalid witnesses for extant releases; it cannot reconstruct missed history.
+The canonical activation owner also checks its reservation result: PostgreSQL
+must affect exactly one row, and SQLite accepts zero only if the exact fence
+already exists. A suppressed reservation is not successful admission.
+Migration 000107 closes a remaining bypass at the activation fence itself:
+platform row birth and updates also try the same PostgreSQL advisory gate,
+including direct SQL, before a conflicting unique-key insert can wait.
+Both backends preserve fence identities and allow only generation zero at
+birth, unchanged generation or an exact successor thereafter; deletion,
+truncation (PostgreSQL), reset and SQLite replacement are denied. SQLite
+lock reservation and registry witness triggers insert only absent fence rows.
+Migration `m20261201_000220_fence_all_activation_scopes` extends the same nonblocking platform advisory gate
+to tenant fence births and updates. The canonical reservation takes the
+eventual ROW EXCLUSIVE relation mode and the existing exact fence row with
+NOWAIT after the slug gate; active RLS fails closed. Normal slug serialization
+remains blocking. Late contention requires whole-transaction rollback.
+SQLite is unchanged; drain old writers at rollout. PostgreSQL regression unrun.
+Existing generations are retained, not reset or backfilled. A direct exact
+successor can still conservatively invalidate evidence; it is not supported
+as a serving-state writer. Stop old SQLite writers before migration because
+their conflicting UPSERT is rejected. Regression sources are unrun.
 Privileged DDL, disabled triggers and restoration are outside this DML guard.
 Multi-slug SQL
 maintenance must pre-acquire gates and rows in sorted slug order, and TRUNCATE
@@ -1190,7 +1241,16 @@ security epoch through commit: platform/tenant slug fences precede the epoch
 writes. Security operations take the platform slug before inspecting a receipt;
 a completed exact replay does not reserve the epoch. New quarantine/revoke
 operations acquire the exclusive epoch before reserving their receipt or
-writing security state. Clear-quarantine does not advance the epoch. A
+writing security state. PostgreSQL reserves ROW EXCLUSIVE NOWAIT on the epoch
+relation before the exclusive row lock, and ROW SHARE NOWAIT before the shared
+row lock. This prevents a maintenance SHARE lock from interposing between
+FOR UPDATE and UPDATE and rejects conflicting relation locks while earlier
+slug fences are held. Both epoch admission modes require READ COMMITTED and
+reject active PostgreSQL RLS after reserving the relation mode. Standalone
+epoch reads and increments also reject active RLS in the same SQL statement;
+SQLite rejects non-integer storage before a read or writer reservation.
+Ordinary epoch row waits remain intentional. Clear-quarantine
+does not advance the epoch. A
 conflicting receipt key without a visible exact receipt fails closed. All
 replays still require the transaction-bound host authority at commit.
 Finalization rechecks exact receipt replay after waiting on the platform
@@ -1533,20 +1593,45 @@ deadline, every returned address is screened before the first validated address
 is pinned, and the remaining deadline is shared by connection, request and
 response-body consumption. Redirects remain disabled and response bytes are
 streamed under an overflow-safe configured ceiling. Zero timeouts and zero
-response limits are rejected during construction.
+response limits are rejected during construction. Host matching is exact,
+method grants are canonical uppercase, path prefixes respect segment
+boundaries, and ports default to HTTPS 443/HTTP 80 unless the grant explicitly
+lists custom ports.
 
-This is an outbound transport and resource boundary only. It does not make a
-remote HTTP effect transactional, prove that a timed-out remote operation did
-not complete, or close the separate non-SQL execution-lease race described
-above.
+Rhai `http_post(url, body, idempotency_key)` and
+`http_request(method, url, body, headers, idempotency_key)` overloads allow
+an explicit per-call UUID. When omitted, the broker derives a stable key from
+the semantic request digest; identical requests in one execution therefore
+replay the same effect. Use distinct explicit UUIDs for intentionally repeated
+identical requests.
+
+Mutating methods (POST, PUT, PATCH and DELETE) require a stable host-issued
+execution idempotency key. Each request also has an explicit or deterministic
+per-request key. A tenant/installation-scoped receipt is committed before
+dispatch; completed responses are persisted and replayed, while a conflicting
+key is rejected and a dispatching/ambiguous outcome is never automatically
+resent. The composite key is also sent as the remote `Idempotency-Key` header
+for services that support it. Event and schedule deliveries propagate their
+stable delivery ID into the execution context, so retries address the same
+receipt. GET, HEAD and OPTIONS use a short SQL admission fence but do not create
+effect receipts.
+
+The network request remains outside the SQL transaction. A timeout or process
+failure after dispatch can leave an ambiguous receipt; that is deliberately
+not treated as permission to retry the remote side effect. It requires
+reconciliation rather than automatic replay.
 
 ### SQL capability effect authority
 
 The server composition injects an explicit SQL effect authorizer into the
-structured-data, private-object, and event-outbox brokers. It captures the live execution lease
-before opening the owner transaction, reuses Auth/RBAC tenant/user/session/role
-fences on that transaction for direct user execution, and checks the locked
-credential deadline and lease membership before commit. All structured CRUD,
+structured-data, private-object, event-outbox, HTTP, MCP and secret-handle
+brokers. It captures the live execution lease before opening the owner
+transaction, reuses Auth/RBAC tenant/user/session/role fences on that
+transaction for direct user execution, and checks the locked credential
+deadline and lease membership before commit. Structured data, private objects
+and event outbox use this guard through their owner commits. HTTP dispatch,
+MCP registry calls and secret-handle reads use short fenced admission
+transactions that are closed before network, MCP or secret-provider I/O. All structured CRUD,
 list/index reads and the delete-receipt replay path use the same commit gate. Object metadata
 reads/lists, object put/delete receipts, upload-session creation/claim, chunk
 append, completion transitions and their replay paths use the same guard.
@@ -1642,13 +1727,23 @@ Capture exact selections and generations in one read snapshot; SQL effects
 compare generations after all closure locks. Lifecycle captures its root
 generation separately. This deliberately invalidates leases conservatively
 on scope mutations even when the effective winner does not change.
-Migration 000095 adds the generation column with baseline zero. Drain old
+Migration 000095 adds the generation column with baseline zero; migration
+000107 protects the permanent fence and its generation against ordinary
+SQL deletion, regression, identity rebinding and SQLite replacement. Drain old
 executions, stop old selection/security writers, migrate and deploy all
 writers and effect consumers together; mixed-version writers can bypass the
 fence. No transport change is required. Cross-owner lock-order verification
 remains outstanding. Independent non-server broker
 compositions still need an explicitly supplied authority. Physical object-store
-bytes, secrets, MCP and HTTP remain outside this SQL commit guard.
+bytes, outbound HTTP exchanges and host-only secret-value consumers remain
+outside SQL transactions. Object reads and all capability responses are
+revalidated before release. HTTP mutations use the durable receipt protocol
+above; a completed response is replayed and an unresolved dispatch is never
+automatically repeated. The current artifact MCP surface is an explicit
+read-only registry allowlist; adding a mutating MCP tool requires a durable
+per-call receipt before it can be exposed. Secret handles are read under the
+execution fence, and host-only value use rechecks the exact binding revision
+after resolution and reauthorizes immediately before the consumer.
 See [execution capability lease ADR](../../../../DECISIONS/2026-11-27-artifact-execution-capability-lease.md).
 
 ### Private object capability effect boundary
@@ -1721,3 +1816,63 @@ evidence/release with KEY SHARE NOWAIT. Metadata-only heartbeat updates do not
 acquire a parent fence. Existing FK actions are retained. Retry SQLSTATE 55P03
 from a new transaction; missing/invisible parents fail closed. Source-only
 regressions cover all listed parent classes; no runtime proof yet.
+
+### Durable lifecycle cursor in request module authority (2026-11-27)
+
+The host retains the Modules owner's exact optional `module.lifecycle`
+cursor state (digest and monotonic sequence), plus the active composition
+revision and verified manifest hash. An uncached policy observation brackets
+its evaluation with composition and cursor reads; drift or unreadable evidence
+fails closed. The read-only cursor port sets transaction-local tenant scope,
+never inserts a cursor or locks a writer row, and distinguishes missing from
+issued zero state. The original authenticated scope, including WebSocket lease
+and captured clones, compares the complete owner observation. A canonical
+lifecycle transition/resync ABA is detected even if the final policy digest and
+grants equal those admitted earlier. Conservative invalidation is intentional
+for unrelated tenant lifecycle transitions and first cursor creation.
+
+This is not a transaction-spanning revocation fence. Raw SQL bypass of owner
+transition writers or deletion/recreation of owner generations is not covered
+by the sequence contract; database-level enforcement and PostgreSQL contention
+verification remain open. SQLite source regressions cover read-only absence,
+rollback and cursor ABA without notification; execution is pending.
+
+### Lifecycle cursor continuity integrity
+
+The tenant `module.lifecycle` cursor is durable security authority, not
+disposable consumer progress. The Modules migration prevents ordinary DML
+from deleting, replacing, moving or resetting that cursor, including SQLite
+implicit REPLACE deletes through rowid or alternate UUID representations.
+New lifecycle cursors start at zero with no digest; existing legacy
+sequence-zero digests are preserved. An advance requires the exact next
+integer sequence and a different valid digest. Exact no-op writes remain
+legal. PostgreSQL TRUNCATE is rejected for the cursor table because it would
+bypass per-row history; other consumers retain normal row mutation semantics.
+Install with old writers drained, validate existing rows and reject
+inconsistent identity/sequence evidence rather than reconstruct history.
+Lifecycle cursors persist even after tenant removal; do not reuse tenant IDs.
+The owner cursor remains the source of truth. No new generation table.
+This does not couple direct tenant_modules edits to the cursor or prove that
+a manually supplied successor digest describes the current policy; the
+existing content observation remains necessary. Privileged DDL, restores
+and pre-cutover lost history are not covered. Source regressions unrun.
+
+### Static intent physical change witness (2026-11-27)
+
+Migration `m20261127_000105_static_intent_authority_generation` installs a permanent per-tenant generation maintained transactionally by `tenant_modules` DML triggers. It complements, rather than changes, the lifecycle event cursor: INSERT/DELETE and changed enablement advance the witness; settings-only updates do not. SQLite additionally advances on override ID changes and rejects cross-tenant implicit REPLACE, including rowid conflicts. PostgreSQL forbids TRUNCATE of intent or witness history; both backends reject witness reset, deletion, identity replacement and overflow. Zero is the cutover baseline, not reconstructed history. No tenant FK removes witness history on deletion. RBAC uncached observations bracket policy evaluation with this owner-issued generation in addition to the lifecycle cursor and composition identity. A completed raw-DML ABA invalidates admitted scope and WebSocket leases, without event delivery. The witness is not a policy engine or event producer. DDL/privileged trigger bypass, database restore, composition raw-DML ABA and commit-time authorization fences remain distinct boundaries. Deployment must apply migrations before the new auth reader. Regression sources authored, not executed.
+
+### Artifact security receipt key admission
+
+Migration 000106 adds a PostgreSQL nonwaiting transaction advisory gate for
+each global artifact-security receipt UUID, including ordinary INSERT,
+UPDATE and DELETE. New reservations take the receipt relation write mode
+with NOWAIT after the epoch (if needed); replay reads take ACCESS SHARE
+NOWAIT without taking the epoch. A busy key aborts the statement (55P03);
+roll back the entire owner transaction before retrying. SQLite keeps its
+serialized writer. This does not protect arbitrary explicit tuple locks,
+privileged DDL or other receipt tables. Drain old writers for cutover;
+source contention regressions are authored, not executed.
+
+### Exact durable security epoch advancement
+
+Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.

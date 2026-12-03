@@ -41,6 +41,8 @@ interface RbacViewProps {
   initialPermissionsError?: string | null;
   token?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
+  expectedSessionId?: string | null;
 }
 
 export function RbacView({
@@ -49,7 +51,9 @@ export function RbacView({
   initialError = null,
   initialPermissionsError = null,
   token,
-  tenantSlug
+  tenantSlug,
+  tenantId,
+  expectedSessionId
 }: RbacViewProps) {
   const t = useTranslations('rbac');
   const [roles, setRoles] = React.useState<RoleInfo[]>(initialRoles);
@@ -81,7 +85,7 @@ export function RbacView({
       return;
     }
     let active = true;
-    listPlatformPermissions({ token, tenantSlug })
+    listPlatformPermissions({ token, tenantSlug, tenantId, expectedSessionId })
       .then((items) => {
         if (active) {
           setPlatformPermissions(items ?? []);
@@ -103,6 +107,8 @@ export function RbacView({
   }, [
     token,
     tenantSlug,
+    tenantId,
+    expectedSessionId,
     initialPlatformPermissions.length,
     initialPermissionsError
   ]);
@@ -111,8 +117,8 @@ export function RbacView({
     setRetrying(true);
     try {
       const [rolesRes, catalogRes] = await Promise.allSettled([
-        listRoles({ token, tenantSlug }),
-        listPlatformPermissions({ token, tenantSlug })
+        listRoles({ token, tenantSlug, tenantId, expectedSessionId }),
+        listPlatformPermissions({ token, tenantSlug, tenantId, expectedSessionId })
       ]);
       if (rolesRes.status === 'fulfilled') {
         setRoles(rolesRes.value);
@@ -273,6 +279,8 @@ export function RbacView({
         onCreated={handleRoleCreated}
         token={token}
         tenantSlug={tenantSlug}
+        tenantId={tenantId}
+        expectedSessionId={expectedSessionId}
       />
 
       {/* Edit Role & Permissions Dialog */}
@@ -284,6 +292,8 @@ export function RbacView({
         onUpdated={handleRoleUpdated}
         token={token}
         tenantSlug={tenantSlug}
+        tenantId={tenantId}
+        expectedSessionId={expectedSessionId}
       />
 
       {/* Delete Role Confirmation Dialog */}
@@ -294,6 +304,8 @@ export function RbacView({
         onDeleted={handleRoleDeleted}
         token={token}
         tenantSlug={tenantSlug}
+        tenantId={tenantId}
+        expectedSessionId={expectedSessionId}
       />
 
       {/* Assign Role to User Dialog */}
@@ -304,6 +316,8 @@ export function RbacView({
         defaultRoleSlug={assignRoleSlug}
         token={token}
         tenantSlug={tenantSlug}
+        tenantId={tenantId}
+        expectedSessionId={expectedSessionId}
       />
     </div>
   );

@@ -1,5 +1,5 @@
 use crate::module_cli_args::cli_option_value;
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::collections::HashSet;
 
 /// Architectural roles are distinct even when their output is a Rust crate.
@@ -59,7 +59,10 @@ pub struct ScaffoldOptions {
     pub category: String,
     pub with_db: bool,
     pub entity: Option<String>,
+    pub local_records: bool,
+    pub fba_resource: Option<String>,
     pub admin_resource: Option<String>,
+    pub with_public_cache: bool,
     pub ui: ScaffoldUi,
     pub dry_run: bool,
     pub skip_server_wire: bool,
@@ -84,6 +87,7 @@ fn validate_scaffold_arguments(args: &[String]) -> Result<()> {
                 | "--ui"
                 | "--entity"
                 | "--admin-resource"
+                | "--fba-resource"
         );
         let is_switch = matches!(
             flag,
@@ -92,6 +96,8 @@ fn validate_scaffold_arguments(args: &[String]) -> Result<()> {
                 | "--skip-validate"
                 | "--no-db"
                 | "--with-db"
+                | "--local-records"
+                | "--with-public-cache"
                 | "--no-ui"
                 | "--with-ui"
         );
@@ -203,7 +209,9 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
             entity.len() <= 32
                 && entity.split('_').all(|part| {
                     part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                        && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                        && part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
                 })
                 && slug.len() <= 40,
             "Persisted scaffolds require a snake_case entity of up to 32 bytes and a module slug of up to 40 bytes"
@@ -265,6 +273,32 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         ScaffoldUi::None
     };
 
+    anyhow::ensure!(
+        ui != ScaffoldUi::Dual || entity.is_none() || skip_server_wire || admin_resource.is_some(),
+        "A persisted dual workspace requires --admin-resource for its admin surface"
+    );
+    let with_public_cache = args.iter().any(|arg| arg == "--with-public-cache");
+    anyhow::ensure!(
+        !with_public_cache || (ui.has_storefront() && entity.is_some() && !skip_server_wire),
+        "--with-public-cache requires a mounted storefront and --with-db --entity <name>"
+    );
+    let local_records = args.iter().any(|arg| arg == "--local-records");
+    validate_local_records(
+        local_records,
+        with_db && entity.is_some(),
+        ui,
+        admin_resource.is_some(),
+    )?;
+
+    let fba_resource = cli_option_value(args, "--fba-resource");
+    validate_fba(
+        with_db && entity.is_some(),
+        ui,
+        admin_resource.as_deref(),
+        fba_resource.as_deref(),
+        skip_server_wire,
+    )?;
+
     Ok(Some(ScaffoldOptions {
         profile,
         slug,
@@ -273,12 +307,61 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         category,
         with_db,
         entity,
+        local_records,
+        fba_resource,
         admin_resource,
+        with_public_cache,
         ui,
         dry_run,
         skip_server_wire,
         skip_validate,
     }))
+}
+
+pub(super) fn validate_local_records(
+    local: bool,
+    persisted: bool,
+    ui: ScaffoldUi,
+    admin_resource: bool,
+) -> Result<()> {
+    anyhow::ensure!(
+        !local || (persisted && ui == ScaffoldUi::None && !admin_resource),
+        "--local-records requires --with-db --entity <name> and generates a headless owner without --admin-resource"
+    );
+    Ok(())
+}
+
+pub(super) fn validate_fba(
+    persisted: bool,
+    ui: ScaffoldUi,
+    admin_resource: Option<&str>,
+    resource: Option<&str>,
+    skip_server_wire: bool,
+) -> Result<()> {
+    if let Some(resource) = resource {
+        anyhow::ensure!(
+            persisted,
+            "--fba-resource requires --with-db --entity <name>"
+        );
+        anyhow::ensure!(
+            (!ui.has_admin() || admin_resource.is_some())
+                && admin_resource.is_none_or(|admin| admin == resource && !skip_server_wire),
+            "FBA administration requires a wired --admin-resource matching --fba-resource"
+        );
+        anyhow::ensure!(
+            !ui.has_storefront() || !skip_server_wire,
+            "--fba-resource with a storefront requires server wiring"
+        );
+        anyhow::ensure!(
+            resource
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_uppercase)
+                && resource.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+            "--fba-resource must name a platform Rust Resource variant"
+        );
+    }
+    Ok(())
 }
 
 impl ScaffoldOptions {
@@ -292,12 +375,41 @@ impl ScaffoldOptions {
         format!("rustok-{}", self.kebab_name())
     }
 
+    pub(super) fn has_publication(&self) -> bool {
+        self.entity.is_some() && !self.local_records
+    }
+
+    pub(super) fn has_embedded_projections(&self) -> bool {
+        self.has_publication() && self.fba_resource.is_none()
+    }
+
     pub(super) fn has_record_admin(&self) -> bool {
         self.ui.has_admin() && self.admin_resource.is_some()
     }
 
     pub(super) fn mounts_record_admin(&self) -> bool {
-        self.ui == ScaffoldUi::Admin && self.has_record_admin()
+        self.has_record_admin()
+    }
+
+    pub(super) fn mounts_record_storefront(&self) -> bool {
+        self.ui.has_storefront() && self.entity.is_some() && !self.skip_server_wire
+    }
+
+    pub(super) fn has_record_graphql(&self) -> bool {
+        self.fba_resource.is_none()
+            && (self.admin_resource.is_some() || self.mounts_record_storefront())
+    }
+
+    pub(super) fn has_fba_public_graphql(&self) -> bool {
+        self.has_publication() && self.fba_resource.is_some() && !self.skip_server_wire
+    }
+
+    pub(super) fn has_fba_admin(&self) -> bool {
+        self.has_fba_public_graphql() && self.admin_resource.is_some()
+    }
+
+    pub(super) fn has_graphql(&self) -> bool {
+        self.has_record_graphql() || self.has_fba_public_graphql()
     }
 }
 
@@ -318,13 +430,26 @@ pub fn print_scaffold_usage() {
     println!("  --category <cat>         Marketplace category (default: 'collaboration')");
     println!("  --no-db                  No storage schema (default)");
     println!("  --with-db --entity <name>  Generate a tenant-owned record with localized titles");
-    println!("  --admin-resource <Variant>  Generate authenticated admin GraphQL operations for that platform permission resource");
+    println!("  --local-records          Generate the embedded localized record owner");
     println!(
-        "  --ui <mode>              none (default), admin, storefront, dual; creates unmounted Leptos FFA crates"
+        "  --fba-resource <Variant> Add the standalone FBA record service for that permission resource"
     );
-    println!("  --with-ui                Alias for --ui dual; draft crates are created unmounted");
+    println!(
+        "  --with-public-cache      Enable the platform cache for generated storefront details"
+    );
+    println!(
+        "  --admin-resource <Variant>  Generate authenticated admin GraphQL operations for that platform permission resource"
+    );
+    println!(
+        "  --ui <mode>              none (default), admin, storefront, dual; mounts implemented record surfaces"
+    );
+    println!(
+        "  --with-ui                Alias for --ui dual; persisted dual requires --admin-resource"
+    );
     println!("  --no-ui                  Explicit headless module (same as default)");
-    println!("  --skip-server-wire       Leave server and distribution wiring unchanged");
+    println!(
+        "  --skip-server-wire       Leave server, distribution and composed migrations unchanged"
+    );
     println!("  --skip-validate          Skip post-scaffold contract validation");
     println!(
         "  --dry-run                Show source and registration diffs and apply preconditions"
@@ -411,6 +536,108 @@ mod tests {
         assert_eq!(request.profile, ScaffoldProfile::NativeModule);
         assert!(!request.with_db);
         assert_eq!(request.ui, ScaffoldUi::None);
+    }
+
+    #[test]
+    fn fba_requires_persistence_and_accepts_the_wired_public_storefront() {
+        let full = [
+            "example",
+            "--with-db",
+            "--entity",
+            "note",
+            "--fba-resource",
+            "Posts",
+        ];
+        let compact = [&full[..], &["--local-records"]].concat();
+        assert_eq!(
+            parse(&compact).unwrap().fba_resource.as_deref(),
+            Some("Posts")
+        );
+        assert_eq!(parse(&full).unwrap().fba_resource.as_deref(), Some("Posts"));
+        let storefront = [&full[..], &["--ui", "storefront"]].concat();
+        let options = parse(&storefront).unwrap();
+        assert!(options.mounts_record_storefront() && options.has_fba_public_graphql());
+        assert!(!options.has_record_graphql());
+        let cached = [storefront.as_slice(), &["--with-public-cache"]].concat();
+        assert!(parse(&cached).unwrap().with_public_cache);
+        for unavailable in ["--local-records", "--skip-server-wire"] {
+            assert!(parse(&[storefront.as_slice(), &[unavailable]].concat()).is_err());
+        }
+        let mismatch = [&full[..], &["--admin-resource", "Pages"]].concat();
+        assert!(parse(&mismatch).is_err());
+        for surface in ["admin", "dual"] {
+            let admin = [&full[..], &["--admin-resource", "Posts", "--ui", surface]].concat();
+            let options = parse(&admin).unwrap();
+            assert!(options.mounts_record_admin() && options.has_fba_admin());
+            assert!(!options.has_record_graphql());
+        }
+        assert!(parse(&[&full[..], &["--ui", "admin"]].concat()).is_err());
+        let invalid = [
+            "example",
+            "--with-db",
+            "--entity",
+            "note",
+            "--fba-resource",
+            "posts",
+        ];
+        assert!(parse(&invalid).is_err());
+        assert!(parse(&["example", "--fba-resource", "Posts"]).is_err());
+    }
+
+    #[test]
+    fn local_records_require_persistence_without_published_routes() {
+        let base = [
+            "example",
+            "--with-db",
+            "--entity",
+            "note",
+            "--local-records",
+        ];
+        let options = parse(&base).unwrap();
+        assert!(options.local_records);
+        assert!(!options.has_record_graphql());
+        for conflict in [
+            ["--ui", "admin"],
+            ["--ui", "storefront"],
+            ["--admin-resource", "Posts"],
+        ] {
+            let request = [&base[..], &conflict[..]].concat();
+            assert!(
+                parse(&request)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("--local-records")
+            );
+        }
+        assert!(parse(&["example", "--local-records"]).is_err());
+    }
+
+    #[test]
+    fn public_cache_is_selected_only_for_a_mounted_record_storefront() {
+        let storefront = [
+            "example",
+            "--with-db",
+            "--entity",
+            "article",
+            "--ui",
+            "storefront",
+        ];
+        assert!(!parse(&storefront).unwrap().with_public_cache);
+        let enabled = [&storefront[..], &["--with-public-cache"]].concat();
+        assert!(parse(&enabled).unwrap().with_public_cache);
+        let unwired = [&enabled[..], &["--skip-server-wire"]].concat();
+        assert!(parse(&unwired).is_err());
+        assert!(
+            parse(&[
+                "example",
+                "--with-db",
+                "--entity",
+                "article",
+                "--with-public-cache"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

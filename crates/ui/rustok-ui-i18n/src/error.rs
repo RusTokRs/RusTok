@@ -67,6 +67,12 @@ pub enum BundleBuildError {
     },
     /// The configured default locale has no exact catalog entry.
     MissingDefaultLocale { locale: String },
+    /// One FTL resource exceeds the supported source byte length.
+    ResourceTooLarge { locale: String, length: usize, max_bytes: usize },
+    /// Aggregate declared source bytes exceed the supported catalog envelope.
+    CatalogTooLarge { length: usize, max_bytes: usize },
+    /// Too many locale/source pairs were supplied, including duplicates.
+    TooManyCatalogDeclarations { count: usize, max_count: usize },
     /// The FTL resource syntax is invalid.
     FluentParse { locale: String, errors: Vec<String> },
     /// Failed to add resource to bundle.
@@ -101,6 +107,13 @@ pub enum BundleBuildError {
         expected: Vec<String>,
         actual: Vec<String>,
     },
+    /// A public message or attribute identifier cannot be addressed by runtime lookup.
+    InvalidEntryIdentifier {
+        locale: String,
+        message: String,
+        attribute: Option<String>,
+        reason: MessageKeyError,
+    },
     /// A Fluent message or term identifier is duplicated in one resource.
     DuplicateEntry { locale: String, entry: String },
     /// A message/term pattern references an entry that does not exist.
@@ -109,6 +122,27 @@ pub enum BundleBuildError {
         message: String,
         reference: String,
     },
+    /// A pattern calls a Fluent function not registered by this runtime.
+    UnsupportedFunction {
+        locale: String,
+        message: String,
+        function: String,
+    },
+    /// A term invocation supplies positional arguments that Fluent cannot bind.
+    InvalidTermArguments { locale: String, message: String },
+    /// Legacy diagnostic for the unpatched Fluent 0.16 term-scope bug.
+    /// Retained for public API compatibility; the current resolver restores scope
+    /// and resource admission no longer emits this variant.
+    UnsafeTermScope { locale: String, term: String },
+    /// A select expression contains multiple variants with the same key.
+    DuplicateVariantKey { locale: String, message: String },
+    /// A pattern contains an unsafe number literal or unsupported NUMBER options.
+    InvalidNumber { locale: String, message: String },
+    /// A pattern contains an invalid DATETIME literal or unsupported options.
+    InvalidDateTime { locale: String, message: String },
+    /// A resource exceeds the bounded work budget for expanded variable schemas.
+    /// The diagnostic does not retain the variable name or source payload.
+    SchemaExpansionLimit { locale: String, max_units: usize },
     /// A message/term reference graph contains a cycle.
     CyclicReference { locale: String, reference: String },
 }
@@ -134,6 +168,18 @@ impl fmt::Display for BundleBuildError {
                     "Default locale '{locale}' is not present in the Fluent catalog"
                 )
             }
+            Self::ResourceTooLarge { locale, length, max_bytes } => write!(
+                f,
+                "FTL resource for locale '{locale}' has {length} bytes, exceeding {max_bytes}"
+            ),
+            Self::CatalogTooLarge { length, max_bytes } => write!(
+                f,
+                "FTL catalog has {length} declared source bytes, exceeding {max_bytes}"
+            ),
+            Self::TooManyCatalogDeclarations { count, max_count } => write!(
+                f,
+                "FTL catalog has {count} declarations, exceeding {max_count}"
+            ),
             Self::FluentParse { locale, errors } => {
                 write!(f, "Fluent parse errors for locale '{locale}': {errors:?}")
             }
@@ -191,6 +237,16 @@ impl fmt::Display for BundleBuildError {
                     "Message attribute schema mismatch for '{message}.{attribute}' in locale '{locale}': expected variables {expected:?}, got {actual:?}"
                 )
             }
+            Self::InvalidEntryIdentifier { locale, message, attribute, reason } => {
+                match attribute {
+                    Some(attribute) => write!(
+                        f, "Invalid Fluent attribute '{message}.{attribute}' in locale '{locale}': {reason}"
+                    ),
+                    None => write!(
+                        f, "Invalid Fluent message '{message}' in locale '{locale}': {reason}"
+                    ),
+                }
+            }
             Self::DuplicateEntry { locale, entry } => {
                 write!(f, "Duplicate Fluent entry '{entry}' in locale '{locale}'")
             }
@@ -204,6 +260,36 @@ impl fmt::Display for BundleBuildError {
                     "Fluent pattern '{message}' in locale '{locale}' references missing entry '{reference}'"
                 )
             }
+            Self::UnsupportedFunction {
+                locale,
+                message,
+                function,
+            } => write!(
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' calls unsupported function '{function}'"
+            ),
+            Self::InvalidTermArguments { locale, message } => write!(
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' supplies unsupported positional term arguments"
+            ),
+            Self::UnsafeTermScope { locale, term } => write!(
+                f,
+                "Fluent term '{term}' in locale '{locale}' can read variables after a nested term clears its local arguments"
+            ),
+            Self::DuplicateVariantKey { locale, message } => write!(
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' contains a duplicate select variant key"
+            ),
+            Self::InvalidNumber { locale, message } => write!(
+                f, "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"
+            ),
+            Self::InvalidDateTime { locale, message } => write!(
+                f, "Fluent pattern '{message}' in locale '{locale}' contains an invalid DATETIME call"
+            ),
+            Self::SchemaExpansionLimit { locale, max_units } => write!(
+                f,
+                "Fluent schema expansion for locale '{locale}' exceeds the {max_units}-unit budget"
+            ),
             Self::CyclicReference { locale, reference } => {
                 write!(
                     f,
@@ -248,6 +334,14 @@ pub enum I18nError {
         key: String,
         errors: Vec<fluent_bundle::FluentError>,
     },
+    /// A caller supplied Fluent's internal error sentinel as an argument.
+    InvalidArgument { locale: String, key: String },
+    /// A numeric argument exceeds Fluent's supported decimal/plural operand contract.
+    InvalidNumericArgument { locale: String, key: String },
+    /// A registered NUMBER function or numeric formatter could not produce a value.
+    NumericFormattingFailed { locale: String, key: String },
+    /// A registered DATETIME function could not format the supplied date/time.
+    DateTimeFormattingFailed { locale: String, key: String },
     /// Message key is invalid.
     InvalidMessageKey {
         key: String,
@@ -287,6 +381,18 @@ impl fmt::Display for I18nError {
                     "Formatting errors for message '{key}' in locale '{locale}': {errors:?}"
                 )
             }
+            Self::InvalidArgument { locale, key } => write!(
+                f, "Invalid argument for message '{key}' in locale '{locale}'"
+            ),
+            Self::InvalidNumericArgument { locale, key } => write!(
+                f, "Invalid numeric argument for message '{key}' in locale '{locale}'"
+            ),
+            Self::NumericFormattingFailed { locale, key } => write!(
+                f, "Numeric formatting failed for message '{key}' in locale '{locale}'"
+            ),
+            Self::DateTimeFormattingFailed { locale, key } => write!(
+                f, "Date/time formatting failed for message '{key}' in locale '{locale}'"
+            ),
             Self::InvalidMessageKey { key, reason } => {
                 if key.is_empty() {
                     write!(f, "Invalid message key: {reason}")

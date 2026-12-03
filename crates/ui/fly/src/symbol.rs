@@ -126,6 +126,17 @@ fn apply_symbol_command_inner(
             },
         )?;
     }
+    // Preserve malformed catalog source instead of treating a non-array block as empty.
+    if document
+        .project()
+        .extensions
+        .get(FLY_SYMBOLS_FIELD)
+        .is_some_and(|block| !block.is_array())
+    {
+        return Err(FlyError::InvalidSymbolReference(format!(
+            "{FLY_SYMBOLS_FIELD} must be an array"
+        )));
+    }
 
     match command {
         SymbolCommand::Upsert { symbol } => {
@@ -135,33 +146,90 @@ fn apply_symbol_command_inner(
                 )
             })?;
             validate_definition(&descriptor)?;
-            for asset in &descriptor.assets {
-                let asset_descriptor = crate::AssetDescriptor::from_value(asset.clone())
-                    .ok_or_else(|| {
+
+            // A symbol asset id shares the page-wide asset namespace. Never overwrite a
+            // different page asset or capture a dangling page reference when importing a
+            // definition; remap the symbol and its component references as one unit.
+            let mut symbol_assets = descriptor.assets.clone();
+            let mut symbol_components = descriptor.components.clone();
+            let mut existing_asset_references = BTreeSet::new();
+            for page in &document.project().pages {
+                if let Some(root) = page.component.as_ref() {
+                    crate::fragment::collect_component_asset_ids(
+                        root,
+                        &mut existing_asset_references,
+                    );
+                }
+            }
+            for (_, entry) in SymbolDescriptor::entries_from_document(document) {
+                if let Some(existing) = SymbolDescriptor::from_value(&entry)
+                    && existing.id != descriptor.id
+                {
+                    existing_asset_references.extend(symbol_asset_dangling_references(&existing));
+                }
+            }
+            let mut asset_id_generator = crate::SequentialIdGenerator::new("fly-symbol-asset");
+            crate::fragment::remap_fragment_asset_ids(
+                &mut symbol_assets,
+                &mut symbol_components,
+                &document.project().assets,
+                &existing_asset_references,
+                &mut asset_id_generator,
+            )?;
+
+            let mut stored_symbol = symbol.clone();
+            let stored_object = stored_symbol.as_object_mut().ok_or_else(|| {
+                FlyError::InvalidSymbolReference("symbol definition must be an object".to_string())
+            })?;
+            stored_object.insert("assets".to_string(), Value::Array(symbol_assets.clone()));
+            stored_object.insert(
+                "components".to_string(),
+                serde_json::to_value(&symbol_components)
+                    .map_err(|error| FlyError::Encode(error.to_string()))?,
+            );
+            let stored_descriptor =
+                SymbolDescriptor::from_value(&stored_symbol).ok_or_else(|| {
+                    FlyError::InvalidSymbolReference(
+                        "remapped symbol definition is invalid".to_string(),
+                    )
+                })?;
+            validate_definition(&stored_descriptor)?;
+
+            let mut merged_assets = document.project().assets.clone();
+            for raw in &symbol_assets {
+                let asset_descriptor =
+                    crate::AssetDescriptor::from_value(raw.clone()).ok_or_else(|| {
                         FlyError::InvalidAssetReference(
                             "symbol asset must be an object with src, source, or url".to_string(),
                         )
                     })?;
-                if let Some(index) = document.project().assets.iter().position(|candidate| {
-                    crate::AssetDescriptor::from_value(candidate.clone())
+                let existing = merged_assets.iter().find(|candidate| {
+                    crate::AssetDescriptor::from_value((*candidate).clone())
                         .is_some_and(|candidate| candidate.id == asset_descriptor.id)
-                }) {
-                    document.project_mut().assets[index] = asset.clone();
+                });
+                if let Some(existing) = existing {
+                    if existing != raw {
+                        return Err(FlyError::InvalidAssetReference(format!(
+                            "symbol asset id `{}` conflicts with an existing project asset",
+                            asset_descriptor.id
+                        )));
+                    }
                 } else {
-                    document.project_mut().assets.push(asset.clone());
+                    merged_assets.push(raw.clone());
                 }
             }
+            document.project_mut().assets = merged_assets;
+
             let mut entries: Vec<Value> = SymbolDescriptor::entries_from_document(document)
                 .into_iter()
                 .map(|(_, entry)| entry)
                 .collect();
             if let Some(index) = entries.iter().position(|entry| {
-                SymbolDescriptor::from_value(entry)
-                    .is_some_and(|existing| existing.id == descriptor.id)
+                entry.get("id").and_then(Value::as_str) == Some(descriptor.id.as_str())
             }) {
-                entries[index] = symbol.clone();
+                entries[index] = stored_symbol;
             } else {
-                entries.push(symbol.clone());
+                entries.push(stored_symbol);
             }
             if entries.len() > MAX_SYMBOL_DEFINITIONS {
                 return Err(FlyError::InvalidSymbolReference(format!(
@@ -169,10 +237,9 @@ fn apply_symbol_command_inner(
                 )));
             }
             set_symbol_descriptors(document, entries);
-            let cycles = detect_symbol_cycles(&SymbolDescriptor::catalog_from_document(document));
-            if let Some(cycle) = cycles.first() {
-                return Err(FlyError::SymbolCycle(cycle.clone()));
-            }
+            // Validate the complete catalog, not only cycles: a direct caller of this
+            // public command API must not be able to commit a dangling nested reference.
+            strict_catalog(document)?;
             Ok(())
         }
         SymbolCommand::Remove { symbol_id } => {
@@ -181,12 +248,10 @@ fn apply_symbol_command_inner(
                 .map(|(_, entry)| entry)
                 .collect();
             let before = entries.len();
-            let mut referenced = 0usize;
-            document.project().visit_components(|component, _, _| {
-                if component.symbol_id.as_deref() == Some(symbol_id.as_str()) {
-                    referenced += 1;
-                }
-            });
+            let referenced = symbol_instances_in_document(document)
+                .iter()
+                .filter(|instance| instance.symbol_id.as_deref() == Some(symbol_id.as_str()))
+                .count();
             if referenced > 0 {
                 return Err(FlyError::InvalidSymbolReference(format!(
                     "cannot remove symbol `{symbol_id}`; {referenced} instance(s) still reference it"
@@ -215,6 +280,7 @@ fn apply_symbol_command_inner(
                 return Err(FlyError::SymbolNotFound(symbol_id.clone()));
             }
             set_symbol_descriptors(document, retained);
+            strict_catalog(document)?;
             Ok(())
         }
     }
@@ -244,10 +310,7 @@ enum SymbolComponentRef<'a> {
     Opaque(&'a Value),
 }
 
-fn push_opaque_symbol_children<'a>(
-    value: &'a Value,
-    pending: &mut Vec<SymbolComponentRef<'a>>,
-) {
+fn push_opaque_symbol_children<'a>(value: &'a Value, pending: &mut Vec<SymbolComponentRef<'a>>) {
     match value {
         Value::Array(children) => {
             pending.extend(children.iter().map(SymbolComponentRef::Opaque));
@@ -269,6 +332,388 @@ fn push_opaque_symbol_node_children<'a>(
     }
 }
 
+/// A symbol marker found on a typed or opaque component node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SymbolInstanceInfo {
+    pub(crate) path: String,
+    pub(crate) component_id: Option<String>,
+    pub(crate) symbol_id: Option<String>,
+    pub(crate) has_children: bool,
+    pub(crate) malformed_symbol_id: bool,
+}
+
+fn validate_symbol_component_ids(
+    component: &ComponentNode,
+    symbol_id: &str,
+    ids: &mut BTreeSet<String>,
+    path: &str,
+) -> FlyResult<()> {
+    match component {
+        ComponentNode::Object(object) => {
+            if let Some(id) = object.id.as_deref() {
+                validate_symbol_component_id(id, symbol_id, ids, path)?;
+            }
+            match &object.components {
+                crate::ComponentChildren::Nodes(children) => {
+                    for (index, child) in children.iter().enumerate() {
+                        validate_symbol_component_ids(
+                            child,
+                            symbol_id,
+                            ids,
+                            &format!("{path}.components[{index}]"),
+                        )?;
+                    }
+                }
+                crate::ComponentChildren::Opaque(raw) => {
+                    validate_opaque_symbol_component_ids(
+                        raw,
+                        symbol_id,
+                        ids,
+                        &format!("{path}.components"),
+                    )?;
+                }
+            }
+        }
+        ComponentNode::Opaque(raw) => {
+            validate_opaque_symbol_component_ids(raw, symbol_id, ids, path)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_opaque_symbol_component_ids(
+    value: &Value,
+    symbol_id: &str,
+    ids: &mut BTreeSet<String>,
+    path: &str,
+) -> FlyResult<()> {
+    match value {
+        Value::Array(children) => {
+            for (index, child) in children.iter().enumerate() {
+                validate_opaque_symbol_component_ids(
+                    child,
+                    symbol_id,
+                    ids,
+                    &format!("{path}[{index}]"),
+                )?;
+            }
+        }
+        Value::Object(object) => {
+            if let Some(raw_id) = object.get("id") {
+                let id = raw_id.as_str().ok_or_else(|| {
+                    FlyError::InvalidSymbolReference(format!(
+                        "symbol `{symbol_id}` contains a non-string component id at {path}"
+                    ))
+                })?;
+                validate_symbol_component_id(id, symbol_id, ids, path)?;
+            }
+            if let Some(children) = object.get("components") {
+                validate_opaque_symbol_component_ids(
+                    children,
+                    symbol_id,
+                    ids,
+                    &format!("{path}.components"),
+                )?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_symbol_component_id(
+    id: &str,
+    symbol_id: &str,
+    ids: &mut BTreeSet<String>,
+    path: &str,
+) -> FlyResult<()> {
+    validate_identifier(id).map_err(|reason| {
+        FlyError::InvalidSymbolReference(format!(
+            "symbol `{symbol_id}` component id `{id}` at {path} is invalid: {reason}"
+        ))
+    })?;
+    if !ids.insert(id.to_string()) {
+        return Err(FlyError::InvalidSymbolReference(format!(
+            "symbol `{symbol_id}` contains duplicate component id `{id}`"
+        )));
+    }
+    Ok(())
+}
+
+fn collect_symbol_instances_from_components(
+    components: &[ComponentNode],
+    path: &str,
+    instances: &mut Vec<SymbolInstanceInfo>,
+) {
+    for (index, component) in components.iter().enumerate() {
+        collect_symbol_instances_from_node(component, &format!("{path}[{index}]"), instances);
+    }
+}
+
+fn collect_symbol_instances_from_node(
+    component: &ComponentNode,
+    path: &str,
+    instances: &mut Vec<SymbolInstanceInfo>,
+) {
+    match component {
+        ComponentNode::Object(object) => {
+            if let Some(symbol_id) = object.symbol_id.as_ref() {
+                instances.push(SymbolInstanceInfo {
+                    path: path.to_string(),
+                    component_id: object.id.clone(),
+                    symbol_id: Some(symbol_id.clone()),
+                    has_children: !object.components.is_empty(),
+                    malformed_symbol_id: false,
+                });
+            }
+            match &object.components {
+                crate::ComponentChildren::Nodes(children) => {
+                    collect_symbol_instances_from_components(
+                        children,
+                        &format!("{path}.components"),
+                        instances,
+                    );
+                }
+                crate::ComponentChildren::Opaque(children) => {
+                    collect_opaque_symbol_instances(
+                        children,
+                        &format!("{path}.components"),
+                        instances,
+                    );
+                }
+            }
+        }
+        ComponentNode::Opaque(raw) => {
+            collect_opaque_symbol_instances(raw, path, instances);
+        }
+    }
+}
+
+fn collect_opaque_symbol_instances(
+    value: &Value,
+    path: &str,
+    instances: &mut Vec<SymbolInstanceInfo>,
+) {
+    match value {
+        Value::Array(children) => {
+            for (index, child) in children.iter().enumerate() {
+                collect_opaque_symbol_instances(child, &format!("{path}[{index}]"), instances);
+            }
+        }
+        Value::Object(object) => {
+            if let Some(marker) = object.get("symbolId").filter(|value| !value.is_null()) {
+                let symbol_id = marker.as_str().map(ToString::to_string);
+                let has_children =
+                    object
+                        .get("components")
+                        .is_some_and(|children| match children {
+                            Value::Array(children) => !children.is_empty(),
+                            Value::Null => false,
+                            _ => true,
+                        });
+                instances.push(SymbolInstanceInfo {
+                    path: path.to_string(),
+                    component_id: object
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string),
+                    malformed_symbol_id: symbol_id.is_none(),
+                    symbol_id,
+                    has_children,
+                });
+            }
+            if let Some(children) = object.get("components") {
+                collect_opaque_symbol_instances(children, &format!("{path}.components"), instances);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn symbol_instances_in_document(document: &ProjectDocument) -> Vec<SymbolInstanceInfo> {
+    let mut instances = Vec::new();
+    for (page_index, page) in document.project().pages.iter().enumerate() {
+        if let Some(root) = page.component.as_ref() {
+            collect_symbol_instances_from_node(
+                root,
+                &format!("pages[{page_index}].component"),
+                &mut instances,
+            );
+        }
+    }
+    instances
+}
+
+fn symbol_instance_facts_in_components(components: &[ComponentNode]) -> Vec<SymbolInstanceInfo> {
+    let mut instances = Vec::new();
+    collect_symbol_instances_from_components(components, "components", &mut instances);
+    instances
+}
+
+pub(crate) fn symbol_asset_dangling_references(descriptor: &SymbolDescriptor) -> BTreeSet<String> {
+    let mut references = BTreeSet::new();
+    for component in &descriptor.components {
+        crate::fragment::collect_component_asset_ids(component, &mut references);
+    }
+    for raw in &descriptor.assets {
+        if let Some(asset) = crate::AssetDescriptor::from_value(raw.clone()) {
+            references.remove(&asset.id);
+        }
+    }
+    references
+}
+
+fn count_component_node(component: &ComponentNode) -> usize {
+    match component {
+        ComponentNode::Object(object) => {
+            1usize.saturating_add(count_component_children(&object.components))
+        }
+        ComponentNode::Opaque(value) => count_opaque_component_node(value),
+    }
+}
+
+fn count_component_children(children: &crate::ComponentChildren) -> usize {
+    match children {
+        crate::ComponentChildren::Nodes(children) => children
+            .iter()
+            .map(count_component_node)
+            .fold(0usize, usize::saturating_add),
+        crate::ComponentChildren::Opaque(value) => count_opaque_component_children(value),
+    }
+}
+
+fn count_opaque_component_children(value: &Value) -> usize {
+    match value {
+        Value::Array(children) => children
+            .iter()
+            .map(count_opaque_component_node)
+            .fold(0usize, usize::saturating_add),
+        Value::Object(_) => count_opaque_component_node(value),
+        Value::Null => 0,
+        _ => 1,
+    }
+}
+
+fn count_opaque_component_node(value: &Value) -> usize {
+    match value {
+        Value::Array(children) => children
+            .iter()
+            .map(count_opaque_component_node)
+            .fold(0usize, usize::saturating_add),
+        Value::Object(object) => 1usize.saturating_add(
+            object
+                .get("components")
+                .map(count_opaque_component_children)
+                .unwrap_or_default(),
+        ),
+        _ => 1,
+    }
+}
+
+fn count_document_component_nodes(document: &ProjectDocument) -> usize {
+    document
+        .project()
+        .pages
+        .iter()
+        .filter_map(|page| page.component.as_ref())
+        .map(count_component_node)
+        .fold(0usize, usize::saturating_add)
+}
+
+fn validate_symbol_interactions(component: &ComponentNode, symbol_id: &str) -> FlyResult<()> {
+    match component {
+        ComponentNode::Object(object) => {
+            validate_symbol_interaction_fields(&object.extensions, symbol_id)?;
+            match &object.components {
+                crate::ComponentChildren::Nodes(children) => {
+                    for child in children {
+                        validate_symbol_interactions(child, symbol_id)?;
+                    }
+                }
+                crate::ComponentChildren::Opaque(raw) => {
+                    validate_opaque_symbol_interactions(raw, symbol_id)?;
+                }
+            }
+        }
+        ComponentNode::Opaque(raw) => validate_opaque_symbol_interactions(raw, symbol_id)?,
+    }
+    Ok(())
+}
+
+fn validate_opaque_symbol_interactions(value: &Value, symbol_id: &str) -> FlyResult<()> {
+    match value {
+        Value::Array(children) => {
+            for child in children {
+                validate_opaque_symbol_interactions(child, symbol_id)?;
+            }
+        }
+        Value::Object(object) => {
+            validate_symbol_interaction_fields(object, symbol_id)?;
+            if let Some(children) = object.get("components") {
+                validate_opaque_symbol_interactions(children, symbol_id)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_symbol_interaction_fields(
+    fields: &serde_json::Map<String, Value>,
+    symbol_id: &str,
+) -> FlyResult<()> {
+    let has_page_link = fields.contains_key(crate::FLY_PAGE_LINK_FIELD);
+    let has_action = fields.contains_key(crate::FLY_ACTION_FIELD);
+    let has_form = fields.contains_key(crate::FLY_FORM_FIELD);
+    if has_page_link && has_action {
+        return Err(FlyError::InvalidSymbolReference(format!(
+            "symbol `{symbol_id}` component cannot define both `{}` and `{}`",
+            crate::FLY_PAGE_LINK_FIELD,
+            crate::FLY_ACTION_FIELD
+        )));
+    }
+    if has_form && (has_page_link || has_action) {
+        return Err(FlyError::InvalidSymbolReference(format!(
+            "symbol `{symbol_id}` component cannot combine `{}` with navigation or action fields",
+            crate::FLY_FORM_FIELD
+        )));
+    }
+    if let Some(raw) = fields.get(crate::FLY_FORM_FIELD) {
+        crate::action::decode_form(raw.clone()).map_err(|error| {
+            FlyError::InvalidSymbolReference(format!(
+                "symbol `{symbol_id}` contains an invalid form: {error}"
+            ))
+        })?;
+    }
+    if let Some(raw) = fields.get(crate::FLY_PAGE_LINK_FIELD) {
+        let link =
+            serde_json::from_value::<crate::InternalPageLink>(raw.clone()).map_err(|error| {
+                FlyError::InvalidSymbolReference(format!(
+                    "symbol `{symbol_id}` contains an invalid internal page link: {error}"
+                ))
+            })?;
+        link.normalized().map_err(|error| {
+            FlyError::InvalidSymbolReference(format!(
+                "symbol `{symbol_id}` contains an invalid internal page link: {error}"
+            ))
+        })?;
+    }
+    if let Some(raw) = fields.get(crate::FLY_ACTION_FIELD) {
+        let action =
+            serde_json::from_value::<crate::ComponentAction>(raw.clone()).map_err(|error| {
+                FlyError::InvalidSymbolReference(format!(
+                    "symbol `{symbol_id}` contains an invalid action: {error}"
+                ))
+            })?;
+        crate::action::validate_action_syntax(&action).map_err(|error| {
+            FlyError::InvalidSymbolReference(format!(
+                "symbol `{symbol_id}` contains an invalid action: {error}"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_definition(descriptor: &SymbolDescriptor) -> FlyResult<()> {
     let encoded = serde_json::to_vec(descriptor)
         .map_err(|error| FlyError::InvalidSymbolReference(error.to_string()))?;
@@ -276,6 +721,13 @@ pub(crate) fn validate_definition(descriptor: &SymbolDescriptor) -> FlyResult<()
         return Err(FlyError::InvalidSymbolReference(format!(
             "symbol `{}` exceeds {MAX_SYMBOL_DEFINITION_BYTES} bytes",
             descriptor.id
+        )));
+    }
+    if descriptor.styles.len() > crate::DEFAULT_MAXIMUM_STYLE_RULES {
+        return Err(FlyError::InvalidSymbolReference(format!(
+            "symbol `{}` exceeds {} style rules",
+            descriptor.id,
+            crate::DEFAULT_MAXIMUM_STYLE_RULES
         )));
     }
     let mut pending = descriptor
@@ -293,16 +745,14 @@ pub(crate) fn validate_definition(descriptor: &SymbolDescriptor) -> FlyResult<()
             )));
         }
         match component {
-            SymbolComponentRef::Typed(ComponentNode::Object(object)) => {
-                match &object.components {
-                    crate::ComponentChildren::Nodes(children) => {
-                        pending.extend(children.iter().map(SymbolComponentRef::Typed));
-                    }
-                    crate::ComponentChildren::Opaque(children) => {
-                        push_opaque_symbol_children(children, &mut pending);
-                    }
+            SymbolComponentRef::Typed(ComponentNode::Object(object)) => match &object.components {
+                crate::ComponentChildren::Nodes(children) => {
+                    pending.extend(children.iter().map(SymbolComponentRef::Typed));
                 }
-            }
+                crate::ComponentChildren::Opaque(children) => {
+                    push_opaque_symbol_children(children, &mut pending);
+                }
+            },
             SymbolComponentRef::Typed(ComponentNode::Opaque(raw))
             | SymbolComponentRef::Opaque(raw) => {
                 push_opaque_symbol_node_children(raw, &mut pending);
@@ -325,6 +775,7 @@ pub(crate) fn validate_definition(descriptor: &SymbolDescriptor) -> FlyResult<()
     let mut dom_ids = BTreeSet::new();
     let mut form_ids = BTreeSet::new();
     for component in &descriptor.components {
+        validate_symbol_interactions(component, &descriptor.id)?;
         let mut collected_dom = Vec::new();
         let mut collected_forms = Vec::new();
         component.collect_dom_ids(&mut collected_dom);
@@ -345,21 +796,72 @@ pub(crate) fn validate_definition(descriptor: &SymbolDescriptor) -> FlyResult<()
                 )));
             }
         }
-        let mut collected = Vec::new();
-        component.collect_ids(&mut collected);
-        for id in collected {
-            if let Err(reason) = validate_identifier(&id) {
-                return Err(FlyError::InvalidSymbolReference(format!(
-                    "symbol `{}` component id `{id}` is invalid: {reason}",
-                    descriptor.id
-                )));
-            }
-            if !ids.insert(id.clone()) {
-                return Err(FlyError::InvalidSymbolReference(format!(
-                    "symbol `{}` contains duplicate component id `{id}`",
-                    descriptor.id
-                )));
-            }
+        validate_symbol_component_ids(component, &descriptor.id, &mut ids, "components")?;
+    }
+    for instance in symbol_instance_facts_in_components(&descriptor.components) {
+        if instance.malformed_symbol_id {
+            return Err(FlyError::InvalidSymbolReference(format!(
+                "symbol `{}` has a non-string symbolId at {}",
+                descriptor.id, instance.path
+            )));
+        }
+        let Some(symbol_id) = instance.symbol_id.as_deref() else {
+            continue;
+        };
+        validate_identifier(symbol_id).map_err(|reason| {
+            FlyError::InvalidSymbolReference(format!(
+                "symbol `{}` reference id `{symbol_id}` is invalid: {reason}",
+                descriptor.id
+            ))
+        })?;
+        if instance.component_id.is_none() {
+            return Err(FlyError::InvalidSymbolReference(format!(
+                "symbol `{}` instance at {} must carry a component id",
+                descriptor.id, instance.path
+            )));
+        }
+        if instance.has_children {
+            return Err(FlyError::InvalidSymbolReference(format!(
+                "symbol `{}` instance at {} must be child-free",
+                descriptor.id, instance.path
+            )));
+        }
+    }
+    let asset_policy = crate::AssetPolicy::default();
+    if descriptor.assets.len() > asset_policy.maximum_assets {
+        return Err(FlyError::InvalidAssetReference(format!(
+            "symbol `{}` exceeds the maximum of {} assets",
+            descriptor.id, asset_policy.maximum_assets
+        )));
+    }
+    let mut asset_ids = BTreeSet::new();
+    for raw in &descriptor.assets {
+        let asset = crate::AssetDescriptor::from_value(raw.clone()).ok_or_else(|| {
+            FlyError::InvalidAssetReference(format!(
+                "symbol `{}` contains an invalid asset descriptor",
+                descriptor.id
+            ))
+        })?;
+        if asset.id.trim().is_empty()
+            || asset.id.len() > 256
+            || asset.id.chars().any(char::is_control)
+        {
+            return Err(FlyError::InvalidAssetReference(format!(
+                "symbol `{}` contains an invalid asset id",
+                descriptor.id
+            )));
+        }
+        if !asset_ids.insert(asset.id.clone()) {
+            return Err(FlyError::InvalidAssetReference(format!(
+                "symbol `{}` contains duplicate asset id `{}`",
+                descriptor.id, asset.id
+            )));
+        }
+        if !crate::source_allowed(&asset.source, asset.kind, &asset_policy) {
+            return Err(FlyError::InvalidAssetReference(format!(
+                "symbol `{}` asset `{}` uses a source rejected by policy",
+                descriptor.id, asset.id
+            )));
         }
     }
     Ok(())
@@ -457,10 +959,43 @@ pub fn resolve_symbol_instances(document: &ProjectDocument) -> FlyResult<Project
         return Ok(document.clone());
     }
     let mut resolved = document.clone();
+    let node_count = count_document_component_nodes(&resolved);
+    if node_count > crate::DEFAULT_MAXIMUM_NODES {
+        return Err(FlyError::MaximumNodesExceeded {
+            maximum: crate::DEFAULT_MAXIMUM_NODES,
+        });
+    }
+    if resolved.project().assets.len() > crate::DEFAULT_MAXIMUM_ASSETS {
+        return Err(FlyError::MaximumAssetsExceeded {
+            maximum: crate::DEFAULT_MAXIMUM_ASSETS,
+        });
+    }
+    if resolved.project().styles.len() > crate::DEFAULT_MAXIMUM_STYLE_RULES {
+        return Err(FlyError::MaximumStyleRulesExceeded {
+            maximum: crate::DEFAULT_MAXIMUM_STYLE_RULES,
+        });
+    }
+    let mut asset_references = BTreeSet::new();
+    for page in &resolved.project().pages {
+        if let Some(root) = page.component.as_ref() {
+            crate::fragment::collect_component_asset_ids(root, &mut asset_references);
+        }
+    }
+    let symbol_asset_dangling_references = catalog
+        .iter()
+        .map(|(id, descriptor)| (id.clone(), symbol_asset_dangling_references(descriptor)))
+        .collect();
     let mut identities = SymbolIdentityReservations {
         generated: crate::id_reference::project_identity_ids(&resolved),
         forms: crate::id_reference::project_form_ids(&resolved),
         page_dom: BTreeSet::new(),
+        assets: resolved.project().assets.clone(),
+        asset_references,
+        asset_id_generator: crate::SequentialIdGenerator::new("fly-symbol-asset"),
+        symbol_asset_mappings: BTreeMap::new(),
+        symbol_asset_dangling_references,
+        node_count,
+        style_rule_count: resolved.project().styles.len(),
     };
     let mut pending_styles = Vec::new();
     for page in &mut resolved.project_mut().pages {
@@ -477,17 +1012,16 @@ pub fn resolve_symbol_instances(document: &ProjectDocument) -> FlyResult<Project
             )?;
         }
     }
+    resolved.project_mut().assets = identities.assets;
     resolved.project_mut().styles.extend(pending_styles);
     Ok(resolved)
 }
 
 /// True when a page contains at least one unresolved symbol instance.
 pub fn document_has_symbol_instances(document: &ProjectDocument) -> bool {
-    let mut found = false;
-    document.project().visit_components(|component, _, _| {
-        found = found || component.symbol_id.is_some();
-    });
-    found
+    symbol_instances_in_document(document)
+        .iter()
+        .any(|instance| instance.symbol_id.is_some() || instance.malformed_symbol_id)
 }
 
 fn strict_catalog(document: &ProjectDocument) -> FlyResult<BTreeMap<String, SymbolDescriptor>> {
@@ -551,6 +1085,13 @@ struct SymbolIdentityReservations {
     generated: BTreeSet<String>,
     forms: BTreeSet<String>,
     page_dom: BTreeSet<String>,
+    assets: Vec<Value>,
+    asset_references: BTreeSet<String>,
+    asset_id_generator: crate::SequentialIdGenerator,
+    symbol_asset_mappings: BTreeMap<String, BTreeMap<String, String>>,
+    symbol_asset_dangling_references: BTreeMap<String, BTreeSet<String>>,
+    node_count: usize,
+    style_rule_count: usize,
 }
 
 fn expand_node(
@@ -560,25 +1101,112 @@ fn expand_node(
     stack: &mut Vec<String>,
     pending_styles: &mut Vec<Value>,
 ) -> FlyResult<()> {
-    let ComponentNode::Object(object) = node else {
-        return Ok(());
-    };
-    if let Some(symbol_id) = object.symbol_id.clone() {
-        expand_instance(
-            object,
-            &symbol_id,
-            catalog,
-            identities,
-            stack,
-            pending_styles,
-        )?;
-    }
-    if let Some(children) = object.children_mut() {
-        for child in children.iter_mut() {
-            expand_node(child, catalog, identities, stack, pending_styles)?;
+    match node {
+        ComponentNode::Object(object) => {
+            if let Some(symbol_id) = object.symbol_id.clone() {
+                // `expand_instance` recursively resolves the cloned definition while its
+                // symbol is on the cycle-detection stack. Do not walk the expanded subtree twice.
+                return expand_instance(
+                    object,
+                    &symbol_id,
+                    catalog,
+                    identities,
+                    stack,
+                    pending_styles,
+                );
+            }
+            match &mut object.components {
+                crate::ComponentChildren::Nodes(children) => {
+                    for child in children {
+                        expand_node(child, catalog, identities, stack, pending_styles)?;
+                    }
+                }
+                crate::ComponentChildren::Opaque(children) => {
+                    expand_opaque_symbol_children(
+                        children,
+                        catalog,
+                        identities,
+                        stack,
+                        pending_styles,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        ComponentNode::Opaque(value) => {
+            expand_opaque_symbol_children(value, catalog, identities, stack, pending_styles)
         }
     }
-    Ok(())
+}
+
+fn expand_opaque_symbol_children(
+    value: &mut Value,
+    catalog: &BTreeMap<String, SymbolDescriptor>,
+    identities: &mut SymbolIdentityReservations,
+    stack: &mut Vec<String>,
+    pending_styles: &mut Vec<Value>,
+) -> FlyResult<()> {
+    match value {
+        Value::Array(children) => {
+            for child in children {
+                expand_opaque_symbol_node(child, catalog, identities, stack, pending_styles)?;
+            }
+            Ok(())
+        }
+        Value::Object(_) => {
+            expand_opaque_symbol_node(value, catalog, identities, stack, pending_styles)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn expand_opaque_symbol_node(
+    value: &mut Value,
+    catalog: &BTreeMap<String, SymbolDescriptor>,
+    identities: &mut SymbolIdentityReservations,
+    stack: &mut Vec<String>,
+    pending_styles: &mut Vec<Value>,
+) -> FlyResult<()> {
+    if !value.is_object() {
+        return Ok(());
+    }
+    let symbol_marker = value
+        .as_object()
+        .and_then(|object| object.get("symbolId"))
+        .cloned();
+    match symbol_marker {
+        Some(Value::String(symbol_id)) => {
+            let component =
+                serde_json::from_value::<ComponentObject>(value.clone()).map_err(|error| {
+                    FlyError::InvalidSymbolReference(format!(
+                        "opaque symbol instance `{symbol_id}` cannot be decoded: {error}"
+                    ))
+                })?;
+            let mut node = ComponentNode::Object(Box::new(component));
+            expand_node(&mut node, catalog, identities, stack, pending_styles)?;
+            *value =
+                serde_json::to_value(node).map_err(|error| FlyError::Encode(error.to_string()))?;
+            Ok(())
+        }
+        Some(Value::Null) | None => {
+            if let Some(children) = value
+                .as_object_mut()
+                .and_then(|object| object.get_mut("components"))
+            {
+                expand_opaque_symbol_children(
+                    children,
+                    catalog,
+                    identities,
+                    stack,
+                    pending_styles,
+                )?;
+            }
+            Ok(())
+        }
+        Some(_) => Err(FlyError::InvalidSymbolReference(
+            "opaque component symbolId must be a string".to_string(),
+        )),
+    }
 }
 
 fn expand_instance(
@@ -612,6 +1240,30 @@ fn expand_instance(
             "symbol instance id `{instance_id}` is invalid: {reason}"
         ))
     })?;
+
+    let replacement_nodes = descriptor
+        .components
+        .iter()
+        .map(count_component_node)
+        .fold(0usize, usize::saturating_add);
+    // The instance shell remains as the wrapper that owns the expanded children.
+    // Expansion therefore adds the definition nodes; it does not replace the instance node.
+    let next_node_count = identities.node_count.saturating_add(replacement_nodes);
+    if next_node_count > crate::DEFAULT_MAXIMUM_NODES {
+        return Err(FlyError::MaximumNodesExceeded {
+            maximum: crate::DEFAULT_MAXIMUM_NODES,
+        });
+    }
+    let next_style_rule_count = identities
+        .style_rule_count
+        .saturating_add(descriptor.styles.len());
+    if next_style_rule_count > crate::DEFAULT_MAXIMUM_STYLE_RULES {
+        return Err(FlyError::MaximumStyleRulesExceeded {
+            maximum: crate::DEFAULT_MAXIMUM_STYLE_RULES,
+        });
+    }
+    identities.node_count = next_node_count;
+    identities.style_rule_count = next_style_rule_count;
 
     let mut source_ids = Vec::new();
     let mut dom_ids = Vec::new();
@@ -676,6 +1328,59 @@ fn expand_instance(
     for component in &mut cloned {
         component.remap_ids_with_dom(&mapping, &dom_mapping);
     }
+    let mut symbol_assets = descriptor.assets.clone();
+    if let Some(asset_mapping) = identities.symbol_asset_mappings.get(symbol_id) {
+        crate::fragment::apply_fragment_asset_id_mapping(
+            &mut symbol_assets,
+            &mut cloned,
+            asset_mapping,
+        )?;
+    } else {
+        let mut existing_asset_references = identities.asset_references.clone();
+        for (other_symbol_id, references) in &identities.symbol_asset_dangling_references {
+            if other_symbol_id != symbol_id {
+                existing_asset_references.extend(references.iter().cloned());
+            }
+        }
+        let asset_mapping = crate::fragment::remap_fragment_asset_ids(
+            &mut symbol_assets,
+            &mut cloned,
+            &identities.assets,
+            &existing_asset_references,
+            &mut identities.asset_id_generator,
+        )?;
+        identities
+            .symbol_asset_mappings
+            .insert(symbol_id.to_string(), asset_mapping);
+    }
+    for raw in symbol_assets {
+        let asset = crate::AssetDescriptor::from_value(raw.clone()).ok_or_else(|| {
+            FlyError::InvalidAssetReference(format!(
+                "symbol `{symbol_id}` contains an invalid asset descriptor"
+            ))
+        })?;
+        if let Some(existing) = identities.assets.iter().find(|candidate| {
+            crate::AssetDescriptor::from_value((*candidate).clone())
+                .is_some_and(|candidate| candidate.id == asset.id)
+        }) {
+            if existing != &raw {
+                return Err(FlyError::InvalidAssetReference(format!(
+                    "symbol `{symbol_id}` asset id `{}` conflicts with an existing asset",
+                    asset.id
+                )));
+            }
+        } else {
+            identities.assets.push(raw);
+            if identities.assets.len() > crate::DEFAULT_MAXIMUM_ASSETS {
+                return Err(FlyError::MaximumAssetsExceeded {
+                    maximum: crate::DEFAULT_MAXIMUM_ASSETS,
+                });
+            }
+        }
+    }
+    for component in &cloned {
+        crate::fragment::collect_component_asset_ids(component, &mut identities.asset_references);
+    }
     // A later instance must also see the actual HTML ids minted by this one.
     identities
         .page_dom
@@ -701,23 +1406,10 @@ fn expand_instance(
 
 /// Ids of symbol definitions referenced by instances inside `components`.
 pub fn symbol_references(components: &[ComponentNode]) -> Vec<String> {
-    let mut references = Vec::new();
-    for component in components {
-        collect_instance_references(component, &mut references);
-    }
-    references
-}
-
-fn collect_instance_references(node: &ComponentNode, references: &mut Vec<String>) {
-    let ComponentNode::Object(object) = node else {
-        return;
-    };
-    if let Some(symbol_id) = object.symbol_id.as_ref() {
-        references.push(symbol_id.clone());
-    }
-    for child in object.children() {
-        collect_instance_references(child, references);
-    }
+    symbol_instance_facts_in_components(components)
+        .into_iter()
+        .filter_map(|instance| instance.symbol_id)
+        .collect()
 }
 
 fn detect_symbol_cycles(catalog: &BTreeMap<String, SymbolDescriptor>) -> Vec<String> {
@@ -762,8 +1454,8 @@ fn walk_symbol_graph(
 mod tests {
     use super::*;
     use crate::{
-        ComponentChildren, EditorCommand, FlyEditor, GrapesProject, ProjectPage, RegistrySet,
-        SymbolCommand, ValidationLimits, validate_project,
+        AssetDescriptor, ComponentChildren, EditorCommand, FlyEditor, GrapesJsCodec, GrapesProject,
+        ProjectPage, RegistrySet, SymbolCommand, ValidationLimits, validate_project,
     };
     use serde_json::json;
 
@@ -899,6 +1591,27 @@ mod tests {
     }
 
     #[test]
+    fn symbol_expansion_counts_the_retained_instance_wrapper_against_node_budget() {
+        let mut children = vec![instance("slot", "one")];
+        children.extend(
+            (0..crate::DEFAULT_MAXIMUM_NODES.saturating_sub(2))
+                .map(|index| object(&format!("filler-{index}"), "text", Vec::new())),
+        );
+        let document = document_with(
+            object("root", "wrapper", children),
+            vec![symbol_json(
+                "one",
+                vec![plain_component_json("symbol-child")],
+            )],
+        );
+
+        assert!(matches!(
+            resolve_symbol_instances(&document),
+            Err(FlyError::MaximumNodesExceeded { .. })
+        ));
+    }
+
+    #[test]
     fn symbol_instances_retarget_selector_only_styles_without_touching_provider_data() {
         let definition = json!({
             "id": "card", "components": [{"id": "title", "type": "text"}],
@@ -1018,6 +1731,30 @@ mod tests {
     }
 
     #[test]
+    fn symbol_definitions_reject_non_string_ids_in_opaque_structural_children() {
+        for component in [
+            json!({
+                "id": "parent",
+                "type": "section",
+                "components": { "id": 42, "provider": "provider.opaque" }
+            }),
+            json!({ "id": 42, "provider": "provider.opaque" }),
+        ] {
+            let definition = json!({
+                "id": "broken",
+                "components": [component]
+            });
+            let descriptor = SymbolDescriptor::from_value(&definition).expect("symbol descriptor");
+
+            assert!(matches!(
+                validate_definition(&descriptor),
+                Err(FlyError::InvalidSymbolReference(message))
+                    if message.contains("non-string component id")
+            ));
+        }
+    }
+
+    #[test]
     fn symbol_rejects_a_form_id_owned_by_another_html_node() {
         let definition = symbol_json(
             "form",
@@ -1065,6 +1802,89 @@ mod tests {
         .unwrap()
         .html;
         assert_eq!(html.matches(" id=\"contact\"").count(), 1, "{html}");
+    }
+
+    #[test]
+    fn symbol_definitions_reject_unsafe_internal_link_fallbacks() {
+        let document = document_with(
+            object("root", "wrapper", vec![instance("slot", "cta")]),
+            vec![json!({
+                "id": "cta",
+                "components": [{
+                    "id": "link",
+                    "type": "link",
+                    "flyPageLink": {
+                        "page_id": "home",
+                        "fallback_href": "javascript:alert(1)"
+                    }
+                }]
+            })],
+        );
+
+        let error = resolve_symbol_instances(&document)
+            .expect_err("symbol internal links must satisfy the shared safe URL policy");
+
+        assert!(matches!(
+            error,
+            FlyError::InvalidSymbolReference(message)
+                if message.contains("internal page link")
+        ));
+    }
+
+    #[test]
+    fn symbol_definitions_reject_invalid_action_syntax() {
+        let document = document_with(
+            object("root", "wrapper", vec![instance("slot", "cta")]),
+            vec![json!({
+                "id": "cta",
+                "components": [{
+                    "id": "link",
+                    "type": "link",
+                    "flyAction": {
+                        "kind": "navigate_url",
+                        "href": "javascript:alert(1)"
+                    }
+                }]
+            })],
+        );
+
+        let error = resolve_symbol_instances(&document)
+            .expect_err("symbol actions must satisfy the same safe syntax as page actions");
+
+        assert!(matches!(
+            error,
+            FlyError::InvalidSymbolReference(message)
+                if message.contains("navigation href")
+        ));
+    }
+
+    #[test]
+    fn symbol_definitions_reject_invalid_form_contracts() {
+        let document = document_with(
+            object("root", "wrapper", vec![instance("slot", "contact")]),
+            vec![json!({
+                "id": "contact",
+                "components": [{
+                    "id": "form-node",
+                    "type": "form",
+                    "flyForm": {
+                        "id": "invalid form id",
+                        "method": "post",
+                        "provider": "forms",
+                        "action": "submit"
+                    }
+                }]
+            })],
+        );
+
+        let error = resolve_symbol_instances(&document)
+            .expect_err("symbol definitions must use the same form id contract as page components");
+
+        assert!(matches!(
+            error,
+            FlyError::InvalidSymbolReference(message)
+                if message.contains("invalid form") && message.contains("form id")
+        ));
     }
 
     #[test]
@@ -1219,6 +2039,130 @@ mod tests {
     }
 
     #[test]
+    fn resolves_symbol_instances_nested_in_object_valued_opaque_children() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "cta",
+                "components": [{
+                    "id": "cta-root",
+                    "type": "section",
+                    "components": [{ "id": "cta-text", "type": "text", "content": "Buy" }]
+                }]
+            }],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": {
+                        "id": "opaque-parent",
+                        "type": "custom-wrapper",
+                        "components": {
+                            "id": "slot",
+                            "type": "symbol",
+                            "symbolId": "cta",
+                            "components": []
+                        }
+                    }
+                }
+            }]
+        }))
+        .expect("document");
+
+        let resolved = resolve_symbol_instances(&document).expect("resolve");
+        let root = resolved.project().pages[0]
+            .component
+            .as_ref()
+            .and_then(ComponentNode::as_object)
+            .expect("root");
+        let crate::ComponentChildren::Opaque(parent) = &root.components else {
+            panic!("object-valued children must remain opaque")
+        };
+        let expanded = &parent["components"];
+        assert!(expanded.get("symbolId").is_none());
+        assert_eq!(expanded["components"][0]["id"], "slot-cta-root");
+        assert_eq!(
+            expanded["components"][0]["components"][0]["id"],
+            "slot-cta-text"
+        );
+    }
+
+    #[test]
+    fn resolves_symbol_instances_inside_opaque_array_component_roots() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "cta",
+                "components": [{ "id": "cta-root", "type": "section" }]
+            }],
+            "pages": [{
+                "component": [{
+                    "id": "slot",
+                    "type": "symbol",
+                    "symbolId": "cta",
+                    "components": []
+                }]
+            }]
+        }))
+        .expect("document");
+
+        let resolved = resolve_symbol_instances(&document).expect("resolve");
+        let Some(ComponentNode::Opaque(Value::Array(children))) =
+            resolved.project().pages[0].component.as_ref()
+        else {
+            panic!("opaque array root must remain an array")
+        };
+        assert!(children[0].get("symbolId").is_none());
+        assert_eq!(children[0]["components"][0]["id"], "slot-cta-root");
+    }
+
+    #[test]
+    fn symbol_cycles_include_references_inside_opaque_children() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [
+                {
+                    "id": "outer",
+                    "components": [{
+                        "id": "opaque-parent",
+                        "type": "custom-wrapper",
+                        "components": {
+                            "id": "inner-slot",
+                            "type": "symbol",
+                            "symbolId": "inner",
+                            "components": []
+                        }
+                    }]
+                },
+                {
+                    "id": "inner",
+                    "components": [{
+                        "id": "outer-slot",
+                        "type": "symbol",
+                        "symbolId": "outer",
+                        "components": []
+                    }]
+                }
+            ],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": "slot",
+                        "type": "symbol",
+                        "symbolId": "outer",
+                        "components": []
+                    }]
+                }
+            }]
+        }))
+        .expect("document");
+
+        assert!(matches!(
+            resolve_symbol_instances(&document),
+            Err(FlyError::SymbolCycle(_))
+        ));
+    }
+
+    #[test]
     fn commands_upsert_and_remove_definitions_transactionally() {
         let mut editor = FlyEditor::new(
             document_with(object("root", "wrapper", vec![]), Vec::new()),
@@ -1285,6 +2229,48 @@ mod tests {
         assert!(matches!(
             removal,
             Err(FlyError::InvalidSymbolReference(message))
+                if message.contains("cannot remove symbol `cta`")
+        ));
+    }
+
+    #[test]
+    fn remove_fails_closed_for_instances_inside_opaque_children() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "cta",
+                "components": [{ "id": "cta-1", "type": "text" }]
+            }],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": {
+                        "id": "opaque-parent",
+                        "type": "custom-wrapper",
+                        "components": {
+                            "id": "nested-slot",
+                            "type": "symbol",
+                            "symbolId": "cta",
+                            "components": []
+                        }
+                    }
+                }
+            }]
+        }))
+        .expect("document");
+        let mut editor = FlyEditor::new(document, RegistrySet::with_builtins());
+
+        let error = editor
+            .apply(EditorCommand::Symbol {
+                command: SymbolCommand::Remove {
+                    symbol_id: "cta".to_string(),
+                },
+            })
+            .expect_err("opaque instance must prevent definition removal");
+
+        assert!(matches!(
+            error,
+            FlyError::InvalidSymbolReference(message)
                 if message.contains("cannot remove symbol `cta`")
         ));
     }
@@ -1436,12 +2422,30 @@ mod tests {
             vec![symbol_json("cta", vec![plain_component_json("cta-1")])],
         );
 
-        let error = resolve_symbol_instances(&document).expect_err(
-            "opaque children must not be silently overwritten by symbol expansion",
-        );
+        let error = resolve_symbol_instances(&document)
+            .expect_err("opaque children must not be silently overwritten by symbol expansion");
         assert!(matches!(
             error,
             FlyError::InvalidSymbolReference(message) if message.contains("child-free")
+        ));
+    }
+
+    #[test]
+    fn symbol_definition_respects_the_project_style_rule_budget() {
+        let descriptor = SymbolDescriptor {
+            id: "large-styles".to_string(),
+            name: None,
+            components: Vec::new(),
+            styles: vec![Value::Null; crate::DEFAULT_MAXIMUM_STYLE_RULES + 1],
+            assets: Vec::new(),
+        };
+
+        let error = validate_definition(&descriptor)
+            .expect_err("a single symbol cannot exceed the project style rule budget");
+
+        assert!(matches!(
+            error,
+            FlyError::InvalidSymbolReference(message) if message.contains("style rules")
         ));
     }
 
@@ -1455,6 +2459,327 @@ mod tests {
 
         assert!(SymbolDescriptor::from_value(&raw).is_none());
         assert!(symbol_definition_size_exceeds_limit(&raw));
+    }
+
+    #[test]
+    fn symbol_definition_rejects_malformed_opaque_symbol_markers() {
+        let raw = json!({
+            "id": "outer",
+            "components": [{
+                "id": "opaque-parent",
+                "type": "custom-wrapper",
+                "components": {
+                    "id": "nested-slot",
+                    "type": "symbol",
+                    "symbolId": 42,
+                    "components": []
+                }
+            }]
+        });
+        let descriptor = SymbolDescriptor::from_value(&raw).expect("descriptor");
+
+        assert!(matches!(
+            validate_definition(&descriptor),
+            Err(FlyError::InvalidSymbolReference(message))
+                if message.contains("non-string symbolId")
+        ));
+    }
+
+    #[test]
+    fn symbol_assets_are_materialized_and_shared_by_all_instances() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "gallery",
+                "assets": [{ "id": "gallery-image", "src": "/media/gallery.webp" }],
+                "components": [{
+                    "id": "image",
+                    "type": "image",
+                    "attributes": {
+                        "src": "/media/gallery.webp",
+                        "data-fly-asset-id": "gallery-image"
+                    }
+                }]
+            }],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [
+                        { "id": "slot-a", "type": "symbol", "symbolId": "gallery", "components": [] },
+                        { "id": "slot-b", "type": "symbol", "symbolId": "gallery", "components": [] }
+                    ]
+                }
+            }]
+        }))
+        .expect("document");
+
+        let resolved = resolve_symbol_instances(&document).expect("resolve");
+        let assets = resolved
+            .project()
+            .assets
+            .iter()
+            .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            assets
+                .iter()
+                .filter(|asset| asset.source == "/media/gallery.webp")
+                .count(),
+            1
+        );
+        let first = resolved.component("slot-a").expect("first instance");
+        let second = resolved.component("slot-b").expect("second instance");
+        assert_eq!(
+            first.children()[0]
+                .as_object()
+                .expect("first image")
+                .attributes["data-fly-asset-id"],
+            "gallery-image"
+        );
+        assert_eq!(
+            second.children()[0]
+                .as_object()
+                .expect("second image")
+                .attributes["data-fly-asset-id"],
+            "gallery-image"
+        );
+    }
+
+    #[test]
+    fn symbol_asset_collisions_preserve_page_assets_and_dangling_references() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "assets": [{ "id": "shared", "src": "/media/page.webp" }],
+            "flySymbols": [{
+                "id": "gallery",
+                "assets": [
+                    { "id": "shared", "src": "/media/symbol.webp" },
+                    { "id": "dangling", "src": "/media/dangling.webp" }
+                ],
+                "components": [
+                    {
+                        "id": "shared-image",
+                        "type": "image",
+                        "attributes": {
+                            "src": "/media/symbol.webp",
+                            "data-fly-asset-id": "shared"
+                        }
+                    },
+                    {
+                        "id": "dangling-image",
+                        "type": "image",
+                        "attributes": {
+                            "src": "/media/dangling.webp",
+                            "data-fly-asset-id": "dangling"
+                        }
+                    }
+                ]
+            }],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [
+                        {
+                            "id": "legacy-shared",
+                            "type": "image",
+                            "attributes": { "data-fly-asset-id": "shared" }
+                        },
+                        {
+                            "id": "legacy-dangling",
+                            "type": "image",
+                            "attributes": { "data-fly-asset-id": "dangling" }
+                        },
+                        { "id": "slot-a", "type": "symbol", "symbolId": "gallery", "components": [] },
+                        { "id": "slot-b", "type": "symbol", "symbolId": "gallery", "components": [] }
+                    ]
+                }
+            }]
+        }))
+        .expect("document");
+
+        let resolved = resolve_symbol_instances(&document).expect("resolve");
+        let page_asset =
+            AssetDescriptor::from_value(resolved.project().assets[0].clone()).expect("page asset");
+        assert_eq!(page_asset.id, "shared");
+        assert_eq!(page_asset.source, "/media/page.webp");
+
+        let first = resolved.component("slot-a").expect("first instance");
+        let second = resolved.component("slot-b").expect("second instance");
+        let first_shared = first.children()[0]
+            .as_object()
+            .expect("first shared image")
+            .attributes["data-fly-asset-id"]
+            .as_str()
+            .expect("asset id");
+        let first_dangling = first.children()[1]
+            .as_object()
+            .expect("first dangling image")
+            .attributes["data-fly-asset-id"]
+            .as_str()
+            .expect("asset id");
+        let second_shared = second.children()[0]
+            .as_object()
+            .expect("second shared image")
+            .attributes["data-fly-asset-id"]
+            .as_str()
+            .expect("asset id");
+        let second_dangling = second.children()[1]
+            .as_object()
+            .expect("second dangling image")
+            .attributes["data-fly-asset-id"]
+            .as_str()
+            .expect("asset id");
+
+        assert_ne!(first_shared, "shared");
+        assert_ne!(first_dangling, "dangling");
+        assert_eq!(first_shared, second_shared);
+        assert_eq!(first_dangling, second_dangling);
+        assert_eq!(
+            resolved.component("legacy-shared").and_then(|component| {
+                component
+                    .attributes
+                    .get("data-fly-asset-id")
+                    .and_then(Value::as_str)
+            }),
+            Some("shared")
+        );
+        assert_eq!(
+            resolved.component("legacy-dangling").and_then(|component| {
+                component
+                    .attributes
+                    .get("data-fly-asset-id")
+                    .and_then(Value::as_str)
+            }),
+            Some("dangling")
+        );
+        assert!(
+            resolved
+                .project()
+                .assets
+                .iter()
+                .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+                .any(|asset| asset.id == first_shared && asset.source == "/media/symbol.webp")
+        );
+        assert!(
+            resolved
+                .project()
+                .assets
+                .iter()
+                .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+                .any(|asset| asset.id == first_dangling && asset.source == "/media/dangling.webp")
+        );
+    }
+
+    #[test]
+    fn symbol_assets_do_not_claim_dangling_ids_from_other_definitions() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [
+                {
+                    "id": "gallery",
+                    "assets": [{ "id": "shared", "src": "/media/gallery.webp" }],
+                    "components": [{
+                        "id": "gallery-image",
+                        "type": "image",
+                        "attributes": {
+                            "src": "/media/gallery.webp",
+                            "data-fly-asset-id": "shared"
+                        }
+                    }]
+                },
+                {
+                    "id": "legacy",
+                    "components": [{
+                        "id": "legacy-image",
+                        "type": "image",
+                        "attributes": { "data-fly-asset-id": "shared" }
+                    }]
+                }
+            ],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [
+                        { "id": "gallery-slot", "type": "symbol", "symbolId": "gallery", "components": [] },
+                        { "id": "legacy-slot", "type": "symbol", "symbolId": "legacy", "components": [] }
+                    ]
+                }
+            }]
+        }))
+        .expect("document");
+
+        let resolved = resolve_symbol_instances(&document).expect("resolve");
+        let gallery = resolved.component("gallery-slot").expect("gallery");
+        let gallery_asset_id =
+            gallery.children()[0].as_object().expect("image").attributes["data-fly-asset-id"]
+                .as_str()
+                .expect("asset id");
+        let legacy = resolved.component("legacy-slot").expect("legacy");
+        let legacy_asset_id =
+            legacy.children()[0].as_object().expect("image").attributes["data-fly-asset-id"]
+                .as_str()
+                .expect("asset id");
+
+        assert_ne!(gallery_asset_id, "shared");
+        assert_eq!(legacy_asset_id, "shared");
+        assert!(
+            resolved
+                .project()
+                .assets
+                .iter()
+                .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+                .any(|asset| asset.id == gallery_asset_id && asset.source == "/media/gallery.webp")
+        );
+        assert!(
+            !resolved
+                .project()
+                .assets
+                .iter()
+                .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+                .any(|asset| asset.id == "shared")
+        );
+    }
+
+    #[test]
+    fn symbol_expansion_respects_the_project_wide_node_budget() {
+        let mut children = (0..crate::DEFAULT_MAXIMUM_NODES - 2)
+            .map(|index| {
+                json!({
+                    "id": format!("existing-{index}"),
+                    "type": "section"
+                })
+            })
+            .collect::<Vec<_>>();
+        children.push(json!({
+            "id": "slot",
+            "type": "symbol",
+            "symbolId": "large",
+            "components": []
+        }));
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "large",
+                "components": [
+                    { "id": "added-a", "type": "section" },
+                    { "id": "added-b", "type": "section" }
+                ]
+            }],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": children
+                }
+            }]
+        }))
+        .expect("document");
+
+        assert!(matches!(
+            resolve_symbol_instances(&document),
+            Err(FlyError::MaximumNodesExceeded {
+                maximum: crate::DEFAULT_MAXIMUM_NODES
+            })
+        ));
     }
 
     #[test]
@@ -1494,6 +2819,132 @@ mod tests {
             raw = json!({ "nested": raw });
         }
         assert!(SymbolDescriptor::from_value(&raw).is_none());
+    }
+
+    #[test]
+    fn direct_symbol_upsert_does_not_overwrite_a_malformed_catalog() {
+        let mut document = document_with(object("root", "wrapper", vec![]), Vec::new());
+        document
+            .project_mut()
+            .extensions
+            .insert(FLY_SYMBOLS_FIELD.to_string(), json!({"unexpected": true}));
+        let before = document.clone();
+
+        let error = apply_symbol_command(
+            &mut document,
+            &SymbolCommand::Upsert {
+                symbol: symbol_json("cta", vec![plain_component_json("cta-1")]),
+            },
+        )
+        .expect_err("malformed source catalog must be preserved");
+
+        assert!(matches!(error, FlyError::InvalidSymbolReference(_)));
+        assert_eq!(document, before);
+    }
+
+    #[test]
+    fn symbol_upsert_does_not_overwrite_colliding_page_assets() {
+        let mut document = document_with(object("root", "wrapper", vec![]), Vec::new());
+        document.project_mut().assets = vec![json!({ "id": "shared", "src": "/media/page.webp" })];
+        let symbol = json!({
+            "id": "gallery",
+            "assets": [{ "id": "shared", "src": "/media/symbol.webp" }],
+            "components": [{
+                "id": "image",
+                "type": "image",
+                "attributes": {
+                    "src": "/media/symbol.webp",
+                    "data-fly-asset-id": "shared"
+                }
+            }]
+        });
+
+        apply_symbol_command(&mut document, &SymbolCommand::Upsert { symbol }).expect("upsert");
+
+        let page_asset =
+            AssetDescriptor::from_value(document.project().assets[0].clone()).expect("page asset");
+        assert_eq!(page_asset.id, "shared");
+        assert_eq!(page_asset.source, "/media/page.webp");
+
+        let descriptor = SymbolDescriptor::catalog_from_document(&document)
+            .remove("gallery")
+            .expect("stored symbol");
+        let symbol_asset =
+            AssetDescriptor::from_value(descriptor.assets[0].clone()).expect("symbol asset");
+        assert_ne!(symbol_asset.id, "shared");
+        assert_eq!(symbol_asset.source, "/media/symbol.webp");
+        assert_eq!(
+            descriptor.components[0]
+                .as_object()
+                .expect("image")
+                .attributes
+                .get("data-fly-asset-id")
+                .and_then(Value::as_str),
+            Some(symbol_asset.id.as_str())
+        );
+        assert!(
+            document
+                .project()
+                .assets
+                .iter()
+                .filter_map(|raw| AssetDescriptor::from_value(raw.clone()))
+                .any(|asset| asset.id == symbol_asset.id && asset.source == "/media/symbol.webp")
+        );
+    }
+
+    #[test]
+    fn direct_symbol_upsert_can_repair_a_missing_nested_definition() {
+        let mut document = document_with(object("root", "wrapper", vec![]), Vec::new());
+        document.project_mut().extensions.insert(
+            FLY_SYMBOLS_FIELD.to_string(),
+            json!([{
+                "id": "outer",
+                "components": [{
+                    "id": "inner-slot",
+                    "type": "symbol",
+                    "symbolId": "inner",
+                    "components": []
+                }]
+            }]),
+        );
+
+        apply_symbol_command(
+            &mut document,
+            &SymbolCommand::Upsert {
+                symbol: symbol_json("inner", vec![plain_component_json("inner-copy")]),
+            },
+        )
+        .expect("upsert should repair the missing definition");
+
+        let catalog = SymbolDescriptor::catalog_from_document(&document);
+        assert!(catalog.contains_key("outer"));
+        assert!(catalog.contains_key("inner"));
+        assert!(symbol_references(&catalog["outer"].components).contains(&"inner".to_string()));
+    }
+
+    #[test]
+    fn direct_symbol_upsert_rejects_missing_nested_references_atomically() {
+        let mut document = document_with(object("root", "wrapper", vec![]), Vec::new());
+        let before = document.clone();
+
+        let error = apply_symbol_command(
+            &mut document,
+            &SymbolCommand::Upsert {
+                symbol: symbol_json(
+                    "outer",
+                    vec![json!({
+                        "id": "nested-slot",
+                        "type": "symbol",
+                        "symbolId": "missing",
+                        "components": []
+                    })],
+                ),
+            },
+        )
+        .expect_err("direct upsert must reject dangling nested references");
+
+        assert!(matches!(error, FlyError::SymbolNotFound(message) if message.contains("missing")));
+        assert_eq!(document, before);
     }
 
     #[test]

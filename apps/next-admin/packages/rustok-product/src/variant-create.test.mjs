@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import { requireOwnerResult } from './api/write-confirmation.ts';
 import { ProductWriteAttempt } from './write-attempt.ts';
 import { memoryJournal, testScope } from './write-test-support.mjs';
 import {
@@ -362,7 +363,7 @@ test('the actual GraphQL SDK keeps the supplied caller key, complete body and fr
   const createVariant = vm.runInNewContext(
     stripTypeScriptTypes(body.replace('export async', 'async')) +
       '\ncreateVariant;',
-    { CREATE_VARIANT_MUTATION: 'createProductVariant' }
+    { CREATE_VARIANT_MUTATION: 'createProductVariant', requireOwnerResult }
   );
   let captured;
   const original = request();
@@ -393,16 +394,16 @@ test('the actual GraphQL SDK keeps the supplied caller key, complete body and fr
 
 test('the actual server action binds scope/key and does not rewrite the body or lose success on cache failure', async () => {
   const source = readFileSync(
-    new URL('../../../src/app/dashboard/product/actions.ts', import.meta.url),
+    new URL('./transport/editor-commands.ts', import.meta.url),
     'utf8'
-  );
+  ).replace(/^  /gm, '');
   const action = source.slice(
-    source.indexOf('export async function addVariantAction('),
-    source.indexOf('export async function updateVariantAction(')
+    source.indexOf('async function addVariantAction('),
+    source.indexOf('async function updateVariantAction(')
   );
   const refresh = source.slice(
     source.indexOf('async function refreshProductAfterWrite('),
-    source.indexOf('export async function addVariantAction(')
+    source.indexOf('async function addVariantAction(')
   );
   const calls = [];
   const original = request();
@@ -429,7 +430,7 @@ test('the actual server action binds scope/key and does not rewrite the body or 
         calls.push(args);
         return { id: id(4) };
       },
-      revalidatePath: () => {
+      reload: () => {
         throw new Error('cache unavailable after owner success');
       }
     }

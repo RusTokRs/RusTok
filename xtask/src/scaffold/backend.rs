@@ -4,7 +4,11 @@ use std::path::PathBuf;
 /// Render an intentionally minimal native runtime module. There is no generic
 /// business entity, CRUD contract or persistence schema that can be generated
 /// correctly from a slug alone.
-pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathBuf, String)> {
+pub(crate) fn render_backend(
+    opts: &ScaffoldOptions,
+    pascal: &str,
+    migration_prefix: Option<&str>,
+) -> Vec<(PathBuf, String)> {
     let slug = &opts.slug;
     let crate_name = opts.crate_name();
     let title = &opts.title;
@@ -16,26 +20,65 @@ pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathB
     let description_rust = format!("{description:?}");
     let module_type = format!("{pascal}Module");
     let entity = opts.entity.as_deref();
-    let storage_dependencies = if entity.is_some() {
-        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-search.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n"
+    let embedded_projections = opts.has_embedded_projections();
+    let fba_dependency = opts.fba_resource.as_ref().map_or_else(String::new, |_| {
+        let events = if opts.local_records { "" } else { "rustok-events.workspace = true\n" };
+        format!("{crate_name}-ports = {{ path = \"ports\" }}\n{events}serde_json.workspace = true\ntokio.workspace = true\nrustok-outbox-storage.workspace = true\ntonic = {{ workspace = true, optional = true, features = [\"tls-ring\"] }}\n")
+    });
+    let fba_metadata = opts
+        .fba_resource
+        .as_ref()
+        .map_or("", |_| "autobins = false\n");
+    let fba_service = opts.fba_resource.as_ref().map_or_else(String::new, |_| format!(
+        "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n"
+    ));
+    let storage_dependencies = if entity.is_some() && !embedded_projections {
+        let api = if opts.has_publication() {
+            "rustok-api = { workspace = true, features = [\"runtime\"] }\ntracing.workspace = true"
+        } else {
+            "rustok-api.workspace = true"
+        };
+        let relay_test = if opts.local_records {
+            ""
+        } else {
+            "rustok-outbox.workspace = true\nrustok-test-utils.workspace = true\n"
+        };
+        format!(
+            "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}"
+        )
+    } else if entity.is_some() {
+        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
     } else {
-        ""
+        String::new()
     };
-    let (graphql_dependency, graphql_feature) = if opts.admin_resource.is_some() {
+    let (graphql_dependency, graphql_feature) = if opts.has_record_graphql() {
         (
             "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index = { workspace = true, optional = true }\n",
-            "admin = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"dep:rustok-channel-ports\", \"dep:rustok-index\", \"admin\"]\n",
+            if opts.admin_resource.is_some() {
+                "admin = [\"rustok-api/server\"]\nstorefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\", \"rustok-search/graphql\"]\n"
+            } else {
+                "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\", \"rustok-search/graphql\"]\n"
+            },
+        )
+    } else if opts.has_fba_public_graphql() {
+        (
+            "async-graphql = { workspace = true, optional = true }\n",
+            if opts.has_fba_admin() {
+                "storefront = [\"rustok-api/server\"]\nadmin = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\"]\n"
+            } else {
+                "storefront = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"storefront\"]\n"
+            },
         )
     } else {
         ("", "")
     };
     let ui_requested = opts.ui != super::options::ScaffoldUi::None;
-    let ui_classification = if opts.mounts_record_admin() {
-        "admin_only"
-    } else if ui_requested {
-        "future_ui"
-    } else {
-        "no_ui"
+    let ui_classification = match (opts.mounts_record_admin(), opts.mounts_record_storefront()) {
+        (true, true) => "dual_surface",
+        (true, false) => "admin_only",
+        (false, true) => "storefront_only",
+        (false, false) if ui_requested => "future_ui",
+        (false, false) => "no_ui",
     };
     let recommended_admin_surfaces = if opts.mounts_record_admin() {
         r#"["leptos-admin", "next-admin"]"#
@@ -48,7 +91,10 @@ pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathB
             "Leptos and Next Admin register a record table, localized editor and settings. Runtime parity requires operator verification."
         }
         (super::options::ScaffoldUi::Dual, true) => {
-            "Leptos admin package with a record table, localized editor and native/GraphQL adapters, plus a draft storefront package. Both remain unmounted."
+            "Leptos and Next.js register the admin workspace and the public record listing, search and detail."
+        }
+        (super::options::ScaffoldUi::Storefront, _) if opts.mounts_record_storefront() => {
+            "Leptos and Next.js register public record listing, search and detail."
         }
         (super::options::ScaffoldUi::Admin, false) => {
             "Draft Leptos admin crate created but NOT mounted in the host."
@@ -60,7 +106,9 @@ pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathB
             "Draft Leptos admin and storefront crates created but NOT mounted in hosts."
         }
     };
-    let ui_readiness = if ui_requested {
+    let ui_readiness = if opts.mounts_record_admin() || opts.mounts_record_storefront() {
+        "wired FFA packages; verify the selected host routes on an enabled tenant"
+    } else if ui_requested {
         "draft FFA packages, not_started; no live host route or owner operations"
     } else {
         "not applicable; no UI packages or live UI routes"
@@ -80,7 +128,7 @@ license.workspace = true
 description = {description_toml}
 repository.workspace = true
 readme = "README.md"
-
+{fba_metadata}
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
@@ -89,18 +137,20 @@ rustdoc-args = ["--cfg", "docsrs"]
 async-trait.workspace = true
 rustok-core.workspace = true
 sea-orm-migration.workspace = true
-{graphql_dependency}{storage_dependencies}
+{graphql_dependency}{fba_dependency}{storage_dependencies}
 [features]
 default = []
-{graphql_feature}"#
+{graphql_feature}{fba_service}"#
     );
 
-    let record_settings = entity.map_or_else(String::new, |_| {
-        super::persistence::record_settings_manifest()
-    });
+    let record_settings = if opts.has_publication() {
+        super::persistence::record_settings_manifest(embedded_projections)
+    } else {
+        String::new()
+    };
     let admin_manifest = if opts.mounts_record_admin() {
         let route = opts.kebab_name();
-        format!(
+        let mut admin = format!(
             r#"
 [provides.admin_ui]
 leptos_crate = "{crate_name}-admin"
@@ -113,31 +163,40 @@ default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"
 
-[[provides.admin_ui.child_pages]]
-subpath = "records"
-title = "Records"
-nav_label = "Records"
-nav_label_key = "records-heading"
-
-[[provides.admin_ui.child_pages]]
-subpath = "settings"
-title = "Settings"
-nav_label = "Settings"
-nav_label_key = "settings-heading"
-
-[[provides.admin_ui.child_pages]]
-subpath = "settings/records"
-title = "Record settings"
-nav_label = "Record settings"
-nav_label_key = "settings-records-nav"
+# To add a sidebar page, mount the subpath in both admin clients and add the
+# navigation key to both Fluent catalogs. Keep route segments in kebab-case.
+# [[provides.admin_ui.child_pages]]
+# subpath = "review"
+# title = "Review"
+# nav_label = "Review"
+# nav_label_key = "review-heading"
 "#
+        );
+        for (subpath, title, label_key) in super::ui::ADMIN_PAGES {
+            admin.push_str(&format!(
+                "\n[[provides.admin_ui.child_pages]]\nsubpath = {subpath:?}\ntitle = {title:?}\nnav_label = {title:?}\nnav_label_key = {label_key:?}\n"
+            ));
+        }
+        admin
+    } else {
+        String::new()
+    };
+    let storefront_manifest = if opts.mounts_record_storefront() {
+        let route = opts.kebab_name();
+        format!(
+            "\n[provides.storefront_ui]\nleptos_crate = \"{crate_name}-storefront\"\nnext_package = \"@rustok/{route}-frontend\"\nroute_segment = \"{route}\"\npage_title = {title_toml}\n\n[[provides.storefront_ui.components]]\nid = \"{route}-public-records-link\"\ncomponent = \"StorefrontLink\"\nslot = \"home_after_catalog\"\n\n[provides.storefront_ui.i18n]\ndefault_locale = \"en\"\nsupported_locales = [\"en\", \"ru\"]\nleptos_locales_path = \"storefront/locales\"\n"
         )
     } else {
         String::new()
     };
-    let graphql_manifest = if opts.admin_resource.is_some() {
+    let graphql_manifest = if opts.has_graphql() {
+        let mutation = opts
+            .admin_resource
+            .is_some()
+            .then(|| format!("mutation = \"graphql::{pascal}AdminMutation\"\n"))
+            .unwrap_or_default();
         format!(
-            "\n[provides.graphql]\nquery = \"graphql::{pascal}Query\"\nmutation = \"graphql::{pascal}AdminMutation\"\nruntime_data_factory = \"graphql::attach_schema_data\"\n"
+            "\n[provides.graphql]\nquery = \"graphql::{pascal}Query\"\n{mutation}runtime_data_factory = \"graphql::attach_schema_data\"\n"
         )
     } else {
         String::new()
@@ -159,7 +218,7 @@ tags = ["{slug}"]
 
 [crate]
 entry_type = "{module_type}"
-{record_settings}{graphql_manifest}{admin_manifest}"#
+{record_settings}{graphql_manifest}{admin_manifest}{storefront_manifest}"#
     );
 
     let readme = format!(
@@ -376,29 +435,70 @@ Native runtime owner identity for {title}. No business API is published yet.
 "#
     );
 
-    let (lib_summary, modules, service_exports, migration_body, migration_assertion) = match entity {
+    let (lib_summary, modules, service_exports, migration_body, migration_assertion) = match entity
+    {
         Some(entity) => {
             let name = crate::manifest_validation::to_pascal_case(entity);
+            let exports = if opts.has_publication() {
+                format!("List{name}Records, {name}Page, {name}View, RecordOrder, RecordPublication, Save{name}Title")
+            } else {
+                format!("{name}View, Save{name}Title")
+            };
+            let (integrations, outbox_dependency) = if !embedded_projections {
+                (
+                    "",
+                    if opts.fba_resource.is_some() { ", \"m20260211_000002_create_sys_events\"" } else { "" },
+                )
+            } else {
+                (
+                    "mod integrations;\n",
+                    ", \"m20260211_000002_create_sys_events\"",
+                )
+            };
             (
                 "//! The owner service exposes a tenant-scoped localized record.",
-                "mod domain;\nmod dto;\nmod entities;\nmod error;\nmod integrations;\nmod migrations;\nmod services;\n",
-                format!("pub use dto::{{List{name}Records, {name}Page, {name}View, RecordOrder, RecordPublication, Save{name}Title}};\npub use error::RecordError;\npub use services::{name}Service;\n"),
-                "vec![Box::new(crate::migrations::Migration)]\n    }\n\n    fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {\n        vec![rustok_core::MigrationDependencyDescriptor::new(\n            crate::migrations::ID,\n            vec![\"m20250101_000001_create_tenants\", \"m20260211_000002_create_sys_events\"],\n        )]\n",
+                format!("mod domain;\nmod dto;\nmod entities;\nmod error;\n{integrations}mod migrations;\nmod services;\n"),
+                format!("pub use dto::{{{exports}}};\npub use error::RecordError;\npub use services::{name}Service;\n"),
+                format!(
+                    r#"vec![Box::new(crate::migrations::Migration)]
+    }}
+
+    fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {{
+        vec![rustok_core::MigrationDependencyDescriptor::new(
+            crate::migrations::ID,
+            vec!["m20250101_000001_create_tenants"{outbox_dependency}],
+        )]
+"#
+                ),
                 "assert_eq!(module.migrations().len(), 1);",
             )
         }
         None => (
             "//! Business API and persistence are intentionally absent until specified.",
-            "",
             String::new(),
-            "// Export real owner migrations from src/migrations/mod.rs once the\n        // schema and its ordering and safety contracts have been defined.\n        Vec::new()\n",
+            String::new(),
+            "// Export real owner migrations from src/migrations/mod.rs once the\n        // schema and its ordering and safety contracts have been defined.\n        Vec::new()\n".to_owned(),
             "assert!(module.migrations().is_empty());",
         ),
     };
-    let graphql_module = if opts.admin_resource.is_some() {
-        "#[cfg(feature = \"admin\")]\npub use services::{admin_record_revision, admin_record_security};\n\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
+    let port_export = if opts.fba_resource.is_some() {
+        "pub use services::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use services::RecordDeployment;\n"
     } else {
         ""
+    };
+    let graphql_module = if opts.has_graphql() {
+        let admin = if opts.has_fba_admin() {
+            "#[cfg(feature = \"admin\")]\npub use services::admin_gateway as admin;\n\n"
+        } else if opts.admin_resource.is_some() {
+            "#[cfg(feature = \"admin\")]\npub use services::{admin_record_revision, admin_record_security};\n\n"
+        } else {
+            ""
+        };
+        format!(
+            "{admin}#[cfg(feature = \"storefront\")]\npub use services::{{PublicRecord, PublicRecordPage, PublicRecordReader}};\n\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
+        )
+    } else {
+        String::new()
     };
     let lib = format!(
         r#"//! Native runtime module for {title}.
@@ -409,14 +509,14 @@ Native runtime owner identity for {title}. No business API is published yet.
 
 {modules}mod module;
 
-{service_exports}{graphql_module}pub use module::{module_type};
+{service_exports}{port_export}{graphql_module}pub use module::{module_type};
 
 #[cfg(test)]
 mod tests;
 "#
     );
 
-    let register_search = if entity.is_some() {
+    let register_search = if embedded_projections {
         r#"
     fn register_runtime_extensions(
         &self,
@@ -427,24 +527,53 @@ mod tests;
         Ok(())
     }
 "#
+    } else if opts.has_fba_admin() {
+        r#"
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        #[cfg(feature = "admin")]
+        crate::admin::register(extensions)?;
+        crate::services::register_index(extensions)
+    }
+"#
+    } else if opts.has_publication() && opts.fba_resource.is_some() {
+        r#"
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        crate::services::register_index(extensions)
+    }
+"#
     } else {
         ""
     };
     let permissions = opts
         .admin_resource
         .as_ref()
+        .or(opts.fba_resource.as_ref())
         .map_or_else(String::new, |resource| {
+            let actions: &[&str] = if opts.fba_resource.is_some() && opts.local_records {
+                &["Read", "Create", "Update"]
+            } else {
+                &["List", "Read", "Create", "Update", "Publish"]
+            };
+            let permissions = actions
+                .iter()
+                .map(|action| {
+                    format!(
+                        "            Permission::new(Resource::{resource}, Action::{action}),\n"
+                    )
+                })
+                .collect::<String>();
             format!(
                 r#"
     fn permissions(&self) -> Vec<rustok_api::Permission> {{
         use rustok_api::{{Action, Permission, Resource}};
         vec![
-            Permission::new(Resource::{resource}, Action::List),
-            Permission::new(Resource::{resource}, Action::Read),
-            Permission::new(Resource::{resource}, Action::Create),
-            Permission::new(Resource::{resource}, Action::Update),
-            Permission::new(Resource::{resource}, Action::Publish),
-        ]
+{permissions}        ]
     }}
 "#
             )
@@ -533,7 +662,11 @@ fn public_contract_does_not_claim_unimplemented_capabilities() {{
     );
 
     let (readme, docs, plan, api) = entity.map_or((readme, docs, plan, api), |entity| {
-        super::persistence::documentation(opts, entity, &module_type, ui_summary)
+        if !embedded_projections {
+            super::persistence::local_documentation(opts, entity, &module_type)
+        } else {
+            super::persistence::documentation(opts, entity, &module_type, ui_summary)
+        }
     });
     [
         ("Cargo.toml", cargo),
@@ -549,11 +682,14 @@ fn public_contract_does_not_claim_unimplemented_capabilities() {{
     ]
     .into_iter()
     .map(|(file, content)| (PathBuf::from(file), content))
-    .chain(
-        entity
-            .into_iter()
-            .flat_map(|entity| super::persistence::render(opts, entity, &module_type)),
-    )
+    .chain(entity.into_iter().flat_map(|entity| {
+        super::persistence::render(
+            opts,
+            entity,
+            &module_type,
+            migration_prefix.expect("the plan assigns a prefix to persisted owners"),
+        )
+    }))
     .collect()
 }
 
@@ -563,11 +699,60 @@ mod tests {
     use crate::scaffold::options::{ScaffoldOptions, ScaffoldProfile, ScaffoldUi};
 
     #[test]
+    fn local_record_profile_has_only_owner_storage_and_embedded_api() {
+        let args = [
+            "example",
+            "--with-db",
+            "--entity",
+            "article",
+            "--local-records",
+        ]
+        .map(str::to_owned);
+        let options = super::super::options::parse_options(&args)
+            .unwrap()
+            .unwrap();
+        let files = render_backend(&options, "Example", Some("m20261126_000001"));
+        let file = |path: &str| {
+            files
+                .iter()
+                .find(|(name, _)| name == std::path::Path::new(path))
+                .unwrap()
+                .1
+                .as_str()
+        };
+        let cargo = file("Cargo.toml");
+        for capability in [
+            "rustok-cache",
+            "rustok-search",
+            "rustok-index",
+            "rustok-outbox",
+            "async-graphql",
+        ] {
+            assert!(
+                !cargo.contains(capability),
+                "unexpected dependency {capability}"
+            );
+        }
+        assert!(!file("src/entities/record.rs").contains("published_at"));
+        assert!(!file("src/module.rs").contains("create_sys_events"));
+        assert!(!file("rustok-module.toml").contains("[provides"));
+        for (path, source) in &files {
+            assert!(!path.starts_with("src/integrations"));
+            assert!(!source.contains("// @publication"));
+        }
+        assert!(file("src/services/record/commands.rs").contains("pub async fn save_title"));
+        assert!(
+            file("tests/record/main.rs")
+                .contains("local_records_enforce_tenant_permissions_and_revision")
+        );
+    }
+
+    #[test]
     fn localized_record_renders_owner_files_and_registered_migration() {
         let mut options = options();
         options.with_db = true;
         options.entity = Some("knowledge_entry".to_owned());
-        let files = render_backend(&options, "Example");
+        let files = render_backend(&options, "Example", Some("m20261126_000001"));
         let file = |expected: &str| {
             &files
                 .iter()
@@ -582,7 +767,27 @@ mod tests {
             file("src/migrations/m20261126_000001_create_example_records.rs")
                 .contains("example_record_translations")
         );
-        assert!(file("tests/record/main.rs").contains("rustok_example"));
+        let suite = syn::parse_file(file("tests/record/main.rs")).unwrap();
+        let declared: std::collections::BTreeSet<_> = suite
+            .items
+            .into_iter()
+            .map(|item| match item {
+                syn::Item::Mod(module) if module.content.is_none() => {
+                    format!("{}.rs", module.ident)
+                }
+                _ => panic!("integration entrypoint must only declare modules"),
+            })
+            .collect();
+        let emitted: std::collections::BTreeSet<_> = files
+            .iter()
+            .filter_map(|(path, _)| path.strip_prefix("tests/record").ok())
+            .filter(|path| *path != std::path::Path::new("main.rs"))
+            .map(|path| path.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(declared, emitted);
+        assert!(file("tests/record/fixtures.rs").contains("use rustok_example"));
+        assert!(file("tests/record/lifecycle.rs").contains("assert_owner_contract"));
+        assert!(file("tests/record/rollback.rs").contains("translation_failure_rolls_back"));
         assert!(file("tests/record/list.rs").contains("assert_list_contract"));
         assert!(file("tests/record/search.rs").contains("execute_audience_eligible_search"));
         let manifest: toml::Table = toml::from_str(file("rustok-module.toml")).unwrap();
@@ -605,7 +810,7 @@ mod tests {
         options.with_db = true;
         options.entity = Some("article".to_owned());
         options.admin_resource = Some("Posts".to_owned());
-        let files = render_backend(&options, "Example");
+        let files = render_backend(&options, "Example", Some("m20261126_000001"));
         let file = |expected: &str| {
             &files
                 .iter()
@@ -637,6 +842,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn standalone_publication_registers_only_the_public_graphql_contract() {
+        let mut options = options();
+        options.with_db = true;
+        options.entity = Some("article".to_owned());
+        options.fba_resource = Some("Posts".to_owned());
+        let files = render_backend(&options, "Example", Some("m20261126_000001"));
+        let manifest = files.iter().find(|(path, _)| path.ends_with("rustok-module.toml")).unwrap();
+        let manifest: toml::Table = toml::from_str(&manifest.1).unwrap();
+        let provides = manifest["provides"].as_table().unwrap();
+        assert_eq!(provides.len(), 1);
+        let graphql = provides["graphql"].as_table().unwrap();
+        assert_eq!(graphql["query"].as_str(), Some("graphql::ExampleQuery"));
+        assert!(!graphql.contains_key("mutation"));
+        let settings = manifest["settings"].as_table().unwrap();
+        assert_eq!(settings.len(), 1);
+        assert_eq!(settings["public_discovery_enabled"]["default"].as_bool(), Some(false));
+        let source = |relative: &str| {
+            files
+                .iter()
+                .find(|(path, _)| path == std::path::Path::new(relative))
+                .map(|(_, source)| source.as_str())
+                .unwrap()
+        };
+        assert!(!source("Cargo.toml").contains("rustok-search"));
+        assert!(source("src/module.rs").contains("Resource::Posts, Action::List"));
+        let persistence = super::super::persistence::render(
+            &options,
+            "article",
+            "ExampleModule",
+            "m20261126_000001",
+        );
+        assert!(persistence.iter().any(|(path, source)| path.ends_with("src/dto/mod.rs")
+            && source.contains("pub use list::{ListArticleRecords, ArticlePage")));
+        assert!(persistence.iter().any(|(path, source)| {
+            path.ends_with("src/services/record/list.rs")
+                && source.contains("table_search::TableSearch")
+        }));
+
+        let files = super::super::fba::render(&options, "Example");
+        assert!(files.iter().any(|(path, source)| path.ends_with("src/graphql/mod.rs")
+            && source.contains("storefrontExampleRecords") && syn::parse_file(source).is_ok()));
+        options.local_records = true;
+        assert!(!options.has_graphql());
+        assert!(super::super::fba::render(&options, "Example")
+            .iter().all(|(path, _)| !path.starts_with("src/graphql") && !path.starts_with("contracts/graphql")));
+    }
+
     fn options() -> ScaffoldOptions {
         ScaffoldOptions {
             profile: ScaffoldProfile::NativeModule,
@@ -646,7 +899,10 @@ mod tests {
             category: "collaboration".into(),
             with_db: false,
             entity: None,
+            local_records: false,
+            fba_resource: None,
             admin_resource: None,
+            with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,
             skip_server_wire: false,
@@ -656,7 +912,7 @@ mod tests {
 
     #[test]
     fn minimal_backend_has_only_real_responsibilities() {
-        let files = render_backend(&options(), "Example");
+        let files = render_backend(&options(), "Example", Some("m20261126_000001"));
         let paths: Vec<_> = files
             .iter()
             .map(|(path, _)| path.to_str().unwrap())
@@ -682,7 +938,7 @@ mod tests {
 
     #[test]
     fn native_module_manifest_matches_the_golden_snapshot() {
-        let files = render_backend(&options(), "Example");
+        let files = render_backend(&options(), "Example", Some("m20261126_000001"));
         let manifest = files
             .iter()
             .find(|(path, _)| path.to_str() == Some("rustok-module.toml"))
@@ -697,7 +953,7 @@ mod tests {
 
     #[test]
     fn metadata_is_parseable_and_reports_no_ui_or_fake_dependencies() {
-        let files = render_backend(&options(), "Example");
+        let files = render_backend(&options(), "Example", Some("m20261126_000001"));
         let manifest = files
             .iter()
             .find(|(path, _)| path.to_str() == Some("rustok-module.toml"))
@@ -718,7 +974,7 @@ mod tests {
 
     #[test]
     fn no_ui_plan_does_not_pretend_a_draft_ui_exists() {
-        let files = render_backend(&options(), "Example");
+        let files = render_backend(&options(), "Example", Some("m20261126_000001"));
         let plan = files
             .iter()
             .find(|(path, _)| path.to_str() == Some("docs/implementation-plan.md"))
@@ -744,7 +1000,7 @@ mod tests {
         for ui in [ScaffoldUi::Admin, ScaffoldUi::Storefront, ScaffoldUi::Dual] {
             let mut opts = options();
             opts.ui = ui;
-            let files = render_backend(&opts, "Example");
+            let files = render_backend(&opts, "Example", Some("m20261126_000001"));
             let manifest = &files
                 .iter()
                 .find(|(p, _)| p.to_str() == Some("rustok-module.toml"))
@@ -779,7 +1035,7 @@ mod tests {
         ] {
             let mut request = options();
             request.ui = ui;
-            let files = render_backend(&request, "Example");
+            let files = render_backend(&request, "Example", Some("m20261126_000001"));
             let plan = &files
                 .iter()
                 .find(|(path, _)| path.to_str() == Some("docs/implementation-plan.md"))
@@ -811,7 +1067,7 @@ mod tests {
         let mut opts = options();
         opts.title = "An \"Example\"".into();
         opts.description = "A \\quoted\\ module with a \"name\" and valid description".into();
-        let files = render_backend(&opts, "Example");
+        let files = render_backend(&opts, "Example", Some("m20261126_000001"));
         let metadata = files
             .iter()
             .find(|(path, _)| path.to_str() == Some("rustok-module.toml"))

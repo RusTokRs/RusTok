@@ -1,0 +1,86 @@
+pub(super) mod reader;
+
+use std::sync::Arc;
+
+use rustok_api::localized_index::{
+    LocalizedIndexBinding, LocalizedIndexSource, LocalizedIndexSources,
+};
+use rustok_core::{Error, ModuleRuntimeExtensions, Result};
+
+pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> Result<()> {
+    let binding = if remote_selected()? {
+        remote()?
+    } else {
+        embedded()
+    };
+    extensions
+        .get_or_insert_with::<LocalizedIndexSources, _>(Default::default)
+        .register(LocalizedIndexSource {
+            module_slug: "__SLUG__",
+            entity_type: "__ENTITY_SLUG__",
+            binding,
+        });
+    Ok(())
+}
+
+pub(super) fn remote_selected() -> Result<bool> {
+    match std::env::var("__ENV___INDEX_PROVIDER") {
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Ok(value) if value == "embedded" => Ok(false),
+        Ok(value) if value == "grpc" => Ok(true),
+        _ => Err(Error::Validation("__ENV___INDEX_PROVIDER must be embedded or grpc".into())),
+    }
+}
+
+#[cfg(feature = "grpc-client")]
+pub(super) fn setting(key: &str) -> Result<String> {
+    std::env::var(key)
+        .map_err(|_| Error::Validation(format!("Missing or invalid setting {key}")))
+}
+
+#[cfg(feature = "grpc-client")]
+pub(super) fn allow_insecure_loopback() -> Result<bool> {
+    match std::env::var("__ENV___INDEX_ALLOW_INSECURE_LOOPBACK") {
+        Ok(value) if value == "true" => Ok(true),
+        Ok(value) if value == "false" => Ok(false),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(Error::Validation("__ENV___INDEX_ALLOW_INSECURE_LOOPBACK must be true or false".into())),
+    }
+}
+
+fn embedded() -> LocalizedIndexBinding {
+    LocalizedIndexBinding::Embedded {
+        build: |db| Arc::new(reader::RecordIndexReader::new(db)),
+        publication: None,
+    }
+}
+
+#[cfg(feature = "grpc-client")]
+fn remote() -> Result<LocalizedIndexBinding> {
+    use __OWNER___ports::grpc::GrpcRecords;
+
+    let actor = setting("__ENV___GRPC_ACTOR")?
+        .parse()
+        .map_err(|_| Error::Validation("Invalid __ENV___GRPC_ACTOR".into()))?;
+    let endpoint = setting("__ENV___INDEX_ENDPOINT")?;
+    let token = setting("__ENV___INDEX_TOKEN")?;
+    let allow_insecure = allow_insecure_loopback()?;
+    tokio::runtime::Handle::try_current().map_err(|_| {
+        Error::Validation("The gRPC Index provider requires a Tokio runtime".into())
+    })?;
+    let reader = GrpcRecords::connect_lazy(endpoint, &token, actor, None, allow_insecure)
+        .map_err(|error| Error::Validation(error.message))?;
+    Ok(LocalizedIndexBinding::Remote {
+        reader: Arc::new(reader),
+        discovery_key: "__PUBLIC_DISCOVERY_KEY__",
+        storefront_route: __STOREFRONT_ROUTE__,
+        public_cache: __PUBLIC_CACHE_ENABLED__,
+    })
+}
+
+#[cfg(not(feature = "grpc-client"))]
+fn remote() -> Result<LocalizedIndexBinding> {
+    Err(Error::Validation(
+        "__ENV___INDEX_PROVIDER=grpc requires the grpc-client feature".into(),
+    ))
+}

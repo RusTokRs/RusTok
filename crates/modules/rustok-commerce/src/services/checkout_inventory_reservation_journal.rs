@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rustok_cart::entities::cart_line_item;
+use rustok_cart::{CartError, CartService};
 use rustok_core::generate_id;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
@@ -133,9 +133,13 @@ impl CheckoutInventoryReservationJournal {
             )));
         }
 
-        let line = cart_line_item::Entity::find_by_id(input.cart_line_item_id)
-            .one(&self.db)
-            .await?
+        let line = CartService::new(self.db.clone())
+            .get_line_item_binding(input.tenant_id, operation.cart_id, input.cart_line_item_id)
+            .await
+            .map_err(|error| match error {
+                CartError::Database(db_err) => CheckoutInventoryReservationError::Database(db_err),
+                other => CheckoutInventoryReservationError::Conflict(other.to_string()),
+            })?
             .ok_or_else(|| {
                 CheckoutInventoryReservationError::Conflict(format!(
                     "cart line item {} was not found",

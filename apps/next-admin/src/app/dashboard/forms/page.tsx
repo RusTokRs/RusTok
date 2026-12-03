@@ -1,4 +1,3 @@
-import { auth } from '@/auth';
 import { PageContainer } from '@/widgets/app-shell';
 import { FormsPage } from '@rustok/forms-admin';
 import { Suspense } from 'react';
@@ -7,8 +6,7 @@ export const metadata = {
   title: 'Dashboard: Form submissions'
 };
 
-export default async function Page() {
-  const session = await auth();
+export default function Page() {
   return (
     <PageContainer
       scrollable
@@ -16,11 +14,7 @@ export default async function Page() {
       pageDescription='Forms inbox'
     >
       <Suspense fallback={<p>Loading submissions…</p>}>
-        <FormsPage
-          token={session?.user?.rustokToken ?? null}
-          tenantSlug={session?.user?.tenantSlug ?? null}
-          tenantId={session?.user?.tenantId ?? null}
-        />
+        <FormsPage />
       </Suspense>
     </PageContainer>
   );

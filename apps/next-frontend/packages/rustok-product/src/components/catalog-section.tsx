@@ -11,10 +11,7 @@
 import Link from "next/link";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { storefrontGraphql } from "@/shared/lib/graphql";
-import {
-  fetchCatalogSearchOptions,
-  fetchStorefrontProducts,
-} from "../api/products";
+import { loadStorefrontCatalog } from "../api/products";
 import { ProductCard } from "./product-card";
 
 interface CatalogSectionProps {
@@ -34,30 +31,14 @@ export async function CatalogSection({
       ? searchParams.category_id
       : undefined;
 
-  let productsResult;
-  let options;
-  try {
-    [productsResult, options] = await Promise.all([
-      fetchStorefrontProducts(
-        storefrontGraphql,
-        locale,
-        {
-          categoryId,
-          page: 1,
-          perPage: 8,
-          sortBy: "published_at",
-          sortDirection: "desc",
-        },
-        tenantSlug
-      ),
-      fetchCatalogSearchOptions(storefrontGraphql, locale, tenantSlug),
-    ]);
-  } catch {
-    return null;
-  }
-
-  const products = productsResult.items;
-  if (products.length === 0) return null;
+  const { products, searchOptions } = await loadStorefrontCatalog(
+    storefrontGraphql,
+    locale,
+    { categoryId, page: 1, perPage: 8, sortBy: "published_at", sortDirection: "desc" },
+    tenantSlug,
+  );
+  if (products.status === "rejected" || products.value.items.length === 0) return null;
+  const categories = searchOptions.status === "fulfilled" ? searchOptions.value.categoryOptions : [];
 
   return (
     <section className="space-y-6">
@@ -90,7 +71,7 @@ export async function CatalogSection({
       </div>
 
       {/* Category Pills (if any) */}
-      {options.categoryOptions.length > 0 && (
+      {categories.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
           <Link
             href={`/${locale}`}
@@ -102,7 +83,7 @@ export async function CatalogSection({
           >
             {isRu ? "Все товары" : "All Products"}
           </Link>
-          {options.categoryOptions.map((cat) => (
+          {categories.map((cat) => (
             <Link
               key={cat.value}
               href={`/${locale}?category_id=${cat.value}`}
@@ -120,7 +101,7 @@ export async function CatalogSection({
 
       {/* Products Grid */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        {products.map((product) => (
+        {products.value.items.map((product) => (
           <ProductCard key={product.id} product={product} locale={locale} />
         ))}
       </div>

@@ -1,7 +1,6 @@
 'use client';
 
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
 
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
@@ -71,6 +70,7 @@ interface PageActionsProps {
   layoutKeys?: string[];
   layoutError?: string | null;
   canManageStarters?: boolean;
+  onChanged: () => void;
 }
 
 /**
@@ -88,10 +88,10 @@ export function PageActions({
   starterError = null,
   layoutKeys = [],
   layoutError = null,
-  canManageStarters = false
+  canManageStarters = false,
+  onChanged
 }: PageActionsProps) {
   const t = useTranslations('pages');
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const inFlight = useRef(false);
   const pendingOperationKeys = useRef(new Map<string, string>());
@@ -115,15 +115,11 @@ export function PageActions({
     startTransition(async () => {
       try {
         await action();
-        router.refresh();
+        onChanged();
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Request failed');
         // Reconcile server state after ambiguous responses while retaining the pending key.
-        try {
-          router.refresh();
-        } catch {
-          // The operation key remains available for an explicit retry.
-        }
+        onChanged();
       } finally {
         inFlight.current = false;
       }
@@ -151,7 +147,7 @@ export function PageActions({
           const chosenOpts = { ...opts };
           const contextMatches = () => {
             const current = latestContext.current;
-            return current.locale === chosenLocale && current.opts.token === chosenOpts.token &&
+            return current.locale === chosenLocale && current.opts.expectedSessionId === chosenOpts.expectedSessionId &&
               current.opts.tenantSlug === chosenOpts.tenantSlug && current.opts.tenantId === chosenOpts.tenantId;
           };
           run(async () => {
@@ -221,7 +217,7 @@ export function PageActions({
             {layoutKeys.map((key) => <option key={key} value={key}>{key}</option>)}
           </select>
         </label>{' '}
-        <button type='button' onClick={() => router.refresh()}>{t('layout.reload')}</button>
+        <button type='button' onClick={onChanged}>{t('layout.reload')}</button>
         <p>{t('layout.permissionsHint')}</p>
         {layoutError ? <p role='alert'>{t('layout.unavailable')}: {layoutError}</p> : null}
         {!layoutError && !layoutKeys.includes(layoutKey) ? <p role='alert'>{t('layout.selectionError')}</p> : null}

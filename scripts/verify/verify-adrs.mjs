@@ -140,8 +140,9 @@ for (const row of rows.filter((entry) => entry.file >= `${activationDate}-`)) {
     fail(`${row.file}: superseded ADR must identify its replacement`);
   }
 
+  const headings = new Set(content.split(/\r?\n/).filter((line) => line.startsWith("## ")));
   for (const heading of requiredNewHeadings) {
-    if (!content.includes(heading)) fail(`${row.file}: missing required heading "${heading}"`);
+    if (!headings.has(heading)) fail(`${row.file}: missing required heading "${heading}"`);
   }
 }
 

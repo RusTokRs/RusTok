@@ -138,6 +138,18 @@ See [owner contract](README.md#operational-observability).
    error mapping, and host-resolved locale propagation; only then consider a
    `parity_verified` promotion.
 
+   **Source correction (2026-12-02):** GraphQL WebSocket connection initialization now
+   carries a sanitized header map containing only the client IP resolved through the
+   same trusted request policy as the WebSocket operation budget. Raw handshake headers
+   and credentials are not copied into operation context. A focused regression is
+   authored; Rust execution remains pending.
+
+   **Source correction (2026-12-02):** `AuthConfig` policy fields are now private and
+   exposed through read-only getters. Public `with_*` builders return `Result`,
+   validate policy bounds, and reject policy changes after live JWT runtime promotion.
+   This closes post-validation mutation of token lifetimes, issuer/audience and the
+   password-length floor. Regression source authored; Rust execution remains pending.
+
 3. **Preserve boundary parity as auth flows evolve.** Add or change token,
    credential, OAuth, or user-management behavior only through the typed module
    ports and published REST/GraphQL contracts.
@@ -566,6 +578,16 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
 
 - Invite revocation revalidates active actor and current module-filtered `users:manage` under actor/invite/module/ordered actor-role fences, including idempotent retries. Issuer and target-role validity are not prerequisites. Shared RBAC role-row query retains the invitation binding format. Source regression covers stale authority, event failure rollback, successful retry, idempotence and accepted receipt conflict; unrun. PostgreSQL contention and artifact/runtime grant fences remain open.
 
+- Common locked user-admin update/deactivation admission protects current
+  artifact-bearing target accounts as well as requested destination roles.
+  Both direct-session ceilings are required before credential, profile,
+  status or membership changes. Owner regression authored, unrun; host and
+  PostgreSQL evidence pending.
+- User-admin provisioning and role replacement now check dynamic artifact
+  grants under the destination role fence; artifact-bearing roles require
+  direct-session `modules:manage` in both authority views. Invite issuance and
+  acceptance reject those destinations pending a durable dynamic binding.
+  RBAC owner regression source unrun; end-to-end evidence pending.
 - Admin custom-role provisioning uses the shared direct creation path after checking active actor and both request/persisted delegation under module and ordered role locks. No temporary Customer. Source regression covers stale request grants and exact final membership/revision; unrun. Built-in admin creation and cross-owner contention remain open.
 
 - Custom-role invite acceptance assigns the locked persisted target directly, sharing validated account insertion with built-in creation. No intermediate Customer membership or role bootstrap; the receipt, user and final role remain atomic. Source regression checks exact membership, single revision increment, absent Customer and rollback on missing role; unrun. Admin provisioning and full PostgreSQL contention are separate open paths.
@@ -628,6 +650,32 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
 - Source regression covers stale request after demotion, disabled actor, service UUID collision and allowed built-in creation. Compilation, live PostgreSQL contention and other mutation paths remain open. This initial slice lacked proving session or OAuth registration evidence; the subsequent transaction-bound slices below extend it.
 
 ## Transaction-bound administrative credential authority
+
+- Account deactivation now uses the shared rollback-only retry policy for
+  typed RBAC generation reservation conflicts before durable event publication.
+  A fresh attempt starts at request authorization and clock admission, repeats
+  tenant/app/user/session or registration/consent/module/role fences and
+  continuity checks, and publishes cache invalidation only after commit.
+  Other deactivation statement errors and commit failures are not retried.
+- Admin create retries typed account insertion/assignment errors; update
+  retries typed generation reservation conflicts before event publication.
+  Both reuse only validated inputs/hash, repeat clock and locked authority;
+  update retains its original metadata baseline and rereads Flex values.
+  Create refreshes Flex preparation before retry, not a schema-generation
+  fence. No event/commit failure retry. GraphQL role owner SQL retries are
+  wired separately in RBAC.
+- Invite issuance retries typed ledger insertion conflicts before event
+  publication; revocation retries ledger lock, receipt read and update
+  conflicts. Acceptance retries receipt insertion/account creation conflicts
+  with the original JWT, digest, pinned ledger and fresh clock/policy/issuer
+  checks. Argon2 remains outside retries; abandoned tokens/receipts are never
+  published. Acceptance and admin share an active-tenant fence before actor
+  locks. Source regressions cover disabled tenant and synthetic SQLSTATE
+  rejection. An opt-in PostgreSQL test (RUSTOK_AUTH_TEST_DATABASE_URL) checks
+  that deactivation hits lock_timeout while the shared tenant fence is held,
+  then a fresh admission denies the disabled tenant. Other statement errors,
+  PostgreSQL credential revocation between
+  attempts and end-to-end event/rollback verification remain open.
 
 - All user-admin mutations now use the same pre-transaction clock admission
   and module-policy preparation as OAuth and RBAC control-plane writes.
@@ -783,3 +831,162 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   original code and epoch before any exchange/rotation/recovery effect.
   Regression assertions cover a stale grant observation and mismatched
   prepared lineage. Source regressions unrun.
+
+- Self-service profile admission: REST and the host lifecycle provider pass
+  the admitted direct session, original access deadline and account recovery
+  revision to the profile transaction. The GraphQL adapter requires matching
+  authenticated scope evidence, not just a user or session UUID. Tenant, user
+  and session are fenced in that order; the original deadline is rechecked
+  after the transactional event. Unchanged/omitted names produce no profile
+  update or event. Source regressions authored, unrun; PostgreSQL contention
+  and mounted transport evidence remain pending.
+
+- Password change now shares the same typed direct authority and locked
+  session deadline checks as profile updates. Hashing stays outside domain
+  locks, durable clock admission precedes tenant -> user -> session, and
+  the locked hash/recovery revision must match the admitted state. The final
+  deadline check covers password replacement and all existing transactional
+  revocation, challenge deletion and outbox effects. Source regressions cover
+  an expired access deadline, status ABA, inactive tenant and successful
+  replacement preserving the proving session. Compilation/runtime unrun;
+  mounted transport and PostgreSQL contention evidence remain pending.
+
+- Refresh history birth authority: `m20261201_000003_own_session_history_birth` moves
+  history insertion into the digest UPDATE effect on both databases. Reject
+  new session predecessor projections and standalone fabricated/duplicate
+  history, require complete legacy projection evidence at cutover, and
+  roll back the rotation if history creation fails. Stop older refresh
+  writers before migrating; source tests cover rollback, failed history
+  insert, duplicate and fabricated evidence. Follow-up migration
+  `m20261201_000004_validate_session_history_witnesses` refuses retained history without its
+  parent/digest witness and current digests without a witness. It does not
+  enroll missing witnesses or prove historical ownership. Both migrations
+  must complete before restarting traffic. Runtime/upgrade verification
+  and audit of non-projected historical evidence remain pending.
+
+- Session rotation storage integrity: additive Auth migration
+  `m20261201_000002_guard_session_rotation_effect` rejects digest changes
+  without exact outgoing history, out-of-lifetime rotation timestamps,
+  successor expiry beyond the lineage cap, independent predecessor mutation,
+  same-digest expiry extension and terminal rotation/expiry changes. It
+  retains ordinary revocation, recovery/no-op writes and legacy rows.
+  SQLite/PostgreSQL source regressions and explicit migration dependencies
+  are authored, unrun. Arbitrary history inserts, historical data validation
+  and proof of current time for direct SQL remain separate boundaries.
+
+- Direct refresh/logout relation admission: reserve PostgreSQL sessions
+  ROW EXCLUSIVE NOWAIT before exact session row locking, and history ACCESS
+  SHARE NOWAIT before locked history reads. Only fresh rotation reserves
+  history ROW EXCLUSIVE NOWAIT before insertion and resamples transition
+  time after admission. Rotation/replay update session metadata consistently;
+  recovery remains a no-op on session state. PostgreSQL contention fixture
+  and SQLite metadata regressions authored, unrun.
+
+- GraphQL logout authority: bind exact admitted direct-session evidence at
+  the lifecycle provider, carry the actor to ID logout, and reject foreign
+  ownership before and after the user fence. Protective logout remains
+  independent of final issuance/admission gates; expiry, account mutation
+  and tenant deactivation after admission do not prevent revocation.
+  Both logout paths share the transactional timestamp/event transition.
+  Regressions exercise the owner rather than duplicated SQL and cover
+  ownership, expired/disabled state and repeat logout. Runtime and mounted
+  transport evidence remain pending.
+
+- Self-service session revocation authority: single and all-other-session
+  revocation share the direct-session transport binding, user fence,
+  original recovery revision and access ceiling through the final commit
+  observation. PostgreSQL reserves the session UPDATE relation mode before
+  proving-row locks and uses nonwaiting target probes. Explicit self-
+  revocation is valid; missing/foreign/already-revoked targets retain false.
+  No active-tenant issuance fence is imposed and protective logout/replay
+  paths remain independent. Service regressions replace SQL-only assertions
+  and cover invalid evidence, inactive tenant and self-revocation. Runtime,
+  mounted transport and PostgreSQL contention evidence remain pending.
+
+- Direct-session tenant admission error parity: the host lifecycle adapter
+  now handles the tenant-inactive service error exhaustively and preserves
+  the non-disclosing not-found result through the typed Auth port and GraphQL.
+  REST mapping remains unchanged. Focused mapping regressions are authored,
+  unrun; compilation and mounted transport evidence remain pending.
+
+- OAuth tenant admission continuation: authorization-code issuance (including
+  browser confirmation), direct consent grants, client-credentials exchange,
+  code exchange and refresh rotation/recovery now reserve the active tenant
+  before the app/subject fences. Direct consent grant entrypoints share strict
+  validation and application-clock admission. Security-only replay revocations
+  retain their independent app fence so inactive tenants cannot block cleanup.
+  SQLite source regressions cover inactive/missing tenant rejection and absence
+  of extra consent/code effects. A PostgreSQL multi-connection regression is
+  authored for re-observation after an in-flight tenant deactivation commits;
+  scoped compilation and all runtime evidence remain unrun. Global lock
+  hierarchy is not closed.
+
+- Cross-owner bulk revocation continuation: session bulk updates require an
+  explicit owner transaction, prelock only live matching sessions in UUID
+  order and exclude the proving session. Session and OAuth bulk revocation
+  reserve PostgreSQL ROW EXCLUSIVE table modes with NOWAIT before row probes;
+  a row-only NOWAIT does not cover implicit UPDATE relation locks. Authored
+  PostgreSQL row/table contention, isolation and repeat-revocation regressions.
+  No new retries or external effects; compilation and runtime evidence unrun.
+  Administrative receipt/FK and full cross-owner ordering remain open.
+
+- Exact OAuth lineage revocation continuation: RFC 7009, refresh replay and
+  authorization-code replay reuse one caller-transaction token writer with
+  identical scope for NOWAIT admission and UPDATE. PostgreSQL source regression
+  covers exact row/table contention, unrelated-family isolation and repeat
+  revocation. Protective replay remains independent of tenant active state.
+  Compilation/runtime evidence unrun; no automatic replay of security effects.
+
+- Administrative receipt/retention lock slice: PostgreSQL invitation receipt
+  reservation and revocation use a nonwaiting global digest gate after role
+  authority. A DB trigger fences ordinary receipt INSERT/UPDATE/DELETE on
+  digest and UUID; ID, tenant and digest cannot change. Early replay probing
+  reserves ACCESS SHARE NOWAIT; receipt writes reserve ROW EXCLUSIVE NOWAIT.
+  Retention reserves explicit relation modes before candidate probes. Source
+  regressions cover receipt unique-key and retention relation contention.
+  SQLite writer serialization is unchanged. Cascade and direct SQL deletion
+  authority remain open; compilation and runtime verification unrun.
+
+- Effective session retention: use the Auth-owned absolute cap and the
+  earlier recorded authority deadline, retain recent revocation/predecessor
+  or history timestamps, and normalize SQLite dates rather than comparing
+  offset text. PostgreSQL rechecks the fixed predicate after exact parent
+  and child locks and refuses incomplete RLS visibility. Witnesses and
+  parent cascade semantics are unchanged. SQLite/PostgreSQL source tests
+  cover boundary, offsets, malformed SQLite evidence and replay retention;
+  execution, direct DELETE admission and batch sizing remain pending.
+
+- Session retention FK cascade continuation: pin exact expired session IDs in
+  UUID order with FOR UPDATE NOWAIT, re-observe their history in a fresh READ
+  COMMITTED statement and fence exact children before parent DELETE. Reserve
+  both relation write modes NOWAIT. Keep the original cutoff, no extra round
+  trip per session, and retain unrelated live history. PostgreSQL row/table
+  contention and cascade rollback regressions authored, unrun. Other parent
+  cascades and full lock hierarchy remain open.
+
+- Invitation terminal authority: permanent issued/consumed digest witnesses
+  are atomic with credential births and survive metadata retention and tenant
+  removal. Immutable issuance claims and first revocation prevent rebinding or
+  reactivation; receipt claims cannot be rewritten. Retention deletes ledger
+  before receipt and skips receipts whose ledger remains. SQLite replacement
+  and PostgreSQL truncate are rejected. DB-time deletion guard is supplemental
+  to the verified owner clock; no plaintext or account identifiers in witnesses.
+  Legacy pruned evidence/restore and other parent cascades remain open; source
+  regression and compilation unrun.
+
+- Pending terminal-authority migration refinement: explicit SQLite ABORT on
+  malformed digest/kind prevents outer INSERT OR IGNORE from suppressing the
+  inner witness constraint; digest-first witness primary key supports both
+  phases. PostgreSQL issuance UUID/digest gates cover update/delete as well
+  as birth. Added contention and mismatched receipt/ledger horizon regression
+  sources; unrun. Pending migration amended in place per AGENTS.md §7.
+
+- Auth physical parent cascade fence: PostgreSQL BEFORE DELETE on users,
+  OAuth apps and sessions reserves exact Auth-child relation/row locks with
+  NOWAIT, including nested session history. Active child RLS fails closed.
+  Existing FK actions and witnesses remain authoritative; unrelated rows and
+  service credentials survive user deletion. Source regression covers busy
+  child rows/tables, rollback, retry, SET NULL and deferred family cascade;
+  compilation and migration/runtime checks unrun. Tenant-wide and non-Auth
+  cascades (including RBAC), outer parent lock admission and event coupling
+  remain open. No readiness promotion.

@@ -44,9 +44,10 @@ parsing or source scan. The decoded map constructs one short-lived
 `IndexSourceContinuationCodec`, which opens the incoming token and seals the outgoing cursor before
 the map and codec are dropped.
 
-The same private keyring snapshot is supplied to the sealed source-page diagnosis adapter and the
-Shadow replay continuation adapter. It is not inserted as a separately retrievable extension
-capability.
+The same private keyring snapshot is supplied to sealed source-page diagnosis,
+Shadow replay and the scaffold's public browse adapter. The latter uses a typed
+runtime provider with its own authenticated domain and a fixed Channel-bound
+cursor shape. Each adapter resolves keys through the deployment keyring.
 
 ## Rotation
 

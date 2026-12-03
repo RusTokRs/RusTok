@@ -464,6 +464,7 @@ pub async fn start_tenant_locale_generation_listener(
     else {
         return;
     };
+    let initial_recovery_succeeded = recovery.is_ok();
     if let Err(error) = recovery {
         tracing::warn!(%error, "Tenant locale generation startup recovery failed");
         rustok_telemetry::metrics::record_event_error(
@@ -474,7 +475,11 @@ pub async fn start_tenant_locale_generation_listener(
 
     let local_task = tokio::spawn(run_until_stopped(
         stop.subscribe(),
-        supervise_local_listener(listener.clone(), initial_local),
+        supervise_local_listener(
+            listener.clone(),
+            initial_local,
+            initial_recovery_succeeded,
+        ),
     ));
     let redis_required = cache.redis_configuration_present();
     let redis_task = cache.redis_client_initialized().then(|| {
@@ -510,6 +515,10 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
             tracing::warn!(
                 "Timed out waiting for tenant locale generation startup during shutdown"
             );
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                ctx,
+                "tenant locale startup barrier",
+            );
             return Vec::new();
         }
     };
@@ -518,11 +527,36 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
         .unwrap_or_default()
 }
 
+async fn recover_local_listener_until_ready(
+    listener: &TenantLocaleGenerationListener,
+    recovery_reason: &'static str,
+) {
+    loop {
+        match listener.recover_if_advanced().await {
+            Ok(_) => return,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    recovery_reason,
+                    "Tenant locale generation local recovery failed; retrying"
+                );
+                rustok_telemetry::metrics::record_event_error(
+                    "tenant.locale.generation",
+                    recovery_reason,
+                );
+                tokio::time::sleep(TENANT_LOCALE_LISTENER_RESTART_DELAY).await;
+            }
+        }
+    }
+}
+
 async fn supervise_local_listener(
     listener: TenantLocaleGenerationListener,
     initial: LocalCacheInvalidationSubscription,
+    initial_recovery_succeeded: bool,
 ) {
     let mut initial = Some(initial);
+    let mut initial_recovery_succeeded = initial_recovery_succeeded;
     loop {
         let subscription = initial.take().unwrap_or_else(|| {
             listener
@@ -530,9 +564,17 @@ async fn supervise_local_listener(
                 .invalidations()
                 .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL)
         });
-        let outcome = AssertUnwindSafe(run_local_listener(listener.clone(), subscription))
-            .catch_unwind()
-            .await;
+        let needs_recovery = !initial_recovery_succeeded;
+        initial_recovery_succeeded = false;
+        let run_listener = listener.clone();
+        let outcome = AssertUnwindSafe(async move {
+            if needs_recovery {
+                recover_local_listener_until_ready(&run_listener, "local_restart_recovery").await;
+            }
+            run_local_listener(run_listener, subscription).await;
+        })
+        .catch_unwind()
+        .await;
         listener.health.mark_failed();
         if outcome.is_err() {
             tracing::error!("Tenant locale generation local listener panicked; restarting");
@@ -557,18 +599,13 @@ async fn run_local_listener(
                         "tenant.locale.generation",
                         "local_apply",
                     );
+                    recover_local_listener_until_ready(&listener, "local_apply_recovery").await;
                 }
             }
             Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                 listener.health.mark_failed();
                 tracing::warn!(skipped, "Tenant locale generation local listener lagged");
-                if let Err(error) = listener.recover_if_advanced().await {
-                    tracing::error!(%error, "Tenant locale generation lag recovery failed");
-                    rustok_telemetry::metrics::record_event_error(
-                        "tenant.locale.generation",
-                        "local_lag_recovery",
-                    );
-                }
+                recover_local_listener_until_ready(&listener, "local_lag_recovery").await;
             }
             Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                 listener.health.mark_failed();

@@ -125,8 +125,8 @@ mod tests {
             .is_err()
         );
 
-        let _ = std::fs::remove_dir_all(configured);
-        let _ = std::fs::remove_dir_all(other);
+        drop(std::fs::remove_dir_all(configured));
+        drop(std::fs::remove_dir_all(other));
     }
 
     #[test]

@@ -1,15 +1,14 @@
 use chrono::Utc;
 use rustok_events::DomainEvent;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
-    TransactionTrait, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait, sea_query::Expr,
 };
 
 use crate::auth::{
     AuthConfig, decode_password_reset_token, encode_password_reset_token, hash_password_async,
     mask_auth_lookup_timing, password_reset_credential_matches, validate_password_policy,
 };
-use crate::models::{auth_email_change_requests, users};
+use crate::models::users;
 use crate::services::email::{
     PASSWORD_RESET_TOKEN_TTL_SECS, email_service_from_ctx, password_reset_url,
     spawn_password_reset_email,
@@ -106,7 +105,7 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::InvalidResetToken);
         }
 
-        validate_password_policy(new_password, config.min_password_length)
+        validate_password_policy(new_password, config.min_password_length())
             .map_err(AuthLifecycleError::from)?;
 
         let new_hash = hash_password_async(new_password.to_string())
@@ -141,7 +140,8 @@ impl AuthLifecycleService {
         }
 
         let revoked_sessions =
-            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user.id, None).await?;
+            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user.id, None, now)
+                .await?;
 
         let _revoked_oauth_tokens =
             crate::services::oauth_token_service::revoke_user_delegated_tokens_in_tx(
@@ -149,24 +149,10 @@ impl AuthLifecycleService {
             )
             .await
             .map_err(AuthLifecycleError::from)?;
-        auth_email_change_requests::Entity::delete_many()
-            .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
-            .filter(auth_email_change_requests::Column::UserId.eq(user.id))
-            .exec(&tx)
-            .await
-            .map_err(AuthLifecycleError::from)?;
-
-        // A successful reset proves mailbox control: clear any brute-force
-        // lockout so the legitimate owner is not kept out afterwards.
-        users::ActiveModel {
-            id: Set(user.id),
-            failed_login_count: Set(0),
-            locked_until: Set(None),
-            ..Default::default()
-        }
-        .update(&tx)
-        .await
-        .map_err(AuthLifecycleError::from)?;
+        crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
+            &tx, tenant_id, user.id,
+        )
+        .await?;
 
         Self::publish_user_event_in_tx(
             ctx,
@@ -177,6 +163,17 @@ impl AuthLifecycleService {
         )
         .await?;
 
+        let mut expected = current;
+        expected.password_hash = new_hash;
+        expected.password_changed_at =
+            Some(super::auth_lifecycle::recovery_persisted_timestamp(&tx, now)?);
+        expected.recovery_revision = expected.recovery_revision.checked_add(1)
+            .ok_or(AuthLifecycleError::Internal(crate::error::Error::InternalServerError))?;
+        expected.failed_login_count = 0;
+        expected.locked_until = None;
+        super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
+        revoked_sessions.verify(&tx).await?;
+
         // Recheck the live signing authority after the final async observation.
         // A key retired or a local JWT gate fenced during this transaction
         // must not authorize a password replacement.
@@ -186,8 +183,13 @@ impl AuthLifecycleService {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidResetToken);
         }
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
-        Self::record_password_reset_sessions_revoked(revoked_sessions);
+        crate::services::auth_lifecycle::commit_auth_transaction(
+            tx,
+            "confirm_bound_password_reset_runtime",
+        )
+        .await
+        .map_err(AuthLifecycleError::from)?;
+        Self::record_password_reset_sessions_revoked(revoked_sessions.count());
         Ok(())
     }
 }
@@ -207,6 +209,9 @@ async fn update_password_if_active<C: ConnectionTrait>(
         )
         .col_expr(users::Column::PasswordChangedAt, Expr::value(now))
         .col_expr(users::Column::UpdatedAt, Expr::value(now))
+        // Clear the old credential's lockout in the same conditional write.
+        .col_expr(users::Column::FailedLoginCount, Expr::value(0_i32))
+        .col_expr(users::Column::LockedUntil, Expr::value(None::<chrono::DateTime<chrono::FixedOffset>>))
         .filter(users::Column::Id.eq(observed_user.id))
         .filter(users::Column::TenantId.eq(observed_user.tenant_id))
         .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
@@ -223,7 +228,7 @@ async fn update_password_if_active<C: ConnectionTrait>(
 mod tests {
     use super::*;
     use chrono::Duration;
-    use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
+    use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
     use serial_test::serial;
 
     use crate::auth::{encode_password_reset_token, hash_password, verify_password};
@@ -488,12 +493,57 @@ mod tests {
             .await
             .expect("failed to count sessions");
         assert_eq!(active_sessions, 0);
+        let changed_at = updated.password_changed_at.expect("password epoch");
+        let revoked = sessions::Entity::find()
+            .filter(sessions::Column::TenantId.eq(tenant.id))
+            .filter(sessions::Column::UserId.eq(user.id))
+            .all(&db)
+            .await
+            .expect("revoked sessions");
+        assert_eq!(revoked.len(), 2);
+        for session in revoked {
+            assert_eq!(session.revoked_at, Some(changed_at));
+            assert_eq!(session.updated_at, changed_at);
+        }
 
         let metrics_after = AuthLifecycleService::metrics_snapshot();
         assert!(
             metrics_after.password_reset_sessions_revoked_total
                 >= metrics_before.password_reset_sessions_revoked_total + 2
         );
+    }
+
+    #[tokio::test]
+    async fn reset_rolls_back_if_database_rewrites_credential_settlement() {
+        let (db, ctx, config, tenant, user) = setup_user_with_sessions(
+            "reset-settlement", "reset-settlement@example.com", &["reset-settlement-session"],
+        ).await;
+        let token = encode_password_reset_token(&config, &user, 900).unwrap();
+        // Simulate an AFTER trigger that defeats the lockout clear despite
+        // the successful password CAS. The entire reset must roll back.
+        db.execute_unprepared(
+            "CREATE TRIGGER reset_settlement_fault AFTER UPDATE OF failed_login_count ON users
+             WHEN NEW.failed_login_count = 0
+             BEGIN UPDATE users SET failed_login_count = 1 WHERE id = NEW.id; END"
+        ).await.unwrap();
+        assert!(matches!(
+            AuthLifecycleService::confirm_bound_password_reset_runtime(
+                &ctx, &config, tenant.id, &token, NEW_PASSWORD,
+            ).await,
+            Err(AuthLifecycleError::Internal(_))
+        ));
+        let stored = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.password_hash, user.password_hash);
+        assert_eq!(stored.recovery_revision, user.recovery_revision);
+        assert_eq!(stored.failed_login_count, user.failed_login_count);
+        assert_eq!(sessions::Entity::find()
+            .filter(sessions::Column::UserId.eq(user.id))
+            .filter(sessions::Column::RevokedAt.is_null())
+            .count(&db).await.unwrap(), 1);
+        db.execute_unprepared("DROP TRIGGER reset_settlement_fault").await.unwrap();
+        AuthLifecycleService::confirm_bound_password_reset_runtime(
+            &ctx, &config, tenant.id, &token, NEW_PASSWORD,
+        ).await.expect("unconsumed reset token remains usable");
     }
 
     #[tokio::test]

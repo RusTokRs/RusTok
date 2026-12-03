@@ -14,10 +14,8 @@ import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { buildSeoMetadata } from '@/shared/seo/metadata';
 import { resolveSeoPageContextForRoute } from '@/shared/seo/runtime';
 import { fetchCatalogSearchOptions } from '@rustok/product-frontend';
-import {
-  SearchStorefrontPage,
-  type SearchCatalogFilterOption
-} from '@rustok/search-frontend';
+import type { SearchCatalogFilterOption } from '@rustok/search-frontend';
+import { SearchRouteClient } from '@/features/search/components/search-route-client';
 
 interface SearchPageProps {
   params: Promise<{ locale: string }>;
@@ -94,8 +92,7 @@ export default async function SearchRoutePage({
           </p>
         </div>
 
-        <SearchStorefrontPage
-          graphql={storefrontGraphql}
+        <SearchRouteClient
           tenantSlug={tenantSlug}
           locale={locale}
           initialQuery={initialQuery}

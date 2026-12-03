@@ -54,7 +54,10 @@ pub(super) fn RecordFilters(
     };
 
     view! {
-        <Form state=form auto_submitting=false on_submit=submit class="flex flex-wrap items-start gap-3">
+        <Form state=form method="get" auto_submitting=false on_submit=submit class="flex flex-wrap items-start gap-3">
+            {filter.get_untracked().per_page.map(|size| view! {
+                <input type="hidden" name=list::PER_PAGE value=size.to_string() />
+            })}
             <FormField name=list::SEARCH>
                 <FormLabel>{search_label}</FormLabel>
                 <FormSearchInput
@@ -106,6 +109,7 @@ mod tests {
             assert!(html.contains("Применить фильтры"));
             assert!(html.contains("type=\"search\""));
             assert!(html.contains("name=\"q\""));
+            assert!(html.contains("value=\"Русский\""));
             assert!(html.contains("value=\"PUBLISHED\" selected"));
         });
     }

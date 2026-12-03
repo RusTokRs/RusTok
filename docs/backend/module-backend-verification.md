@@ -133,7 +133,9 @@ The matrix covers generated structure and compilation only. It does not
 establish domain behavior, production runtime integration, or functional
 Next.js/Leptos parity. The local matrix additionally generates a persisted
 module through `--with-db --entity <name>` and runs the generated service
-tests after applying platform identity and owner migrations.
+tests after applying platform identity and owner migrations. Its record
+integration entrypoint declares separate lifecycle, rollback and fixture
+modules, following Blog's capability-oriented integration suite.
 
 ```bash
 cargo xtask module verify-scaffold --offline

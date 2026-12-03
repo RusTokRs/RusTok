@@ -36,6 +36,19 @@ uses the revision in the conditional write. Only active users may verify
 or reset. Repeated verification is idempotent in the same revision.
 Successful reset changes the hash and hence advances the revision.
 
+Reset, verification and successful email change verify the retained account
+authority by a fresh read inside the owner transaction after the outbox
+writes. Reset expects exactly one revision advance and the new password
+hash/epoch with cleared lockout; verification expects the same revision and
+exact verification timestamp (including idempotent confirmation); email
+change expects one revision advance and the new verified mailbox. Other
+credential authority fields must remain unchanged. Normalize newly written
+timestamps to database precision only. Email-change consumption must leave
+no row for the digest, including after the successful outbox write. A
+mismatch aborts the transaction; it is not an uncertain outer commit or
+permission to replay. SQLite fault-injection regressions for reset,
+verification and email-change challenge reinsertion are authored, unrun.
+
 The same revision also governs stored email-change challenges. Issuance
 compares the pre-reauthentication snapshot with the locked user and stores
 its current revision. Confirmation compares the stored revision with the
@@ -56,10 +69,28 @@ Reset, verification, email change and invite acceptance recheck their
 applicable credential deadlines immediately before requesting commit, after
 transactional writes and outbox publication. Expiry at that observation
 rolls back the entire transition. Authenticated email-change confirmation
-also rechecks the locked proving session's lifetime at the transition and
-pre-commit boundaries. Invite acceptance checks both signed and persisted
+also binds the original host-admitted direct-session credential, checking
+the recovery revision under the user fence and the original access deadline
+against the locked session's effective lifetime at admission, transition and
+pre-commit boundaries, including challenge-consuming error paths. Issuance
+uses the same direct-session proof. Authenticated failure cannot downgrade to
+token-only confirmation; the separately supported unauthenticated challenge
+path does not require a bearer credential. Invite acceptance checks both signed and persisted
 ledger expiry. This is an application observation, not a database commit-time
 deadline guarantee or protection against wall-clock rollback.
+
+Invite acceptance also verifies the exact reserved receipt before linking
+the user and after both outbox writes. It re-reads the unchanged issuance
+ledger and checks the new account against validated input and exactly one
+tenant-scoped target role membership, without acquiring new row fences.
+Administrative account creation uses the same final account/role check.
+A missing or rewritten receipt or membership aborts the owner transaction.
+Administrative password/email/status replacement also verifies expected
+account authority after outbox writes, comparing the original locked
+predecessor with the final row and expecting one revision advance for a
+compound identity update. No new identity lock is taken after reserving
+the durable RBAC generation. Source regressions for lost administrative
+membership and missing/changed invitation receipt are authored, unrun.
 
 Invitation issuance also stores the locked issuer's account recovery revision
 in its issuance ledger. Acceptance requires the same active tenant/user and
@@ -76,7 +107,40 @@ invitation issuer's RBAC delegation history. Membership, role-grant and
 module-policy ABA need owner-defined authority epochs separately. Existing
 credential revocation and email-change request cleanup remain authoritative.
 
-## Rollout and verification
+## Sources of truth and ownership
+
+The platform user row owns the durable recovery epoch. Auth issues proof claims and compares
+them to that epoch at credential use.
+
+## Invariants
+
+A covered identity or credential change advances the epoch in the owner write. A caller cannot
+turn an old proof into a current one by restoring a prior value.
+
+## Non-goals
+
+This fence does not substitute for JWT verification, session revocation or mailbox proof.
+
+## Data, transaction, and concurrency boundary
+
+Lock the subject while verifying the captured epoch and applying the guarded credential
+mutation. The user-row trigger shares that transaction.
+
+## Context dimensions
+
+Bind tenant, user and the closed credential purpose. Email changes retain their separate mailbox
+and request identity checks.
+
+## Events and projections
+
+The epoch is stored authority. Read models and cached user values may not authorize password
+reset or email verification.
+
+## Failure semantics
+
+An old or absent epoch rejects the proof. Reissue credentials using the current user state.
+
+## Migration and cutover
 
 Stop old Auth binaries, apply the platform and Auth migrations, then deploy the new
 reader and issuer together. Outstanding pre-cutover links require a fresh
@@ -95,3 +159,18 @@ SET NULL cascades do not discover a new parent; no recovery revision is
 advanced by a pure FK fence. Existing recovery and invitation authority
 checks remain mandatory. Contention requires a fresh transaction. Source
 regression authored; runtime and other cross-owner ordering remain open.
+
+## Alternatives considered
+
+Comparing only the current email or password digest admits a restored value. An Auth-local
+shadow counter would miss platform user writers.
+
+## Verification
+
+Check covered writes, no-op updates, restored email/address values, and stale proof refusal
+under the lock on both supported backends.
+
+## Consequences
+
+Security-sensitive user changes invalidate older outstanding links even when the visible account
+data later matches.

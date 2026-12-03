@@ -49,7 +49,17 @@ generation. Auth's validated process-local snapshot is the sole crypto runtime
 authority. The host owns file IO, production validation and publication timing;
 Auth owns parsing, cryptographic admission and the publication fence.
 
-## Invariants and concurrency boundary
+## Invariants
+
+Readers see one complete prepared generation. A candidate cannot remap an existing key identity
+or publish partially.
+
+## Non-goals
+
+This process-local replacement does not establish a durable generation floor or cross-replica
+readiness.
+
+## Data, transaction, and concurrency boundary
 
 A reader holds exactly one prepared snapshot for a synchronous cryptographic
 operation. A writer compares generations and successor identity under the
@@ -58,13 +68,23 @@ transaction. There is no new persisted state or event projection. Tenant,
 channel and locale are not keyring selection inputs; token purpose and existing
 signed tenant/issuer/audience claims remain the authority boundaries.
 
+## Context dimensions
+
+Choose the expected keyring by credential purpose. Generation is the publication fence across
+shared AuthConfig clones.
+
+## Events and projections
+
+The active prepared snapshot is the process projection of admitted candidate material. Reload
+status does not expose raw keys.
+
 ## Failure semantics
 
 Startup fails if the configured source cannot be admitted. Reload failures
 retain the admitted process snapshot. The generation floor is not persistent.
 No secret payload or raw key is logged.
 
-## Scope and rollout
+## Migration and cutover
 
 Use atomic replacement of the trusted mounted file and monotonic generations.
 Staging, promotion and retirement are operator-coordinated. The generation
@@ -74,6 +94,10 @@ revocation. A local crypto fence does not cancel already-authorized async
 business transactions. Durable generation admission is extended by the
 [durable JWT generation fence](2026-11-25-jwt-generation-fence.md). Replica
 convergence evidence remains required before claiming distributed properties.
+
+## Alternatives considered
+
+Replacing one host variable would leave previously cloned providers on obsolete key state.
 
 ## Verification
 
@@ -85,3 +109,8 @@ No runtime verification is claimed.
 The later [JWT algorithm migration](2026-11-25-jwt-algorithm-migration.md) permits
 active algorithm changes only through managed durable admission; unmanaged
 publication retains its previous prohibition.
+
+## Consequences
+
+Existing provider clones begin using the newly admitted generation at their next cryptographic
+operation.

@@ -263,6 +263,7 @@ fn external_test_config() -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name("moving-observer"),
             domain_partitions: PARTITION_COUNT,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

@@ -22,17 +22,22 @@
 - Provide host/API request, tenant, auth, channel, locale, permission and port contracts.
 - Provide the framework-independent manifest-to-runtime registry comparison contract used by the server composition root.
 - Provide GraphQL helper types and error helpers shared across modules.
+- The host-composed GraphQL read authority handle revalidates fresh protected
+  reads; missing provider denies. It does not replace owner permission policy.
 - Provide request-level locale and tenant resolution and shared selection of localized owner values.
 - Provide `HostRuntimeContext` for server-side Leptos/native adapters that need host-owned runtime handles without importing a host-wide application context.
 - Provide the tenant-wide Search publication binding under the `runtime` feature.
   Native record owners contribute a visibility port and a factory that receives
   the platform's static settings reader. Search composes the binding as a gated
   audience policy.
-- Provide the `localized_index` owner replay port under the `runtime` feature.
+- Provide the portable `localized_index` read port for exact owner projections.
+  Host registration and embedded database factories require the `runtime` feature.
   The host supplies the tenant. The owner returns exact locale keys, positive
   revisions and published titles or tombstones through bounded reads.
+  The optional host public-reader binding accepts a trusted tenant, Channel
+  and locale scope and returns admitted records and an opaque continuation.
 - Provide neutral port context/error primitives, policy helpers (`PortCallPolicy`) and typed error constructors for module-owned ports; `rustok-region` and migrated tenant, channel, product, customer, media, workflow, RBAC, tax, fulfillment, payment, pricing, cart, inventory, comments, search, order, index, email delivery, outbox relay, and page-builder publish paths use these shared primitives for FBA read/write boundaries.
-- Own neutral permission contracts (`Permission`, `Action`, `Resource`) and host request-locale policy contracts. Framework-neutral `Accept-Language` field parsing is delegated to `rustok-ui-i18n`; the legacy `extract_locale_tag_from_header` name remains a compatibility re-export.
+- Own neutral permission contracts (`Permission`, `Action`, `Resource`, and the published `Permission::CATALOG` generated from named constants) and host request-locale policy contracts. Framework-neutral `Accept-Language` field parsing is delegated to `rustok-ui-i18n`; the legacy `extract_locale_tag_from_header` name remains a compatibility re-export.
 - Carry typed channel-resolution diagnostics (`channel_id`, `channel_slug`, `channel_resolution_source`, `channel_resolution_trace`) from host middleware into module adapters.
 - Keep web-framework-oriented dependencies out of `rustok-core` while still allowing modular reuse.
 - Stay a thin shared host/API layer. It must not absorb module-specific business logic, resolvers, or controllers.
@@ -57,6 +62,10 @@
   plain-text extraction belong in `rustok-content::richtext`, not here.
 
 ## Entry points
+
+- `admin_delegation::AdminDelegation` is the server host binding that
+  revalidates the current request and returns a bounded lifetime for an
+  exact tenant-wide permission delegated to a native owner.
 - `src/lib.rs`
 - `src/artifact_ui.rs`
 - `src/context/`

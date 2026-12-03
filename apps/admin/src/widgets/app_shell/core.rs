@@ -46,6 +46,20 @@ pub(super) fn build_module_nav_groups(
     )
 }
 
+/// UX hint only: the native RBAC endpoint rechecks direct principal and
+/// tenant admission. Use typed permission semantics, including manage.
+pub(super) fn can_inspect_rbac(permission_keys: &[String]) -> bool {
+    use rustok_api::{Permission, has_any_effective_permission};
+    let permissions: Vec<Permission> = permission_keys
+        .iter()
+        .filter_map(|key| key.parse().ok())
+        .collect();
+    has_any_effective_permission(
+        &permissions,
+        &[Permission::SETTINGS_READ, Permission::USERS_READ],
+    )
+}
+
 pub(super) fn href_is_active(path: &str, module_query: Option<&str>, href: &str) -> bool {
     ui_href_is_active(path, module_query, href)
 }
@@ -66,6 +80,23 @@ mod tests {
     use crate::app::modules::{AdminChildPageRegistration, GeneratedModuleNavigationEntry};
 
     use super::{build_module_nav_groups, href_is_active, module_group_icon};
+
+    #[test]
+    fn rbac_navigation_uses_effective_permissions_not_role_names() {
+        for key in [
+            "users:read",
+            "settings:read",
+            "users:manage",
+            "settings:manage",
+        ] {
+            assert!(super::can_inspect_rbac(&[key.to_string()]));
+        }
+        assert!(!super::can_inspect_rbac(&[]));
+        assert!(!super::can_inspect_rbac(&[
+            "admin".to_string(),
+            "posts:manage".to_string()
+        ]));
+    }
 
     #[test]
     fn active_href_policy_handles_dashboard_modules_and_nested_routes() {

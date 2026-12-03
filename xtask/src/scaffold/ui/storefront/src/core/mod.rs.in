@@ -1,0 +1,60 @@
+use crate::model::{Page, Route};
+use rustok_ui_core::encode_ui_query_pairs;
+use uuid::Uuid;
+
+pub(crate) const PAGE_SIZE: u32 = 25;
+pub(crate) const PAGE_CAP: u32 = 1 + 10_000 / PAGE_SIZE;
+
+pub(crate) fn route(
+    id: Option<String>,
+    q: Option<String>,
+    page: Option<String>,
+    after: Option<String>,
+) -> Route {
+    if let Some(id) = id {
+        return Uuid::parse_str(&id)
+            .ok()
+            .filter(|id| !id.is_nil())
+            .map_or(Route::Missing, Route::Detail);
+    }
+    if let Some(term) = q
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        let page = page
+            .as_deref()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(1)
+            .clamp(1, PAGE_CAP);
+        return Route::Search { term, page };
+    }
+    Route::Browse {
+        after: after.filter(|value| !value.is_empty()),
+    }
+}
+
+pub(crate) fn detail(base: &str, id: Uuid) -> String {
+    format!("{base}?id={id}")
+}
+
+pub(crate) fn pages(base: &str, route: &Route, results: &Page) -> (Option<String>, Option<String>) {
+    let link = |pairs: &[(&str, &str)]| format!("{base}?{}", encode_ui_query_pairs(pairs));
+    match route {
+        Route::Search { term, page } => {
+            let at = |page: u32| link(&[("q", term), ("page", &page.to_string())]);
+            (
+                (*page > 1).then(|| at(page - 1)),
+                (results.has_more && *page < PAGE_CAP).then(|| at(page + 1)),
+            )
+        }
+        Route::Browse { after } => (
+            after.as_ref().map(|_| base.to_owned()),
+            results
+                .next_cursor
+                .as_deref()
+                .filter(|_| results.has_more)
+                .map(|cursor| link(&[("after", cursor)])),
+        ),
+        _ => (None, None),
+    }
+}

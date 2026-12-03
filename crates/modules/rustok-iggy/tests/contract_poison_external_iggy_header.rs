@@ -63,7 +63,7 @@ async fn deterministic_dlq_uuid_is_physical_iggy_header_and_selects_one_based_pa
     probe
         .store_offset(received.message.header.offset, Some(received.partition_id))
         .await?;
-    drop(probe);
+    probe.shutdown().await?;
     client.shutdown().await?;
     transport.shutdown().await?;
     Ok(())
@@ -176,6 +176,7 @@ fn external_test_config() -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name("header-stream"),
             domain_partitions: PARTITIONS,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

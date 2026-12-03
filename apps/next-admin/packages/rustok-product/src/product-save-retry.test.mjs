@@ -15,15 +15,16 @@ import { buildProductAttributeValueBatches } from './attribute-value-state.ts';
 import { variantDraftCore } from './variant-draft-test-support.mjs';
 import { PRODUCT_RECOVERY_UNAVAILABLE } from './write-journal.ts';
 import { ProductWriteAttempt, UNKNOWN_PRODUCT_WRITE } from './write-attempt.ts';
+import { requireOwnerResult } from './api/write-confirmation.ts';
 
 const editor = readFileSync(
   new URL('./pages/product-editor-page.tsx', import.meta.url),
   'utf8'
 );
 const actions = readFileSync(
-  new URL('../../../src/app/dashboard/product/actions.ts', import.meta.url),
+  new URL('./transport/editor-commands.ts', import.meta.url),
   'utf8'
-);
+).replace(/^  /gm, '');
 const transport = readFileSync(
   new URL('../../../src/shared/api/graphql.ts', import.meta.url),
   'utf8'
@@ -97,7 +98,7 @@ function saveHandler(send) {
     selectedCategoryId: 'category',
     effectiveForm: {
       categoryId: 'category',
-      attributes: [],
+      attributes: [{ attributeId: 'material', scope: 'product', isDisabled: false }],
       detachedAttributeIds: []
     },
     initialAxes: [],
@@ -151,6 +152,10 @@ function saveHandler(send) {
     variantCreateRefusalKey: () => 'failed',
     onChangeStatus: undefined,
     onDeleteProduct: undefined,
+    onAddImage: undefined,
+    onUpdateImage: undefined,
+    onDeleteImage: undefined,
+    onReorderImages: undefined,
     router: { push: (path) => state.paths.push(path) },
     Set,
     Error
@@ -309,13 +314,13 @@ test('only bounded nonretryable request refusals release an attempt', async () =
 });
 
 function serverAction(name, overrides = {}) {
-  const start = actions.indexOf(`export async function ${name}(`);
-  const end = actions.indexOf('\nexport async function ', start + 1);
+  const start = actions.indexOf(`async function ${name}(`);
+  const end = actions.indexOf('\nasync function ', start + 1);
   const method = actions.slice(start, end < 0 ? undefined : end);
   const refreshStart = actions.indexOf(
     'async function refreshProductAfterWrite('
   );
-  const refreshEnd = actions.indexOf('\nexport async function ', refreshStart);
+  const refreshEnd = actions.indexOf('\nasync function ', refreshStart);
   const refresh = actions.slice(refreshStart, refreshEnd);
   const calls = [];
   const context = {
@@ -332,7 +337,7 @@ function serverAction(name, overrides = {}) {
     },
     updateProductDetail: async () => assert.fail('create must not update'),
     deleteProductDetail: async () => assert.fail('create must not compensate'),
-    revalidatePath: () => {},
+    reload: () => {},
     ...overrides
   };
   return {
@@ -364,7 +369,7 @@ test('Server Action forwards a retained key with EAV, without compensating a cre
 
 test('cache invalidation failure cannot turn acknowledged commit into another create', async () => {
   const { run } = serverAction('saveProductAction', {
-    revalidatePath: () => {
+    reload: () => {
       throw new Error('cache failed');
     }
   });
@@ -383,39 +388,27 @@ test('Server Action owner/network exceptions are serialized, not thrown through 
 });
 
 test('captured scope is compared with the single authenticated session before owner IO', async () => {
-  let session = {
-    user: {
-      id: 'actor',
-      tenantId: 'tenant',
-      tenantSlug: 'tenant',
-      rustokToken: 'token'
-    }
+  const session = {
+    actorId: 'actor', tenantId: 'tenant', tenantSlug: 'tenant',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111', locale: 'en'
   };
-  let reads = 0;
   const source = actions.slice(
     actions.indexOf('async function getAuthOpts('),
-    actions.indexOf('export async function saveProductAction(')
+    actions.indexOf('async function saveProductAction(')
   );
   const getOpts = vm.runInNewContext(
     stripTypeScriptTypes(source) + '\ngetProductWriteAuthOpts;',
     {
-      auth: async () => {
-        reads++;
-        return session;
-      },
-      graphqlRequest: () => assert.fail('auth cannot write'),
+      session,
       Error
     }
   );
   const key = 'f0348e73-1b85-41d4-972b-84bddbdf94d0';
-  assert.equal((await getOpts(scope, key)).token, 'token');
-  assert.equal(reads, 1);
-  session = { user: { ...session.user, tenantId: 'other-tenant' } };
-  await assert.rejects(getOpts(scope, key), /context changed/);
-  session = {
-    user: { ...session.user, tenantId: 'tenant', id: 'other-actor' }
-  };
-  await assert.rejects(getOpts(scope, key), /context changed/);
+  const options = await getOpts(scope, key);
+  assert.equal(options.expectedSessionId, session.expectedSessionId);
+  assert.equal(options.token, undefined);
+  await assert.rejects(getOpts({ ...scope, tenantId: 'other-tenant' }, key), /context changed/);
+  await assert.rejects(getOpts({ ...scope, actorId: 'other-actor' }, key), /context changed/);
   await assert.rejects(getOpts(undefined, key), /context is missing/);
   await assert.rejects(
     getOpts(scope, undefined),
@@ -493,6 +486,7 @@ for (const [name, field, mutation] of [
       stripTypeScriptTypes(method) + `\n${name};`,
       {
         [mutation]: 'canonical-mutation-document',
+        requireOwnerResult,
         Error,
         crypto: {
           randomUUID: () => assert.fail('a supplied key must not be replaced')

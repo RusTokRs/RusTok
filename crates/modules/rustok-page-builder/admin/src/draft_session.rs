@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -1436,7 +1436,12 @@ impl FileSsrDraftSessionStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(SsrDraftSessionError::Io(err.to_string())),
         };
-        for partition in partitions.flatten() {
+        for partition in partitions {
+            let partition = match partition {
+                Ok(partition) => partition,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
             let name = partition.file_name();
             let Some(name) = name.to_str() else {
                 continue;
@@ -1487,12 +1492,17 @@ impl FileSsrDraftSessionStore {
             let Some(file_path) = self.locate(token, owner)? else {
                 return Ok(None);
             };
-            let content = match fs::read_to_string(&file_path) {
-                Ok(content) => content,
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(err) => return Err(SsrDraftSessionError::Io(err.to_string())),
+            let file = match fs::File::open(&file_path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
             };
-            let record = match PersistentDraftSessionRecord::decode_str(&content) {
+            let record_result = match read_bounded_record(file) {
+                Ok(content) => PersistentDraftSessionRecord::decode_str(&content),
+                Err(error @ SsrDraftSessionError::RecordTooLarge { .. }) => Err(error),
+                Err(error) => return Err(error),
+            };
+            let record = match record_result {
                 Ok(record) => record,
                 // A record of a newer format parses: a live deployment wrote it, so the file is
                 // not damage and must not be aged out or deleted. The caller gets a typed error.
@@ -1540,10 +1550,15 @@ impl FileSsrDraftSessionStore {
         owner: Option<&DraftSessionOwner>,
     ) -> Result<bool, SsrDraftSessionError> {
         self.with_lock(token, || {
-            let content = match fs::read_to_string(path) {
-                Ok(content) => content,
+            let file = match fs::File::open(path) {
+                Ok(file) => file,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
                 Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
+            let content = match read_bounded_record(file) {
+                Ok(content) => content,
+                Err(SsrDraftSessionError::RecordTooLarge { .. }) => return Ok(false),
+                Err(error) => return Err(error),
             };
             let current = match PersistentDraftSessionRecord::decode_str(&content) {
                 Ok(record) => record,
@@ -1604,17 +1619,41 @@ impl FileSsrDraftSessionStore {
             return Ok(DeadRecord::Left);
         }
         self.with_lock(token, || {
-            let dead = match fs::read_to_string(path) {
-                Ok(content) => match PersistentDraftSessionRecord::decode_str(&content) {
-                    Ok(record) => record.expires_at_unix_secs <= current_unix_secs(),
+            let content = match fs::File::open(path) {
+                Ok(file) => match read_bounded_record(file) {
+                    Ok(content) => Some(content),
+                    // An oversized stale record may be collected after its TTL, but an
+                    // actual read failure is not evidence that the session is expired.
+                    Err(SsrDraftSessionError::RecordTooLarge { .. }) => None,
+                    Err(error) => return Err(error),
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(DeadRecord::Left);
+                }
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
+            let dead = match content {
+                Some(content) => match PersistentDraftSessionRecord::decode_str(&content) {
+                    Ok(record) => {
+                        record.validate_storage_key(token)?;
+                        let expected_partition = Self::partition_name(record.owner.as_ref())?;
+                        let actual_partition = path
+                            .parent()
+                            .and_then(|parent| parent.file_name())
+                            .and_then(|name| name.to_str());
+                        if actual_partition != Some(expected_partition.as_str()) {
+                            return Err(SsrDraftSessionError::Serialization(
+                                "draft session record is stored in the wrong owner partition"
+                                    .to_string(),
+                            ));
+                        }
+                        record.expires_at_unix_secs <= current_unix_secs()
+                    }
                     // Another build owns this record; only its own expiry can retire it.
                     Err(SsrDraftSessionError::UnsupportedFormat { .. }) => false,
                     Err(_) => file_is_older_than(path, self.ttl),
                 },
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(DeadRecord::Left);
-                }
-                Err(_) => file_is_older_than(path, self.ttl),
+                None => file_is_older_than(path, self.ttl),
             };
             Ok(if !dead {
                 DeadRecord::Replaced
@@ -1697,20 +1736,37 @@ impl FileSsrDraftSessionStore {
             Err(err) => return Err(SsrDraftSessionError::Io(err.to_string())),
         };
         let mut owned: Vec<(PathBuf, String, u64, RecordAge, bool)> = Vec::new();
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
             let path = entry.path();
             let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if !file_name.ends_with(".json") {
-                continue;
-            }
-            let Some(record) = fs::read_to_string(&path)
-                .ok()
-                .and_then(|content| PersistentDraftSessionRecord::decode_str(&content).ok())
-            else {
+            let Some(token) = file_name.strip_suffix(".json") else {
                 continue;
             };
+            if !Self::is_safe_token(token) {
+                continue;
+            }
+            let file = match fs::File::open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
+            let content = read_bounded_record(file)?;
+            let record = PersistentDraftSessionRecord::decode_str(&content)?;
+            record.validate_storage_key(token)?;
+            let expected_partition = Self::partition_name(record.owner.as_ref())?;
+            let actual_partition = partition.file_name().and_then(|name| name.to_str());
+            if actual_partition != Some(expected_partition.as_str()) {
+                return Err(SsrDraftSessionError::Serialization(
+                    "draft session record is stored in the wrong owner partition".to_string(),
+                ));
+            }
             if record.owner.as_ref() == Some(owner) && record.token != keep_token {
                 let Some(age) = record_age(&path, record.expires_at_unix_secs)? else {
                     continue;
@@ -1916,7 +1972,12 @@ impl FileSsrDraftSessionStore {
             Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
         };
         let mut pruned = 0;
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
             let path = entry.path();
             let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
@@ -1951,11 +2012,46 @@ impl FileSsrDraftSessionStore {
             let Some(token) = file_name.strip_suffix(".json") else {
                 continue;
             };
-            let record = fs::read_to_string(&path)
-                .ok()
-                .and_then(|content| PersistentDraftSessionRecord::decode_str(&content).ok());
+            let record = match fs::File::open(&path) {
+                Ok(file) => match read_bounded_record(file) {
+                    Ok(content) => match PersistentDraftSessionRecord::decode_str(&content) {
+                        Ok(record) => Some(record),
+                        Err(error) => {
+                            tracing::warn!(
+                                error = %error,
+                                "draft session record could not be decoded during prune"
+                            );
+                            None
+                        }
+                    },
+                    Err(error) => {
+                        tracing::warn!(
+                            error = %error,
+                            "draft session record could not be read during prune"
+                        );
+                        None
+                    }
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    tracing::warn!(
+                        error = %error,
+                        "draft session record could not be opened during prune"
+                    );
+                    None
+                }
+            };
             match record {
                 Some(record) if record.expires_at_unix_secs > now => {
+                    record.validate_storage_key(token)?;
+                    let expected_partition = Self::partition_name(record.owner.as_ref())?;
+                    let actual_partition = partition.file_name().and_then(|name| name.to_str());
+                    if actual_partition != Some(expected_partition.as_str()) {
+                        return Err(SsrDraftSessionError::Serialization(
+                            "draft session record is stored in the wrong owner partition"
+                                .to_string(),
+                        ));
+                    }
                     let Some(age) = record_age(&path, record.expires_at_unix_secs)? else {
                         continue;
                     };
@@ -1975,7 +2071,7 @@ impl FileSsrDraftSessionStore {
                     Ok(DeadRecord::Replaced | DeadRecord::Left)
                     | Err(SsrDraftSessionError::LockTimeout(_)) => {}
                     Err(error) => return Err(error),
-                }
+                },
             }
         }
         Ok(pruned)
@@ -2304,26 +2400,63 @@ impl SsrDraftSessionStore for FileSsrDraftSessionStore {
             Option<DraftSessionOwner>,
             bool,
         )> = Vec::new();
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
             let path = entry.path();
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            let is_dir = match entry.file_type() {
+                Ok(kind) => kind.is_dir(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+            };
             if !is_dir {
-                // Files of the flat layout this store used before tenant
-                // partitions. Nothing reads them any more, so they would
-                // keep tenant content in the storage root forever. A whole
-                // TTL without a write means the session has expired even for
-                // a process still running the old layout: every write there
-                // stamped the record with a fresh TTL, so its expiry is never
-                // later than the file's modification time plus one TTL.
-                if Self::is_legacy_flat_file(name)
-                    && file_is_older_than(&path, self.ttl)
-                    && fs::remove_file(&path).is_ok()
-                    && name.ends_with(".json")
-                {
-                    pruned += 1;
+                if Self::is_legacy_flat_file(name) {
+                    if let Some(token) = name.strip_suffix(".json") {
+                        if matches!(
+                            try_with_legacy_flat_token_lock(&self.dir, token, || {
+                                if !file_is_older_than(&path, self.ttl) {
+                                    return Ok(false);
+                                }
+                                match fs::remove_file(&path) {
+                                    Ok(()) => Ok(true),
+                                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                        Ok(false)
+                                    }
+                                    Err(error) => Err(SsrDraftSessionError::Io(error.to_string())),
+                                }
+                            })?,
+                            Some(true)
+                        ) {
+                            pruned += 1;
+                        }
+                    } else if let Some((token, temporary_id)) = name.split_once(".tmp.")
+                        && !temporary_id.is_empty()
+                    {
+                        // A stale temporary file may contain a draft. Remove
+                        // it only while the old layout's token lock is held.
+                        match try_with_legacy_flat_token_lock(&self.dir, token, || {
+                            if !file_is_older_than(&path, TEMP_FILE_STALE_AFTER) {
+                                return Ok(false);
+                            }
+                            match fs::remove_file(&path) {
+                                Ok(()) => Ok(true),
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                    Ok(false)
+                                }
+                                Err(error) => Err(SsrDraftSessionError::Io(error.to_string())),
+                            }
+                        })? {
+                            Some(_) | None => {}
+                        }
+                    }
+                    // Legacy lock files are intentionally retained. Unlinking
+                    // a locked inode can split old writers across two locks.
                 }
                 continue;
             }
@@ -3407,6 +3540,35 @@ fn ensure_record_size(bytes: usize) -> Result<(), SsrDraftSessionError> {
     Ok(())
 }
 
+/// Reads one record from an already-open file without allocating beyond the
+/// persisted record limit. The file handle pins the inode across atomic rename.
+fn read_bounded_record(file: fs::File) -> Result<String, SsrDraftSessionError> {
+    let file_size = file
+        .metadata()
+        .map_err(|error| SsrDraftSessionError::Io(error.to_string()))?
+        .len();
+    ensure_record_size(usize::try_from(file_size).unwrap_or(usize::MAX))?;
+    read_bounded_record_from(file, MAX_DRAFT_SESSION_RECORD_BYTES)
+}
+
+fn read_bounded_record_from(
+    reader: impl Read,
+    maximum: usize,
+) -> Result<String, SsrDraftSessionError> {
+    let mut content = String::new();
+    reader
+        .take(maximum.saturating_add(1) as u64)
+        .read_to_string(&mut content)
+        .map_err(|error| SsrDraftSessionError::Io(error.to_string()))?;
+    if content.len() > maximum {
+        return Err(SsrDraftSessionError::RecordTooLarge {
+            bytes: content.len(),
+            maximum,
+        });
+    }
+    Ok(content)
+}
+
 /// How long an abandoned atomic-write temporary file must remain untouched
 /// before a prune pass considers collecting it. The owning token lock is
 /// still required before deletion, so a slow live writer is never mistaken
@@ -3548,6 +3710,35 @@ fn try_with_token_lock<T>(
     }
 }
 
+/// Runs legacy flat-layout cleanup while holding its stable token lock inode.
+/// The lock file is intentionally never unlinked, so waiters and old writers
+/// continue to coordinate on the same inode.
+#[cfg(not(target_arch = "wasm32"))]
+fn try_with_legacy_flat_token_lock<T>(
+    dir: &Path,
+    token: &str,
+    action: impl FnOnce() -> Result<T, SsrDraftSessionError>,
+) -> Result<Option<T>, SsrDraftSessionError> {
+    FileSsrDraftSessionStore::validate_token(token)?;
+    let lock_path = dir.join(format!("{token}.lock"));
+    let token_lock = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+    };
+    match try_lock_file(&token_lock).map_err(|error| SsrDraftSessionError::Io(error.to_string()))? {
+        true => {
+            let result = action();
+            drop(token_lock);
+            result.map(Some)
+        }
+        false => {
+            drop(token_lock);
+            Ok(None)
+        }
+    }
+}
+
 /// Removes idle session and per-owner lock files without racing waiters or active holders.
 ///
 /// Every token-lock opener first takes the directory guard. While pruning
@@ -3561,7 +3752,12 @@ fn prune_token_lock_files(dir: &Path) -> Result<(), SsrDraftSessionError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(SsrDraftSessionError::Io(error.to_string())),
+        };
         let path = entry.path();
         let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
@@ -3619,6 +3815,18 @@ fn prune_token_lock_files(dir: &Path) -> Result<(), SsrDraftSessionError> {
         drop(directory_guard);
     }
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn try_with_legacy_flat_token_lock<T>(
+    _dir: &Path,
+    token: &str,
+    _action: impl FnOnce() -> Result<T, SsrDraftSessionError>,
+) -> Result<Option<T>, SsrDraftSessionError> {
+    FileSsrDraftSessionStore::validate_token(token)?;
+    Err(SsrDraftSessionError::Io(
+        "file-backed draft session locking is unavailable on wasm32".to_string(),
+    ))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -4579,7 +4787,7 @@ mod tests {
             2,
         );
         drop(restarted);
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -4671,7 +4879,7 @@ mod tests {
         );
         drop(first_store);
         drop(second_store);
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -4940,7 +5148,7 @@ mod tests {
             Err(SsrDraftSessionError::PageMismatch { .. })
         ));
 
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -4954,7 +5162,7 @@ mod tests {
             store.load("token with spaces!", "home", None).unwrap(),
             None
         );
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -4987,7 +5195,7 @@ mod tests {
                 actual: 1
             })
         ));
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5067,7 +5275,7 @@ mod tests {
                 .is_none()
         );
 
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5345,7 +5553,7 @@ mod tests {
         for token in &tokens[tokens.len() - MAX_DRAFT_SESSIONS_PER_OWNER..] {
             assert!(store.load(token, "home", Some(&alice)).unwrap().is_some());
         }
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5379,7 +5587,7 @@ mod tests {
                     .is_some()
             );
         }
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
 
         let driver = Arc::new(MemoryKvDriver::new());
         let kv_store = DurableSsrDraftSessionStore::distributed(
@@ -5412,6 +5620,22 @@ mod tests {
     }
 
     #[test]
+    fn bounded_record_reader_stops_at_the_configured_limit() {
+        let content = b"12345";
+        assert!(matches!(
+            read_bounded_record_from(std::io::Cursor::new(content), 4),
+            Err(SsrDraftSessionError::RecordTooLarge {
+                bytes: 5,
+                maximum: 4
+            })
+        ));
+        assert_eq!(
+            read_bounded_record_from(std::io::Cursor::new(b"1234"), 4).expect("record at limit"),
+            "1234"
+        );
+    }
+
+    #[test]
     fn file_store_rejects_oversized_records() {
         let temp_dir =
             std::env::temp_dir().join(format!("rustok_draft_test_{}", Uuid::new_v4().simple()));
@@ -5425,7 +5649,7 @@ mod tests {
             created,
             Err(SsrDraftSessionError::RecordTooLarge { .. })
         ));
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5522,7 +5746,7 @@ mod tests {
             })
             .count();
         assert_eq!(lock_files, 0);
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -6266,14 +6490,13 @@ mod tests {
         // `prune` leaves it too, whatever its expiry says.
         let _ = store.prune().expect("prune");
         assert!(path.exists());
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
     fn kv_backend_enforces_owner_on_direct_record_load() {
         let driver = Arc::new(MemoryKvDriver::new());
-        let backend =
-            ExternalKvDraftSessionBackend::new(driver, Duration::from_secs(3600), 100);
+        let backend = ExternalKvDraftSessionBackend::new(driver, Duration::from_secs(3600), 100);
         let alice = owner("acme", "user-alice");
         let bob = owner("acme", "user-bob");
         let record = PersistentDraftSessionRecord {
@@ -6409,7 +6632,7 @@ mod tests {
             .expect("record");
         assert_eq!(stored.generation, 2);
         assert!(stored.owner.is_none());
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     fn temp_store_dir() -> PathBuf {
@@ -6473,14 +6696,14 @@ mod tests {
 
         let file_dir = temp_store_dir();
         assert_commit_preserves_runtime_context(&file_store(&file_dir));
-        let _ = fs::remove_dir_all(&file_dir);
+        drop(fs::remove_dir_all(&file_dir));
 
         let durable_dir = temp_store_dir();
         assert_commit_preserves_runtime_context(&DurableSsrDraftSessionStore::new(
             InMemorySsrDraftSessionStore::new(Duration::from_secs(3600), 100),
             file_store(&durable_dir),
         ));
-        let _ = fs::remove_dir_all(&durable_dir);
+        drop(fs::remove_dir_all(&durable_dir));
 
         assert_commit_preserves_runtime_context(&DurableSsrDraftSessionStore::distributed(
             InMemorySsrDraftSessionStore::new(Duration::from_secs(3600), 100),
@@ -6725,7 +6948,7 @@ mod tests {
             store.load(&acme.token, "home", Some(&alice)).expect("load"),
             None
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -6805,7 +7028,7 @@ mod tests {
             .expect("unattributed load")
             .expect("legacy session");
         assert_eq!(retained.runtime_context["kept"], true);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -6856,7 +7079,7 @@ mod tests {
                 .join(format!("{}.json", created.token))
                 .exists()
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[cfg(unix)]
@@ -6906,7 +7129,7 @@ mod tests {
         })
         .expect("lock");
         assert_eq!(mode(&dir.join(LOCKS_DIR).join(LOCKS_DIR_GUARD_FILE)), 0o600);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[cfg(unix)]
@@ -6928,7 +7151,7 @@ mod tests {
         // A root the process cannot write to is not usable, hence refused.
         let missing = dir.join("absent");
         assert!(ensure_owned_by_process(&missing).is_err());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -6959,7 +7182,7 @@ mod tests {
         drop(holder);
         contender.try_lock().expect("drop releases OS lock");
         drop(contender);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -6998,7 +7221,7 @@ mod tests {
         waiter.join().expect("waiter thread").expect("waiter lock");
         store.prune().expect("reap idle token lock");
         assert!(!lock_path.exists(), "idle token lock is safely reaped");
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7017,7 +7240,7 @@ mod tests {
 
         with_token_lock(&dir, "tokPANIC01", || Ok(()))
             .expect("unwinding drops the lock descriptor");
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[cfg(unix)]
@@ -7044,9 +7267,9 @@ mod tests {
         ));
         assert_eq!(fs::read_dir(&real).expect("read dir").count(), 0);
 
-        let _ = fs::remove_file(&link);
-        let _ = fs::remove_dir_all(&real);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_file(&link));
+        drop(fs::remove_dir_all(&real));
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7134,7 +7357,7 @@ mod tests {
 
         // A failed write (the target's directory is gone) reports the error.
         assert!(atomic_write_file(&dir.join("missing").join("record.json"), b"x").is_err());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7182,7 +7405,7 @@ mod tests {
             .expect("session");
         assert_eq!(loaded.generation, 1);
         assert!(expires(&store) >= current_unix_secs() + 3590);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7222,17 +7445,18 @@ mod tests {
             .expect("load")
             .expect("record");
         assert!(refreshed.expires_at_unix_secs >= current_unix_secs() + 3590);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
-    fn file_store_prune_collects_expired_files_of_the_flat_layout() {
+    fn file_store_prune_collects_expired_flat_records_and_temps_but_keeps_lock_inodes() {
         let dir = temp_store_dir();
         let store = file_store(&dir);
         let legacy = [
             "tokOLD01.json",
             "tokOLD01.lock",
             "tokOLD02.tmp.0123456789abcdef",
+            "tokOLD02.lock",
         ];
         let foreign = ["README.txt", "notes", "bad token.json", ".hidden.json"];
         for name in legacy.iter().chain(&foreign) {
@@ -7245,23 +7469,66 @@ mod tests {
             assert!(dir.join(name).is_file(), "{name} must survive");
         }
 
-        let long_ago = SystemTime::now() - store.ttl() - Duration::from_secs(5);
+        let expired_record = SystemTime::now() - store.ttl() - Duration::from_secs(5);
+        let stale_temp = SystemTime::now() - TEMP_FILE_STALE_AFTER - Duration::from_secs(5);
         for name in legacy.iter().chain(&foreign) {
+            let modified = if name.contains(".tmp.") {
+                stale_temp
+            } else {
+                expired_record
+            };
             fs::File::options()
                 .write(true)
                 .open(dir.join(name))
-                .and_then(|file| file.set_modified(long_ago))
+                .and_then(|file| file.set_modified(modified))
                 .expect("backdate");
         }
-        // Only the record counts as a pruned session; files the store never
-        // wrote are left alone however old they are.
+        // Records and temp payloads are removed under their old token lock.
+        // Lock inodes stay in place so a waiter cannot split onto a new inode.
         assert_eq!(store.prune().expect("prune expired"), 1);
-        for name in legacy {
-            assert!(!dir.join(name).exists(), "{name} must be collected");
-        }
+        assert!(!dir.join("tokOLD01.json").exists());
+        assert!(dir.join("tokOLD01.lock").is_file());
+        assert!(!dir.join("tokOLD02.tmp.0123456789abcdef").exists());
+        assert!(dir.join("tokOLD02.lock").is_file());
         for name in foreign {
             assert!(dir.join(name).is_file(), "{name} is not ours to delete");
         }
+    }
+
+    #[test]
+    fn file_store_prune_does_not_remove_legacy_files_while_the_old_token_lock_is_held() {
+        let dir = temp_store_dir();
+        let store = file_store(&dir);
+        let token = "tokBUSY01";
+        let record = dir.join(format!("{token}.json"));
+        let temporary = dir.join(format!("{token}.tmp.0123456789abcdef"));
+        let lock_path = dir.join(format!("{token}.lock"));
+        fs::write(&record, "{}").expect("record");
+        fs::write(&temporary, "{}").expect("temporary");
+        let expired_record = SystemTime::now() - store.ttl() - Duration::from_secs(5);
+        let stale_temp = SystemTime::now() - TEMP_FILE_STALE_AFTER - Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(&record)
+            .and_then(|file| file.set_modified(expired_record))
+            .expect("backdate record");
+        fs::File::options()
+            .write(true)
+            .open(&temporary)
+            .and_then(|file| file.set_modified(stale_temp))
+            .expect("backdate temporary");
+
+        let held_lock = open_lock_file(&lock_path).expect("open legacy lock");
+        held_lock.lock().expect("hold legacy lock");
+        assert_eq!(store.prune().expect("prune while busy"), 0);
+        assert!(record.is_file(), "active record must survive");
+        assert!(temporary.is_file(), "active temporary payload must survive");
+
+        drop(held_lock);
+        assert_eq!(store.prune().expect("prune after release"), 1);
+        assert!(!record.exists());
+        assert!(!temporary.exists());
+        assert!(lock_path.is_file(), "stable lock inode must be retained");
     }
 
     #[test]
@@ -7312,15 +7579,18 @@ mod tests {
             })
             .count();
         assert_eq!(live_records, MAX_DRAFT_SESSIONS_PER_OWNER);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
     fn missing_record_file_has_no_eviction_age() {
         let dir = temp_store_dir();
         let missing = dir.join("missing.json");
-        assert_eq!(record_age(&missing, current_unix_secs()).expect("age lookup"), None);
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            record_age(&missing, current_unix_secs()).expect("age lookup"),
+            None
+        );
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7370,7 +7640,7 @@ mod tests {
                 .generation,
             updated.generation
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7417,7 +7687,7 @@ mod tests {
         assert_eq!(store.prune().expect("prune abandoned"), 1);
         assert!(!in_flight.exists());
         assert!(!lock.exists());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     fn backdate(path: &Path, age: Duration) {
@@ -7470,7 +7740,33 @@ mod tests {
             .expect("commit after expiry");
         assert_ne!(fresh.token, created.token);
         assert_eq!(fresh.generation, 1);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn file_store_prune_does_not_delete_old_records_when_reading_fails() {
+        let dir = temp_store_dir();
+        let store = file_store(&dir);
+        let created = store
+            .commit(None, None, controller("home"), None)
+            .expect("create");
+        let file = dir
+            .join(UNATTRIBUTED_PARTITION)
+            .join(format!("{}.json", created.token));
+        fs::write(&file, [0xff]).expect("write invalid UTF-8");
+        let old = SystemTime::now() - store.ttl() - Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|handle| handle.set_modified(old))
+            .expect("backdate unreadable record");
+
+        assert!(matches!(
+            store.remove_dead_record(&file, &created.token),
+            Err(SsrDraftSessionError::Io(_))
+        ));
+        assert!(file.is_file(), "a read failure must not delete the record");
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7515,7 +7811,7 @@ mod tests {
         commit.join().expect("commit thread");
         assert_eq!(loaded.generation, 2);
         assert!(file.is_file());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7567,7 +7863,7 @@ mod tests {
             )
             .expect("commit after the TTL");
         assert_ne!(fresh.token, created.token);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7598,7 +7894,7 @@ mod tests {
                 .expect("load")
                 .is_some()
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     /// Key-value driver that simulates an ambiguous failure while deleting an

@@ -5,6 +5,8 @@
 - Implementation status: In progress
 - Owners: Auth; server host composition
 - Extends: [Mandatory JWT key identity](2026-11-25-jwt-mandatory-key-identity.md).
+- Supersedes: None
+- Superseded by: None
 
 ## Context
 
@@ -38,3 +40,58 @@ or session state. Existing canonical issued tokens are unaffected.
 Source regressions sign malformed payloads with valid keys to exercise
 missing/null claims and nil invite IDs. Scoped compilation, regression
 execution and ADR verification remain pending.
+
+## Sources of truth and ownership
+
+Auth owns the closed claim types and verifies them after exact purpose-key selection. The
+session and OAuth stores retain authority for live credential state.
+
+## Invariants
+
+Direct and OAuth access claims have distinct explicit shapes. An invitation binds its exact
+scope and issuer evidence.
+
+## Non-goals
+
+The claim model does not migrate unrelated session schemas or replace request-time revocation
+and policy checks.
+
+## Data, transaction, and concurrency boundary
+
+Claim decoding is local. Current session, token and invitation records remain governed by their
+owner write transactions.
+
+## Context dimensions
+
+Check the exact tenant, principal, session or OAuth identity, grant type and scope relevant to
+the credential purpose.
+
+## Events and projections
+
+Decoded claims carry evidence to request admission and are not authoritative projections of
+current RBAC or OAuth grants.
+
+## Failure semantics
+
+Reject absent, unknown or mismatched claim fields before authorizing the credential. Reissue
+obsolete pre-release credentials.
+
+## Migration and cutover
+
+Deploy issuers and readers together. Existing tokens with removed shapes require
+reauthentication or reissuance.
+
+## Alternatives considered
+
+Filling missing principal and scope fields with defaults would treat a different input shape as
+an authorized canonical credential.
+
+## Verification
+
+Exercise emitted claim round trips and rejection of prior missing/defaulted fields with
+otherwise valid signatures.
+
+## Consequences
+
+Credential producers must supply the explicit principal and scope state required by the current
+format.

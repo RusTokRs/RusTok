@@ -1,0 +1,236 @@
+use async_graphql::{Context, FieldError, Object, Result};
+use rustok_api::{
+    AuthContext, PortError, PortErrorKind, RequestContext, TenantContext,
+    graphql::{GraphQLError, resolve_graphql_locale},
+};
+use uuid::Uuid;
+
+use crate::admin::{
+    AdminOperation, AdminResult, create_operation, detail_operation, edit_operation,
+    list_operation, publication_operation,
+};
+
+use super::{
+    __MODULE_STEM__GraphqlData,
+    types::{AdminPage, AdminRecord, ListRecordsInput, RecordTitleInput},
+};
+
+async fn execute(
+    ctx: &Context<'_>,
+    tenant: &TenantContext,
+    locale: &str,
+    key: Option<Uuid>,
+    operation: AdminOperation,
+) -> Result<AdminResult> {
+    let auth = ctx
+        .data_opt::<AuthContext>()
+        .ok_or_else(FieldError::unauthenticated)?;
+    let request = ctx.data::<RequestContext>()?;
+    ctx.data::<__MODULE_STEM__GraphqlData>()?
+        .admin
+        .execute(tenant, auth, request, locale, key, operation)
+        .await
+        .map_err(port_error)
+}
+
+fn port_error(error: PortError) -> FieldError {
+    match error.kind {
+        PortErrorKind::Validation => FieldError::bad_user_input(&error.message),
+        PortErrorKind::Forbidden => FieldError::permission_denied(&error.message),
+        PortErrorKind::NotFound => FieldError::not_found("Record not found"),
+        PortErrorKind::Conflict => FieldError::conflict("Record revision or operation conflict"),
+        _ => FieldError::internal_error("Record operation outcome unavailable"),
+    }
+}
+
+#[derive(Default)]
+pub struct AdminQuery;
+
+#[Object]
+impl AdminQuery {
+    #[graphql(name = "__MODULE_FIELD__AdminRecords")]
+    async fn records(
+        &self,
+        ctx: &Context<'_>,
+        input: Option<ListRecordsInput>,
+        locale: Option<String>,
+    ) -> Result<AdminPage> {
+        let tenant = ctx.data::<TenantContext>()?;
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let operation = list_operation(
+            input.map(Into::into).unwrap_or_default(),
+            tenant.default_locale.clone(),
+        );
+        let page = execute(ctx, tenant, &locale, None, operation)
+            .await?
+            .into_page()
+            .map_err(port_error)?;
+        Ok(AdminPage::from(crate::__ENTITY__Page {
+            items: page.items,
+            total: page.total,
+            page: page.page,
+            per_page: page.per_page,
+        }))
+    }
+
+    #[graphql(name = "__MODULE_FIELD__AdminRecord")]
+    async fn record(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        locale: Option<String>,
+    ) -> Result<AdminRecord> {
+        let tenant = ctx.data::<TenantContext>()?;
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        execute(
+            ctx,
+            tenant,
+            &locale,
+            None,
+            detail_operation(id, tenant.default_locale.clone()),
+        )
+        .await?
+        .into_record()
+        .map(Into::into)
+        .map_err(port_error)
+    }
+}
+
+#[derive(Default)]
+pub struct __MODULE_STEM__AdminMutation;
+
+#[Object]
+impl __MODULE_STEM__AdminMutation {
+    #[graphql(name = "__MODULE_FIELD__CreateAdminRecord")]
+    async fn create_record(
+        &self,
+        ctx: &Context<'_>,
+        input: RecordTitleInput,
+        idempotency_key: Uuid,
+    ) -> Result<AdminRecord> {
+        let input: crate::Save__ENTITY__Title = input.into();
+        let locale = input.locale.clone();
+        execute(
+            ctx,
+            ctx.data::<TenantContext>()?,
+            &locale,
+            Some(idempotency_key),
+            create_operation(input.locale, input.title),
+        )
+        .await?
+        .into_record()
+        .map(Into::into)
+        .map_err(port_error)
+    }
+
+    #[graphql(name = "__MODULE_FIELD__SaveAdminRecordTitle")]
+    async fn save_title(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        expected_revision: String,
+        input: RecordTitleInput,
+        idempotency_key: Uuid,
+    ) -> Result<AdminRecord> {
+        let input: crate::Save__ENTITY__Title = input.into();
+        let locale = input.locale.clone();
+        let operation = edit_operation(id, &expected_revision, input.locale, input.title)
+            .map_err(port_error)?;
+        execute(
+            ctx,
+            ctx.data::<TenantContext>()?,
+            &locale,
+            Some(idempotency_key),
+            operation,
+        )
+        .await?
+        .into_record()
+        .map(Into::into)
+        .map_err(port_error)
+    }
+
+    #[graphql(name = "__MODULE_FIELD__SetAdminRecordPublication")]
+    async fn set_publication(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        expected_revision: String,
+        published: bool,
+        locale: String,
+        idempotency_key: Uuid,
+    ) -> Result<AdminRecord> {
+        let operation = publication_operation(id, &expected_revision, published, locale.clone())
+            .map_err(port_error)?;
+        execute(
+            ctx,
+            ctx.data::<TenantContext>()?,
+            &locale,
+            Some(idempotency_key),
+            operation,
+        )
+        .await?
+        .into_record()
+        .map(Into::into)
+        .map_err(port_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_graphql::{EmptySubscription, Request, Schema, Variables};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn admin_create_document_requires_authentication_and_an_operation_key() {
+        let schema = Schema::new(
+            super::super::__MODULE_STEM__Query::default(),
+            __MODULE_STEM__AdminMutation,
+            EmptySubscription,
+        );
+        let document = concat!(
+            include_str!("../../contracts/graphql/create_admin_record.graphql"),
+            "\n",
+            include_str!("../../contracts/graphql/admin_record_fields.graphql"),
+        );
+        let variables = |key: Option<Uuid>| {
+            Variables::from_json(json!({
+                "input": {"locale": "en", "title": "Draft"},
+                "idempotencyKey": key,
+            }))
+        };
+        let absent_key = schema
+            .execute(Request::new(document).variables(variables(None)))
+            .await;
+        assert!(
+            absent_key
+                .errors
+                .iter()
+                .any(|error| error.message.contains("idempotencyKey"))
+        );
+
+        let tenant = TenantContext {
+            id: Uuid::new_v4(),
+            name: "Fixture".into(),
+            slug: "fixture".into(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let anonymous = schema
+            .execute(
+                Request::new(document)
+                    .variables(variables(Some(Uuid::new_v4())))
+                    .data(tenant),
+            )
+            .await;
+        assert!(anonymous.errors.iter().any(|error| {
+            error
+                .extensions
+                .as_ref()
+                .and_then(|extensions| extensions.get("code"))
+                == Some(&async_graphql::Value::from("UNAUTHENTICATED"))
+        }));
+    }
+}

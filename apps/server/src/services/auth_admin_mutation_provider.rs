@@ -327,10 +327,10 @@ impl ServerAuthAdminMutationProvider {
         tx: &sea_orm::DatabaseTransaction,
         context: &AuthAdminMutationContext,
         app_id: Option<Uuid>,
-        settings_required: bool,
+        required: Option<&Permission>,
     ) -> Result<LockedOAuthAdminAuthority, AuthAdminMutationError> {
         let evidence = credential_for_admin(context)?;
-        if !settings_required {
+        if required.is_none() {
             require_direct_user_context(context)?;
             if !evidence
                 .as_ref()
@@ -379,7 +379,7 @@ impl ServerAuthAdminMutationProvider {
                 .await?;
             (Some(actor), deadline, Vec::new())
         };
-        if settings_required {
+        if let Some(required) = required {
             let (_, availability) =
                 crate::services::rbac_module_availability::lock_invite_module_policy(
                     &self.db,
@@ -405,25 +405,64 @@ impl ServerAuthAdminMutationProvider {
                 permissions = availability.active_permissions(&permissions);
             }
             permissions = user_admin::scope_live_admin_permissions(context, permissions)?;
-            if !has_effective_permission(&permissions, &Permission::SETTINGS_MANAGE)
-                || !has_effective_permission(
-                    &self.request_permissions(context)?,
-                    &Permission::SETTINGS_MANAGE,
-                )
+            if !has_effective_permission(&permissions, required)
+                || !has_effective_permission(&self.request_permissions(context)?, required)
             {
                 return Err(AuthAdminMutationError::Forbidden(
-                    "current settings:manage required for OAuth administration".to_string(),
+                    if required == &Permission::SETTINGS_MANAGE {
+                        "current settings:manage required for OAuth administration".to_string()
+                    } else {
+                        format!("current {required} permission required for administration")
+                    },
                 ));
             }
         }
-        self.ensure_user_admin_credential_deadline(tx, deadline)
-            .await?;
+        self.ensure_admin_settlement(tx, context, deadline).await?;
         Ok(LockedOAuthAdminAuthority {
             target,
             actor,
             permissions,
             deadline,
         })
+    }
+
+    /// Prepare shared credential time and policy before opening the owner
+    /// transaction. The caller must not hold any receipt or outbox locks.
+    pub(crate) async fn prepare_operator_authority(&self) -> Result<(), AuthAdminMutationError> {
+        self.prepare_admin_authority(true).await
+    }
+
+    /// The same credential/tenant/app/session/policy/role lock chain used by
+    /// OAuth administration also supports a single static operator permission.
+    pub(crate) async fn lock_operator_authority(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+        required: &Permission,
+    ) -> Result<chrono::DateTime<chrono::Utc>, AuthAdminMutationError> {
+        let authority = self
+            .lock_oauth_admin_authority(tx, context, None, Some(required))
+            .await?;
+        authority
+            .deadline
+            .ok_or(AuthAdminMutationError::Unauthorized)
+    }
+
+    /// Recheck the credential deadline and the still-valid admitted ceiling
+    /// without taking new earlier-ranked authority locks at settlement.
+    pub(crate) async fn ensure_operator_authority(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+        required: &Permission,
+        deadline: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), AuthAdminMutationError> {
+        self.ensure_admin_settlement(tx, context, Some(deadline))
+            .await?;
+        if !has_effective_permission(&self.request_permissions(context)?, required) {
+            return Err(AuthAdminMutationError::Unauthorized);
+        }
+        Ok(())
     }
 
     pub(crate) async fn commit_prepared_oauth_secret_rotation(
@@ -434,7 +473,12 @@ impl ServerAuthAdminMutationProvider {
     ) -> Result<OAuthAppSecretResult, AuthAdminMutationError> {
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), true)
+            .lock_oauth_admin_authority(
+                &tx,
+                context,
+                Some(app_id),
+                Some(&Permission::SETTINGS_MANAGE),
+            )
             .await?;
         let app = authority.target()?;
         let grants = app
@@ -450,7 +494,7 @@ impl ServerAuthAdminMutationProvider {
             .await
             .map_err(map_service_error)?;
         let record = build_oauth_app_record(&tx, context, result.app).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(OAuthAppSecretResult {
@@ -566,14 +610,14 @@ impl ServerAuthAdminMutationProvider {
         tenant_id: Uuid,
         actor_id: Uuid,
         installation: &rustok_modules::InstalledModuleArtifact,
-    ) -> Result<Vec<String>, AuthAdminMutationError> {
+    ) -> Result<(Vec<String>, u64), AuthAdminMutationError> {
         self.prepare_artifact_effect_authority().await?;
         let tx = self.db.begin().await.map_err(internal_admin_error)?;
-        let (keys, _) = self
+        let (keys, generation, _) = self
             .lock_artifact_runtime_permission_keys_on(&tx, tenant_id, actor_id, installation, None)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
-        Ok(keys)
+        Ok((keys, generation))
     }
 
     pub(crate) async fn prepare_artifact_effect_authority(
@@ -591,7 +635,7 @@ impl ServerAuthAdminMutationProvider {
         actor_id: Uuid,
         installation: &rustok_modules::InstalledModuleArtifact,
         composition: Option<&rustok_modules::ModuleCompositionIdentity>,
-    ) -> Result<(Vec<String>, chrono::DateTime<chrono::Utc>), AuthAdminMutationError> {
+    ) -> Result<(Vec<String>, u64, chrono::DateTime<chrono::Utc>), AuthAdminMutationError> {
         let context = bind_admin_context(tenant_id, actor_id, AuthPrincipalKind::DirectUser, None)?;
         let scope = match &installation.scope {
             rustok_modules::ModuleInstallationScope::Platform => {
@@ -626,7 +670,7 @@ impl ServerAuthAdminMutationProvider {
         rustok_rbac::lock_actor_role_grants_on(tx, tenant_id, actor_id)
             .await
             .map_err(internal_admin_error)?;
-        let keys = rustok_rbac::SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+        let (keys, generation) = rustok_rbac::SeaOrmArtifactPermissionAuthorizer::authorized_keys_with_generation_on(
             tx,
             tenant_id,
             actor_id,
@@ -639,7 +683,7 @@ impl ServerAuthAdminMutationProvider {
         .map_err(internal_admin_error)?;
         self.ensure_user_admin_credential_deadline(tx, Some(deadline))
             .await?;
-        Ok((keys, deadline))
+        Ok((keys, generation, deadline))
     }
 
     pub(crate) async fn check_artifact_effect_deadline_on(
@@ -836,7 +880,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         .map_err(map_service_error)?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, None, true)
+            .lock_oauth_admin_authority(&tx, context, None, Some(&Permission::SETTINGS_MANAGE))
             .await?;
         require_delegation_ceiling(&authority.permissions, &requested)?;
         let result = oauth_apps::scope_runtime_copy_locale(
@@ -846,7 +890,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         .await
         .map_err(map_service_error)?;
         let app = build_oauth_app_record(&tx, context, result.app).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(OAuthAppSecretResult {
@@ -866,7 +910,12 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         let locale = self.effective_locale(context)?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(command.id), true)
+            .lock_oauth_admin_authority(
+                &tx,
+                context,
+                Some(command.id),
+                Some(&Permission::SETTINGS_MANAGE),
+            )
             .await?;
         require_delegation_ceiling(&authority.permissions, &command.granted_permissions)?;
         let app = oauth_apps::scope_runtime_copy_locale(
@@ -888,7 +937,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         .await
         .map_err(map_service_error)?;
         let record = build_oauth_app_record(&tx, context, app).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(record)
@@ -929,13 +978,18 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         self.authorize(context).await?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), true)
+            .lock_oauth_admin_authority(
+                &tx,
+                context,
+                Some(app_id),
+                Some(&Permission::SETTINGS_MANAGE),
+            )
             .await?;
         let revoked = OAuthAppService::revoke_locked_app(&tx, authority.target()?)
             .await
             .map_err(map_service_error)?;
         let record = build_oauth_app_record(&tx, context, revoked).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(record)
@@ -950,7 +1004,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         require_direct_user_context(context)?;
         let tx = self.prepare_admin_transaction(false).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), false)
+            .lock_oauth_admin_authority(&tx, context, Some(app_id), None)
             .await?;
         let actor = authority
             .actor
@@ -959,7 +1013,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         OAuthAppService::grant_locked_user_consent(&tx, &authority.target()?, actor, scopes)
             .await
             .map_err(map_service_error)?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(())
@@ -977,7 +1031,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
             // app/user/session authority decision. No locked facts survive.
             let tx = self.prepare_admin_transaction(false).await?;
             let authority = self
-                .lock_oauth_admin_authority(&tx, context, Some(app_id), false)
+                .lock_oauth_admin_authority(&tx, context, Some(app_id), None)
                 .await?;
             match OAuthAppService::revoke_locked_user_consent(
                 &tx,
@@ -989,9 +1043,11 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
             {
                 Ok(()) => {}
                 Err(crate::error::Error::Database(error)) => {
-                    if rustok_core::resilience::retry::rollback_for_transaction_retry(tx, &error, attempt)
-                        .await
-                        .map_err(internal_admin_error)?
+                    if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                        tx, &error, attempt,
+                    )
+                    .await
+                    .map_err(internal_admin_error)?
                     {
                         attempt += 1;
                         continue;
@@ -1003,7 +1059,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
                     return Err(map_service_error(error));
                 }
             }
-            self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+            self.ensure_admin_settlement(&tx, context, authority.deadline)
                 .await?;
             // Never replay a commit error: transport loss can hide a successful
             // commit. The rollback-only retry helper is unreachable here.

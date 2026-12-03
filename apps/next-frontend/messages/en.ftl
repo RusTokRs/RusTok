@@ -68,6 +68,7 @@ Catalog-sortNewest = Newest First
 Catalog-sortOldest = Oldest First
 Catalog-sortCreated = Recently Created
 Catalog-empty = No products found matching your criteria.
+Catalog-unavailable = The catalog is temporarily unavailable. Try again later.
 Catalog-resetFilters = Reset filters
 Catalog-inStock = In Stock
 Catalog-outOfStock = Out of Stock

@@ -52,6 +52,13 @@ RusToK.
   module-specific code inside the generic storefront engine.
 - Publish transport-neutral `SearchQueryPort` and `SearchSuggestionPort` provider
   boundaries.
+- Share PostgreSQL full-text query syntax with the foundation's
+  [live owner-table filter](../../libs/rustok-core/README.md#responsibilities).
+  Owner tables keep their authorization, SQL snapshot, count and paging.
+
+Ranked PostgreSQL search reads the total, items and facets in one read-only
+repeatable-read transaction. Equal scores and timestamps are ordered by the
+unique document key, including when a catalog sort is active.
 
 ## Result navigation ownership
 
@@ -69,6 +76,14 @@ GraphQL Search, storefront native Search, Search admin preview, and admin global
 search all delegate to this function. The storefront transport facade returns the
 selected payload unchanged. There is no post-transport navigation enrichment,
 transport-local Blog route builder, or compatibility URL implementation.
+
+For a standalone localized owner, Search consumes the same sealed Outbox
+refresh fact as Index. It loads title, revision and ranking timestamps
+through the owner port and waits for the committed revision named in the fact. The
+audience policy checks the current exact copy. PostgreSQL uses the approved
+owner, kind, ID, locale, revision and title for ranking, totals and facets.
+The same identity is required if the projection changes after the owner
+check. ID-only suggestion candidates are excluded for this profile.
 
 ## Interactions
 

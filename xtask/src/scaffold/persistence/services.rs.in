@@ -1,0 +1,10 @@
+mod record;
+
+pub use record::__ENTITY__Service;
+// __RECORD_PORT_EXPORT__
+// __FBA_ADMIN_EXPORT__
+// @embedded-projections
+pub(crate) use record::resolve_public_discovery;
+// __ADMIN_EXPORTS__
+// @end-embedded-projections
+// __PUBLIC_EXPORTS__

@@ -242,11 +242,8 @@ fn structural_category_options(
 ) -> Vec<crate::model::ProductCatalogSearchOption> {
     categories
         .into_iter()
-        .filter(|category| category.kind.as_str() == "structural")
-        .map(|category| crate::model::ProductCatalogSearchOption {
-            value: category.id.to_string(),
-            label: first_non_empty([category.path, category.name, category.code]),
-        })
+        .filter_map(|category| category.into_search_filter_option())
+        .map(|(value, label)| crate::model::ProductCatalogSearchOption { value, label })
         .collect()
 }
 
@@ -256,25 +253,9 @@ fn filterable_attribute_options(
 ) -> Vec<crate::model::ProductCatalogSearchOption> {
     attributes
         .into_iter()
-        .filter(|attribute| {
-            attribute.is_filterable && matches!(attribute.scope.as_str(), "product" | "both")
-        })
-        .map(|attribute| {
-            let label = first_non_empty([attribute.label, attribute.code.clone()]);
-            crate::model::ProductCatalogSearchOption {
-                value: attribute.code.clone(),
-                label: format!("{label} ({})", attribute.code),
-            }
-        })
+        .filter_map(|attribute| attribute.into_search_filter_option())
+        .map(|(value, label)| crate::model::ProductCatalogSearchOption { value, label })
         .collect()
-}
-
-#[cfg(feature = "ssr")]
-fn first_non_empty(values: impl IntoIterator<Item = String>) -> String {
-    values
-        .into_iter()
-        .find(|value| !value.trim().is_empty())
-        .unwrap_or_default()
 }
 
 #[server(
@@ -334,6 +315,34 @@ fn map_resolution_context(
 }
 
 #[cfg(feature = "ssr")]
+async fn admit_product_buyer_request(
+    host: &rustok_api::HostRuntimeContext,
+    tenant_id: uuid::Uuid,
+    request: &rustok_api::RequestContext,
+) -> Result<(), ()> {
+    if tenant_id.is_nil() || request.tenant_id != tenant_id {
+        return Err(());
+    }
+    let enabled = rustok_api::is_tenant_module_enabled(host.db(), tenant_id, "commerce")
+        .await
+        .map_err(|_| ())?;
+    if !enabled {
+        return Err(());
+    }
+    let Some(channel_id) = request.channel_id else {
+        return Ok(());
+    };
+    let channel_enabled = rustok_channel::ChannelService::new(host.db_clone())
+        .is_module_enabled_for_tenant(request.tenant_id, channel_id, "commerce")
+        .await
+        .map_err(|_| ())?;
+    if !channel_enabled {
+        return Err(());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ssr")]
 pub(super) struct ProductBuyerScope {
     pub(super) host: rustok_api::HostRuntimeContext,
     pub(super) tenant: rustok_api::TenantContext,
@@ -355,7 +364,7 @@ pub(super) async fn product_buyer_scope(
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(|_| map_product_internal_error())?;
-        rustok_commerce::admit_storefront_buyer_request(host.db(), tenant.id, &request)
+        admit_product_buyer_request(&host, tenant.id, &request)
             .await
             .map_err(|_| map_product_internal_error())?;
         let events = host

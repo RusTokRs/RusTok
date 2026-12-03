@@ -1,0 +1,300 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ *
+ * This file is part of RusTok.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ *
+ * You may not remove or alter this copyright notice or license header.
+ */
+
+use rustok_ui_i18n::prelude::*;
+
+fn strip_isolates(value: &str) -> String {
+    value.replace(['\u{2068}', '\u{2069}'], "")
+}
+
+#[test]
+fn date_formatting_uses_locale_calendar_and_hour_cycle() {
+    let english = UiDateTimeFormatter::new("en-US", Some(UiDateStyle::Long), None).unwrap();
+    assert_eq!(english.format("2025-01-15").unwrap(), "January 15, 2025");
+    let german = UiDateTimeFormatter::new("de-DE", Some(UiDateStyle::Long), None).unwrap();
+    assert_eq!(german.format("2025-01-15").unwrap(), "15. Januar 2025");
+
+    let buddhist = UiDateTimeFormatter::new("en-u-ca-buddhist", Some(UiDateStyle::Long), None).unwrap();
+    assert!(buddhist.format("2025-01-15").unwrap().contains("2568"));
+
+    let time = UiDateTimeFormatter::new("en-US-u-hc-h23", None, Some(UiTimeStyle::Short)).unwrap();
+    assert_eq!(time.format("2025-01-15T16:09:35").unwrap(), "16:09");
+}
+
+#[test]
+fn explicit_utc_millis_and_wall_time_agree_without_host_time_zone() {
+    let formatter = UiDateTimeFormatter::new(
+        "en-GB-u-hc-h23", Some(UiDateStyle::Long), Some(UiTimeStyle::Medium),
+    ).unwrap();
+    assert_eq!(
+        formatter.format_unix_millis(0).unwrap(),
+        formatter.format("1970-01-01T00:00:00Z").unwrap(),
+    );
+    assert_eq!(
+        formatter.format_unix_millis(-1000).unwrap(),
+        formatter.format("1969-12-31T23:59:59").unwrap(),
+    );
+}
+
+#[test]
+fn invalid_dates_and_missing_fields_have_typed_failures() {
+    let date = UiDateTimeFormatter::new("en", Some(UiDateStyle::Medium), None).unwrap();
+    for value in ["0000-01-01", "2025-02-29", "2025-01-01T24:00:00", "2025-01-01T23:59:60",
+        "2025-01-01T01:02:03+01:00", "2025-01-01T01:02:03.123Z", "2025-1-1",
+        "2025-01-01 ", "2025-01-01Z", "٢٠٢٥-01-01"] {
+        assert_eq!(date.format(value), Err(DateTimeFormatError::InvalidDateTime), "{value}");
+    }
+    assert!(date.format("2024-02-29").is_ok());
+    assert_eq!(date.format_unix_millis(i64::MAX), Err(DateTimeFormatError::InvalidDateTime));
+    let time = UiDateTimeFormatter::new("en", None, Some(UiTimeStyle::Short)).unwrap();
+    assert_eq!(time.format("2025-01-15"), Err(DateTimeFormatError::MissingTime));
+    assert!(matches!(UiDateTimeFormatter::new("en", None, None), Err(DateTimeFormatError::MissingStyle)));
+}
+
+#[test]
+fn fluent_datetime_agrees_with_explicit_formatter_across_catalog_modes() {
+    const SOURCE: &str = r#"
+date = { DATETIME($date, dateStyle: "long") }
+both = { DATETIME($date, dateStyle: "full", timeStyle: "short") }
+time = { DATETIME($date, timeStyle: "medium") }
+field = Date
+    .label = { DATETIME($date, dateStyle: "short") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE), ("de", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("catalog");
+    let args = fluent_args!(date = "2025-01-15T16:09:35");
+    for locale in ["en", "de"] {
+        for (key, date, time) in [
+            ("date", Some(UiDateStyle::Long), None),
+            ("both", Some(UiDateStyle::Full), Some(UiTimeStyle::Short)),
+            ("time", None, Some(UiTimeStyle::Medium)),
+        ] {
+            let expected = UiDateTimeFormatter::new(locale, date, time).unwrap()
+                .format("2025-01-15T16:09:35").unwrap();
+            for result in [
+                eager.try_format(Some(locale), key, Some(&args)),
+                lazy.try_format(Some(locale), key, Some(&args)),
+                prepared.try_format(Some(locale), key, Some(&args)),
+            ] {
+                assert_eq!(strip_isolates(&result.unwrap()), expected);
+            }
+        }
+    }
+    let expected = UiDateTimeFormatter::new("de", Some(UiDateStyle::Short), None).unwrap()
+        .format("1970-01-01").unwrap();
+    let args = fluent_args!(date = 0);
+    assert_eq!(
+        strip_isolates(&prepared.try_format_attribute(Some("de"), "field", "label", Some(&args)).unwrap()),
+        expected,
+    );
+}
+
+#[test]
+fn bad_datetime_calls_are_rejected_and_runtime_failures_do_not_leak() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        "value = { DATETIME() }\n",
+        "value = { DATETIME($date, dateStyle: \"invalid\") }\n",
+        "value = { DATETIME($date, timeStyle: \"long\") }\n",
+        "value = { DATETIME($date, timeZone: \"Invalid/Zone\") }\n",
+        "value = { DATETIME(\"2025-01-01\", timeZone: \"UTC\") }\n",
+        "value = { DATETIME(\"2025-02-29\") }\n",
+        "value = { DATETIME(\"2025-01-01\", timeStyle: \"short\") }\n",
+        "value = { DATETIME(1.5) }\n",
+    ] {
+        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })), "{source}");
+        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })), "{source}");
+    }
+    const SOURCE: &str = "value = { DATETIME($date, timeStyle: \"short\") }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let messages = UiMessages::new("en", BUNDLES);
+    for date in ["invalid", "2025-01-01"] {
+        let args = fluent_args!(date = date);
+        assert!(matches!(messages.try_format(Some("en"), "value", Some(&args)), Err(I18nError::DateTimeFormattingFailed { .. })));
+        assert_eq!(messages.format(Some("en"), "value", Some(&args), "fallback"), "fallback");
+    }
+    let args = fluent_args!(date = "2025-01-01T00:00:00");
+    assert!(messages.try_format(Some("en"), "value", Some(&args)).is_ok());
+}
+
+#[test]
+fn iana_conversion_handles_dst_gaps_overlaps_and_explicit_offsets() {
+    let formatter = UiDateTimeFormatter::new(
+        "en-GB-u-hc-h23", None, Some(UiTimeStyle::Medium),
+    ).unwrap();
+    let zone = "America/New_York";
+    for (instant, expected) in [
+        ("2025-03-09T06:59:59Z", "01:59:59"),
+        ("2025-03-09T07:00:00Z", "03:00:00"),
+        ("2025-11-02T05:30:00Z", "01:30:00"),
+        ("2025-11-02T06:30:00Z", "01:30:00"),
+        ("2025-11-02T01:30:00-04:00", "01:30:00"),
+        ("2025-11-02T01:30:00-05:00", "01:30:00"),
+        ("2025-07-01T12:34:56.123456789", "12:34:56"),
+        ("2025-07-01T16:34:56.123456789Z", "12:34:56"),
+    ] {
+        assert_eq!(formatter.format_in_time_zone(instant, zone).unwrap(), expected, "{instant}");
+    }
+    assert_eq!(
+        formatter.format_in_time_zone("2025-03-09T02:30:00", zone),
+        Err(DateTimeFormatError::NonexistentLocalTime),
+    );
+    assert_eq!(
+        formatter.format_in_time_zone("2025-11-02T01:30:00", zone),
+        Err(DateTimeFormatError::AmbiguousLocalTime),
+    );
+}
+
+#[test]
+fn time_zone_conversion_handles_date_rollover_fractional_offsets_and_negative_instants() {
+    let date = UiDateTimeFormatter::new("en-US", Some(UiDateStyle::Long), None).unwrap();
+    assert_eq!(
+        date.format_in_time_zone("2025-01-01T01:00:00Z", "America/Los_Angeles").unwrap(),
+        date.format("2024-12-31").unwrap(),
+    );
+    assert_eq!(
+        date.format_in_time_zone("2024-12-31T23:00:00Z", "Asia/Tokyo").unwrap(),
+        date.format("2025-01-01").unwrap(),
+    );
+    let time = UiDateTimeFormatter::new("en-GB-u-hc-h23", None, Some(UiTimeStyle::Medium)).unwrap();
+    assert_eq!(time.format_in_time_zone("2025-01-01T00:00:00Z", "Asia/Kathmandu").unwrap(), "05:45:00");
+    assert_eq!(time.format_unix_millis_in_time_zone(0, "Asia/Tokyo").unwrap(), "09:00:00");
+    assert_eq!(time.format_unix_millis_in_time_zone(-1000, "America/New_York").unwrap(), "18:59:59");
+    assert_eq!(time.format_unix_millis(0).unwrap(), time.format_unix_millis_in_time_zone(0, "UTC").unwrap());
+    assert_eq!(date.format_in_time_zone("0001-01-01T00:00:00Z", "Etc/GMT+12"), Err(DateTimeFormatError::InvalidDateTime));
+    assert_eq!(date.format_in_time_zone("9999-12-31T23:59:59Z", "Etc/GMT-14"), Err(DateTimeFormatError::InvalidDateTime));
+}
+
+#[test]
+fn zoned_input_is_bounded_strict_and_never_infers_a_host_zone() {
+    let formatter = UiDateTimeFormatter::new("en", Some(UiDateStyle::Long), None).unwrap();
+    for zone in ["", " Europe/Paris", "Unknown/Zone", "../UTC", "UTC\n", "é"] {
+        assert_eq!(formatter.format_in_time_zone("2025-01-01T00:00:00Z", zone), Err(DateTimeFormatError::InvalidTimeZone));
+    }
+    assert_eq!(formatter.format_in_time_zone("2025-01-01T00:00:00Z", &"A".repeat(129)), Err(DateTimeFormatError::InvalidTimeZone));
+    for value in ["2025-01-01 00:00:00Z", "2025-02-29T00:00:00Z", "2025-01-01T00:00:60Z",
+        "2025-01-01T00:00:00+24:00", "2025-01-01T00:00:00+01:60", "2025-01-01T00:00:00-00:00",
+        "2025-01-01T00:00:00+0100", "2025-01-01T00:00:00.Z", "2025-01-01T00:00:00.1234567890Z",
+        "2025-01-01T00:00:00z", "2025-01-01T00:00:00Z ", "0000-01-01T00:00:00Z"] {
+        assert_eq!(formatter.format_in_time_zone(value, "UTC"), Err(DateTimeFormatError::InvalidDateTime), "{value}");
+    }
+    assert_eq!(formatter.format_in_time_zone("2025-01-01", "UTC"), Err(DateTimeFormatError::MissingTime));
+    assert_eq!(formatter.format_unix_millis_in_time_zone(i64::MIN, "UTC"), Err(DateTimeFormatError::InvalidDateTime));
+    assert_eq!(formatter.format_unix_millis_in_time_zone(i64::MAX, "UTC"), Err(DateTimeFormatError::InvalidDateTime));
+}
+
+#[test]
+fn fluent_datetime_zone_is_explicit_across_catalog_modes_and_uses_style_cache() {
+    const SOURCE: &str = r#"
+new-york = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "America/New_York") }
+tokyo = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "Asia/Tokyo") }
+utc = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "UTC") }
+literal = { DATETIME("2025-03-09T07:00:00Z", timeStyle: "medium", timeZone: "America/New_York") }
+field = Event
+    .label = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "Asia/Tokyo") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE), ("de", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("catalog");
+    let args = fluent_args!(instant = 0);
+    for locale in ["en", "de"] {
+        let formatter = UiDateTimeFormatter::new(locale, Some(UiDateStyle::Long), Some(UiTimeStyle::Short)).unwrap();
+        for (key, zone) in [("new-york", "America/New_York"), ("tokyo", "Asia/Tokyo"), ("utc", "UTC"), ("new-york", "America/New_York")] {
+            let expected = formatter.format_unix_millis_in_time_zone(0, zone).unwrap();
+            for result in [
+                eager.try_format(Some(locale), key, Some(&args)),
+                lazy.try_format(Some(locale), key, Some(&args)),
+                prepared.try_format(Some(locale), key, Some(&args)),
+            ] {
+                assert_eq!(strip_isolates(&result.unwrap()), expected);
+            }
+        }
+        let expected = formatter.format_unix_millis_in_time_zone(0, "Asia/Tokyo").unwrap();
+        assert_eq!(strip_isolates(&prepared.try_format_attribute(Some(locale), "field", "label", Some(&args)).unwrap()), expected);
+    }
+    for instant in ["2025-03-09T02:30:00", "2025-11-02T01:30:00", "2025-01-01"] {
+        let args = fluent_args!(instant = instant);
+        for result in [
+            eager.try_format(Some("en"), "new-york", Some(&args)),
+            lazy.try_format(Some("en"), "new-york", Some(&args)),
+            prepared.try_format(Some("en"), "new-york", Some(&args)),
+        ] {
+            assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })));
+        }
+        assert_eq!(eager.format(Some("en"), "new-york", Some(&args), "fallback"), "fallback");
+    }
+    assert!(eager.try_format(Some("en"), "literal", None).is_ok());
+    assert!(eager.try_format(Some("en"), "new-york", Some(&args)).is_ok());
+}
+
+#[test]
+fn zoned_datetime_literals_fail_catalog_admission_when_they_are_ambiguous_or_invalid() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        "value = { DATETIME(\"2025-03-09T02:30:00\", timeZone: \"America/New_York\") }\n",
+        "value = { DATETIME(\"2025-11-02T01:30:00\", timeZone: \"America/New_York\") }\n",
+        "value = { DATETIME(\"2025-01-01T00:00:00-00:00\", timeZone: \"UTC\") }\n",
+        "value = { DATETIME(\"9999-12-31T23:59:59Z\", timeZone: \"Asia/Tokyo\") }\n",
+        "value = { DATETIME($instant, timeZone: \"Bad/Zone\") }\n",
+    ] {
+        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })), "{source}");
+        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })), "{source}");
+    }
+}
+
+#[test]
+fn datetime_integral_decimal_literals_match_runtime_milliseconds() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+epoch = { DATETIME(0.0, timeZone: "Asia/Tokyo", timeStyle: "medium") }
+before = { DATETIME(-1000.000, timeZone: "UTC", timeStyle: "medium") }
+runtime = { DATETIME($instant, timeZone: "UTC", timeStyle: "medium") }
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    let formatter = UiDateTimeFormatter::new("en", None, Some(UiTimeStyle::Medium)).unwrap();
+    assert_eq!(
+        prepared.try_format(Some("en"), "epoch", None).unwrap(),
+        formatter.format_unix_millis_in_time_zone(0, "Asia/Tokyo").unwrap(),
+    );
+    let args = fluent_args!(instant = -1000.0);
+    assert_eq!(
+        prepared.try_format(Some("en"), "before", None).unwrap(),
+        prepared.try_format(Some("en"), "runtime", Some(&args)).unwrap(),
+    );
+
+    // A fractional millisecond must not become integral merely because the
+    // source literal rounded to an f64 integer during Fluent parsing.
+    let source = "value = { DATETIME(1.0000000000000001) }\n";
+    assert!(matches!(
+        build_fluent_bundle("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
+    assert!(matches!(
+        extract_locale_entry_schemas("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
+}
+
+#[test]
+fn escaped_datetime_literals_and_options_have_runtime_semantics_at_admission() {
+    const SOURCE: &str = r#"
+value = { DATETIME("2025-01-01T00:00:00\u005a", timeZone: "Asia/\u0054okyo", timeStyle: "\u0073hort") }
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    let expected = UiDateTimeFormatter::new("en", None, Some(UiTimeStyle::Short)).unwrap()
+        .format_in_time_zone("2025-01-01T00:00:00Z", "Asia/Tokyo").unwrap();
+    assert_eq!(prepared.try_format(Some("en"), "value", None).unwrap(), expected);
+}

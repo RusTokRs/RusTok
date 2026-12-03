@@ -2,7 +2,9 @@ use chrono::Utc;
 use rustok_profiles::{
     ProfileStatus, ProfileVisibility, entities, redact_profile_for_account_deactivation_in_tx,
 };
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Set, TransactionTrait,
+};
 use uuid::Uuid;
 
 mod support;
@@ -33,6 +35,22 @@ async fn account_redaction_hides_existing_tenant_profile() {
     let user_id = Uuid::new_v4();
     insert_public_profile(&db, tenant_id, user_id).await;
 
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_profile_redaction BEFORE UPDATE OF status ON profiles
+         BEGIN SELECT RAISE(IGNORE); END",
+    )
+    .await
+    .unwrap();
+    let transaction = db.begin().await.unwrap();
+    assert!(
+        redact_profile_for_account_deactivation_in_tx(&transaction, tenant_id, user_id)
+            .await
+            .is_err()
+    );
+    transaction.rollback().await.unwrap();
+    db.execute_unprepared("DROP TRIGGER suppress_profile_redaction")
+        .await
+        .unwrap();
     let transaction = db.begin().await.expect("transaction should begin");
     let changed = redact_profile_for_account_deactivation_in_tx(&transaction, tenant_id, user_id)
         .await

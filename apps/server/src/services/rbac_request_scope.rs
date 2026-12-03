@@ -20,6 +20,11 @@ pub struct RbacRequestScope {
     credential: Option<RequestCredentialAuthority>,
     admitted_epoch: Option<u64>,
     static_revision: Option<Arc<rustok_rbac::StaticActorAuthorityRevision>>,
+    module_policy_authority:
+        Option<Arc<super::rbac_module_availability::RequestModulePolicyAuthority>>,
+    // Losing verification already observed at admission must not keep an
+    // authenticated snapshot alive, even when the runtime policy is absent here.
+    email_verified_at_admission: bool,
 }
 
 /// Facts admitted by the common JWT extractor, never transport input.
@@ -93,6 +98,8 @@ impl RbacRequestScope {
             credential: None,
             admitted_epoch: None,
             static_revision: None,
+            module_policy_authority: None,
+            email_verified_at_admission: false,
         }
     }
 
@@ -110,6 +117,8 @@ impl RbacRequestScope {
         );
         scope.admitted_epoch = Some(current.rbac_epoch);
         scope.static_revision = current.static_authority_revision.clone();
+        scope.module_policy_authority = current.module_policy_authority.clone();
+        scope.email_verified_at_admission = current.user.is_email_verified();
         scope.credential = Some(RequestCredentialAuthority {
             principal_kind: current.principal_kind,
             session_id: current.session_id,
@@ -190,11 +199,47 @@ where
 {
     // An explicit unauthenticated nested boundary must mask any outer
     // authenticated request. Never inherit its credential by accident.
+    let owner = scope.map(OwnedRbacRequestScope::new);
+    with_owned_rbac_scope(owner.as_ref(), future).await
+}
+
+/// The non-cloneable lifetime owner of an admitted request or connection.
+/// Captures may share the state, but cannot extend its owner's lifetime.
+/// HTTP owns this guard for handler execution; WebSocket owns it across polls.
+pub(crate) struct OwnedRbacRequestScope(Arc<RbacRequestScopeState>);
+
+impl OwnedRbacRequestScope {
+    pub(crate) fn new(scope: RbacRequestScope) -> Self {
+        Self(Arc::new(RbacRequestScopeState::new(scope)))
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        self.0.is_valid()
+    }
+
+    pub(crate) fn matches_valid(&self, observed: &RbacRequestScope) -> bool {
+        &self.0.scope == observed && self.is_valid()
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.0.valid.store(false, Ordering::Release);
+    }
+}
+
+impl Drop for OwnedRbacRequestScope {
+    fn drop(&mut self) {
+        // Completion, cancellation and unwind revoke every captured clone.
+        // Never allow a detached callback to outlive the admitted owner.
+        self.invalidate();
+    }
+}
+
+pub(crate) async fn with_owned_rbac_scope<F: Future>(
+    scope: Option<&OwnedRbacRequestScope>,
+    future: F,
+) -> F::Output {
     CURRENT_RBAC_SCOPE
-        .scope(
-            scope.map(|scope| Arc::new(RbacRequestScopeState::new(scope))),
-            future,
-        )
+        .scope(scope.map(|scope| Arc::clone(&scope.0)), future)
         .await
 }
 
@@ -249,9 +294,10 @@ fn checked_scope_value<T>(
 ) -> crate::error::Result<Option<T>> {
     CURRENT_RBAC_SCOPE
         .try_with(|state| {
-            let Some(state) = state.as_ref().filter(|state| {
-                state.scope.matches(tenant_id, actor_id)
-            }) else {
+            let Some(state) = state
+                .as_ref()
+                .filter(|state| state.scope.matches(tenant_id, actor_id))
+            else {
                 return Ok(None);
             };
             if !state.is_valid() {
@@ -317,6 +363,25 @@ pub(crate) fn credential_for_admin(
         None if context.credential_authority == CredentialAuthority::TrustedInternal => Ok(None),
         _ => Err(AuthAdminMutationError::Unauthorized),
     }
+}
+
+/// The caller has already matched the command credential and holds the
+/// actor user mutation fence. Do not lose the verification requirement
+/// observed at admission just because this path bypasses async scope reads.
+pub(crate) fn ensure_admin_email_verification(
+    context: &AuthAdminMutationContext,
+    current_verified: bool,
+) -> Result<(), AuthAdminMutationError> {
+    let was_verified = checked_scope_value(&context.tenant_id, &context.actor_id, |scope| {
+        scope.email_verified_at_admission
+    })
+    .map_err(|_| AuthAdminMutationError::Unauthorized)?
+    .ok_or(AuthAdminMutationError::Unauthorized)?;
+    if was_verified && !current_verified {
+        invalidate_current_rbac_request_scope(&context.tenant_id, &context.actor_id);
+        return Err(AuthAdminMutationError::Unauthorized);
+    }
+    Ok(())
 }
 
 pub(crate) fn bind_admin_context(
@@ -389,15 +454,32 @@ pub(crate) fn ensure_graphql_scope_binding(
 
     let bound = CURRENT_RBAC_SCOPE
         .try_with(|state| {
-            state.as_ref().is_some_and(|state| {
-                &state.scope == expected && state.is_valid()
-            })
+            state
+                .as_ref()
+                .is_some_and(|state| &state.scope == expected && state.is_valid())
         })
         .unwrap_or(false);
     if !bound {
         return Err(invalidated_scope_error());
     }
     Ok(())
+}
+
+/// HTTP GraphQL may only bind the credential-bearing scope published by
+/// the middleware, not a grant-only trusted internal scope. Check the
+/// exact original permission snapshot before GraphQL expands implications.
+pub(crate) fn ensure_http_graphql_scope_binding(
+    expected: &RbacRequestScope,
+    auth: &rustok_api::AuthContext,
+    principal: AuthPrincipalKind,
+) -> crate::error::Result<()> {
+    let mut permissions = auth.permissions.clone();
+    permissions.sort_by_cached_key(|permission| permission.to_string());
+    permissions.dedup();
+    if expected.credential.is_none() || permissions != expected.permissions {
+        return Err(invalidated_scope_error());
+    }
+    ensure_graphql_scope_binding(expected, Some(auth), Some(principal))
 }
 
 /// Reject unscoped fallback for an invalidated or expired matching request snapshot.
@@ -412,9 +494,9 @@ pub(crate) fn ensure_scope_not_invalidated(
 ) -> crate::error::Result<()> {
     let invalidated = CURRENT_RBAC_SCOPE
         .try_with(|state| {
-            state.as_ref().is_some_and(|state| {
-                state.scope.matches(tenant_id, actor_id) && !state.is_valid()
-            })
+            state
+                .as_ref()
+                .is_some_and(|state| state.scope.matches(tenant_id, actor_id) && !state.is_valid())
         })
         .unwrap_or(false);
     if invalidated {
@@ -423,9 +505,9 @@ pub(crate) fn ensure_scope_not_invalidated(
     Ok(())
 }
 
-/// Revalidate the original static authority at an asynchronous authorization
-/// boundary. Never refresh the snapshot or replace its permission ceiling.
-/// The owner read is a single statement, not a transaction-spanning fence.
+/// Revalidate the original credential and static authority at an asynchronous
+/// authorization boundary. Never refresh or widen the snapshot. These owner
+/// reads are observations, not a transaction-spanning fence.
 pub(crate) async fn ensure_scope_authority(
     db: Option<&sea_orm::DatabaseConnection>,
     tenant_id: &Uuid,
@@ -445,33 +527,143 @@ pub(crate) async fn ensure_scope_authority(
         return Ok(());
     };
 
-    // Trusted grant-only scopes and service principals do not have a
-    // persisted static user membership. Authenticated human principals do.
-    let Some(expected) = state.scope.static_revision.as_ref() else {
-        if state.scope.admitted_epoch.is_some()
-            && state.scope.credential.as_ref().is_some_and(|credential| {
-                credential.principal_kind != AuthPrincipalKind::Service
-            })
-        {
+    // Grant-only internal scopes are intentionally exempt. An authenticated
+    // scope without its credential evidence is not a trusted internal call.
+    if let Some(credential) = state.scope.credential.as_ref() {
+        let result = match db {
+            Some(db) => {
+                crate::extractors::auth::revalidate_request_credential(
+                    db,
+                    *tenant_id,
+                    *actor_id,
+                    credential,
+                    &state.scope.permissions,
+                    state.scope.email_verified_at_admission,
+                )
+                .await
+            }
+            None => Err((
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "Database unavailable",
+            )),
+        };
+        if let Err((status, _)) = result {
+            // Never log the registration digest or private credential facts.
+            tracing::debug!(%status, "Request credential revalidation denied");
+            state.valid.store(false, Ordering::Release);
+            return Err(invalidated_scope_error());
+        }
+        ensure_scope_not_invalidated(tenant_id, actor_id)?;
+    } else if state.scope.admitted_epoch.is_some() {
+        state.valid.store(false, Ordering::Release);
+        return Err(invalidated_scope_error());
+    }
+
+    // Service OAuth has no persisted user membership, but it must pass the
+    // credential check above. Authenticated humans need both observations.
+    if let Some(expected) = state.scope.static_revision.as_ref() {
+        let current = match db {
+            Some(db) => rustok_rbac::static_actor_authority_covers_on(
+                db,
+                tenant_id,
+                actor_id,
+                &state.scope.permissions,
+                expected.as_ref(),
+            )
+            .await
+            .is_ok_and(|covers| covers),
+            None => false,
+        };
+        if !current {
             state.valid.store(false, Ordering::Release);
         }
-        return ensure_scope_not_invalidated(tenant_id, actor_id);
-    };
-    let current = match db {
-        Some(db) => {
-            rustok_rbac::read_static_actor_authority_revision_on(db, *tenant_id, *actor_id)
-                .await
-                .ok()
-        }
-        None => None,
-    };
-    if current.as_ref() != Some(expected.as_ref()) {
-        // Missing/corrupt data, storage failure and revision drift all deny.
-        // All captured clones share the terminal flag.
+    } else if state
+        .scope
+        .credential
+        .as_ref()
+        .is_some_and(|credential| credential.principal_kind.is_human_user())
+    {
         state.valid.store(false, Ordering::Release);
+    }
+    // Recheck the original module-policy evidence with the owner, not the
+    // TTL cache. Failure or drift is terminal for all captured clones.
+    ensure_scope_not_invalidated(tenant_id, actor_id)?;
+    if let Some(policy) = &state.scope.module_policy_authority {
+        let current = match db {
+            Some(db) => policy
+                .is_current(db, *tenant_id, &state.scope.permissions)
+                .await
+                .is_ok_and(|current| current),
+            None => false,
+        };
+        if !current {
+            state.valid.store(false, Ordering::Release);
+        }
     }
     // Recheck the local epoch and credential deadline after the DB await.
     ensure_scope_not_invalidated(tenant_id, actor_id)
+}
+
+pub(crate) struct HostAdminDelegation(sea_orm::DatabaseConnection);
+
+impl HostAdminDelegation {
+    pub(crate) fn new(db: sea_orm::DatabaseConnection) -> Self {
+        Self(db)
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_api::admin_delegation::AdminDelegationAuthority for HostAdminDelegation {
+    async fn authorize(
+        &self,
+        auth: &rustok_api::AuthContext,
+        module: &str,
+        permission: Permission,
+    ) -> Result<std::time::Duration, rustok_api::PortError> {
+        use rustok_core::{PermissionScope, SecurityContext};
+
+        let denied = || rustok_api::PortError::forbidden(
+            "admin_delegation.denied", "Current tenant-wide permission is required",
+        );
+        let principal = AuthPrincipalKind::from_authenticated_facts(
+            &auth.grant_type, auth.client_id, auth.session_id,
+        ).filter(|kind| kind.is_human_user()).ok_or_else(denied)?;
+        let scope = CURRENT_RBAC_SCOPE.try_with(|state| {
+            state.as_ref().filter(|state| state.scope.credential.is_some()).map(|state| Arc::clone(state))
+        }).ok().flatten().ok_or_else(denied)?;
+        ensure_graphql_scope_binding(&scope.scope, Some(auth), Some(principal)).map_err(|_| denied())?;
+        // Use the narrower of the transport ceiling and the authenticated scope.
+        // Keep the original inference of tenant-wide vs own-row access.
+        let transport = rustok_core::security_context_from_access_token(
+            auth.user_id, &auth.grant_type, &auth.permissions,
+        );
+        let admitted = SecurityContext::from_permissions(
+            scope.scope.role.clone(), Some(auth.user_id), scope.scope.permissions.iter().copied(),
+        );
+        if transport.get_scope(permission.resource, permission.action) != PermissionScope::All
+            || admitted.get_scope(permission.resource, permission.action) != PermissionScope::All
+        {
+            return Err(denied());
+        }
+        let enabled = rustok_api::is_tenant_module_enabled(&self.0, auth.tenant_id, module)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, module, "Failed to verify delegated admin module policy");
+                rustok_api::PortError::unavailable("admin_delegation.policy_unavailable", "Module policy unavailable")
+            })?;
+        if !enabled {
+            return Err(rustok_api::PortError::forbidden(
+                "admin_delegation.module_disabled", "Module is disabled for this tenant",
+            ));
+        }
+        ensure_scope_authority(Some(&self.0), &auth.tenant_id, &auth.user_id)
+            .await.map_err(|_| denied())?;
+        ensure_graphql_scope_binding(&scope.scope, Some(auth), Some(principal)).map_err(|_| denied())?;
+        let expires_at = scope.scope.credential.as_ref().ok_or_else(denied)?.expires_at;
+        let now = rustok_auth::application_clock::local_now().map_err(|_| denied())?;
+        let remaining = (expires_at - now).to_std().map_err(|_| denied())?;
+        Ok(remaining.min(std::time::Duration::from_secs(3)))
+    }
 }
 
 /// Invalidate the current task-local RBAC snapshot when the mutation targets its exact actor.
@@ -506,6 +698,51 @@ pub(crate) fn invalidate_current_rbac_request_scope_for_all() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn delegated_admin_denies_unbound_and_substituted_request_authority() {
+        use rustok_api::PortErrorKind;
+        use rustok_api::admin_delegation::AdminDelegationAuthority;
+
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let auth = rustok_api::AuthContext {
+            user_id: user,
+            tenant_id: tenant,
+            session_id: Uuid::new_v4(),
+            permissions: vec![Permission::POSTS_UPDATE],
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".into(),
+        };
+        let authority = HostAdminDelegation::new(
+            sea_orm::Database::connect("sqlite::memory:").await.unwrap(),
+        );
+        let scope = RbacRequestScope::new(tenant, user, auth.permissions.clone(), UserRole::Customer);
+        let denied = |error: rustok_api::PortError| {
+            assert_eq!(error.kind, PortErrorKind::Forbidden);
+            assert_eq!(error.code, "admin_delegation.denied");
+        };
+        denied(authority.authorize(&auth, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
+        with_rbac_request_scope(Some(scope.clone()), async {
+            denied(authority.authorize(&auth, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
+        }).await;
+
+        let mut scope = scope;
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: AuthPrincipalKind::DirectUser,
+            session_id: auth.session_id,
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        with_rbac_request_scope(Some(scope), async {
+            let mut changed = auth.clone();
+            changed.permissions.push(Permission::POSTS_MANAGE);
+            denied(authority.authorize(&changed, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
+            denied(authority.authorize(&auth, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
+        }).await;
+    }
 
     #[tokio::test]
     #[serial_test::serial]
@@ -602,19 +839,18 @@ mod tests {
     async fn checked_scope_read_distinguishes_absence_from_invalidation() {
         let tenant = Uuid::new_v4();
         let actor = Uuid::new_v4();
-        let scope = RbacRequestScope::new(
-            tenant,
-            actor,
-            vec![Permission::USERS_READ],
-            UserRole::Admin,
-        );
+        let scope =
+            RbacRequestScope::new(tenant, actor, vec![Permission::USERS_READ], UserRole::Admin);
         assert!(checked_permissions_for(&tenant, &actor).unwrap().is_none());
         with_rbac_request_scope(Some(scope), async {
             assert_eq!(
                 checked_permissions_for(&tenant, &actor).unwrap(),
                 Some(vec![Permission::USERS_READ])
             );
-            assert_eq!(checked_role_for(&tenant, &actor).unwrap(), Some(UserRole::Admin));
+            assert_eq!(
+                checked_role_for(&tenant, &actor).unwrap(),
+                Some(UserRole::Admin)
+            );
             // Model invalidation while the snapshot value is being obtained.
             let result = checked_scope_value(&tenant, &actor, |scope| {
                 invalidate_current_rbac_request_scope(&tenant, &actor);
@@ -623,7 +859,11 @@ mod tests {
             assert!(matches!(result, Err(crate::error::Error::Cache(_))));
             assert!(checked_permissions_for(&tenant, &actor).is_err());
             assert!(checked_role_for(&tenant, &actor).is_err());
-            assert!(checked_permissions_for(&tenant, &Uuid::new_v4()).unwrap().is_none());
+            assert!(
+                checked_permissions_for(&tenant, &Uuid::new_v4())
+                    .unwrap()
+                    .is_none()
+            );
         })
         .await;
         assert!(checked_role_for(&tenant, &actor).unwrap().is_none());
@@ -722,6 +962,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn http_graphql_admission_reuses_original_validity_and_rejects_substitution() {
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        let principal = AuthPrincipalKind::DirectUser;
+        let mut scope = RbacRequestScope::new(
+            tenant,
+            actor,
+            vec![Permission::USERS_MANAGE],
+            UserRole::Admin,
+        );
+        let grant_only = scope.clone();
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: principal,
+            session_id: session,
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        let auth = rustok_api::AuthContext {
+            user_id: actor,
+            tenant_id: tenant,
+            session_id: session,
+            permissions: scope.permissions.clone(),
+            client_id: None,
+            scopes: vec![],
+            grant_type: "direct".into(),
+        };
+        assert!(ensure_http_graphql_scope_binding(&scope, &auth, principal).is_err());
+        with_rbac_request_scope(Some(grant_only.clone()), async {
+            assert!(ensure_http_graphql_scope_binding(&grant_only, &auth, principal).is_err());
+        })
+        .await;
+        with_rbac_request_scope(Some(scope.clone()), async {
+            assert!(ensure_http_graphql_scope_binding(&scope, &auth, principal).is_ok());
+            let mut changed = auth.clone();
+            changed.session_id = Uuid::new_v4();
+            assert!(ensure_http_graphql_scope_binding(&scope, &changed, principal).is_err());
+            changed = auth.clone();
+            changed.permissions = vec![Permission::USERS_READ];
+            assert!(ensure_http_graphql_scope_binding(&scope, &changed, principal).is_err());
+            assert!(
+                ensure_http_graphql_scope_binding(&scope, &auth, AuthPrincipalKind::Service)
+                    .is_err()
+            );
+            invalidate_current_rbac_request_scope(&tenant, &actor);
+            // Equal evidence must not revive the original invalidated state.
+            assert!(ensure_http_graphql_scope_binding(&scope, &auth, principal).is_err());
+            assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn credential_evidence_is_bound_to_exact_valid_scope() {
         let tenant = Uuid::new_v4();
         let actor = Uuid::new_v4();
@@ -795,7 +1089,8 @@ mod tests {
                 let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
                 use crate::services::rbac_service::RbacService;
                 assert!(matches!(
-                    RbacService::has_permission(&db, &tenant, &actor, &Permission::USERS_READ).await,
+                    RbacService::has_permission(&db, &tenant, &actor, &Permission::USERS_READ)
+                        .await,
                     Err(crate::error::Error::Cache(_))
                 ));
                 assert!(matches!(
@@ -876,6 +1171,171 @@ mod tests {
             assert!(credential_for_admin(&context).is_err());
         })
         .await;
+    }
+
+    fn direct_capture_fixture() -> RbacRequestScope {
+        let mut scope = RbacRequestScope::new(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            vec![Permission::MODULES_MANAGE],
+            UserRole::Admin,
+        );
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: AuthPrincipalKind::DirectUser,
+            session_id: Uuid::new_v4(),
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        scope
+    }
+
+    #[tokio::test]
+    async fn completed_request_revokes_capture_without_invalidating_outer_scope() {
+        let outer = direct_capture_fixture();
+        let inner = direct_capture_fixture();
+        let (outer_tenant, outer_actor) = (outer.tenant_id, outer.actor_id);
+        let (tenant, actor) = (inner.tenant_id, inner.actor_id);
+
+        let outer_capture = with_rbac_request_scope(Some(outer), async {
+            let outer_capture =
+                CapturedArtifactRequestScope::capture(outer_tenant, outer_actor).unwrap();
+            let capture = with_rbac_request_scope(Some(inner), async {
+                let capture = CapturedArtifactRequestScope::capture(tenant, actor).unwrap();
+                assert!(capture.is_valid());
+                with_rbac_request_scope(None, async {
+                    assert!(permissions_for(&tenant, &actor).is_none());
+                })
+                .await;
+                assert!(
+                    capture.is_valid(),
+                    "anonymous masking must not revoke the owner"
+                );
+                capture
+            })
+            .await;
+            assert!(!capture.is_valid());
+            capture
+                .run(async {
+                    assert!(checked_permissions_for(&tenant, &actor).is_err());
+                })
+                .await;
+            assert!(outer_capture.is_valid());
+            assert!(permissions_for(&outer_tenant, &outer_actor).is_some());
+            outer_capture
+        })
+        .await;
+        assert!(!outer_capture.is_valid());
+    }
+
+    #[tokio::test]
+    async fn cancelled_request_revokes_capture_in_detached_task() {
+        let scope = direct_capture_fixture();
+        let (tenant, actor) = (scope.tenant_id, scope.actor_id);
+        let (captured_tx, captured_rx) = tokio::sync::oneshot::channel();
+        let request = tokio::spawn(with_rbac_request_scope(Some(scope), async move {
+            let capture = CapturedArtifactRequestScope::capture(tenant, actor).unwrap();
+            assert!(captured_tx.send(capture).is_ok());
+            std::future::pending::<()>().await;
+        }));
+        let captured = captured_rx.await.unwrap();
+        assert!(captured.is_valid());
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(!captured.is_valid());
+        tokio::spawn(async move {
+            captured
+                .run(async {
+                    assert!(checked_permissions_for(&tenant, &actor).is_err());
+                    assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
+                    assert!(CapturedArtifactRequestScope::capture(tenant, actor).is_none());
+                })
+                .await;
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn websocket_scope_preserves_terminal_invalidation_across_cancelled_polls() {
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let mut scope = RbacRequestScope::new(
+            tenant,
+            actor,
+            vec![Permission::MODULES_MANAGE],
+            UserRole::Admin,
+        );
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: AuthPrincipalKind::DirectUser,
+            session_id: Uuid::new_v4(),
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        let connection = OwnedRbacRequestScope::new(scope.clone());
+        let captured = with_owned_rbac_scope(Some(&connection), async {
+            assert!(permissions_for(&tenant, &actor).is_some());
+            CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
+        })
+        .await;
+        assert!(permissions_for(&tenant, &actor).is_none());
+        assert!(connection.matches_valid(&scope));
+
+        // The stream's next() future can be cancelled by an interval tick
+        // after a resolver has already invalidated the active snapshot.
+        {
+            let poll = with_owned_rbac_scope(Some(&connection), async {
+                invalidate_current_rbac_request_scope(&tenant, &actor);
+                std::future::pending::<()>().await;
+            });
+            tokio::pin!(poll);
+            assert!(futures_util::poll!(poll.as_mut()).is_pending());
+        }
+        assert!(!connection.matches_valid(&scope));
+        assert!(!captured.is_valid());
+        with_owned_rbac_scope(Some(&connection), async {
+            assert!(checked_permissions_for(&tenant, &actor).is_err());
+            assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
+        })
+        .await;
+        assert!(permissions_for(&tenant, &actor).is_none());
+    }
+
+    #[tokio::test]
+    async fn websocket_scope_drop_revokes_captured_callbacks() {
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let mut scope = RbacRequestScope::new(
+            tenant,
+            actor,
+            vec![Permission::MODULES_MANAGE],
+            UserRole::Admin,
+        );
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: AuthPrincipalKind::DirectUser,
+            session_id: Uuid::new_v4(),
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        let connection = OwnedRbacRequestScope::new(scope);
+        let captured = with_owned_rbac_scope(Some(&connection), async {
+            CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
+        })
+        .await;
+        assert!(captured.is_valid());
+        drop(connection);
+        assert!(!captured.is_valid());
+        tokio::spawn(async move {
+            captured
+                .run(async {
+                    assert!(checked_permissions_for(&tenant, &actor).is_err());
+                })
+                .await;
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

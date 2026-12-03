@@ -29,6 +29,16 @@ mod m20261127_000012_fence_rbac_invalidation_generation;
 mod m20261127_000013_preserve_rbac_identity_witnesses;
 mod m20261127_000016_fence_artifact_catalog_parents;
 mod m20261127_000017_couple_artifact_grant_generation;
+mod m20261127_000206_preserve_artifact_operation_witnesses;
+mod m20261127_000207_couple_static_relation_generation;
+mod m20261127_000208_fence_static_relation_rowids;
+mod m20261128_000004_fence_rbac_static_parent_cascades;
+mod m20261201_000216_fence_static_revision_write_modes;
+mod m20261201_000222_seal_artifact_release_vocabulary;
+mod m20261201_000233_verify_relation_generation_successor;
+mod m20261201_000241_verify_static_relation_revision_successors;
+mod m20261201_000242_verify_role_identity_revision_successor;
+mod m20261201_000243_guard_static_parent_identity;
 mod membership_revision;
 pub mod module;
 pub mod ports;
@@ -57,13 +67,15 @@ pub use bootstrap::{RbacRoleAssignmentDbWriter, RbacRoleAssignmentError};
 pub use catalog::BuiltinTenantRbacCatalog;
 pub use consistency::{RbacConsistencyStats, load_consistency_stats};
 pub use control_plane::{
-    RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, TenantRoleOverviewRecord,
+    RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, TenantPermissionCatalogRecord,
+    TenantRoleOverviewRecord, has_control_plane_read_permission, load_tenant_permission_catalog_on,
     load_tenant_roles_overview_on, require_direct_control_plane_user,
 };
 pub use error::RbacError;
 pub use invalidation_generation::{
     RBAC_PERMISSION_INVALIDATION_SCOPE, RbacInvalidationGenerationError,
-    read_permission_invalidation_generation, reserve_permission_invalidation_generation,
+    flush_static_relation_invalidation_generation, read_permission_invalidation_generation,
+    reserve_permission_invalidation_generation,
 };
 pub use ports::{
     RbacPermissionCheckMode, RbacPermissionCheckRequest, RbacPermissionCheckResponse,
@@ -83,12 +95,14 @@ pub use role_mutation::{
     RbacRoleMutationFacts, RbacRoleMutationOutcome, RbacRoleMutationPlan,
     RbacRoleMutationPolicyError, RbacRolePersistenceError, RbacUserAuthorityChange,
     RbacUserRoleMutationRequest, count_remaining_active_super_admins_on,
+    ensure_role_artifact_delegation_on, ensure_user_artifact_management_on,
     ensure_user_authority_continuity_on, has_exact_tenant_role_assignment_on,
     plan_persisted_custom_role_assignment_on, plan_persisted_user_role_mutation_on,
     plan_user_role_mutation, replace_persisted_user_role_by_slug_on,
     replace_persisted_user_role_on, require_request_role_grant, require_role_assignment,
     require_user_management, resolve_persisted_role_slug_on, resolve_role_hierarchy_on,
-    validate_custom_role_grant_on, validate_persisted_role_grant_on,
+    resolve_role_hierarchy_with_permissions_on, validate_custom_role_grant_on,
+    validate_persisted_role_grant_on,
 };
 pub use services::authz_mode::AuthzEngine;
 pub use services::module_availability::{ModulePermissionStatus, PermissionAvailability};
@@ -113,6 +127,7 @@ pub use services::relation_permission_resolver::{
     RelationPermissionStore, SeaOrmRelationPermissionStore, authorize_current_permission,
     invalidate_cached_permissions, load_role_user_ids_on, resolve_permissions_from_relations,
     resolve_permissions_with_cache, resolve_persisted_permissions_on,
+    static_actor_authority_covers_on,
 };
 pub use services::runtime_permission_resolver::RuntimePermissionResolver;
 

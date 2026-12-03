@@ -1,0 +1,50 @@
+mod fixtures;
+// @publication
+mod list;
+// @end-publication
+
+use __OWNER__::{__ENTITY__Service, RecordError};
+use rustok_api::Resource;
+use rustok_core::{SecurityContext, UserRole};
+use sea_orm::Database;
+// @publication
+use sea_orm::{ConnectionTrait, DbBackend};
+// @end-publication
+
+use fixtures::{seed, title};
+
+// @publication
+#[tokio::test]
+#[ignore = "requires an empty disposable RUSTOK_SCAFFOLD_RECORD_POSTGRES_URL"]
+async fn lists_filtered_owner_pages_in_postgres() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_RECORD_POSTGRES_URL").unwrap();
+    let db = Database::connect(url).await.unwrap();
+    assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+    let (tenant, foreign) = seed(&db).await;
+    list::assert_list_contract(db, tenant, foreign).await;
+}
+// @end-publication
+
+#[tokio::test]
+async fn local_records_enforce_tenant_permissions_and_revision() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let (tenant, foreign_tenant) = seed(&db).await;
+    // Choose the platform permission resource for the owner operation before
+    // connecting a transport. An adapter must supply the resolved tenant.
+    let service = __ENTITY__Service::new(db, Resource::Posts);
+    let actor = SecurityContext::system();
+    let denied = SecurityContext::from_permissions(UserRole::Customer, None, []);
+    assert!(matches!(service.create(tenant, &denied, title("en", "First")).await, Err(RecordError::Forbidden)));
+    let first = service.create(tenant, &actor, title("en", "First")).await.unwrap();
+    assert_eq!(first.revision, 1);
+
+    let fallback = service.get(tenant, &actor, first.id, "fr", Some("en")).await.unwrap();
+    assert_eq!((fallback.requested_locale.as_str(), fallback.effective_locale.as_str()), ("fr", "en"));
+    assert!(matches!(service.get(foreign_tenant, &actor, first.id, "en", None).await, Err(RecordError::NotFound)));
+
+    let saved = service.save_title(tenant, &actor, first.id, first.revision, title("fr", "Titre")).await.unwrap();
+    assert_eq!((saved.revision, saved.title.as_str()), (2, "Titre"));
+    assert_eq!(saved.available_locales, ["en", "fr"]);
+    assert!(matches!(service.save_title(tenant, &actor, first.id, first.revision, title("fr", "Obsolete")).await, Err(RecordError::Conflict)));
+    assert_eq!(service.get(tenant, &actor, first.id, "fr", None).await.unwrap(), saved);
+}

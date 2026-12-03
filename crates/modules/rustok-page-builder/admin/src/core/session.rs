@@ -643,13 +643,15 @@ impl EditorSessionState {
                 attempt,
             } => {
                 // An inactive response must not overwrite current session feedback.
-                if self.controller.active_save_attempt().as_ref() == Some(&attempt) {
-                    let _ = self.handle_publish_response(
+                if self.controller.active_save_attempt().as_ref() == Some(&attempt)
+                    && let Err(error) = self.handle_publish_response(
                         &page_id,
                         &revision_id,
                         expected_hash,
                         &attempt,
-                    );
+                    )
+                {
+                    tracing::warn!(error = %error, "Publish response handling failed");
                 }
             }
             EditorSessionAction::SaveFailed { attempt, message } => {
@@ -1022,12 +1024,7 @@ mod tests {
         let mut state = EditorSessionState::new(sample_controller(), "Missing", "Saved");
         state.prepare_server_preview_request().expect("preview");
 
-        let root_id = state
-            .controller
-            .editor()
-            .document()
-            .project()
-            .pages[0]
+        let root_id = state.controller.editor().document().project().pages[0]
             .component
             .as_ref()
             .and_then(fly::ComponentNode::id)

@@ -47,12 +47,30 @@ pub(crate) fn content_has_symbol_instances(content: &str) -> PagesResult<bool> {
     Ok(value.get("pages").is_some_and(value_has_symbol_instance))
 }
 
-fn value_has_symbol_instance(value: &Value) -> bool {
+fn value_has_symbol_instance(pages: &Value) -> bool {
+    let Value::Array(pages) = pages else {
+        return false;
+    };
+    pages.iter().any(|page| {
+        page.get("component")
+            .is_some_and(component_value_has_symbol_instance)
+    })
+}
+
+/// Traverse only the component tree's structural `components` slot. Provider
+/// payloads, attributes and arbitrary extensions may legitimately contain a
+/// `symbolId` key and are not symbol instances.
+fn component_value_has_symbol_instance(value: &Value) -> bool {
     match value {
-        Value::Object(map) => map
-            .iter()
-            .any(|(key, child)| key == "symbolId" || value_has_symbol_instance(child)),
-        Value::Array(items) => items.iter().any(value_has_symbol_instance),
+        Value::Array(children) => children.iter().any(component_value_has_symbol_instance),
+        Value::Object(object) => {
+            object
+                .get("symbolId")
+                .is_some_and(|marker| !marker.is_null())
+                || object
+                    .get("components")
+                    .is_some_and(component_value_has_symbol_instance)
+        }
         _ => false,
     }
 }
@@ -179,8 +197,40 @@ pub(super) fn apply_site_symbols_to_content(
         .map_err(|error| PagesError::validation(format!("unable to encode resolved page: {error}")))
 }
 
+fn validate_stored_site_symbol(row: &site_symbol::Model) -> PagesResult<()> {
+    let descriptor = SymbolDescriptor::from_value(&row.content)
+        .ok_or_else(|| PagesError::validation("Stored site symbol is malformed"))?;
+    if descriptor.id != row.symbol_id {
+        return Err(PagesError::validation(format!(
+            "Stored site symbol identity mismatch for `{}`",
+            row.symbol_id
+        )));
+    }
+    Ok(())
+}
+
+/// Loads the canonical symbol catalog for one exact tenant/locale.
+pub(crate) async fn load_site_symbols_for_locale<C: ConnectionTrait>(
+    conn: &C,
+    tenant_id: Uuid,
+    locale: &str,
+) -> PagesResult<Vec<Value>> {
+    let rows = site_symbol::Entity::find()
+        .filter(site_symbol::Column::TenantId.eq(tenant_id))
+        .filter(site_symbol::Column::Locale.eq(locale))
+        .order_by_asc(site_symbol::Column::SymbolId)
+        .all(conn)
+        .await?;
+    let mut symbols = Vec::with_capacity(rows.len());
+    for row in rows {
+        validate_stored_site_symbol(&row)?;
+        symbols.push(row.content);
+    }
+    Ok(symbols)
+}
+
 /// Loads the canonical symbol catalog for a tenant, keyed by locale.
-pub(super) async fn load_site_symbols_by_locale<C: ConnectionTrait>(
+pub(crate) async fn load_site_symbols_by_locale<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
 ) -> PagesResult<HashMap<String, Vec<Value>>> {
@@ -191,6 +241,7 @@ pub(super) async fn load_site_symbols_by_locale<C: ConnectionTrait>(
         .await?;
     let mut by_locale: HashMap<String, Vec<Value>> = HashMap::new();
     for row in rows {
+        validate_stored_site_symbol(&row)?;
         by_locale.entry(row.locale).or_default().push(row.content);
     }
     Ok(by_locale)
@@ -218,6 +269,16 @@ pub(super) async fn sync_site_symbols_in_tx<C: ConnectionTrait>(
         .order_by_asc(site_symbol::Column::SymbolId)
         .all(conn)
         .await?;
+    for row in &existing {
+        let descriptor = SymbolDescriptor::from_value(&row.content)
+            .ok_or_else(|| PagesError::validation("Stored site symbol is malformed"))?;
+        if descriptor.id != row.symbol_id {
+            return Err(PagesError::validation(format!(
+                "Stored site symbol identity mismatch for `{}`",
+                row.symbol_id
+            )));
+        }
+    }
     let current: Vec<Value> = existing.iter().map(|row| row.content.clone()).collect();
     let revision = catalog_revision(&current)?;
     if token != Some(revision.as_str()) && !(token.is_none() && current.is_empty()) {
@@ -339,17 +400,27 @@ pub(crate) async fn lock_site_symbol_catalog_in_tx<C: ConnectionTrait>(
     Ok(())
 }
 
-fn value_has_symbol_instance_id(value: &Value, symbol_id: &str) -> bool {
+fn value_has_symbol_instance_id(pages: &Value, symbol_id: &str) -> bool {
+    let Value::Array(pages) = pages else {
+        return false;
+    };
+    pages.iter().any(|page| {
+        page.get("component")
+            .is_some_and(|component| component_value_has_symbol_instance_id(component, symbol_id))
+    })
+}
+
+fn component_value_has_symbol_instance_id(value: &Value, symbol_id: &str) -> bool {
     match value {
-        Value::Object(map) => {
-            map.get("symbolId").and_then(Value::as_str) == Some(symbol_id)
-                || map
-                    .values()
-                    .any(|child| value_has_symbol_instance_id(child, symbol_id))
-        }
-        Value::Array(items) => items
+        Value::Array(children) => children
             .iter()
-            .any(|child| value_has_symbol_instance_id(child, symbol_id)),
+            .any(|child| component_value_has_symbol_instance_id(child, symbol_id)),
+        Value::Object(object) => {
+            object.get("symbolId").and_then(Value::as_str) == Some(symbol_id)
+                || object.get("components").is_some_and(|children| {
+                    component_value_has_symbol_instance_id(children, symbol_id)
+                })
+        }
         _ => false,
     }
 }
@@ -481,15 +552,42 @@ fn content_references_any_symbol(
     ids: &std::collections::BTreeSet<String>,
 ) -> PagesResult<bool> {
     let value = parse_project_value(content)?;
-    Ok(value
-        .get("pages")
-        .is_some_and(|pages| ids.iter().any(|id| value_has_symbol_instance_id(pages, id))))
+    Ok(value.get("pages").is_some_and(|pages| {
+        let Value::Array(pages) = pages else {
+            return false;
+        };
+        pages.iter().any(|page| {
+            page.get("component")
+                .is_some_and(|component| component_value_has_any_symbol_instance_id(component, ids))
+        })
+    }))
 }
 
 fn content_references_symbol(content: &str, symbol_id: &str) -> PagesResult<bool> {
     Ok(parse_project_value(content)?
         .get("pages")
         .is_some_and(|pages| value_has_symbol_instance_id(pages, symbol_id)))
+}
+
+fn component_value_has_any_symbol_instance_id(
+    value: &Value,
+    symbol_ids: &std::collections::BTreeSet<String>,
+) -> bool {
+    match value {
+        Value::Array(children) => children
+            .iter()
+            .any(|child| component_value_has_any_symbol_instance_id(child, symbol_ids)),
+        Value::Object(object) => {
+            object
+                .get("symbolId")
+                .and_then(Value::as_str)
+                .is_some_and(|symbol_id| symbol_ids.contains(symbol_id))
+                || object.get("components").is_some_and(|children| {
+                    component_value_has_any_symbol_instance_id(children, symbol_ids)
+                })
+        }
+        _ => false,
+    }
 }
 
 fn parse_project_value(content: &str) -> PagesResult<Value> {
@@ -597,6 +695,61 @@ mod tests {
             root[FLY_SYMBOLS_FIELD] = symbols;
         }
         root.to_string()
+    }
+
+    #[test]
+    fn symbol_scans_ignore_unrelated_provider_and_extension_payloads() {
+        let content = json!({
+            "extensions": { "symbolId": "cta" },
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "attributes": { "data-provider": { "symbolId": "cta" } },
+                    "providerPayload": { "symbolId": "cta" },
+                    "components": []
+                }
+            }]
+        })
+        .to_string();
+
+        assert!(!content_has_symbol_instances(&content).expect("scan"));
+        assert!(!content_references_symbol(&content, "cta").expect("reference scan"));
+        assert!(
+            !content_references_any_symbol(
+                &content,
+                &std::collections::BTreeSet::from(["cta".to_string()])
+            )
+            .expect("usage scan")
+        );
+    }
+
+    #[test]
+    fn symbol_scans_follow_object_valued_component_children() {
+        let content = project_with(
+            None,
+            json!({
+                "id": "opaque-parent",
+                "components": {
+                    "id": "nested-slot",
+                    "type": "symbol",
+                    "symbolId": "cta",
+                    "components": []
+                }
+            }),
+        );
+        let pages = parse_project_value(&content).expect("project")["pages"].clone();
+
+        assert!(content_has_symbol_instances(&content).expect("scan"));
+        assert!(content_references_symbol(&content, "cta").expect("reference scan"));
+        assert!(value_has_symbol_instance_id(&pages, "cta"));
+        assert!(
+            content_references_any_symbol(
+                &content,
+                &std::collections::BTreeSet::from(["cta".to_string()])
+            )
+            .expect("usage scan")
+        );
     }
 
     #[test]

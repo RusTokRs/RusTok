@@ -14,9 +14,12 @@ type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 #[tokio::test]
 async fn reports_postgres_server_version_for_retained_evidence() -> TestResult<()> {
     let Some(database_url) = postgres_database_url() else {
-        eprintln!(
-            "{TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping retained evidence metadata"
-        );
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!(
+                "{TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping retained evidence metadata"
+            );
+        }
         return Ok(());
     };
 
@@ -33,8 +36,11 @@ async fn reports_postgres_server_version_for_retained_evidence() -> TestResult<(
     let server_version = bounded_metadata("server_version", &server_version)?;
     let server_version_num = bounded_metadata("server_version_num", &server_version_num)?;
 
-    println!("RUSTOK_IGGY_POISON_EVIDENCE postgres_server_version={server_version}");
-    println!("RUSTOK_IGGY_POISON_EVIDENCE postgres_server_version_num={server_version_num}");
+    #[allow(clippy::print_stdout)]
+    {
+        println!("RUSTOK_IGGY_POISON_EVIDENCE postgres_server_version={server_version}");
+        println!("RUSTOK_IGGY_POISON_EVIDENCE postgres_server_version_num={server_version_num}");
+    }
     Ok(())
 }
 

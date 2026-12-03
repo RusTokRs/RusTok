@@ -17,6 +17,8 @@ use super::{
     rest_payload_to_native,
 };
 #[cfg(feature = "ssr")]
+use rustok_graphql::TENANT_HEADER;
+#[cfg(feature = "ssr")]
 use serde::Deserialize;
 
 // ─── BFF refresh-cookie plumbing (SSR host side) ────────────────────────────
@@ -131,12 +133,12 @@ async fn exchange_refresh_token_at(
                 "{}/api/auth/refresh",
                 api_url.trim_end_matches('/')
             ))
-            .header(
-                "X-Tenant-ID",
-                expected_tenant_id.unwrap_or(credential.tenant()),
-            )
+            .header(TENANT_HEADER, credential.tenant())
             .header("x-rustok-refresh-retry-key", proof.clone())
             .json(&json!({ "refresh_token": credential.token() }));
+        if let Some(id) = expected_tenant_id {
+            request = request.header("X-Tenant-ID", id);
+        }
         if let Some(expected) = expected_session_id {
             request = request.header(crate::core::EXPECTED_SESSION_ID_HEADER, expected);
         }
@@ -480,7 +482,7 @@ async fn auth_rest_cookie_logout_at(
             api_url.trim_end_matches('/')
         ))
         .header(reqwest::header::COOKIE, cookie)
-        .header("X-Tenant-ID", tenant)
+        .header(TENANT_HEADER, tenant)
         .header("x-rustok-session-request", "1");
     if let Some(expected) = expected_session_id {
         request = request.header(crate::core::EXPECTED_SESSION_ID_HEADER, expected);
@@ -540,7 +542,7 @@ where
         request = request.header(AUTHORIZATION, format!("Bearer {token}"));
     }
     if let Some(tenant) = tenant {
-        request = request.header("X-Tenant-ID", tenant);
+        request = request.header(TENANT_HEADER, tenant);
     }
 
     let response = request.send().await.map_err(ServerFnError::new)?;
@@ -568,7 +570,7 @@ where
         request = request.header(AUTHORIZATION, format!("Bearer {token}"));
     }
     if let Some(tenant) = tenant {
-        request = request.header("X-Tenant-ID", tenant);
+        request = request.header(TENANT_HEADER, tenant);
     }
 
     let response = request.send().await.map_err(ServerFnError::new)?;
@@ -707,11 +709,10 @@ mod tests {
         let requests = requests.await.unwrap();
         assert_eq!(requests.len(), 2);
         for request in requests {
-            assert!(
-                request
-                    .to_ascii_lowercase()
-                    .contains(&format!("\r\nx-rustok-refresh-retry-key: {proof}\r\n"))
-            );
+            let headers = request.to_ascii_lowercase();
+            assert!(headers.contains("\r\nx-tenant-slug: shop\r\n"));
+            assert!(!headers.contains("\r\nx-tenant-id:"));
+            assert!(headers.contains(&format!("\r\nx-rustok-refresh-retry-key: {proof}\r\n")));
             assert!(request.contains(&bearer));
             assert!(!request.contains(&seed));
         }
@@ -719,18 +720,23 @@ mod tests {
 
     #[tokio::test]
     async fn native_refresh_preserves_conflict_without_retry() {
+        let tenant_id = "a1111111-1111-4111-8111-111111111111";
         let credential =
             RefreshCredential::parse(&format!("shop.{}.{}", "a1".repeat(32), "b2".repeat(32)))
                 .unwrap();
         let (url, requests) =
             mock_refresh_api(vec![http_reply("409 Conflict", "conflict", "")]).await;
         assert_eq!(
-            exchange_refresh_token_at(&url, credential, None, None)
+            exchange_refresh_token_at(&url, credential, None, Some(tenant_id))
                 .await
                 .unwrap_err(),
             AuthError::Http(409)
         );
-        assert_eq!(requests.await.unwrap().len(), 1);
+        let requests = requests.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let headers = requests[0].to_ascii_lowercase();
+        assert!(headers.contains("\r\nx-tenant-slug: shop\r\n"));
+        assert!(headers.contains(&format!("\r\nx-tenant-id: {tenant_id}\r\n")));
     }
 
     fn logout_envelope() -> String {
@@ -763,7 +769,7 @@ mod tests {
             "\r\ncookie: rustok-session={}\r\n",
             logout_envelope()
         )));
-        assert!(request.contains("\r\nx-tenant-id: shop\r\n"));
+        assert!(request.contains("\r\nx-tenant-slug: shop\r\n"));
         assert!(request.contains("\r\nx-rustok-session-request: 1\r\n"));
 
         let (url, received) =

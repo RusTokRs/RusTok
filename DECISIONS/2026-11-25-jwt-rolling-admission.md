@@ -8,7 +8,6 @@
 - Supersedes: None
 - Superseded by: None
 
-
 The missing-ID and raw-root compatibility provisions (where present) are superseded by [Mandatory JWT key identity](2026-11-25-jwt-mandatory-key-identity.md). The remaining security invariants are retained.
 
 ## Context
@@ -19,7 +18,7 @@ The host already owns a short database-backed crypto lease. Record the
 actual prepared metadata for each lease grant, rather than counting
 processes from a heartbeat or acknowledging the file before applying it.
 
-## Decision and invariants
+## Decision
 
 A publisher has a random process-incarnation UUID. The Auth singleton
 records outstanding grants by incarnation and generation, including the
@@ -50,7 +49,22 @@ own incarnation acknowledges a newer applied generation. Incompatible
 changes use the existing conservative drain barrier. No assumption of
 a predetermined replica count or healthy disconnected replica is made.
 
-## Persistence and concurrency
+## Sources of truth and ownership
+
+Auth owns the durable grant registry and generation ledger. A host owns its prepared
+process-incarnation snapshot and acknowledges only after local activation.
+
+## Invariants
+
+Each outstanding replica grant must verify the newly signing key. Exact local activation
+precedes acknowledgement.
+
+## Non-goals
+
+This path promises no uninterrupted admission for incompatible removal or preexisting
+unregistered replicas.
+
+## Data, transaction, and concurrency boundary
 
 The registry is a bounded JSON map in the same singleton row. Generation,
 tag, horizon, drain deadline and exact previous registry bytes are compared
@@ -66,7 +80,21 @@ larger clusters require a separately verified normalized store.
 The DB primary is trusted, as in the prior lease ADR; no secrets or
 raw signing material are recorded. Static generation zero still uses drain.
 
-## Rollout and failure
+## Context dimensions
+
+Bind the replica incarnation, generation, purpose-ring verification metadata and DB expiry.
+
+## Events and projections
+
+Ready/acknowledged state reflects the exact admitted generation. File presence alone is not a
+serving signal.
+
+## Failure semantics
+
+Unregistered, stale or incompatible replicas lose authority or must catch up. Incompatible
+changes fall back to the documented drain.
+
+## Migration and cutover
 
 Stop binaries that do not register grants and apply the Auth migration
 before starting this version. Use atomic file distribution in order:
@@ -86,6 +114,11 @@ and an operator must provision a sufficient historical JWT TTL window.
 [Emergency key revocation](2026-11-25-jwt-emergency-revocation.md) extends this contract.
 [Clock discontinuity protection](2026-11-25-jwt-clock-discontinuity.md) extends the lease contract with bounded detection. The [independent JWT authority](2026-11-25-jwt-independent-authority.md) protects the ledger against application DB restore; [JWT rollback witness](2026-11-25-jwt-rollback-witness.md) extends protection to authority-only rollback. [JWT algorithm migration](2026-11-25-jwt-algorithm-migration.md) permits staged mixed-algorithm promotion under the same replica checks. Root rotation remains open.
 
+## Alternatives considered
+
+Draining every compatible generation was unnecessarily disruptive. Trusting acknowledgements
+without exact verification material was insufficient.
+
 ## Verification
 
 Source regressions cover additive staging, wait for an old grant, promotion
@@ -94,3 +127,8 @@ after local installation, disconnected holder expiry, stale renewal refusal,
 incompatible removal and legacy drain. Scoped compilation
 and independent-pool PostgreSQL/network-partition runtime evidence remain
 pending.
+
+## Consequences
+
+Additive staging and compatible promotion can continue while eligible replicas serve.
+Incompatible transitions still require a drain.

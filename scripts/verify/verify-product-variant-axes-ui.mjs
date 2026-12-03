@@ -54,8 +54,8 @@ const paths = {
   nextCreate: `${next}/variant-create.ts`,
   nextCard: `${next}/components/products/product-variant-axes-card.tsx`,
   nextPage: `${next}/pages/product-editor-page.tsx`,
-  nextActions: 'apps/next-admin/src/app/dashboard/product/actions.ts',
-  nextRoute: 'apps/next-admin/src/app/dashboard/product/[productId]/page.tsx'
+  nextActions: `${next}/transport/editor-commands.ts`,
+  nextRoute: `${next}/pages/product-editor-workspace.tsx`
 };
 const sources = Object.fromEntries(
   Object.entries(paths).map(([key, file]) => [
@@ -271,8 +271,8 @@ contains(
 );
 contains(
   'nextActions',
-  'export async function setVariantAxesAction(',
-  'export async function addVariantAction(',
+  'async function setVariantAxesAction(',
+  'async function addVariantAction(',
   'getProductWriteAuthOpts(request.scope, idempotencyKey)',
   'request.input',
   'variantId: created.id'

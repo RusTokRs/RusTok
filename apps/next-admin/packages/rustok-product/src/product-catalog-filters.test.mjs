@@ -42,11 +42,13 @@ test('facet navigation resets the page and preserves page size and other filters
   assert.match(filters, /query\.set\('perPage', String\(perPage\)\)/);
 });
 
-test('the server page loads category options, attribute options, and facets', () => {
-  assert.match(page, /listCatalogCategorySearchOptions/);
-  assert.match(page, /listCatalogAttributeSearchOptions/);
-  assert.match(page, /listAdminCatalogFacets/);
-  assert.match(page, /facets=\{facets\}/);
+const catalog = readFileSync(new URL('./pages/product-catalog.tsx', import.meta.url), 'utf8');
+
+test('the catalog loads category options, attribute options, and facets', () => {
+  assert.match(catalog, /listCatalogCategorySearchOptions/);
+  assert.match(catalog, /listCatalogAttributeSearchOptions/);
+  assert.match(catalog, /listAdminCatalogFacets/);
+  assert.match(catalog, /facets=\{facets/);
 });
 
 test('server page uses the host effective-locale header and cookie contract', () => {
@@ -55,7 +57,7 @@ test('server page uses the host effective-locale header and cookie contract', ()
   assert.match(page, /locales,[\s\S]*defaultLocale/);
 });
 
-test('server page redirects out-of-range catalog pages using the owner total', () => {
-  assert.match(page, /normalizeProductAdminPageForTotal/);
-  assert.match(page, /query\.set\('page', String\(normalizedPage\)\)/);
+test('catalog redirects out-of-range pages using the owner total', () => {
+  assert.match(catalog, /normalizeProductAdminPageForTotal/);
+  assert.match(catalog, /query\.set\('page', String\(normalizedPage\)\)/);
 });

@@ -687,7 +687,8 @@ impl SeaOrmModuleTransitionService {
         let security_registry = SeaOrmSecurityEpochStore::load_registry_for_commit(&transaction)
             .await
             .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?;
-        security_registry.validate_epoch(checkpoint.security_epoch)
+        security_registry
+            .validate_epoch(checkpoint.security_epoch)
             .map_err(|error| GovernedArtifactTransitionError::Conflict(error.to_string()))?;
 
         // The earlier discovery and preflight happened outside this
@@ -776,7 +777,8 @@ impl SeaOrmModuleTransitionService {
         }
 
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
-            .await.map_err(database_error)?;
+            .await
+            .map_err(database_error)?;
         match command.context.tenant_id {
             Some(tenant_id) => crate::backend::set_tenant_scope(&transaction, tenant_id).await,
             None => crate::backend::set_platform_scope(&transaction).await,
@@ -795,8 +797,12 @@ impl SeaOrmModuleTransitionService {
             return Err(ModuleTransitionServiceError::AuthorizationDenied);
         }
         crate::installation::acquire_artifact_activation_lock(
-            &transaction, &ModuleInstallationScope::Platform, &located.module_slug,
-        ).await.map_err(database_error)?;
+            &transaction,
+            &ModuleInstallationScope::Platform,
+            &located.module_slug,
+        )
+        .await
+        .map_err(database_error)?;
         // A concurrent exact retry may have committed while we waited.
         if let Some(receipt) = load_operation(&transaction, &command, &request_digest).await? {
             return Ok(receipt);

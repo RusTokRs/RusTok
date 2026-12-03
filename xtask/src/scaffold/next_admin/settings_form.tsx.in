@@ -1,10 +1,8 @@
 'use client';
 
-import type { MessageKey, MessageArgs } from '../messages';
+import type { MessageKey } from '../messages';
 
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
-import { useSession } from 'next-auth/react';
-import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 
 import {
@@ -16,6 +14,7 @@ import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Switch } from '@/shared/ui/shadcn/switch';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import {
   MAX_PAGE_SIZE,
   PAGE_SIZE_KEY,
@@ -32,23 +31,15 @@ function readFields(snapshot: ModuleSettings) {
 
 export function SettingsForm({
   initial,
-  actor,
-  tenantId
+  scopeKey
 }: {
   initial: ModuleSettings;
-  actor: string | null;
-  tenantId: string | null;
+  scopeKey: string;
 }) {
-  const t = useTranslations<MessageKey, MessageArgs>('__ROUTE__');
+  const t = useTranslations('__ROUTE__');
   const locale = useLocale();
-  const router = useRouter();
-  const { data } = useSession();
-  const authorized = Boolean(
-    actor &&
-    tenantId &&
-    data?.user?.id === actor &&
-    data?.user?.tenantId === tenantId
-  );
+  const { scope } = useDashboardSessionScope();
+  const requestScope = scope?.key === scopeKey ? scope : null;
   const [snapshot, setSnapshot] = useState(initial);
   const [fields, setFields] = useState(() => readFields(initial));
   const [busy, setBusy] = useState(false);
@@ -58,16 +49,16 @@ export function SettingsForm({
   const pending = useRef(false);
 
   async function operate(write: boolean) {
-    if (!authorized || pending.current || (write && needsReload)) return;
+    if (!requestScope || pending.current || (write && needsReload)) return;
     const value = settingsPageSize(fields.pageSize);
     if (write && value === undefined) {
       setIssue('settings-page-size-invalid');
       return;
     }
     const opts = {
-      token: data?.user?.rustokToken,
-      tenantSlug: data?.user?.tenantSlug,
-      tenantId,
+      expectedSessionId: requestScope.sessionId,
+      tenantSlug: requestScope.tenantSlug,
+      tenantId: requestScope.tenantId,
       locale
     };
     pending.current = true;
@@ -79,6 +70,9 @@ export function SettingsForm({
         ? await saveSettings(
             snapshot,
             mergeSettingsJson(snapshot.settings, {
+              // Declare the new key in the owner manifest, add a form control
+              // and compare the acknowledged value below before showing success.
+              // show_record_id: fields.showRecordId,
               [PAGE_SIZE_KEY]: value,
               [PUBLIC_DISCOVERY_KEY]: fields.discoverable
             }),
@@ -102,7 +96,6 @@ export function SettingsForm({
       setNeedsReload(false);
       if (write) {
         setSaved(true);
-        router.refresh();
       }
     } catch (error) {
       const code = errorCode(error);
@@ -126,7 +119,7 @@ export function SettingsForm({
     }
   }
 
-  if (!authorized) return null;
+  if (!requestScope) return null;
   return (
     <form
       className='space-y-4'

@@ -263,7 +263,7 @@ requireOrdered("acknowledgement-only redelivery evidence", secondCase, [
   ".reserve_and_claim(",
   ".move_to_dlq(first_failure.to_dlq_entry(1))",
   "store.mark_published(&identity, publisher_id).await?;",
-  "drop(first_consumer);",
+  "first_consumer.shutdown().await?;",
   "first_transport.shutdown().await?;",
   "let reopened_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);",
   "let redelivered = receive_decode_failure(&reopened_consumer).await?;",

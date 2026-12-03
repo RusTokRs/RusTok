@@ -4,7 +4,7 @@ import type { RichTextDocument, RichTextView } from '@rustok/richtext';
 // ---------- GqlOpts ----------
 
 export interface GqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
   locale?: string;
@@ -376,8 +376,9 @@ export async function listPosts(
       tenantId: opts.tenantId!,
       filter: Object.keys(filter).length > 0 ? filter : undefined
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.posts;
 }
@@ -392,9 +393,9 @@ export async function getPost(
   >(
     POST_QUERY,
     { tenantId: opts.tenantId!, id, locale: opts.locale },
-    opts.token,
+    undefined,
     opts.tenantSlug,
-    { locale: opts.locale }
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.post;
 }
@@ -409,8 +410,9 @@ export async function createPost(
   >(
     CREATE_POST_MUTATION,
     { tenantId: opts.tenantId!, input },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   return data.createPost;
 }
@@ -426,8 +428,9 @@ export async function updatePost(
   >(
     UPDATE_POST_MUTATION,
     { id, tenantId: opts.tenantId!, input },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.updatePost)
     throw new Error('Update post rejected by the Blog owner');
@@ -443,8 +446,9 @@ export async function deletePost(
   >(
     DELETE_POST_MUTATION,
     { id, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.deletePost)
     throw new Error('deletePost rejected by the Blog owner');
@@ -460,8 +464,9 @@ export async function publishPost(
   >(
     PUBLISH_POST_MUTATION,
     { id, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.publishPost)
     throw new Error('publishPost rejected by the Blog owner');
@@ -477,8 +482,9 @@ export async function unpublishPost(
   >(
     UNPUBLISH_POST_MUTATION,
     { id, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.unpublishPost)
     throw new Error('unpublishPost rejected by the Blog owner');
@@ -491,8 +497,9 @@ export async function archivePost(id: string, opts: GqlOpts): Promise<void> {
   >(
     ARCHIVE_POST_MUTATION,
     { id, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.archivePost)
     throw new Error('Archive post rejected by the Blog owner');
@@ -505,8 +512,9 @@ export async function restorePost(id: string, opts: GqlOpts): Promise<void> {
   >(
     RESTORE_POST_MUTATION,
     { id, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.restorePost)
     throw new Error('Restore post rejected by the Blog owner');
@@ -520,8 +528,9 @@ export async function pinPost(id: string, opts: GqlOpts): Promise<void> {
   >(
     PIN_POST_MUTATION,
     { id, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.pinPost) throw new Error('Pin post rejected by the Blog owner');
 }
@@ -533,8 +542,9 @@ export async function unpinPost(id: string, opts: GqlOpts): Promise<void> {
   >(
     UNPIN_POST_MUTATION,
     { id, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.unpinPost) throw new Error('Unpin post rejected by the Blog owner');
 }
@@ -555,8 +565,9 @@ export async function createPreviewToken(
   >(
     CREATE_PREVIEW_TOKEN_MUTATION,
     { input, tenantId: opts.tenantId! },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!data.createPreviewToken) {
     throw new Error('Create preview token rejected by the Blog owner');

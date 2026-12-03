@@ -37,3 +37,24 @@ deletion and cascades; ordinary DML cannot reuse it or mutate the UUID.
 Slug/domain remain routing identifiers and can be reused with a new UUID.
 Previously deleted IDs cannot be recovered during backfill; database restore
 and privileged DDL remain separate trust boundaries. Source tests unrun.
+
+## Overlapping subdomain bases (2026-12-01)
+
+The canonical resolver selects the longest case-insensitive, label-delimited
+matching base before interpreting the tenant label. Configuration order and
+prior deserializer sorting are not routing authority. An exact configured
+base is reserved even if it is also a single label beneath a broader base;
+reject it without selecting a tenant. Reject multiple tenant labels beneath
+the selected base without retrying a broader match. No persistence or
+handshake contract changes. Unit and mounted middleware sources are unrun.
+
+## Positive cache payload admission (2026-12-01)
+
+The shared typed tenant loader checks returned UUID, slug or host against
+its resolved selector and rejects nil UUIDs and inactive contexts. Apply
+before writing an owner-loaded positive envelope and again before returning
+any decoded, filled or coalesced payload. Mismatches fail with the existing
+cache-unavailable response; matching inactive payloads are forbidden. This
+does not authenticate cache contents or establish durable freshness of a
+matching active snapshot. Retain the generation stability fence, key layout,
+schema and TTL. Regression source is unrun.

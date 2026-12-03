@@ -1,7 +1,5 @@
 'use client';
 
-import type { MessageKey, MessageArgs } from '../messages';
-
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { useTranslations } from '@rustok/next-fluent/client';
 import Link from 'next/link';
@@ -27,7 +25,7 @@ export function RecordTable({
   page: RecordPage;
   search: Record<string, string>;
 }) {
-  const t = useTranslations<MessageKey, MessageArgs>('__ROUTE__');
+  const t = useTranslations('__ROUTE__');
   const [{ order }, setOrder] = useQueryStates(
     {
       order: parseAsStringLiteral(['NEWEST_FIRST', 'OLDEST_FIRST']).withDefault(
@@ -39,6 +37,10 @@ export function RecordTable({
   );
   const columns = useMemo<ColumnDef<StockFeatures, RecordView, unknown>[]>(
     () => [
+      // An existing owner field can be displayed without changing the list API:
+      // { id: 'record_id', accessorKey: 'id', header: t('records-id'), enableSorting: false },
+      // Add records-id to both catalogs. For server sorting, extend the owner
+      // list query, both client filters and the GraphQL input together.
       {
         id: 'search',
         accessorKey: 'title',
@@ -86,6 +88,7 @@ export function RecordTable({
     ],
     [t, search]
   );
+  // The owner uses one-based pages. DataTableShell uses a zero-based index.
   return (
     <DataTableShell
       data={page.items}

@@ -63,6 +63,15 @@ owners. Current selectors are deliberately bounded:
 
 Invalid selected-remote configuration or connection aborts startup. Index query
 admission and absence watermarks still require the shared database profile.
+
+The finalized extension registry and deployment-selected providers are
+published in one host-owned `SharedHostRuntimeContext` before module-work
+registration, GraphQL schema composition or native server-function routing.
+All three consumers use the same provider snapshot; GraphQL does not construct
+providers or start cache reconciliation workers. Worker hosts retain the shared capability context
+without composing an unserved GraphQL schema. Serving-only cache services
+are started explicitly by host bootstrap.
+
 See the [configuration reference](../../docs/operations/configuration-reference.md#51-fba-provider-selectors)
 and [FBA contract](../../docs/backend/module-backend-architecture.md#fba-contracts).
 
@@ -111,9 +120,18 @@ The successful run covered localized tags and retryable errors after Taxonomy
 shutdown through Commerce REST and GraphQL. [Provider fixture setup](../../crates/modules/rustok-taxonomy/docs/README.md#verification),
 [Product verification record](../../crates/modules/rustok-product/docs/implementation-plan.md#mounted-commerce-storefront-lists-2026-11-25).
 
+For browser parity, compile the same test with `mod-commerce,embed-storefront`.
+Set `RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE` to the absolute path of
+`apps/next-frontend/tests/run-product-storefront-probe.sh`. Install the Next
+storefront dependencies and Playwright Chromium first. The fixture seeds the
+active composition from the manifest entries supported by its compiled registry.
+While Taxonomy is running, it starts both storefronts against the same API and
+checks the Product identity, search form submission, and the zero-match catalog
+state in both. See the [browser verification record](../../crates/modules/rustok-product/docs/implementation-plan.md#mounted-storefront-browser-parity-2026-12-02).
+
 ## Production container configuration
 
-The production Docker image is fail-closed by default: it sets `RUSTOK_ENV=production`, `RUSTOK_CONFIG_DIR=/app/config`, and `RUSTOK_HTTPS=true`. Mount the operator-managed `production.yaml` at `/app/config/production.yaml` (or provide an equivalent config through the configured directory). Development and test configuration files are deliberately not copied into the production image.
+The production Docker image is fail-closed by default: it sets `RUSTOK_ENV=production`, `RUSTOK_CONFIG_DIR=/app/config`, and `RUSTOK_HTTPS=true`. Mount the operator-managed `production.yaml` at `/app/config/production.yaml` (or provide an equivalent config through the configured directory). Development and test configuration files are deliberately not copied into the production image. The configured `server.port` and `PORT`/`RUSTOK_PORT` overrides must be in `1..=65535`; port zero is rejected rather than binding an ephemeral port.
 
 Every release build also enforces the host's production-security posture even when `RUSTOK_ENV` is explicitly set to `staging` or `development`. That label cannot relax database, HTTPS/HSTS, JWT, tenant-isolation, Secure-cookie, CORS, WebSocket, observability, or installer setup-token checks. Debug builds may use the selected non-production profile; environment-label-only behavior remains separate where it is intentionally not a security gate.
 
@@ -219,7 +237,7 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 - The Forum/Taxonomy host adapter's Rust/real-owner regressions and mounted
   GraphQL/REST/native/SEO/Search acceptance remain unexecuted in this environment;
   source registration does not prove production runtime readiness.
-- Platform build history, active-build reads, GraphQL buildProgress and GET /ws/builds are host-global and require explicit HostAuthority::Read; tenant module-read/list/manage permissions alone do not grant access. The GraphQL module-permission classifier does not add a second tenant gate to these host-authorized fields. The process-local BuildEventHub is not a durable or distributed stream, so progress can be missed across restarts or replicas. The WebSocket captures host authority at upgrade; rotating the host token requires reconnecting existing sockets.
+- Platform build history, active-build reads, GraphQL buildProgress and GET /ws/builds are host-global and require explicit HostAuthority::Read; tenant module-read/list/manage permissions alone do not grant access. The GraphQL module-permission classifier does not add a second tenant gate to these host-authorized fields. The process-local BuildEventHub is not a durable or distributed stream, so progress can be missed across restarts or replicas. The WebSocket captures host authority at upgrade; rotating the host token requires reconnecting existing sockets. Both GraphQL and `/ws/builds` upgrades participate in the runtime-owned WebSocket shutdown drain; new upgrades return HTTP 503 after shutdown admission closes, and existing sockets attempt a bounded 1001 close.
 - Installer HTTP jobs heartbeat every 30 seconds. A five-minute heartbeat gap
   atomically moves a stale `running` job to `recovery_required`; both states
   share one database-enforced admission slot, so a stale attempt is never

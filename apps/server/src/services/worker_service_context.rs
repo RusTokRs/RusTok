@@ -188,14 +188,14 @@ impl WorkerServiceContextPort for ServerWorkerServiceContext {
                 .map_err(|(status, _)| {
                     if status.is_server_error() { unavailable() } else { forbidden() }
                 })?;
-            let availability = crate::services::rbac_module_availability::permission_availability_for(self.auth.runtime_ctx(), request.tenant_id())
-                .await.map_err(|_| unavailable())?;
-            let permissions = match availability {
-                Some(availability) => availability.active_permissions(&current.permissions),
-                None => current.permissions.clone(),
-            };
+            // The common resolver already returns a revalidated, module-policy
+            // filtered permission snapshot. Do not mix it with another policy
+            // observation or introduce an await after credential admission.
+            rustok_auth::application_clock::check_local().map_err(|_| unavailable())?;
+            let config = self.auth.auth_config().ok_or_else(unavailable)?;
+            let now = config.credential_now().map_err(|_| unavailable())?;
             let remaining = request.budget().saturating_sub(started.elapsed());
-            current_port_context(&request, &current, permissions, remaining)
+            current_port_context(&request, &current, remaining, now)
         }).await.map_err(|_| PortError::timeout("auth.worker_service_timeout", "Current worker service authentication exceeded its read budget"))?
     }
 }
@@ -203,8 +203,8 @@ impl WorkerServiceContextPort for ServerWorkerServiceContext {
 fn current_port_context(
     request: &WorkerServiceContextRequest,
     current: &CurrentUser,
-    permissions: Vec<rustok_api::Permission>,
     remaining: std::time::Duration,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> std::result::Result<PortContext, PortError> {
     let client_id = current.client_id.ok_or_else(forbidden)?;
     if current.principal_kind != AuthPrincipalKind::Service
@@ -216,6 +216,17 @@ fn current_port_context(
     {
         return Err(forbidden());
     }
+    // The resolver supplies the earlier of the signed JWT and durable OAuth
+    // registration deadlines. A task budget cannot extend that authority.
+    let credential_remaining = current
+        .access_token_expires_at
+        .signed_duration_since(now)
+        .to_std()
+        .map_err(|_| forbidden())?;
+    if credential_remaining.is_zero() {
+        return Err(forbidden());
+    }
+    let remaining = remaining.min(credential_remaining);
     if remaining.as_millis() == 0 {
         return Err(PortError::timeout(
             "auth.worker_service_timeout",
@@ -228,7 +239,7 @@ fn current_port_context(
         user_id: current.user.id,
         session_id: current.session_id,
         tenant_id: current.user.tenant_id,
-        permissions,
+        permissions: current.permissions.clone(),
         client_id: Some(client_id),
         scopes: current.scopes.clone(),
         grant_type: current.grant_type.clone(),
@@ -333,7 +344,10 @@ mod tests {
             scopes: vec!["inventory:read".into()],
             grant_type: "client_credentials".into(),
             access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            rbac_epoch: 0,
+            static_authority_revision: None,
             oauth_credential: None,
+            module_policy_authority: None,
         }
     }
 
@@ -354,8 +368,8 @@ mod tests {
                 current_port_context(
                     &request,
                     &current(principal),
-                    Vec::new(),
-                    std::time::Duration::from_secs(9)
+                    std::time::Duration::from_secs(9),
+                    chrono::Utc::now(),
                 )
                 .is_err()
             );
@@ -366,8 +380,8 @@ mod tests {
             current_port_context(
                 &request,
                 &wrong,
-                Vec::new(),
-                std::time::Duration::from_secs(9)
+                std::time::Duration::from_secs(9),
+                chrono::Utc::now(),
             )
             .is_err()
         );
@@ -377,8 +391,8 @@ mod tests {
             current_port_context(
                 &request,
                 &wrong,
-                Vec::new(),
-                std::time::Duration::from_secs(9)
+                std::time::Duration::from_secs(9),
+                chrono::Utc::now(),
             )
             .is_err()
         );
@@ -388,8 +402,8 @@ mod tests {
             current_port_context(
                 &request,
                 &wrong,
-                Vec::new(),
-                std::time::Duration::from_secs(9)
+                std::time::Duration::from_secs(9),
+                chrono::Utc::now(),
             )
             .is_err()
         );
@@ -404,12 +418,13 @@ mod tests {
             std::time::Duration::from_secs(10),
         )
         .unwrap();
-        let principal = current(AuthPrincipalKind::Service);
+        let mut principal = current(AuthPrincipalKind::Service);
+        principal.permissions.clear();
         let context = current_port_context(
             &request,
             &principal,
-            Vec::new(),
             std::time::Duration::from_secs(9),
+            chrono::Utc::now(),
         )
         .unwrap();
         assert!(
@@ -421,6 +436,43 @@ mod tests {
         assert_ne!(context.actor.id, principal.user.id.to_string());
         assert_eq!(context.deadline_ms, Some(9_000));
         assert!(context.idempotency_key.is_none());
+    }
+
+    #[test]
+    fn context_deadline_is_bounded_by_credential_and_task_budget() {
+        use chrono::Duration as ChronoDuration;
+        use std::time::Duration;
+
+        let request = WorkerServiceContextRequest::new(
+            Uuid::from_u128(1),
+            "inventory-stock-primary",
+            Uuid::from_u128(2),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let mut principal = current(AuthPrincipalKind::Service);
+        principal.access_token_expires_at = now + ChronoDuration::milliseconds(1250);
+        let context =
+            current_port_context(&request, &principal, Duration::from_secs(9), now).unwrap();
+        assert_eq!(context.deadline_ms, Some(1250));
+        let context =
+            current_port_context(&request, &principal, Duration::from_millis(500), now).unwrap();
+        assert_eq!(context.deadline_ms, Some(500));
+
+        for expiry in [now, now - ChronoDuration::milliseconds(1)] {
+            principal.access_token_expires_at = expiry;
+            assert_eq!(
+                current_port_context(&request, &principal, Duration::from_secs(9), now)
+                    .unwrap_err()
+                    .code,
+                "auth.worker_service_forbidden"
+            );
+        }
+        principal.access_token_expires_at = now + ChronoDuration::microseconds(999);
+        assert!(current_port_context(&request, &principal, Duration::from_secs(9), now).is_err());
+        principal.access_token_expires_at = now + ChronoDuration::seconds(1);
+        assert!(current_port_context(&request, &principal, Duration::ZERO, now).is_err());
     }
 
     #[test]
@@ -447,8 +499,8 @@ mod tests {
             let context = current_port_context(
                 &request,
                 &principal,
-                principal.permissions.clone(),
                 std::time::Duration::from_secs(9),
+                chrono::Utc::now(),
             )
             .unwrap();
             assert_eq!(context.actor, canonical.port_actor());

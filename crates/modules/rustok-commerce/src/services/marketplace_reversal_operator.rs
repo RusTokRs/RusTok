@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use rustok_marketplace::MarketplaceFinancialCommandPort;
-use rustok_payment::entities::provider_event;
+use rustok_payment::{PaymentError, PaymentProviderEventJournal};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::Expr,
@@ -259,10 +259,15 @@ impl MarketplaceReversalOperatorService {
                 "adaptation failure {failure_id} is already resolved"
             )));
         }
-        let event = provider_event::Entity::find_by_id(failure.provider_event_id)
-            .filter(provider_event::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
+        let event = PaymentProviderEventJournal::new(self.db.clone())
+            .find_snapshot(tenant_id, failure.provider_event_id)
+            .await
+            .map_err(|error| match error {
+                PaymentError::Database(db_error) => {
+                    MarketplaceReversalOperatorError::Database(db_error)
+                }
+                other => MarketplaceReversalOperatorError::Conflict(other.to_string()),
+            })?
             .ok_or_else(|| {
                 MarketplaceReversalOperatorError::Conflict(format!(
                     "payment provider event {} was not found",

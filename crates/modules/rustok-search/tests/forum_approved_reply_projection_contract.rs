@@ -89,7 +89,7 @@ fn reply_edits_reuse_topic_invalidation_and_topic_refresh_rebuilds_child_scope()
     for marker in [
         "if self.source.refresh_scope(entity_type) == SearchProjectionRefreshScope::Tenant",
         "return self.rebuild_tenant(tenant_id).await",
-        "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2",
+        "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2",
     ] {
         require(SEARCH_PROJECTION_DRIVER, marker);
     }

@@ -22,9 +22,20 @@ pub async fn redact_profile_for_account_deactivation_in_tx(
         return Ok(false);
     };
 
+    // Preserve the existing profile write fence even if it is hidden.
+    // The returned effect must agree with the persisted redaction.
     let mut active: entities::profile::ActiveModel = profile.into();
     active.status = Set(ProfileStatus::Hidden);
     active.updated_at = Set(Utc::now().into());
     active.update(transaction).await?;
+    let persisted = entities::profile::Entity::find_by_id(user_id)
+        .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        .one(transaction)
+        .await?;
+    if !persisted.is_some_and(|profile| profile.status == ProfileStatus::Hidden) {
+        return Err(crate::ProfileError::Database(sea_orm::DbErr::Custom(
+            "account deactivation did not persist profile redaction".into(),
+        )));
+    }
     Ok(true)
 }

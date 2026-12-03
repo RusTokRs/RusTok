@@ -192,6 +192,7 @@ export async function createRustokSession(input: {
 }): Promise<RustokSessionCredentials> {
   const headers = new Headers({
     'content-type': 'application/json',
+    [RUSTOK_SESSION_REQUEST_HEADER]: '1',
     'x-tenant-slug': input.tenantSlug
   });
   copyLocaleHeaders(input.request.headers, headers);

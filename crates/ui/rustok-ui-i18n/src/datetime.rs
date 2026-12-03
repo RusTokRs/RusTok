@@ -1,0 +1,522 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ *
+ * This file is part of RusTok.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ *
+ * You may not remove or alter this copyright notice or license header.
+ */
+
+use std::fmt;
+use std::sync::OnceLock;
+
+use chrono::{
+    DateTime as ChronoDateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, TimeZone,
+    Timelike, Utc,
+};
+use chrono_tz::Tz;
+use fluent_bundle::{FluentArgs, FluentValue};
+use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
+use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
+use icu_datetime::input::{Date, DateTime, Time};
+use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
+use icu_locale::Locale;
+
+use crate::decimal::valid_number_literal;
+use crate::formatting::{FormattingFailure, mark_format_failure};
+use crate::normalize_unicode_locale;
+
+/// Date fields and length for localized display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiDateStyle {
+    /// Numeric date.
+    Short,
+    /// Abbreviated month where appropriate.
+    Medium,
+    /// Long month name where appropriate.
+    Long,
+    /// Long date including the weekday.
+    Full,
+}
+
+/// Time fields for localized display without time-zone names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiTimeStyle {
+    /// Hours and minutes.
+    Short,
+    /// Hours, minutes and seconds.
+    Medium,
+}
+
+/// A bounded date/time display failure; raw input values are not retained.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateTimeFormatError {
+    /// The complete Unicode locale is invalid or too long.
+    InvalidLocale,
+    /// Neither date nor time was selected.
+    MissingStyle,
+    /// ICU4X could not construct the requested formatter.
+    FormatterUnavailable,
+    /// Invalid or out-of-range ISO calendar date/time or UTC timestamp.
+    InvalidDateTime,
+    /// A date-only input cannot supply requested time fields.
+    MissingTime,
+    /// The explicit time-zone name is invalid or absent from the bundled IANA database.
+    InvalidTimeZone,
+    /// A local wall time occurs twice during a time-zone transition.
+    AmbiguousLocalTime,
+    /// A local wall time does not exist because of a time-zone transition.
+    NonexistentLocalTime,
+}
+
+impl fmt::Display for DateTimeFormatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidLocale => "Invalid date/time formatting locale",
+            Self::MissingStyle => "Date or time style is required",
+            Self::FormatterUnavailable => "Date/time formatter is unavailable",
+            Self::InvalidDateTime => "Invalid or out-of-range date/time",
+            Self::MissingTime => "Date/time input has no time fields",
+            Self::InvalidTimeZone => "Invalid or unsupported IANA time zone",
+            Self::AmbiguousLocalTime => "Ambiguous local time; provide an explicit offset or UTC instant",
+            Self::NonexistentLocalTime => "Local time does not exist in the specified time zone",
+        })
+    }
+}
+
+impl std::error::Error for DateTimeFormatError {}
+
+enum Formatter {
+    Date(Box<DateTimeFormatter<YMD>>),
+    FullDate(Box<DateTimeFormatter<YMDE>>),
+    Time(Box<NoCalendarFormatter<T>>),
+    DateTime(Box<DateTimeFormatter<YMDT>>),
+    FullDateTime(Box<DateTimeFormatter<YMDET>>),
+}
+
+/// Reusable ICU4X formatter bound to a complete Unicode locale.
+///
+/// Inputs are ISO Gregorian calendar values or UTC Unix milliseconds. ICU4X
+/// converts dates to the locale's supported calendar and honors its hour-cycle
+/// preferences. This type never reads the host clock or infers a time zone.
+/// Use the explicit time-zone methods for IANA conversion, or `format` for
+/// already-resolved wall time. The caller always chooses the zone.
+pub struct UiDateTimeFormatter {
+    formatter: Formatter,
+}
+
+impl UiDateTimeFormatter {
+    /// Create a formatter for at least one date or time style.
+    pub fn new(
+        locale: &str,
+        date_style: Option<UiDateStyle>,
+        time_style: Option<UiTimeStyle>,
+    ) -> Result<Self, DateTimeFormatError> {
+        let locale = normalize_unicode_locale(locale)
+            .and_then(|locale| locale.parse::<Locale>().ok())
+            .ok_or(DateTimeFormatError::InvalidLocale)?;
+        let prefs = (&locale).into();
+        let formatter = match (date_style, time_style) {
+            (None, None) => return Err(DateTimeFormatError::MissingStyle),
+            (None, Some(time)) => NoCalendarFormatter::try_new(
+                prefs,
+                match time {
+                    UiTimeStyle::Short => T::hm(),
+                    UiTimeStyle::Medium => T::hms(),
+                },
+            ).map(|formatter| Formatter::Time(Box::new(formatter))),
+            (Some(UiDateStyle::Full), None) =>
+                DateTimeFormatter::try_new(prefs, YMDE::long())
+                    .map(|formatter| Formatter::FullDate(Box::new(formatter))),
+            (Some(UiDateStyle::Full), Some(time)) => {
+                let fields = match time {
+                    UiTimeStyle::Short => YMDE::long().with_time_hm(),
+                    UiTimeStyle::Medium => YMDE::long().with_time_hms(),
+                };
+                DateTimeFormatter::try_new(prefs, fields)
+                    .map(|formatter| Formatter::FullDateTime(Box::new(formatter)))
+            }
+            (Some(style), time) => {
+                let fields = match style {
+                    UiDateStyle::Short => YMD::short(),
+                    UiDateStyle::Medium => YMD::medium(),
+                    UiDateStyle::Long | UiDateStyle::Full => YMD::long(),
+                };
+                match time {
+                    None => DateTimeFormatter::try_new(prefs, fields)
+                        .map(|formatter| Formatter::Date(Box::new(formatter))),
+                    Some(time) => {
+                        let fields = match time {
+                            UiTimeStyle::Short => fields.with_time_hm(),
+                            UiTimeStyle::Medium => fields.with_time_hms(),
+                        };
+                        DateTimeFormatter::try_new(prefs, fields)
+                            .map(|formatter| Formatter::DateTime(Box::new(formatter)))
+                    }
+                }
+            }
+        }.map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
+        Ok(Self { formatter })
+    }
+
+    /// Format an ISO date (`YYYY-MM-DD`) or wall time
+    /// (`YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`).
+    ///
+    /// Years 1–9999 are supported. Offsets, fractional seconds, leap seconds
+    /// and ambiguous date spellings are rejected. A trailing Z declares UTC;
+    /// the value is displayed without converting to another time zone.
+    pub fn format(&self, value: &str) -> Result<String, DateTimeFormatError> {
+        let (date, time) = parse_iso(value)?;
+        self.format_parts(date, time)
+    }
+
+    /// Format an instant in UTC from signed Unix milliseconds, without
+    /// interpreting the current machine's time zone.
+    pub fn format_unix_millis(&self, millis: i64) -> Result<String, DateTimeFormatError> {
+        self.format_unix_in_zone(millis, chrono_tz::UTC)
+    }
+
+    /// Format an instant or unambiguous local wall time in an explicit IANA zone.
+    ///
+    /// Accepts YYYY-MM-DDTHH:MM:SS with optional 1–9 fractional digits and
+    /// optional Z or ±HH:MM offset. An offset-bearing value specifies an instant;
+    /// a value without an offset specifies local wall time in the target zone.
+    /// Ambiguous and nonexistent local times are rejected, not silently adjusted.
+    /// Date-only inputs cannot identify an instant or local time.
+    /// Existing date/time styles display at most whole seconds.
+    pub fn format_in_time_zone(
+        &self,
+        value: &str,
+        time_zone: &str,
+    ) -> Result<String, DateTimeFormatError> {
+        self.format_in_zone(value, parse_time_zone(time_zone)?)
+    }
+
+    /// Format signed Unix milliseconds in an explicit IANA zone, including DST.
+    ///
+    /// No host clock, local zone, or runtime zone database lookup is used.
+    pub fn format_unix_millis_in_time_zone(
+        &self,
+        millis: i64,
+        time_zone: &str,
+    ) -> Result<String, DateTimeFormatError> {
+        self.format_unix_in_zone(millis, parse_time_zone(time_zone)?)
+    }
+
+    fn format_in_zone(&self, value: &str, zone: Tz) -> Result<String, DateTimeFormatError> {
+        let local = resolve_zoned_datetime(value, zone)?;
+        self.format_parts(local.date(), Some(local))
+    }
+
+    fn format_unix_in_zone(
+        &self,
+        millis: i64,
+        zone: Tz,
+    ) -> Result<String, DateTimeFormatError> {
+        let local = resolve_zoned_millis(millis, zone)?;
+        self.format_parts(local.date(), Some(local))
+    }
+
+    fn format_parts(
+        &self,
+        date: NaiveDate,
+        datetime: Option<NaiveDateTime>,
+    ) -> Result<String, DateTimeFormatError> {
+        if !(1..=9999).contains(&date.year()) {
+            return Err(DateTimeFormatError::InvalidDateTime);
+        }
+        let date = Date::try_new_iso(
+            date.year(),
+            u8::try_from(date.month()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
+            u8::try_from(date.day()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
+        ).map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        match &self.formatter {
+            Formatter::Date(formatter) => return Ok(formatter.format(&date).to_string()),
+            Formatter::FullDate(formatter) => return Ok(formatter.format(&date).to_string()),
+            _ => {}
+        }
+        let datetime = datetime.ok_or(DateTimeFormatError::MissingTime)?;
+        let time = Time::try_new(
+            u8::try_from(datetime.hour()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
+            u8::try_from(datetime.minute()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
+            u8::try_from(datetime.second()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
+            datetime.nanosecond(),
+        ).map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        let result = match &self.formatter {
+            Formatter::Date(formatter) => formatter.format(&date).to_string(),
+            Formatter::FullDate(formatter) => formatter.format(&date).to_string(),
+            Formatter::Time(formatter) => formatter.format(&time).to_string(),
+            Formatter::DateTime(formatter) => formatter.format(&DateTime { date, time }).to_string(),
+            Formatter::FullDateTime(formatter) => formatter.format(&DateTime { date, time }).to_string(),
+        };
+        Ok(result)
+    }
+}
+
+fn parse_iso(value: &str) -> Result<(NaiveDate, Option<NaiveDateTime>), DateTimeFormatError> {
+    // Bound work before parsing or slicing; do not retain invalid values.
+    if !matches!(value.len(), 10 | 19 | 20) {
+        return Err(DateTimeFormatError::InvalidDateTime);
+    }
+    let value = match value.len() {
+        20 => value.strip_suffix('Z').ok_or(DateTimeFormatError::InvalidDateTime)?,
+        _ => value,
+    };
+    if !value.bytes().enumerate().all(|(index, byte)| match index {
+        4 | 7 => byte == b'-',
+        10 => byte == b'T',
+        13 | 16 => byte == b':',
+        _ => byte.is_ascii_digit(),
+    }) {
+        return Err(DateTimeFormatError::InvalidDateTime);
+    }
+    if value.len() == 10 {
+        let date = NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        return Ok((date, None));
+    }
+    let datetime = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+        .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+    // Chrono represents leap seconds as a nanosecond value >= 1e9.
+    if datetime.nanosecond() >= 1_000_000_000 {
+        return Err(DateTimeFormatError::InvalidDateTime);
+    }
+    Ok((datetime.date(), Some(datetime)))
+}
+
+// Bound the time-zone identifier before attempting a lookup. The database is
+// compiled into chrono-tz; this is not a path or an environment variable.
+const MAX_TIME_ZONE_LEN: usize = 128;
+
+fn parse_time_zone(value: &str) -> Result<Tz, DateTimeFormatError> {
+    if value.is_empty() || value.len() > MAX_TIME_ZONE_LEN || !value.is_ascii() {
+        return Err(DateTimeFormatError::InvalidTimeZone);
+    }
+    value.parse::<Tz>().map_err(|_| DateTimeFormatError::InvalidTimeZone)
+}
+
+fn valid_year(datetime: NaiveDateTime) -> Result<NaiveDateTime, DateTimeFormatError> {
+    if (1..=9999).contains(&datetime.year()) {
+        Ok(datetime)
+    } else {
+        Err(DateTimeFormatError::InvalidDateTime)
+    }
+}
+
+fn convert_instant(
+    instant: ChronoDateTime<Utc>,
+    zone: Tz,
+) -> Result<NaiveDateTime, DateTimeFormatError> {
+    // Bound the instant before offset arithmetic and the converted wall time
+    // afterward. This also rejects a rollover into year 0 or 10000.
+    valid_year(instant.naive_utc())?;
+    valid_year(instant.with_timezone(&zone).naive_local())
+}
+
+fn resolve_zoned_millis(millis: i64, zone: Tz) -> Result<NaiveDateTime, DateTimeFormatError> {
+    let instant = ChronoDateTime::from_timestamp_millis(millis)
+        .ok_or(DateTimeFormatError::InvalidDateTime)?;
+    convert_instant(instant, zone)
+}
+
+fn resolve_zoned_datetime(value: &str, zone: Tz) -> Result<NaiveDateTime, DateTimeFormatError> {
+    // Maximum length: 19 base + 10 fraction + 6 offset. Validate the exact
+    // ASCII grammar ourselves because Chrono accepts more ISO spellings.
+    if value.len() == 10 {
+        let (date, _) = parse_iso(value)?;
+        return if (1..=9999).contains(&date.year()) {
+            Err(DateTimeFormatError::MissingTime)
+        } else {
+            Err(DateTimeFormatError::InvalidDateTime)
+        };
+    }
+    if !(19..=35).contains(&value.len()) || !value.is_ascii() {
+        return Err(DateTimeFormatError::InvalidDateTime);
+    }
+    let base = value.get(..19).ok_or(DateTimeFormatError::InvalidDateTime)?;
+    let (_, local) = parse_iso(base)?;
+    let mut local = valid_year(local.ok_or(DateTimeFormatError::MissingTime)?)?;
+    let mut suffix = value.get(19..).ok_or(DateTimeFormatError::InvalidDateTime)?;
+    if let Some(fraction) = suffix.strip_prefix('.') {
+        let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        if !(1..=9).contains(&digits) {
+            return Err(DateTimeFormatError::InvalidDateTime);
+        }
+        let (fraction, rest) = fraction.split_at(digits);
+        let coefficient = fraction.parse::<u32>()
+            .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        let power = u32::try_from(9 - digits).map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        let nanos = coefficient * 10_u32.pow(power);
+        local = local.with_nanosecond(nanos).ok_or(DateTimeFormatError::InvalidDateTime)?;
+        suffix = rest;
+    }
+    if suffix.is_empty() {
+        // Resolve local wall time explicitly. Never pick one of the two
+        // instants in an overlap or advance a nonexistent time over a gap.
+        let instant = match zone.from_local_datetime(&local) {
+            LocalResult::Single(instant) => instant,
+            LocalResult::Ambiguous(_, _) => return Err(DateTimeFormatError::AmbiguousLocalTime),
+            LocalResult::None => return Err(DateTimeFormatError::NonexistentLocalTime),
+        };
+        return convert_instant(instant.with_timezone(&Utc), zone);
+    }
+    let offset_syntax = suffix.len() == 6
+        && suffix.bytes().enumerate().all(|(index, byte)| match index {
+            0 => matches!(byte, b'+' | b'-'),
+            3 => byte == b':',
+            _ => byte.is_ascii_digit(),
+        });
+    // RFC 3339 -00:00 denotes an unknown local offset. Do not treat it as an
+    // explicit known instant here. Z and +00:00 are both supported.
+    if suffix != "Z" && (!offset_syntax || suffix == "-00:00") {
+        return Err(DateTimeFormatError::InvalidDateTime);
+    }
+    let instant = ChronoDateTime::parse_from_rfc3339(value)
+        .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+    convert_instant(instant.with_timezone(&Utc), zone)
+}
+
+struct DateTimeOptions {
+    date: Option<UiDateStyle>,
+    time: Option<UiTimeStyle>,
+    zone: Option<Tz>,
+}
+
+fn parse_styles(named: &FluentArgs) -> Option<DateTimeOptions> {
+    let mut date = None;
+    let mut time = None;
+    let mut zone = None;
+    for (key, value) in named.iter() {
+        let FluentValue::String(value) = value else { return None };
+        match key {
+            "dateStyle" => date = Some(match value.as_ref() {
+                "short" => UiDateStyle::Short,
+                "medium" => UiDateStyle::Medium,
+                "long" => UiDateStyle::Long,
+                "full" => UiDateStyle::Full,
+                _ => return None,
+            }),
+            "timeStyle" => time = Some(match value.as_ref() {
+                "short" => UiTimeStyle::Short,
+                "medium" => UiTimeStyle::Medium,
+                _ => return None,
+            }),
+            "timeZone" => zone = Some(parse_time_zone(value).ok()?),
+            _ => return None,
+        }
+    }
+    if date.is_none() && time.is_none() {
+        date = Some(UiDateStyle::Medium);
+    }
+    Some(DateTimeOptions { date, time, zone })
+}
+
+fn style_index(date: Option<UiDateStyle>, time: Option<UiTimeStyle>) -> usize {
+    let date = match date {
+        None => 0,
+        Some(UiDateStyle::Short) => 1,
+        Some(UiDateStyle::Medium) => 2,
+        Some(UiDateStyle::Long) => 3,
+        Some(UiDateStyle::Full) => 4,
+    };
+    let time = match time {
+        None => 0,
+        Some(UiTimeStyle::Short) => 1,
+        Some(UiTimeStyle::Medium) => 2,
+    };
+    date * 3 + time
+}
+
+/// Lazily constructed, finite style cache per bundle (14 usable combinations).
+pub(crate) struct DateTimeCache {
+    locale: String,
+    formatters: [OnceLock<Result<UiDateTimeFormatter, DateTimeFormatError>>; 15],
+}
+
+impl DateTimeCache {
+    pub(crate) fn new(locale: &str) -> Self {
+        Self {
+            locale: locale.to_string(),
+            formatters: std::array::from_fn(|_| OnceLock::new()),
+        }
+    }
+
+    pub(crate) fn format<'a>(
+        &self,
+        positional: &[FluentValue<'a>],
+        named: &FluentArgs,
+    ) -> FluentValue<'a> {
+        let result = (|| {
+            let [value] = positional else { return None };
+            let DateTimeOptions { date, time, zone } = parse_styles(named)?;
+            let formatter = self.formatters.get(style_index(date, time))?
+                .get_or_init(|| UiDateTimeFormatter::new(&self.locale, date, time))
+                .as_ref().ok()?;
+            match value {
+                FluentValue::String(value) => match zone {
+                    Some(zone) => formatter.format_in_zone(value, zone).ok(),
+                    None => formatter.format(value).ok(),
+                },
+                FluentValue::Number(number) => {
+                    let millis = unix_millis_from_number(number.value)?;
+                    formatter.format_unix_in_zone(millis, zone.unwrap_or(chrono_tz::UTC)).ok()
+                }
+                _ => None,
+            }
+        })();
+        match result {
+            Some(value) => value.into(),
+            None => {
+                mark_format_failure(FormattingFailure::DateTime);
+                FluentValue::Error
+            }
+        }
+    }
+}
+
+// Both the AST admission path and the runtime callback accept integral
+// milliseconds, including decimal spellings with only trailing zeroes.
+fn unix_millis_from_number(value: f64) -> Option<i64> {
+    if !value.is_finite() || value.fract() != 0.0 {
+        return None;
+    }
+    value.to_string().parse().ok()
+}
+
+pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool {
+    if arguments.positional.len() != 1 {
+        return false;
+    }
+    let mut named = FluentArgs::new();
+    for argument in &arguments.named {
+        let ast::InlineExpression::StringLiteral { value } = &argument.value else {
+            return false;
+        };
+        named.set(argument.name.name, unescape_unicode_to_string(value));
+    }
+    let Some(options) = parse_styles(&named) else {
+        return false;
+    };
+    match arguments.positional.first() {
+        Some(ast::InlineExpression::StringLiteral { value }) => {
+            let value = unescape_unicode_to_string(value);
+            match options.zone {
+                Some(zone) => resolve_zoned_datetime(&value, zone).is_ok(),
+                None => parse_iso(&value)
+                    .is_ok_and(|(date, time)| (1..=9999).contains(&date.year())
+                        && (options.time.is_none() || time.is_some())),
+            }
+        }
+        Some(ast::InlineExpression::NumberLiteral { value }) => {
+            valid_number_literal(value)
+                && value.parse::<f64>().ok()
+                    .and_then(unix_millis_from_number)
+                    .is_some_and(|millis| resolve_zoned_millis(
+                        millis, options.zone.unwrap_or(chrono_tz::UTC),
+                    ).is_ok())
+        }
+        _ => true,
+    }
+}

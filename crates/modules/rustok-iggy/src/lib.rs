@@ -55,7 +55,7 @@
 //!       domain_partitions: 8
 //!     bundled:
 //!       executable: iggy-server
-//!       data_dir: ./data/iggy
+//!       data_dir: ./data/iggy-v010
 //!       tcp_port: 8090
 //! ```
 
@@ -90,7 +90,10 @@ pub use config::{
     BundledConfig, ExternalConfig, IggyConfig, IggyMode, RetentionConfig, SerializationFormat,
     TopologyConfig,
 };
-pub use consumer::{ConsumedEvent, PersistentConsumerGroup};
+pub use consumer::{
+    ConsumedEvent, ConsumedEventDecodeFailure, PersistentConsumerGroup, PersistentEventDelivery,
+    RootDecodeFailureKind,
+};
 pub use contract_consumer::{
     ConsumedContractEvent, PersistentContractConsumerGroup, PersistentContractDelivery,
 };
@@ -134,7 +137,7 @@ pub use dlq_duplicate_rolling_window::{
     DlqDuplicateRollingWindowSnapshot,
 };
 pub use health::{HealthCheckResult, HealthStatus, health_check};
-pub use partitioning::{calculate_partition, partition_key};
+pub use partitioning::{partition_key, tenant_partition_index};
 #[cfg(feature = "iggy")]
 pub use position::{
     ConsumerPartitionPosition, ConsumerPositionError, ConsumerPositionSnapshot,

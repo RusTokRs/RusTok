@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use rustok_api::{
     PortError,
     localized_index::{
-        LocalizedIndexKey, LocalizedIndexReader, LocalizedIndexRow, LocalizedIndexSource,
-        MAX_LOCALIZED_INDEX_LOAD,
+        LocalizedIndexBinding, LocalizedIndexKey, LocalizedIndexReader, LocalizedIndexRow,
+        LocalizedIndexSource, MAX_LOCALIZED_INDEX_LOAD,
     },
 };
 use rustok_core::{
@@ -33,7 +33,10 @@ pub(super) struct Factory {
 impl Factory {
     pub(super) fn source(&self, db: DatabaseConnection) -> Source {
         Source {
-            reader: (self.owner.build)(db),
+            reader: match &self.owner.binding {
+                LocalizedIndexBinding::Embedded { build, .. } => build(db),
+                LocalizedIndexBinding::Remote { reader, .. } => reader.clone(),
+            },
             schema: self.reference.clone(),
         }
     }

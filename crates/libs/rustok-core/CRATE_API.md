@@ -149,13 +149,37 @@ The prelude exports foundational types (`AppContext`, `CacheBackend`, `InMemoryC
   root envelope and awaits every matching root handler through the same live registry; an
   initialized empty registry accepts an unmatched root event. Capacity is bounded with immediate
   refusal, not an extra in-memory queue. Closed/unbound registry and handler errors propagate.
+  Acknowledged predicates and handler callbacks (including root error hooks) convert unwinds
+  to external delivery refusals without exposing panic payloads in returned errors. Panics are
+  not retried inline; Outbox retains the original identity. Concurrent root peers still join
+  before refusal. Sealed preflight evaluates all predicates before broker publication.
 - The fallible typed startup rejects concurrency/queue settings above Tokio's `MAX_PERMITS`
   before binding or spawning; invalid bounds cannot panic while poisoning the listener registry.
 
 The bus stores a Weak listener binding; the running task owns the strong registration. Stop,
 abort, task exit/unwind close it, including a final closure check after awaited handler work.
+Cooperative dispatcher join also waits for admitted acknowledged root and sealed delivery,
+including root child cancellation cleanup. A closed registry cannot be rebound while those
+delivery guards remain held. The caller still owns direct delivery; forced dispatcher abort
+does not guarantee cancellation of independent publishers. Regression sources unrun.
 This avoids a handler-to-bus ownership cycle. The generic `EventBus.publish_envelope` broadcast
 API remains best-effort; only the Outbox relay's root path uses the acknowledged registry method.
+Admitted broadcast envelopes hold one RAII backpressure slot shared with concurrent handlers;
+pre-poll cancellation and unwind release it, without releasing a preempting primary owner's slot.
+Ownership claim, preemption, drop and owner-checked depth decrement share a short synchronous
+fence; claim identity uses a distinct Arc token rather than a packed wrapping counter.
+A batch release is one saturating atomic depth update, while concurrent publishers retain
+atomic admission. This fences stale release operations, not historical per-envelope ownership
+transfer across subscriptions; the broadcast API remains best-effort.
+The server outbound bus uses `EventBus::with_required_primary` and `subscribe_primary`:
+a primary subscription opens send admission atomically, raw observers cannot admit sends,
+and closing admission fences subsequent sends before the unread tail is released.
+Replacement requires the old ownership token (including in-flight slots) to be dropped.
+This avoids historical reservation transfer on the outbound bridge; it does not replay
+discarded envelopes. Generic broadcast buses retain their existing contract.
+The dispatcher retains child panic evidence and rethrows the original unwind after draining peers
+and direct deliveries. Exhausted root-handler retries are counted once at the common retry boundary;
+ordinary broadcast handler errors remain best-effort, not durable acknowledgement failures.
 The Outbox root path dispatches through the module registry, not arbitrary broadcast
 subscribers; this is not a remote broker cursor acknowledgement. Core owns no Inventory switch or domain publisher. Outbox
 owns durable retry/DLQ; remote transport consumers still own persistent receive/cursor ACK. The

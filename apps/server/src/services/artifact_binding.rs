@@ -258,7 +258,9 @@ pub(crate) async fn authorize_artifact_surface(
         .get::<Arc<crate::services::auth_admin_mutation_provider::ServerAuthAdminMutationProvider>>(
         )
         .ok_or(Error::InternalServerError)?;
-    let keys = provider
+    // Surface admission uses the current bindings. ExecutionAuthority captures
+    // the matching generation separately when it opens a lease for execution.
+    let (keys, _) = provider
         .artifact_runtime_permission_keys(tenant_id, actor_id, installation)
         .await
         .map_err(|error| match error {

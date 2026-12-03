@@ -76,6 +76,7 @@ for (const marker of [
   'FROM index_inbox',
   'redelivered.raw_payload() != first_raw.as_slice()',
   'required_offset(&redelivered)? != first_offset',
+  'first_group.shutdown().await?',
 ]) {
   requireMarker(harness, marker, 'Product refresh PostgreSQL/Iggy evidence harness');
 }
@@ -136,12 +137,12 @@ if (persistPosition === -1 || acknowledgePosition <= persistPosition
     || genericWorker.indexOf('.apply_replay_mutation(', persistImplementation) === -1) {
   fail('generic source refresh worker no longer preserves durable apply-before-ack ordering');
 }
-// The local variable is canonically `source_version`; `refresh_revision_at` is only the
-// source-registry accessor that supplies it. Keep this in sync with the generic refresh guard.
+// Fence the producer's event against the authoritative refresh revision. The stored
+// mutation version has a separate ordering contract.
 for (const marker of [
   'MissingSourceMutation',
   'SourceVersionBehind',
-  'if source_version < minimum_source_version',
+  'if refresh_revision < minimum_source_version',
   '.apply_replay_mutation(',
   '.acknowledge(',
 ]) {

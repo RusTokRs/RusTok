@@ -13,12 +13,33 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - Provide `AuthModule` metadata for the runtime registry.
 - Own the shared browser/session FFA boundary in [`ui`](./ui/README.md), used by both hosts, and the admin pages in [`admin`](./admin/README.md).
 - Expose auth primitives used by `apps/server` transport adapters and lifecycle services.
+- Bound persisted Argon2 PHC verification before expensive work, for passwords
+  and OAuth client secrets: at most 512 encoded bytes, 64 MiB memory, six
+  iterations, four lanes and 256 MiB-passes of cumulative memory cost. The
+  same admission gate classifies malformed/over-budget hashes for existing
+  login timing equalization. Issuance defaults and admitted legacy rehash
+  behavior are unchanged. Over-budget stored credentials require reset or
+  secret rotation; do not lower their PHC parameters in storage. Source
+  regressions authored, unrun.
+- Serialize failed-login bookkeeping under the tenant/user fences and verify the exact persisted failure count and lockout deadline before commit. Suppressed or rewritten database updates abort rather than silently weakening lockout; expired lockout markers are cleared on the next failed attempt.
+- Share one process-wide Argon2 work budget across hashing and verification
+  (including dummy verification, OAuth and bootstrap). Four admitted jobs,
+  32 asynchronous waiters and a two-second admission deadline bound the
+  queue before spawn_blocking; a permit observed at or after the queue
+  deadline is released without starting work. Synchronous callers fail fast
+  on saturation.
+  The blocking worker owns its permit until exit, including request
+  cancellation. Overload is a typed owner failure, not a bad password.
+  Direct REST lifecycle maps it to 503 and OAuth to temporarily_unavailable;
+  GraphQL/admin adapters retain their existing internal-failure envelope.
+  Source regressions authored, unrun.
 - Publish the typed `users:*` RBAC surface through `AUTH_USER_PERMISSIONS` and `RusToKModule::permissions()`.
 - Own typed `AuthLifecyclePort`, `UserAdminMutationPort`, and `OAuthAdminPort` boundaries used by GraphQL and native adapters.
 - Own the auth lifecycle and OAuth GraphQL query, mutation, input, and output surfaces behind the
   `graphql` feature. Its credential rate-limit extension uses shared `http` header types without a
   direct Axum dependency. It charges distinct credential mutation response keys in the selected
-  operation and traverses root fragments without recursion or repeated expansion.
+  operation and traverses root fragments without recursion or repeated expansion. Single-session
+  and all-other-session revocation share the same Auth budget as logout.
 - Enforce tenant-composite integrity for OAuth apps, tokens, authorization codes,
   consents, and their user subjects at both database and query boundaries.
 - Self-service email changes require current-password reauthentication, a short-lived
@@ -35,6 +56,7 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - `apps/server` enforces those permissions through `RbacService`; `rustok-auth` itself does not depend on `rustok-rbac`.
 - Human-readable RBAC ownership for the auth module is `users:*`.
 - `apps/server` has registry and GraphQL security contract tests that compare host wiring against `AUTH_USER_PERMISSIONS`.
+- The typed lifecycle port preserves credential rejection categories across transports: invalid/expired verification and invitation tokens remain authentication failures, while duplicate email and policy validation remain client-input failures.
 
 ## OAuth application Translation boundary
 
@@ -84,6 +106,10 @@ OAuth application presentation copy is owner-localized in `oauth_app_translation
 - `hash_password`
 - `verify_password`
 
+### Validated configuration boundary
+
+`AuthConfig` policy fields are private and exposed through read-only getters. Public `with_*` builders return `Result`, validate the complete policy bounds, and refuse policy changes after promotion to a live JWT runtime. Host configuration should prefer `AuthSettingsOverrides` with `build_auth_config_from_document` so the final policy and RSA keyring are validated together.
+
 ## Docs
 
 - [CRATE_API.md](CRATE_API.md)
@@ -96,7 +122,11 @@ Auth now owns the narrow current authenticated read-context port used by the sel
 [Inventory Index consumer](../rustok-distribution/docs/inventory-index.md). Its exact tenant/
 consumer/correlation/budget request contains no credential, saved claims or event actor. The
 server resolves canonical deployment SecretRef credentials and current OAuth service permissions;
-it never provisions a service or adds grants. Human transport authentication is unchanged.
+it never provisions a service or adds grants. The worker projects the common resolver's
+already revalidated module-filtered claims without a second policy lookup. Its read deadline
+is bounded by both the remaining task budget and the effective credential expiry (signed JWT
+and durable OAuth registration). This is an admission-time bound, not atomic revocation of
+an in-flight read. Human transport authentication is unchanged.
 
 ### Known Limitations / Pending Implementation
 
@@ -134,7 +164,11 @@ All five user-admin writes, OAuth admin writes and RBAC control-plane writes
 now share pre-transaction application-clock admission. The active tenant is
 fenced before app/user/credential locks, including direct user administration:
 PostgreSQL uses FOR SHARE (not FK-only KEY SHARE), SQLite a conditional
-write-before-read fence. The inactive-tenant regression is authored, unrun.
+write-before-read fence. The same tenant-first fence covers OAuth authorization
+code issuance (including browser consent), standalone consent grants, all
+three token grant types and refresh recovery. Protective replay revocation
+remains possible for inactive tenants. SQLite and PostgreSQL source regressions
+are authored, unrun.
 Artifact runtime HTTP/GraphQL dispatch, UI projection and audit now require
 the admitted direct session, rechecking tenant, actor, session, current role
 grants and credential deadline in a short host transaction. OAuth delegated
@@ -361,10 +395,79 @@ user deletion removes delegated descendants before roots, preserving service
 and other-user credentials. Existing orphan/cross-tenant lineage blocks
 migration for explicit reconciliation. Source tests unrun.
 
+Bulk session and OAuth revocation reject late PostgreSQL relation and row
+contention with ROW EXCLUSIVE NOWAIT and UUID-ordered FOR UPDATE NOWAIT.
+Session revocation remains tenant/user scoped and excludes the proving session
+when requested. Proving-session admission reserves the eventual PostgreSQL
+relation mode before locking that row: ROW EXCLUSIVE NOWAIT for password
+replacement, authenticated email confirmation and bearer revocation; ROW SHARE
+NOWAIT for profile updates and email challenge issuance. Read-only proof
+does not conflict with SHARE maintenance. Source regressions cover contention
+and idempotent retry; unrun.
+The bulk session writer takes the caller's checked transition timestamp.
+Password replacement/reset, email change, administrative credential changes
+and bearer-authorized session revocation no longer sample an independent
+wall clock for session invalidation. Password epochs, session revocation and
+OAuth invalidation share the same transition instant where applicable.
+Independent logout and replay protection contracts are unchanged. Source
+regressions for timestamp equality are unrun.
+Compound OAuth revocation, consent replacement, first-party manifest policy
+updates and user deactivation require a concrete caller-owned
+`DatabaseTransaction`, not a generic connection. Owner fences, transaction-local
+RLS admission and dependent writes therefore cannot accidentally run in
+separate autocommit statements. A SQLite regression injects a failure during
+code invalidation after token revocation and verifies explicit rollback,
+then successful retry and idempotence. Source regression unrun.
+Email-change issuance and authenticated confirmation require the original
+admitted direct-session credential (session ID, access deadline and account
+recovery revision), not just UUIDs. The GraphQL host resolves exact request
+scope evidence; authenticated failures never fall back to token-only
+confirmation. Access expiry and the session ceiling are rechecked before
+challenge replacement, identity transition and transaction settlement,
+including challenge-consuming error paths. Token-only confirmation remains
+supported and revokes every session. Source regressions are unrun.
+Email-change confirmation now locks the user and optional proving session
+before the exact challenge. Issuance, confirmation and reclamation reject
+policy-filtered PostgreSQL reads/writes; challenge writers reserve the DELETE
+relation mode and lock exact rows NOWAIT. Password replacement/reset and
+administrative account changes use the same tenant/user-scoped invalidation
+helper. A busy challenge aborts the owner transaction; unrelated reservations
+are not locked. The PostgreSQL source regression covers relation/row contention,
+rollback, isolation and idempotence; unrun.
+Auth outer transaction settlement uses one commit attempt and maps an
+unconfirmed commit to a terminal internal failure, not a pre-commit database
+conflict or a confirmed rollback. Static operation labels identify the
+boundary without logging driver details or credentials. No automatic replay,
+compensation, success response, or post-commit action follows an unconfirmed
+commit. Existing proof-bound refresh recovery remains a separate fresh
+request; this does not add general idempotency or resolve a lost COMMIT
+acknowledgement. Source regression for error classification is unrun.
+PostgreSQL session revocation and exact/bulk OAuth credential revocation
+set transaction-local `row_security = off` before their scope probes. This
+rejects RLS-filtered statements instead of silently leaving hidden credentials
+live; it does not bypass RLS. Owner transactions must roll back on denial.
+Source regressions are unrun; FORCE RLS cases require a non-superuser role
+without BYPASSRLS.
+
+
+PostgreSQL session retention also fences the exact session refresh history
+before parent deletion, using a fresh READ COMMITTED snapshot after pinning
+expired sessions. History table/row contention aborts the sweep; unrelated
+live history remains untouched. Source regression unrun.
+
 PostgreSQL retention uses ordered nonblocking candidate locks and app-first
 OAuth family deletion with fresh whole-family expiry checks. Contention rolls
 back the complete sweep; the next attempt starts a new transaction. SQLite
 retains serialized writes. Source regressions are unrun.
+All SQLite Auth artifact expiry comparisons normalize offset timestamps;
+unparseable deadlines preserve rows and complete OAuth families. Existing
+retention horizons and linked evidence rules are unchanged. Source regression unrun.
+PostgreSQL also retains nonfinite expiry values and entire OAuth families
+containing such values. The global sweep uses transaction-local
+`row_security = off` to reject policy-filtered reads or writes, not to bypass
+RLS. Incomplete evidence visibility rolls back the sweep. PostgreSQL source
+regressions are unrun; the RLS denial case requires a non-BYPASSRLS,
+non-superuser schema-owning test role.
 
 The RBAC-owned migration 000013 retains permanent user/role/permission UUID
 birth witnesses. A post-cutover hard-deleted user cannot be recreated under
@@ -414,7 +517,24 @@ Authenticated OAuth consent revocation prelocks exact token/code/consent
 rows in the existing stable order. On a typed PostgreSQL statement conflict,
 confirmed rollback permits a bounded fresh attempt with new clock admission
 and locked credential authority. Commit failure is never auto-replayed.
-Source regressions are unrun; other admin paths are not covered by this retry.
+Account deactivation also retries a typed RBAC watermark reservation failure
+before durable event publication, only after explicit rollback. Each attempt
+rechecks the original admitted ceiling and the locked live credential, tenant,
+module policy, role grants and continuity. Other statement failures, event
+publication and commit errors are not replayed. Admin creation now retries
+classified account insertion/assignment statement failures before event
+publication; admin update retries the late generation reservation only.
+Both preserve the request ceiling and rerun locked authority; Argon2 is not
+repeated. Update retains its original metadata conflict baseline and reloads
+localized values in the fresh transaction; creation refreshes Flex preparation
+before a retry (not a schema-generation fence). Invite issuance retries typed
+ledger insertion conflicts; revocation retries ledger lock, receipt read and
+revocation update conflicts; acceptance retries receipt insertion and account
+creation conflicts. Each attempt re-admits the credential or original signed
+invite and rechecks locked authority. No event or commit retry. Acceptance
+also fences the active tenant before issuer and invite; disabled tenants deny.
+Other statement boundaries remain uncovered. PostgreSQL re-admission and contention evidence is
+still required. Source regressions are unrun.
 
 ### Authorization-code consent generation
 
@@ -431,3 +551,15 @@ WebSocket revalidation, locked admin admission and refresh preflight/commit
 reject missing or mismatched evidence even at equal timestamps. Legacy
 unbound token families require fresh authorization. Existing retention
 preserves codes while their families remain. Source regressions unrun.
+
+Invite terminal authority uses permanent issuance and consumption digest
+witnesses; ordinary DML cannot reset revocation or rebind issued grants.
+Metadata retains its 30-day cleanup policy (ledger before receipt), while
+digest witnesses survive account/tenant removal. See the Auth owner docs.
+
+PostgreSQL physical deletion of a user, OAuth app or session now prelocks
+its Auth-owned FK children with NOWAIT before the referential actions. The
+scope includes session history, invitation audit links, pending mailbox
+changes and OAuth credentials/translations; it does not change soft account
+deletion or OAuth revocation. SQLite retains its serialized writer. Runtime
+checks and tenant-wide/other-owner cascades remain open.

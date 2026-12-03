@@ -508,14 +508,23 @@ impl JwtGenerationFence {
         if !self.clock.healthy_at(before) {
             return Err(unavailable());
         }
-        let stored = match &self.witness {
-            Some(witness) => witness.read_checked(self, before).await?,
-            None => self.read_on(&self.db, false, false).await?,
-        };
-        if !self
-            .clock
-            .validate_db(before, ClockSample::now(), stored.now_ms)
-        {
+        // A checked witnessed read may persist time evidence. Its existing
+        // commit-outcome guard fences the witness if cancellation interrupts
+        // an uncertain commit; a timeout alone grants no authority.
+        let observation = before
+            .read_with_deadline(async {
+                match &self.witness {
+                    Some(witness) => witness.read_checked(self, before).await,
+                    None => self.read_on(&self.db, false, false).await,
+                }
+            })
+            .await;
+        let after = ClockSample::now();
+        if !self.clock.healthy_at(after) {
+            return Err(unavailable());
+        }
+        let stored = observation.ok_or_else(unavailable)??;
+        if !self.clock.validate_db(before, after, stored.now_ms) {
             return Err(unavailable());
         }
         Ok(stored)
@@ -595,18 +604,33 @@ impl JwtGenerationFence {
     }
 
     async fn execute_checked(&self, statement: Statement, revision: i64) -> Result<u64> {
-        match &self.witness {
-            Some(witness) => Ok(witness
-                .apply(self, statement, revision, false, true)
-                .await?
-                .0),
-            None => Ok(self
-                .db
-                .execute_raw(statement)
-                .await
-                .map_err(|_| unavailable())?
-                .rows_affected()),
+        let before = ClockSample::now();
+        if !self.clock.healthy_at(before) {
+            return Err(unavailable());
         }
+        // The entire CAS consumes one budget, including both pool/lock
+        // acquisitions and both commits. Witnessed cancellation during
+        // an uncertain commit is fenced by CommitOutcomeGuard.
+        let result = before
+            .read_with_deadline(async {
+                match &self.witness {
+                    Some(witness) => Ok(witness
+                        .apply(self, statement, revision, false, Some(before))
+                        .await?
+                        .0),
+                    None => Ok(self
+                        .db
+                        .execute_raw(statement)
+                        .await
+                        .map_err(|_| unavailable())?
+                        .rows_affected()),
+                }
+            })
+            .await;
+        if !self.clock.healthy_at(ClockSample::now()) {
+            return Err(unavailable());
+        }
+        result.ok_or_else(unavailable)?
     }
 
     async fn query_checked(
@@ -616,7 +640,7 @@ impl JwtGenerationFence {
     ) -> Result<Option<QueryResult>> {
         match &self.witness {
             Some(witness) => Ok(witness
-                .apply(self, statement, revision, true, false)
+                .apply(self, statement, revision, true, None)
                 .await?
                 .1),
             None => self
@@ -1637,17 +1661,17 @@ mod tests {
         );
         let before = fence.load().await.unwrap();
         for candidate in [
-            staged.clone().with_issuer("different-issuer"),
-            staged.clone().with_audience("different-audience"),
+            staged.clone().with_issuer("different-issuer").expect("valid fixed issuer candidate"),
+            staged.clone().with_audience("different-audience").expect("valid fixed audience candidate"),
             staged
                 .clone()
-                .with_expiration(1800, staged.refresh_expiration),
+                .with_expiration(1800, staged.refresh_expiration()).expect("valid fixed expiration candidate"),
             staged
                 .clone()
-                .with_expiration(staged.access_expiration, staged.refresh_expiration + 1),
+                .with_expiration(staged.access_expiration(), staged.refresh_expiration() + 1).expect("valid fixed expiration candidate"),
             staged
                 .clone()
-                .with_min_password_length(staged.min_password_length + 1),
+                .with_min_password_length(staged.min_password_length() + 1).expect("valid fixed password policy candidate"),
         ] {
             assert!(fence.activate(&publisher, 2, candidate).await.is_err());
         }

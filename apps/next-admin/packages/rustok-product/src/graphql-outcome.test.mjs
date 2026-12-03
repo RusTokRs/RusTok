@@ -103,7 +103,7 @@ test('network failure carries no invented definitive refusal', async () => {
   );
 });
 
-test('authentication refusal does not manufacture owner retryability', async () => {
+test('authentication refusal preserves retry advice without claiming an owner outcome', async () => {
   const executor = transport({
     error: {
       errors: [
@@ -116,7 +116,8 @@ test('authentication refusal does not manufacture owner retryability', async () 
   });
   await assert.rejects(
     executor.graphqlRequest('mutation Test { test }'),
-    (error) => error.code === 'UNAUTHORIZED' && error.retryable === undefined
+    (error) => error.code === 'UNAUTHORIZED' &&
+      error.retryable === false && error.outcome === undefined
   );
 });
 

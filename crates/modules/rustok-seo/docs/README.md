@@ -15,6 +15,7 @@ The purpose of the module is to give the platform a unified typed SEO runtime: o
 - tenant-scoped `template_defaults` and per-target `template_overrides`;
 - bulk editor and remediation jobs over `seo_bulk_jobs`, `seo_bulk_job_items`, `seo_bulk_job_artifacts`;
 - manual redirects, sitemap jobs/files and `robots.txt`;
+- canonical-rename event delivery records an exact tenant/source UUID receipt atomically with redirect changes and outgoing events. Duplicate delivery skips mutation and invalidates the local cache; failed transactions roll back the receipt. Receipts cover events processed after the migration, not unrecorded historical delivery or ordering of distinct source events;
 - runtime adapter seam for sitemap submission with per-endpoint statuses and bounded partial-failure summary;
 - diagnostics read model: readiness score, issue list, issue aggregates and source counts, including image descriptor quality issue codes `missing_image_alt` and `missing_image_size` for SEO-critical targets;
 - read-only cross-link suggestions (`seoCrossLinkSuggestions` / `/api/seo/cross-link-suggestions`) without automatic HTML mutation;

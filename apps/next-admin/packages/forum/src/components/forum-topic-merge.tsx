@@ -3,7 +3,6 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import {
@@ -23,7 +22,7 @@ import ar from '../locales/ar.json';
 import en from '../locales/en.json';
 import ru from '../locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug'>;
+type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
 
 function forumTopicMergeCopy(locale: string) {
   const normalizedLocale = locale.toLowerCase();
@@ -34,14 +33,15 @@ function forumTopicMergeCopy(locale: string) {
 
 export function ForumTopicMerge({
   topics,
-  gqlOpts = {}
+  gqlOpts = {},
+  onChanged
 }: {
   topics: ForumTopicSummary[];
   gqlOpts?: ClientGqlOpts;
+  onChanged: () => void;
 }) {
   const locale = useLocale();
   const copy = forumTopicMergeCopy(locale);
-  const router = useRouter();
   const [sourceTopicId, setSourceTopicId] = useState('');
   const [targetTopicId, setTargetTopicId] = useState('');
   const [reason, setReason] = useState('');
@@ -90,7 +90,7 @@ export function ForumTopicMerge({
       setReason('');
       setWinner(undefined);
       setOperationId(newForumTopicMergeOperationId());
-      router.refresh();
+      onChanged();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : copy.failure);
     } finally {

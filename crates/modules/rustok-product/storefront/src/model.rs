@@ -50,7 +50,7 @@ pub struct ProductCatalogFacet {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct StorefrontProductsData {
     pub products: ProductList,
-    pub selected_product: Option<ProductDetail>,
+    pub selected_product: rustok_ui_transport::UiTransportResult<Option<ProductDetail>>,
     pub selected_handle: Option<String>,
 }
 

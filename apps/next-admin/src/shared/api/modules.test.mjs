@@ -218,7 +218,7 @@ test('settings write forwards its frozen request and transport scope and validat
     revision: 9
   };
   const opts = {
-    token: 'token',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'tenant',
     tenantId: 'tenant-id',
     locale: 'ru',
@@ -238,9 +238,10 @@ test('settings write forwards its frozen request and transport scope and validat
     expectedRevision: 8,
     idempotencyKey: 'key'
   });
-  assert.equal(calls[0][2], 'token');
+  assert.equal(calls[0][2], undefined);
   assert.equal(calls[0][3], 'tenant');
   assert.deepEqual(calls[0][4], {
+    expectedSessionId: opts.expectedSessionId,
     tenantId: 'tenant-id',
     locale: 'ru',
     graphqlUrl: '/api/graphql'
@@ -264,35 +265,37 @@ test('settings write forwards its frozen request and transport scope and validat
 
 test('registry status and decisions preserve the request identity and replay key', async () => {
   const { api, requests } = client();
-  const opts = { token: 'token', tenantSlug: 'tenant' };
-  await api.fetchRegistryPublishRequestStatus('request/unsafe', opts);
+  const opts = { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantId: 'tenant-id', tenantSlug: 'tenant' };
+  const requestId = 'rpr_' + 'a'.repeat(64);
+  await api.fetchRegistryPublishRequestStatus(requestId, opts);
   await api.holdRegistryPublishRequest(
-    'request/unsafe',
+    requestId,
     'reason',
     'security',
     false,
     opts,
-    'same-key'
+    '22222222-2222-4222-8222-222222222222'
   );
   await api.holdRegistryPublishRequest(
-    'request/unsafe',
+    requestId,
     'reason',
     'security',
     false,
     opts,
-    'same-key'
+    '22222222-2222-4222-8222-222222222222'
   );
   assert.equal(
     requests[0].url,
-    'https://api.example.test/v2/catalog/publish/request%2Funsafe'
+    '/api/rustok/registry/publish/' + requestId
   );
   assert.equal(
     requests[1].url,
-    'https://api.example.test/v2/catalog/publish/request%2Funsafe/hold'
+    '/api/rustok/registry/publish/' + requestId + '/hold'
   );
-  assert.equal(requests[1].headers['Idempotency-Key'], 'same-key');
-  assert.equal(requests[2].headers['Idempotency-Key'], 'same-key');
-  assert.equal(requests[1].headers.Authorization, 'Bearer token');
+  assert.equal(requests[1].headers['Idempotency-Key'], '22222222-2222-4222-8222-222222222222');
+  assert.equal(requests[2].headers['Idempotency-Key'], '22222222-2222-4222-8222-222222222222');
+  assert.equal(requests[1].headers.Authorization, undefined);
+  assert.equal(requests[1].headers['X-Rustok-Expected-Session-ID'], opts.expectedSessionId);
   assert.deepEqual(JSON.parse(requests[1].body), {
     schema_version: 1,
     dry_run: false,
@@ -322,7 +325,7 @@ test('transition rollback sends the owner operation and the supplied replay key'
 
 test('yank and unyank registry release post to their canonical REST endpoints with payload', async () => {
   const { api, requests } = client();
-  const opts = { token: 'token-123', tenantSlug: 'tenant-456' };
+  const opts = { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantId: 'tenant-id', tenantSlug: 'tenant-456' };
 
   await api.yankRegistryRelease(
     'mod-a',
@@ -344,10 +347,10 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
     'unyank-key'
   );
 
-  assert.equal(requests[0].url, 'https://api.example.test/v2/catalog/yank');
+  assert.equal(requests[0].url, '/api/rustok/registry/yank');
   assert.equal(requests[0].method, 'POST');
   assert.equal(requests[0].headers['Idempotency-Key'], 'yank-key');
-  assert.equal(requests[0].headers.Authorization, 'Bearer token-123');
+  assert.equal(requests[0].headers.Authorization, undefined);
   assert.deepEqual(JSON.parse(requests[0].body), {
     schema_version: 1,
     dry_run: false,
@@ -357,10 +360,10 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
     reason_code: 'cve_patch'
   });
 
-  assert.equal(requests[1].url, 'https://api.example.test/v2/catalog/unyank');
+  assert.equal(requests[1].url, '/api/rustok/registry/unyank');
   assert.equal(requests[1].method, 'POST');
   assert.equal(requests[1].headers['Idempotency-Key'], 'unyank-key');
-  assert.equal(requests[1].headers.Authorization, 'Bearer token-123');
+  assert.equal(requests[1].headers.Authorization, undefined);
   assert.deepEqual(JSON.parse(requests[1].body), {
     schema_version: 1,
     dry_run: false,

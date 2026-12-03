@@ -1,0 +1,60 @@
+import Link from 'next/link';
+import { getTranslations } from '@rustok/next-fluent/server';
+import type { storefrontGraphql } from '@/shared/lib/graphql';
+import { Button } from '@/shared/ui/base/button';
+import { basePath, detailPath, pageLinks, readRoute } from './model';
+import { load } from './transport';
+import type { MessageArgs, MessageKey } from './messages';
+
+export async function StorefrontRecords({
+  graphql, tenant, locale, searchParams,
+}: {
+  graphql: typeof storefrontGraphql;
+  tenant: string | null;
+  locale: string;
+  searchParams: Record<string, string | string[] | undefined>;
+}) {
+  const t = await getTranslations<MessageKey, MessageArgs>('__NAMESPACE__');
+  const base = basePath(locale);
+  const route = readRoute(searchParams);
+  const data = await load(graphql, route, locale, tenant).catch(() => null);
+  const links = data?.kind === 'list' ? pageLinks(base, route, data.page) : null;
+  const previousLabel = route.kind === 'search' ? t('previous') : t('back');
+
+  return (
+    <main className="mx-auto max-w-3xl space-y-5 py-8">
+      <h1 className="text-3xl font-semibold">{__TITLE__}</h1>
+      {/* A submitted query starts Search at page one and clears the Index cursor. */}
+      <form method="get" action={base} className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1">
+          {t('search-label')}
+          <input type="search" name="q" defaultValue={route.kind === 'search' ? route.term : ''}
+            className="rounded-md border bg-background px-3 py-2" />
+        </label>
+        <Button type="submit">{t('search-submit')}</Button>
+      </form>
+      {data === null && <p role="alert">{t('failed')}</p>}
+      {data?.kind === 'record' && (
+        <>
+          <Link className="underline" href={base}>{t('back')}</Link>
+          {data.record ? <article><h2 className="text-xl">{data.record.title}</h2></article> : <p>{t('missing')}</p>}
+        </>
+      )}
+      {data?.kind === 'list' && (
+        <>
+          <h2 className="text-xl">{t('records')}</h2>
+          {data.page.items.length === 0 && <p>{t('empty')}</p>}
+          <ul className="space-y-2">
+            {data.page.items.map((row) => (
+              <li key={row.id}><Link className="underline" href={detailPath(base, row.id)}>{row.title}</Link></li>
+            ))}
+          </ul>
+          <nav className="flex gap-4">
+            {links?.previous && <Link className="underline" href={links.previous}>{previousLabel}</Link>}
+            {links?.next && <Link className="underline" href={links.next}>{t('next')}</Link>}
+          </nav>
+        </>
+      )}
+    </main>
+  );
+}

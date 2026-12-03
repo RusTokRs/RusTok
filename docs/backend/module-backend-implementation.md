@@ -128,7 +128,10 @@ UI as absent, not as an unmounted draft.
 `--no-db` must produce no entities, migrations or durable storage claims. A
 DB request authorizes persistence through a named owner entity and defined
 migration contract. `--with-db --entity <name>` selects a tenant-owned record
-with localized titles. `--no-ui` must produce no UI packages or advertised
+with localized titles. Add `--local-records` for an embedded, headless owner
+with locale fallback, typed permissions and revision-checked edits. It emits
+the two owner tables and no publication schema or capability adapters.
+`--no-ui` must produce no UI packages or advertised
 routes. `--ui admin|storefront|dual` requests UI, not an entitlement to publish
 a Leptos/Next.js route without a working backend and transport contract.
 
@@ -172,6 +175,8 @@ and rejects conflicting identities, occupied keys and excluded workspace paths.
 It also verifies each Markdown entry in its owning table or list and checks the
 feature-gated Rust registration in `rustok-distribution::build_registry`.
 Required registration postconditions run even when later validation is skipped.
+Both preview and apply require the native crate and any generated Next Admin
+package or dashboard route directory to be vacant and its parent to exist.
 Apply rejects changed originals,
 stages complete files and original backups, and claims its module directory and
 source files exclusively. Process interruption can be recovered using
@@ -183,7 +188,9 @@ The default `cargo xtask scaffold` renderer emits a minimal native runtime
 and internal contract tests. With `--with-db --entity <name>` it also emits a
 localized record owner with migrations, RBAC, revision-checked draft and
 publication operations, transactional Outbox, a Search source and a host-bindable
-Cache adapter. Its integration test applies those migrations and exercises the
+Cache adapter. A wired persisted owner is included in the server and migration
+CLI's composed inventory. The generator allocates the migration identity after
+the existing migration history. Its integration test applies the owner migrations and exercises the
 same Search audience executor the storefront uses, with a fixture-owned corpus.
 `--ui admin|storefront|dual` for a draft creates Leptos FFA development
 packages within the Cargo workspace, with independent core/model,
@@ -400,6 +407,7 @@ the binding. Owner services retain authorization and transaction decisions.
 | Authorize an owner action | Check the canonical `rustok-api` permission and typed `rustok-core` security context at the owner service. Use `src/services/<capability>/commands.rs` or `queries.rs`; factor shared owner scope checks into `src/services/rbac.rs` when needed. Follow `rustok-rbac` for authoritative permission resolution. Transport guards can reject early. | Cross-tenant denial, own versus all scope, and equivalent decisions through native and headless entrypoints. [RBAC contract](../../crates/modules/rustok-rbac/CRATE_API.md) |
 | Materialize structured records for filtering and sorting | Implement the applicable `rustok-index` schema, mutation and `IndexSource` contracts in `src/integrations/index.rs`. Compose the source and its replay path through the selected runtime. Keep owner data and writes with the source module. | Tenant isolation, stale revisions and deletions, deterministic pages, and replay convergence. Use the Index runtime's supported database profile. [Index contract](../../crates/modules/rustok-index/CRATE_API.md) |
 | Make owner content searchable | Put the `rustok-core` `SearchProjectionSource` adapter in `src/integrations/search.rs` for new work and register its factory through the runtime extensions in `src/module.rs`. Read current owner state under the required visibility rules. Use the Search query port for consumers. Connect committed changes to the applicable reindex contract. | Publish, hide, delete and locale changes converge in Search. Public queries respect tenant, locale, channel and visibility. [Search contract](../../crates/modules/rustok-search/CRATE_API.md) · [Blog registration](../../crates/modules/rustok-blog/src/module.rs) · [Blog owner commands](../../crates/modules/rustok-blog/src/services/post/commands.rs) |
+| Filter an owner-operated table by text | Apply `rustok_core::table_search::TableSearch` to an owner column in the list repository. Keep tenant authorization, live record visibility, localized readback and ordering with the owner. | Test drafts, literal symbols, multiple matching translations and tenant isolation. Count and page use the same filtered owner snapshot. [Foundation contract](../../crates/libs/rustok-core/README.md#responsibilities) |
 | Attach or display a media asset | Use the `rustok-media` public read/write ports through `src/integrations/media.rs` when an adapter is needed. Store the asset reference in owner state. Where references must retain the asset, define admission, retain/release ordering and retry behavior with the Media owner. | Cross-tenant and wrong-scope assets are refused. A retained asset cannot be deleted. Replace/delete failure and retries preserve or recover the reference correctly. [Media contract](../../crates/modules/rustok-media/CRATE_API.md) · [Product example](../../crates/modules/rustok-product/docs/media-reference-retention.md) |
 | Publish a durable effect | Define the event in its canonical owner and use `rustok-events` with `rustok-outbox::TransactionalEventBus` from the owner command. Publish on the same transaction as the owner mutation. Register actual listeners in `src/module.rs` when applicable. | Rollback exposes neither state nor its event. Delivery, retry, and restart preserve the owner invariant. [Outbox contract](../../crates/modules/rustok-outbox/CRATE_API.md) |
 | Add a localized UI or localized content | Bind UI to the host effective locale through `rustok-ui-i18n`, `src/i18n.rs` and `locales/*.ftl` in the Leptos package. Keep localized content and its read/write provenance in owner contracts and storage. | Interface catalog keys and variables match. Read fallback preserves provenance and cannot silently become a write locale. [i18n contract](../architecture/i18n.md) · [FFA files](../UI/module-package-implementation.md#required-file-structure) |

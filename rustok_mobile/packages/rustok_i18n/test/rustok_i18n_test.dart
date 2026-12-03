@@ -5,9 +5,52 @@ void main() {
   group('Symmetric CLDR regional catalog fallback', () {
     test('explicit default script retains regional catalog before generic parents', () {
       expect(localeFallbackChain('en-Latn-GB'),
-          ['en-Latn-GB', 'en-GB', 'en-Latn', 'en']);
+          ['en-Latn-GB', 'en-GB', 'en-001', 'en-Latn', 'en']);
       expect(localeFallbackChain('zh-Hant-TW'),
           ['zh-Hant-TW', 'zh-TW', 'zh-Hant', 'zh']);
+    });
+
+    test('CLDR regional parents precede structural parents and never cross languages', () {
+      for (final entry in {
+        'es-MX': 'es-419',
+        'en-GB': 'en-001',
+        'pt-AO': 'pt-PT',
+        'zh-Hant-MO': 'zh-Hant-HK',
+        'zh-MO': 'zh-Hant-HK',
+      }.entries) {
+        final chain = localeFallbackChain(entry.key);
+        expect(chain.first, entry.key);
+        expect(chain.indexOf(entry.value), greaterThan(0), reason: entry.key);
+        expect(chain.indexOf(entry.value),
+            lessThan(chain.indexOf(entry.key.split('-').first)));
+      }
+      final europe = localeFallbackChain('en-AT');
+      expect(europe, containsAllInOrder(['en-AT', 'en-150', 'en-001', 'en']));
+      expect(localeFallbackChain('en-Cyrl-GB'), isNot(contains('en-001')));
+      expect(localeFallbackChain('hi-Latn-IN'), isNot(contains('en-IN')));
+      expect(localeFallbackChain('ht-HT'), isNot(contains('fr-HT')));
+      expect(localeFallbackChain('und-TW').every((tag) => tag.startsWith('und')), isTrue);
+    });
+
+    test('regional inheritance drives eager, bound, lazy and negotiation lookup', () async {
+      final eager = StaticCatalog({
+        'es': {'title': 'generic'},
+        'es-419': {'title': 'regional'},
+      });
+      final messages = UiMessages(catalog: eager);
+      final resolved = messages.resolve('title', locale: 'es-MX');
+      expect(resolved.value, 'regional');
+      expect(resolved.resolvedLocale, 'es-419');
+      expect(resolved.provenance, ResolutionProvenance.parentLanguage);
+      expect(messages.forLocale('es-MX').t('title'), 'regional');
+      final lazy = LazyCatalog(loader: (locale) =>
+          locale == 'es-419' ? 'title = regional' : null);
+      await lazy.loadForLocale('es-MX');
+      expect(UiMessages(catalog: lazy).t('title', locale: 'es-MX'), 'regional');
+      expect(negotiateLocale(acceptLanguageHeader: 'es-MX',
+          supportedLocales: ['es', 'es-419']), 'es-419');
+      expect(negotiateLocale(acceptLanguageHeader: 'es-MX, es-419;q=0',
+          supportedLocales: ['es', 'es-419']), 'es');
     });
 
     test('equivalent spellings preserve variants in both directions', () {
@@ -57,10 +100,10 @@ void main() {
         return locale == 'en-GB' ? 'greet = British' : null;
       });
       await catalog.loadForLocale('en-Latn-GB');
-      expect(requested, ['en-Latn-GB', 'en-GB', 'en-Latn', 'en']);
+      expect(requested, ['en-Latn-GB', 'en-GB', 'en-001', 'en-Latn', 'en']);
       expect(UiMessages(catalog: catalog).t('greet', locale: 'en-Latn-GB'), 'British');
       await catalog.loadForLocale('en-GB');
-      expect(requested, hasLength(4));
+      expect(requested, hasLength(5));
     });
 
     test('regional bundle also controls date formatting after lookup', () {
@@ -75,7 +118,7 @@ void main() {
 
     test('candidate snapshots stay unique and immutable after expansion', () {
       final candidates = localeCandidates(locale: 'en-Latn-GB', defaultLocale: 'en-GB');
-      expect(candidates, ['en-Latn-GB', 'en-GB', 'en-Latn', 'en']);
+      expect(candidates, ['en-Latn-GB', 'en-GB', 'en-001', 'en-Latn', 'en']);
       expect(() => candidates.add('fr'), throwsUnsupportedError);
     });
   });
@@ -159,7 +202,7 @@ void main() {
     });
     test('regional catalog lookup retains exact then inferred then generic order', () {
       expect(localeFallbackChain('pa-PK'), ['pa-PK', 'pa-Arab-PK', 'pa-Arab', 'pa']);
-      expect(localeFallbackChain('en-GB'), ['en-GB', 'en-Latn-GB', 'en-Latn', 'en']);
+      expect(localeFallbackChain('en-GB'), ['en-GB', 'en-Latn-GB', 'en-001', 'en-Latn', 'en']);
       expect(localeFallbackChain('en'), ['en']);
       expect(localeFallbackChain('qaa-AQ'), ['qaa-AQ', 'qaa']);
     });
@@ -732,9 +775,24 @@ void main() {
       expect(tag.extensions['x'], 'a-b');
     });
 
-    test('fallback preserves intermediate variant catalogs', () {
-      expect(localeFallbackChain('sl-rozaj-biske'),
-          ['sl-rozaj-biske', 'sl-rozaj', 'sl']);
+    test('variants share a canonical identity and one fallback layer', () {
+      final first = LocaleTag.parse('sl-rozaj-biske');
+      final second = LocaleTag.parse('sl-biske-rozaj');
+      expect(first, second);
+      expect(first.toCatalogTag(), 'sl-biske-rozaj');
+      expect(localeFallbackChain('sl-rozaj-biske'), ['sl-biske-rozaj', 'sl']);
+      expect(localeFallbackChain('sl-biske-rozaj'), ['sl-biske-rozaj', 'sl']);
+      expect(acceptLanguageCatalogLocales('sl-rozaj-biske, sl-biske-rozaj'),
+          ['sl-biske-rozaj']);
+
+      final catalog = StaticCatalog({
+        'sl': {'greet': 'generic'},
+        'sl-biske': {'greet': 'partial'},
+        'sl-rozaj-biske': {'exact': 'combined'},
+      });
+      final messages = UiMessages(catalog: catalog);
+      expect(messages.t('exact', locale: 'sl-biske-rozaj'), 'combined');
+      expect(messages.t('greet', locale: 'sl-rozaj-biske'), 'generic');
     });
 
     test('parses and normalizes standard tags', () {
@@ -766,6 +824,31 @@ void main() {
       expect(LocaleTag.parse('iw_IL').toCatalogTag(), 'he-IL');
       expect(LocaleTag.parse('in_ID').toCatalogTag(), 'id-ID');
       expect(LocaleTag.parse('ji').toCatalogTag(), 'yi');
+    });
+
+    test('CLDR aliases preserve explicit components and canonical bounds', () {
+      for (final entry in {
+        'sh': 'sr-Latn',
+        'sh-Cyrl-RS': 'sr-Cyrl-RS',
+        'cnr-RS': 'sr-RS',
+        'cnr': 'sr-ME',
+        'mo-MD': 'ro-MD',
+        'eng-UK': 'en-GB',
+        'my-BU': 'my-MM',
+        'en-Qaai': 'en-Zinh',
+        'en-840': 'en-US',
+        'sh-u-ca-gregory': 'sr-Latn-u-ca-gregory',
+      }.entries) {
+        final parsed = LocaleTag.parse(entry.key);
+        expect(parsed.toLanguageTag(), entry.value, reason: entry.key);
+        expect(LocaleTag.parse(parsed.toLanguageTag()), parsed);
+      }
+      const oversized = 'sh-abcde-fghij-klmno-pqrst-uvwxy-zabcd-efghi-jklmn-opqrs-tuvwx';
+      expect(LocaleTag.tryParse(oversized), isNull);
+      expect(acceptLanguageCatalogLocales('sh, sr-Latn;q=0.8, en-UK'),
+          ['sr-Latn', 'en-GB']);
+      final catalog = StaticCatalog({'sh': {'title': 'Latin'}});
+      expect(UiMessages(catalog: catalog).t('title', locale: 'sr-Latn'), 'Latin');
     });
 
     test('canonicalizes grandfathered BCP-47 tags', () {
@@ -870,6 +953,15 @@ void main() {
       expect(preferences.map((p) => p.order), [6, 7]);
     });
 
+    test('malformed field bytes do not become valid preferences', () {
+      const header =
+          'fr\r\n, de;ignored=\u0000, \u00a0es, ja;q=1\u007f, \ten;q=0.8\t, ru;q=0.7';
+      final preferences = parseAcceptLanguageStrict(header);
+      expect(preferences.map((p) => p.tag), ['en', 'ru']);
+      expect(preferences.map((p) => p.order), [4, 5]);
+      expect(preferences.map((p) => p.quality), [800, 700]);
+    });
+
     test('quality syntax retains Rust owner behavior', () {
       final preferences = parseAcceptLanguageStrict(
           'fr;q=1., de;q=0., en;Q=0.010, ru;q=NaN, pt;q=.5, '
@@ -887,6 +979,13 @@ void main() {
           supportedLocales: ['!', 'ru'], defaultLocale: 'en'), 'ru');
       expect(negotiateLocale(acceptLanguageHeader: null,
           supportedLocales: ['ru', 'EN_us'], defaultLocale: 'en-US'), 'EN_us');
+    });
+
+    test('malformed parameter names do not grant implicit maximum quality', () {
+      const header = 'de;q 0, fr;q:0, es;q 0=1, it;=0, ja;, nl;Q, pt;q=0;q=1, ru;extra=value;q=0.7, en;flag;Q = 0.8';
+      final preferences = parseAcceptLanguageStrict(header);
+      expect(preferences.map((p) => p.tag).toList(), ['en', 'ru']);
+      expect(preferences.map((p) => p.quality).toList(), [800, 700]);
     });
 
     test('q=0 exclusions apply to explicit matching and fallback choices', () {

@@ -44,6 +44,38 @@ async fn find_variant_for_update_in_tx(
     variant.ok_or(CommerceError::VariantNotFound(variant_id))
 }
 
+// A metadata mirror becomes a new assignment only when the typed binding is absent
+// and the caller is replacing the metadata document.
+fn metadata_shipping_profile_for_admission(
+    input: &UpdateProductInput,
+    existing_typed_slug: Option<&str>,
+) -> Option<String> {
+    if !input.shipping_profile_slug.is_keep() || existing_typed_slug.is_some() {
+        return None;
+    }
+    input
+        .metadata
+        .as_ref()
+        .and_then(|metadata| resolve_shipping_profile_slug(None, metadata))
+}
+
+fn ensure_metadata_shipping_profile_admitted(
+    input: &UpdateProductInput,
+    locked_typed_slug: Option<&str>,
+    admitted_slug: Option<&str>,
+) -> CommerceResult<()> {
+    let required = metadata_shipping_profile_for_admission(input, locked_typed_slug);
+    if required.is_some() && required.as_deref() != admitted_slug {
+        // The preflight intentionally runs outside the write transaction. Retry
+        // rather than persist an assignment that the Shipping Profile owner
+        // never admitted, or finalize a receipt for a transient race.
+        return Err(CommerceError::Database(sea_orm::DbErr::Custom(
+            "Product shipping profile admission changed during update".into(),
+        )));
+    }
+    Ok(())
+}
+
 fn validate_product_variant_count(
     current_count: usize,
     incoming_count: usize,
@@ -329,19 +361,17 @@ impl CatalogService {
             .validate()
             .map_err(|e| CommerceError::Validation(e.to_string()))?;
         validate_product_brands(&input.brands)?;
+        let shipping_profile_slug =
+            resolve_shipping_profile_slug(input.shipping_profile_slug.as_deref(), &input.metadata);
         self.validate_shipping_profiles(
             tenant_id,
             actor_id,
-            input
-                .shipping_profile_slug
-                .iter()
-                .map(String::as_str)
-                .chain(
-                    input
-                        .variants
-                        .iter()
-                        .filter_map(|variant| variant.shipping_profile_slug.as_deref()),
-                ),
+            shipping_profile_slug.iter().map(String::as_str).chain(
+                input
+                    .variants
+                    .iter()
+                    .filter_map(|variant| variant.shipping_profile_slug.as_deref()),
+            ),
         )
         .await?;
 
@@ -394,14 +424,21 @@ impl CatalogService {
             .metadata
             .clone()
             .unwrap_or_else(|| serde_json::json!({}));
-        let (normalized_metadata, normalized_tags) = normalize_create_product_metadata(
+        let (mut normalized_metadata, normalized_tags) = normalize_create_product_metadata(
             input.tags.clone(),
-            input.shipping_profile_slug.clone(),
+            input
+                .shipping_profile_slug
+                .clone()
+                .or_else(|| shipping_profile_slug.clone()),
             product_metadata,
         );
+        crate::index_channel_visibility::normalize_product_visibility(&mut normalized_metadata)
+            .map_err(|error| CommerceError::Validation(error.to_string()))?;
 
+        let taxonomy_port = self.taxonomy();
         validate_variant_axis_configuration_in(
             &txn,
+            taxonomy_port.as_ref(),
             tenant_id,
             input.primary_category_id,
             input.variant_axes.as_slice(),
@@ -419,10 +456,7 @@ impl CatalogService {
             seller_id: Set(normalize_seller_id(input.seller_id.as_deref())),
             vendor: Set(input.vendor.clone()),
             product_type: Set(input.product_type.clone()),
-            shipping_profile_slug: Set(input
-                .shipping_profile_slug
-                .as_deref()
-                .and_then(normalize_shipping_profile_slug)),
+            shipping_profile_slug: Set(shipping_profile_slug.clone()),
             primary_category_id: Set(input.primary_category_id),
             metadata: Set(normalized_metadata),
             created_at: Set(now.into()),
@@ -573,6 +607,7 @@ impl CatalogService {
             if !var_input.attribute_values.is_empty() {
                 ProductCatalogSchemaService::apply_variant_attribute_value_batches_in_tx(
                     &txn,
+                    taxonomy_port.as_ref(),
                     tenant_id,
                     variant_id,
                     &var_input.attribute_values,
@@ -662,8 +697,8 @@ impl CatalogService {
             sync_product_brands_in_tx(&txn, tenant_id, product_id, &input.brands).await?;
         }
 
-        let schema = ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone());
-        let attributes_changed = schema
+        let attributes_changed = self
+            .schema_service()
             .apply_product_attribute_batches_in_tx(
                 &txn,
                 tenant_id,
@@ -673,7 +708,10 @@ impl CatalogService {
             .await?;
         if input.publish {
             ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                &txn, tenant_id, product_id,
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
             )
             .await?;
         }
@@ -742,9 +780,24 @@ impl CatalogService {
         if let Some(brands) = input.brands.as_deref() {
             validate_product_brands(brands)?;
         }
+        let metadata_shipping_profile_slug =
+            if input.shipping_profile_slug.is_keep() && input.metadata.is_some() {
+                let existing = entities::product::Entity::find_by_id(product_id)
+                    .filter(entities::product::Column::TenantId.eq(tenant_id))
+                    .one(&self.db)
+                    .await?
+                    .ok_or(CommerceError::ProductNotFound(product_id))?;
+                metadata_shipping_profile_for_admission(
+                    &input,
+                    existing.shipping_profile_slug.as_deref(),
+                )
+            } else {
+                None
+            };
         let shipping_slug = match &input.shipping_profile_slug {
             Patch::Set(slug) => Some(slug.as_str()),
-            Patch::Keep | Patch::Clear => None,
+            Patch::Keep => metadata_shipping_profile_slug.as_deref(),
+            Patch::Clear => None,
         };
         self.validate_shipping_profiles(tenant_id, actor_id, shipping_slug)
             .await?;
@@ -773,6 +826,11 @@ impl CatalogService {
             })?;
         let existing_product = product.clone();
         ensure_expected_revision(&existing_product, input.expected_revision)?;
+        ensure_metadata_shipping_profile_admitted(
+            &input,
+            existing_product.shipping_profile_slug.as_deref(),
+            metadata_shipping_profile_slug.as_deref(),
+        )?;
         let existing_status: rustok_product_ports::ProductStatus =
             existing_product.status.clone().into();
         // An input that changes neither the document nor the lifecycle state is a
@@ -797,10 +855,12 @@ impl CatalogService {
             txn.commit().await?;
             return Ok(result);
         }
+        let taxonomy_port = self.taxonomy();
         match &input.primary_category_id {
             Patch::Set(primary_category_id) => {
                 validate_existing_variant_axes_for_category_in(
                     &txn,
+                    taxonomy_port.as_ref(),
                     tenant_id,
                     product_id,
                     Some(*primary_category_id),
@@ -808,8 +868,14 @@ impl CatalogService {
                 .await?
             }
             Patch::Clear => {
-                validate_existing_variant_axes_for_category_in(&txn, tenant_id, product_id, None)
-                    .await?
+                validate_existing_variant_axes_for_category_in(
+                    &txn,
+                    taxonomy_port.as_ref(),
+                    tenant_id,
+                    product_id,
+                    None,
+                )
+                .await?
             }
             Patch::Keep => {}
         }
@@ -840,11 +906,21 @@ impl CatalogService {
         let shipping_profile_patch = input.shipping_profile_slug.clone();
         let shipping_profile_input = match &shipping_profile_patch {
             Patch::Set(slug) => Some(slug.clone()),
-            Patch::Keep | Patch::Clear => None,
+            Patch::Clear => None,
+            Patch::Keep => {
+                let metadata = input
+                    .metadata
+                    .as_ref()
+                    .unwrap_or(&existing_product.metadata);
+                resolve_shipping_profile_slug(
+                    existing_product.shipping_profile_slug.as_deref(),
+                    metadata,
+                )
+            }
         };
         let mut metadata_update = normalize_update_product_metadata(
             input.tags.clone(),
-            shipping_profile_input,
+            shipping_profile_input.clone(),
             prepared_custom_fields
                 .as_ref()
                 .and_then(|(prepared, _)| prepared.metadata.clone()),
@@ -884,6 +960,13 @@ impl CatalogService {
                 Patch::Set(slug) => Set(normalize_shipping_profile_slug(slug)),
                 Patch::Keep | Patch::Clear => Set(None),
             };
+        } else if input.metadata.is_some()
+            && metadata_update.is_some()
+            && existing_product.shipping_profile_slug.is_none()
+        {
+            // A legacy metadata-only binding is promoted to the typed owner column
+            // when its metadata document is next written.
+            product_active.shipping_profile_slug = Set(shipping_profile_input.clone());
         }
         let primary_category_changed = match &input.primary_category_id {
             Patch::Keep => false,
@@ -895,7 +978,9 @@ impl CatalogService {
             Patch::Set(category_id) => product_active.primary_category_id = Set(Some(*category_id)),
             Patch::Clear => product_active.primary_category_id = Set(None),
         }
-        if let Some((metadata, _)) = metadata_update.as_ref() {
+        if let Some((metadata, _)) = metadata_update.as_mut() {
+            crate::index_channel_visibility::normalize_product_visibility(metadata)
+                .map_err(|error| CommerceError::Validation(error.to_string()))?;
             product_active.metadata = Set(metadata.clone());
         }
         product_active.revision = Set(next_revision(existing_product.revision)?);
@@ -1083,15 +1168,15 @@ impl CatalogService {
             sync_product_brands_in_tx(&txn, tenant_id, product_id, brand_inputs).await?;
         }
 
-        let attributes_changed =
-            ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone())
-                .apply_product_attribute_batches_in_tx(
-                    &txn,
-                    tenant_id,
-                    product_id,
-                    &input.attribute_values,
-                )
-                .await?;
+        let attributes_changed = self
+            .schema_service()
+            .apply_product_attribute_batches_in_tx(
+                &txn,
+                tenant_id,
+                product_id,
+                &input.attribute_values,
+            )
+            .await?;
         if attributes_changed {
             txn.publish_in_tx(
                 tenant_id,
@@ -1105,7 +1190,10 @@ impl CatalogService {
         // Failure rolls the entire write back before any lifecycle event is committed.
         if remains_active {
             ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                &txn, tenant_id, product_id,
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
             )
             .await?;
         }
@@ -1210,8 +1298,12 @@ impl CatalogService {
             return Ok(result);
         }
 
+        let taxonomy_port = self.taxonomy();
         ProductCatalogSchemaService::validate_product_publish_requirements_in(
-            &txn, tenant_id, product_id,
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product_id,
         )
         .await?;
 
@@ -1637,8 +1729,10 @@ impl CatalogService {
                 .await?;
         }
         if !input.attribute_values.is_empty() {
+            let taxonomy_port = self.taxonomy();
             ProductCatalogSchemaService::apply_variant_attribute_value_batches_in_tx(
                 &txn,
+                taxonomy_port.as_ref(),
                 tenant_id,
                 variant_id,
                 &input.attribute_values,
@@ -1649,8 +1743,12 @@ impl CatalogService {
         if product.status == entities::product::ProductStatus::Active {
             // A newly-created SKU is part of the live Product immediately. Do not commit it
             // unless every required Variant EAV value/localization is present on every SKU.
+            let taxonomy_port = self.taxonomy();
             ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                &txn, tenant_id, product_id,
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
             )
             .await?;
         }
@@ -1968,8 +2066,10 @@ impl CatalogService {
                     .await?;
             }
             if !input.attribute_values.is_empty() {
+                let taxonomy_port = self.taxonomy();
                 ProductCatalogSchemaService::apply_variant_attribute_value_batches_in_tx(
                     &txn,
+                    taxonomy_port.as_ref(),
                     tenant_id,
                     variant_id,
                     &input.attribute_values,
@@ -1977,7 +2077,10 @@ impl CatalogService {
                 .await?;
                 if product.status == entities::product::ProductStatus::Active {
                     ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                        &txn, tenant_id, product_id,
+                        &txn,
+                        taxonomy_port.as_ref(),
+                        tenant_id,
+                        product_id,
                     )
                     .await?;
                 }
@@ -2312,34 +2415,56 @@ impl CatalogService {
             .ok_or(CommerceError::ImageNotFound(image_id))?;
 
         let mut position = image.position;
-        if let Some(new_position) = input.position {
-            let target_index = usize::try_from(new_position).map_err(|_| {
-                CommerceError::Validation("Product image position cannot be negative".to_owned())
-            })?;
-            let mut ordered_image_ids = entities::product_image::Entity::find()
-                .filter(entities::product_image::Column::ProductId.eq(product_id))
-                .order_by_asc(entities::product_image::Column::Position)
-                .order_by_asc(entities::product_image::Column::Id)
-                .all(&txn)
-                .await?
-                .into_iter()
-                .map(|image| image.id)
-                .collect::<Vec<_>>();
-            let current_index = ordered_image_ids
-                .iter()
-                .position(|id| *id == image_id)
-                .ok_or(CommerceError::ImageNotFound(image_id))?;
-            if target_index >= ordered_image_ids.len() {
-                return Err(CommerceError::Validation(
-                    "Product image position must reference an existing image slot".to_owned(),
-                ));
+        let mut changed = false;
+        if input.has_changes() {
+            if let Some(new_position) = input.position {
+                let target_index = usize::try_from(new_position).map_err(|_| {
+                    CommerceError::Validation("Product image position cannot be negative".to_owned())
+                })?;
+                let ordered_images = entities::product_image::Entity::find()
+                    .filter(entities::product_image::Column::ProductId.eq(product_id))
+                    .order_by_asc(entities::product_image::Column::Position)
+                    .order_by_asc(entities::product_image::Column::Id)
+                    .all(&txn)
+                    .await?;
+                let current_ordered_ids = ordered_images
+                    .iter()
+                    .map(|image| image.id)
+                    .collect::<Vec<_>>();
+                let current_positions = ordered_images
+                    .iter()
+                    .map(|image| image.position)
+                    .collect::<Vec<_>>();
+                let mut ordered_image_ids = current_ordered_ids.clone();
+                let current_index = ordered_image_ids
+                    .iter()
+                    .position(|id| *id == image_id)
+                    .ok_or(CommerceError::ImageNotFound(image_id))?;
+                if target_index >= ordered_image_ids.len() {
+                    return Err(CommerceError::Validation(
+                        "Product image position must reference an existing image slot".to_owned(),
+                    ));
+                }
+                if current_index != target_index {
+                    ordered_image_ids.remove(current_index);
+                    ordered_image_ids.insert(target_index, image_id);
+                }
+                if product_image_order_needs_update(
+                    &current_ordered_ids,
+                    &current_positions,
+                    &ordered_image_ids,
+                ) {
+                    persist_product_image_order_in_tx(
+                        &txn,
+                        product_id,
+                        ordered_image_ids.as_slice(),
+                    )
+                    .await?;
+                    changed = true;
+                }
+                position = i32::try_from(target_index)
+                    .map_err(|_| CommerceError::Validation("too many Product images".to_owned()))?;
             }
-            ordered_image_ids.remove(current_index);
-            ordered_image_ids.insert(target_index, image_id);
-            persist_product_image_order_in_tx(&txn, product_id, ordered_image_ids.as_slice())
-                .await?;
-            position = i32::try_from(target_index)
-                .map_err(|_| CommerceError::Validation("too many Product images".to_owned()))?;
         }
         let updated_image = entities::product_image::Entity::find_by_id(image_id)
             .filter(entities::product_image::Column::ProductId.eq(product_id))
@@ -2360,9 +2485,13 @@ impl CatalogService {
                 .await?;
 
             if let Some(existing) = existing_trans {
-                let mut active: entities::product_image_translation::ActiveModel = existing.into();
-                active.alt_text = Set(Some(alt_text.to_string()));
-                active.update(&txn).await?;
+                if existing.alt_text.as_deref() != Some(alt_text) {
+                    let mut active: entities::product_image_translation::ActiveModel =
+                        existing.into();
+                    active.alt_text = Set(Some(alt_text.to_string()));
+                    active.update(&txn).await?;
+                    changed = true;
+                }
             } else {
                 entities::product_image_translation::ActiveModel {
                     id: Set(generate_id()),
@@ -2372,15 +2501,18 @@ impl CatalogService {
                 }
                 .insert(&txn)
                 .await?;
+                changed = true;
             }
         }
 
-        txn.publish_in_tx(
-            tenant_id,
-            Some(actor_id),
-            DomainEvent::ProductUpdated { product_id },
-        )
-        .await?;
+        if changed {
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::ProductUpdated { product_id },
+            )
+            .await?;
+        }
 
         let all_translations = entities::product_image_translation::Entity::find()
             .filter(entities::product_image_translation::Column::ImageId.eq(image_id))
@@ -2494,12 +2626,19 @@ impl CatalogService {
         let _product = find_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
         let existing_images = entities::product_image::Entity::find()
             .filter(entities::product_image::Column::ProductId.eq(product_id))
+            .order_by_asc(entities::product_image::Column::Position)
+            .order_by_asc(entities::product_image::Column::Id)
             .all(&txn)
             .await?;
-        let existing_ids = existing_images
+        let existing_ordered_ids = existing_images
             .iter()
             .map(|image| image.id)
-            .collect::<HashSet<_>>();
+            .collect::<Vec<_>>();
+        let existing_positions = existing_images
+            .iter()
+            .map(|image| image.position)
+            .collect::<Vec<_>>();
+        let existing_ids = existing_ordered_ids.iter().copied().collect::<HashSet<_>>();
         let requested_ids = image_ids.iter().copied().collect::<HashSet<_>>();
         if requested_ids.len() != image_ids.len()
             || requested_ids.len() != existing_ids.len()
@@ -2510,14 +2649,19 @@ impl CatalogService {
             ));
         }
 
-        persist_product_image_order_in_tx(&txn, product_id, image_ids.as_slice()).await?;
-
-        txn.publish_in_tx(
-            tenant_id,
-            Some(actor_id),
-            DomainEvent::ProductUpdated { product_id },
-        )
-        .await?;
+        if product_image_order_needs_update(
+            &existing_ordered_ids,
+            &existing_positions,
+            image_ids.as_slice(),
+        ) {
+            persist_product_image_order_in_tx(&txn, product_id, image_ids.as_slice()).await?;
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::ProductUpdated { product_id },
+            )
+            .await?;
+        }
 
         record_product_operation_result(&());
         txn.commit().await?;
@@ -2735,6 +2879,19 @@ async fn sync_variant_auto_titles_in_tx(
     Ok(())
 }
 
+fn product_image_order_needs_update(
+    current_ids: &[Uuid],
+    current_positions: &[i32],
+    requested_ids: &[Uuid],
+) -> bool {
+    current_ids != requested_ids
+        || current_ids.len() != current_positions.len()
+        || current_positions
+            .iter()
+            .enumerate()
+            .any(|(index, position)| i32::try_from(index).ok() != Some(*position))
+}
+
 async fn persist_product_image_order_in_tx(
     txn: &DatabaseTransaction,
     product_id: Uuid,
@@ -2861,12 +3018,13 @@ fn resolved_axis_position(requested_position: i32, index: usize) -> CommerceResu
 
 async fn validate_variant_axis_configuration_in<C>(
     conn: &C,
+    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
     tenant_id: Uuid,
     primary_category_id: Option<Uuid>,
     axes: &[VariantAxisInput],
 ) -> CommerceResult<()>
 where
-    C: ConnectionTrait,
+    C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
 {
     if axes.len() > MAX_VARIANT_AXES {
         return Err(CommerceError::Validation(format!(
@@ -2878,6 +3036,7 @@ where
         Some(category_id) => Some(
             ProductCatalogSchemaService::load_effective_form_for_category_in(
                 conn,
+                taxonomy_port,
                 tenant_id,
                 category_id,
                 &[],
@@ -3054,12 +3213,13 @@ where
 
 async fn validate_existing_variant_axes_for_category_in<C>(
     conn: &C,
+    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
     tenant_id: Uuid,
     product_id: Uuid,
     primary_category_id: Option<Uuid>,
 ) -> CommerceResult<()>
 where
-    C: ConnectionTrait,
+    C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
 {
     let existing_axes = load_variant_axis_configuration_in(conn, tenant_id, product_id).await?;
     let mut proposed_axes = Vec::with_capacity(existing_axes.len());
@@ -3070,8 +3230,14 @@ where
             allowed_option_ids: axis.allowed_option_ids.into_iter().collect(),
         });
     }
-    validate_variant_axis_configuration_in(conn, tenant_id, primary_category_id, &proposed_axes)
-        .await
+    validate_variant_axis_configuration_in(
+        conn,
+        taxonomy_port,
+        tenant_id,
+        primary_category_id,
+        &proposed_axes,
+    )
+    .await
 }
 
 fn validate_variant_axis_values_against_configuration(
@@ -3373,6 +3539,29 @@ mod tests {
     use super::*;
     use rust_decimal::Decimal;
 
+    #[test]
+    fn product_image_reorder_skips_only_an_identical_canonical_order() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+
+        assert!(!product_image_order_needs_update(
+            &[first, second],
+            &[0, 1],
+            &[first, second],
+        ));
+        assert!(product_image_order_needs_update(
+            &[first, second],
+            &[0, 1],
+            &[second, first],
+        ));
+        assert!(product_image_order_needs_update(
+            &[first, second],
+            &[0, 4],
+            &[first, second],
+        ));
+        assert!(!product_image_order_needs_update(&[], &[], &[]));
+    }
+
     #[tokio::test]
     async fn primary_category_storage_decode_failure_is_not_validation() {
         use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, Statement};
@@ -3404,7 +3593,7 @@ mod tests {
 
         let tenant_id = Uuid::new_v4();
         let category_id = Uuid::new_v4();
-        db.execute(Statement::from_sql_and_values(
+        db.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             "INSERT INTO catalog_categories (tenant_id, id, kind, deleted_at) VALUES ($1, $2, NULL, NULL)",
             vec![tenant_id.into(), category_id.into()],
@@ -3417,11 +3606,62 @@ mod tests {
             .expect_err("NULL persisted kind must be a storage error");
         assert!(matches!(storage_error, CommerceError::Database(_)));
 
-        let missing_error =
-            validate_primary_category(&db, tenant_id, Some(Uuid::new_v4()))
-                .await
-                .expect_err("missing category must remain a validation error");
+        let missing_error = validate_primary_category(&db, tenant_id, Some(Uuid::new_v4()))
+            .await
+            .expect_err("missing category must remain a validation error");
         assert!(matches!(missing_error, CommerceError::Validation(_)));
+    }
+
+    #[test]
+    fn metadata_shipping_profile_admission_cannot_be_bypassed_by_concurrent_clear() {
+        let input = UpdateProductInput {
+            metadata: Some(serde_json::json!({
+                "shipping_profile": {"slug": " EXPRESS "}
+            })),
+            ..Default::default()
+        };
+
+        // The preflight observed a typed profile, so it did not call the provider.
+        let admitted = metadata_shipping_profile_for_admission(&input, Some("standard"));
+        assert_eq!(admitted, None);
+        // A concurrent clear changes the metadata mirror into a new assignment.
+        assert!(matches!(
+            ensure_metadata_shipping_profile_admitted(&input, None, admitted.as_deref()),
+            Err(CommerceError::Database(_))
+        ));
+
+        // A fresh execution observes the cleared binding and admits the exact candidate.
+        let admitted = metadata_shipping_profile_for_admission(&input, None);
+        assert_eq!(admitted.as_deref(), Some("express"));
+        assert!(
+            ensure_metadata_shipping_profile_admitted(&input, None, admitted.as_deref()).is_ok()
+        );
+        // A concurrent typed assignment makes the mirror irrelevant again.
+        assert!(ensure_metadata_shipping_profile_admitted(&input, Some("standard"), None).is_ok());
+        assert!(matches!(
+            ensure_metadata_shipping_profile_admitted(&input, None, Some("other")),
+            Err(CommerceError::Database(_))
+        ));
+    }
+
+    #[test]
+    fn metadata_shipping_profile_admission_ignores_explicit_and_omitted_patches() {
+        for patch in [Patch::Clear, Patch::Set("standard".to_owned())] {
+            let input = UpdateProductInput {
+                shipping_profile_slug: patch,
+                metadata: Some(serde_json::json!({"shipping_profile_slug": "express"})),
+                ..Default::default()
+            };
+            assert_eq!(metadata_shipping_profile_for_admission(&input, None), None);
+            assert!(ensure_metadata_shipping_profile_admitted(&input, None, None).is_ok());
+        }
+        for metadata in [None, Some(serde_json::json!({}))] {
+            let input = UpdateProductInput {
+                metadata,
+                ..Default::default()
+            };
+            assert!(ensure_metadata_shipping_profile_admitted(&input, None, None).is_ok());
+        }
     }
 
     #[test]

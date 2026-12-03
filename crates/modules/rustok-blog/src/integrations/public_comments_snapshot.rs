@@ -1,4 +1,4 @@
-use std::{fmt::Write as _, sync::Arc};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -419,10 +419,12 @@ fn snapshot_key(identity: &PublicCommentsSnapshotIdentity) -> Option<String> {
             return None;
         }
     };
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = sha256_digest(&[b"blog-public-comments-snapshot-v3\0", encoded.as_slice()]);
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        let _ = write!(&mut hex, "{byte:02x}");
+        hex.push(HEX[(byte >> 4) as usize] as char);
+        hex.push(HEX[(byte & 0x0f) as usize] as char);
     }
     Some(format!("snapshot:{hex}"))
 }

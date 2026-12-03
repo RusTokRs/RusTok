@@ -249,7 +249,7 @@ test('image mutations retain their exact request/key through reload recovery', a
       return unknown;
     });
     assert.equal(pending.outcome.status, 'unknown');
-    assert.equal(JSON.parse(storage.text).attempt.operation, operation);
+    assert.equal(JSON.parse(storage.text).record.attempt.operation, operation);
 
     const reloaded = new ProductWriteAttempt(
       memoryJournal(productId, storage, testScope)
@@ -266,7 +266,10 @@ test('image mutations retain their exact request/key through reload recovery', a
     assert.equal(result.outcome.status, 'confirmed');
     assert.equal(reloaded.recovery.phase, 'settled');
     assert.equal(reloaded.recovery.key, original.key);
-    assert.deepEqual(JSON.parse(storage.text).request, original.snapshot);
+    const settled = JSON.parse(storage.text).record;
+    assert.equal(settled.phase, 'settled');
+    assert.equal(settled.key, original.key);
+    assert.deepEqual(settled.request, original.snapshot);
   }
 });
 

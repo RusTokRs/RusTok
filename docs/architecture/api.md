@@ -37,7 +37,7 @@ RusToK uses a hybrid transport layer:
 
 ## API Surface Ownership
 
-- `apps/server` owns the common API host layer
+- `apps/server` owns the common API host layer, the [managed HTTP transport lifecycle](../../DECISIONS/2026-12-01-managed-http-transport.md), and [single-generation runtime bootstrap](../../DECISIONS/2026-12-01-runtime-bootstrap-single-generation.md)
 - platform modules own domain contracts, resolvers, handlers and service layer
 - host applications and UI packages must not become canonical owner of API logic
 - module-owned HTTP/GraphQL surfaces must align with manifest wiring and local docs
@@ -379,6 +379,12 @@ Verification Evidence for artifact export and a link to the diff.
   tables, but is enabled staged: first platform-control/tenant-module pilot
   after request-scoped tenant DB session context becomes available.
 - Broad RLS big-bang migration is prohibited without a separate ADR and rollback plan.
+- Session credential issuance is additionally serialized with tenant deactivation:
+  registration, login and refresh lock the active tenant row before user/session
+  locks or user/session inserts and hold it through commit. A refresh request that loses this fence may
+  still commit stale-lineage revocation after re-reading locked state, but it
+  cannot issue a replacement credential. See the
+  [tenant admission fence ADR](../../DECISIONS/2026-11-28-auth-session-tenant-admission.md).
 
 ## What Not To Do
 

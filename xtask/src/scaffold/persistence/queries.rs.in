@@ -3,6 +3,10 @@ use rustok_core::SecurityContext;
 use uuid::Uuid;
 
 use crate::{__ENTITY__View, RecordError, domain};
+// @embedded-projections
+use sea_orm::DatabaseConnection;
+use crate::integrations::cache::PublicRecordCache;
+// @end-embedded-projections
 
 use super::{__ENTITY__Service, repository};
 
@@ -17,16 +21,22 @@ impl __ENTITY__Service {
     ) -> Result<__ENTITY__View, RecordError> {
         self.authorize(security, Action::Read)?;
         repository::validate_scope(tenant_id, id)?;
-        self.read(
+        let requested = domain::locale(requested_locale)?;
+        let fallback = tenant_default_locale.map(domain::locale).transpose()?;
+        repository::load(
+            &self.db,
             tenant_id,
             id,
-            requested_locale,
-            tenant_default_locale,
+            requested.as_str(),
+            fallback.as_ref().map(|locale| locale.as_str()),
+            // @publication
             false,
+            // @end-publication
         )
         .await
     }
 
+    // @embedded-projections
     pub async fn get_published(
         &self,
         tenant_id: Uuid,
@@ -38,40 +48,30 @@ impl __ENTITY__Service {
         if !self.public_discovery_allowed(tenant_id).await? {
             return Err(RecordError::NotFound);
         }
-        self.read(tenant_id, id, requested_locale, tenant_default_locale, true)
-            .await
+        read_published(&self.db, self.public_cache.as_ref(), tenant_id, id, requested_locale, tenant_default_locale).await
     }
-
-    async fn read(
-        &self,
-        tenant_id: Uuid,
-        id: Uuid,
-        requested_locale: &str,
-        tenant_default_locale: Option<&str>,
-        published_only: bool,
-    ) -> Result<__ENTITY__View, RecordError> {
-        let requested = domain::locale(requested_locale)?;
-        let fallback = tenant_default_locale.map(domain::locale).transpose()?;
-        let fallback = fallback.as_ref().map(|locale| locale.as_str());
-        let load = || {
-            repository::load(
-                &self.db,
-                tenant_id,
-                id,
-                requested.as_str(),
-                fallback,
-                published_only,
-            )
-        };
-        if published_only && let Some(cache) = &self.public_cache {
-            let revision = repository::published_revision(&self.db, tenant_id, id).await?;
-            if let Some(view) = cache
-                .load(tenant_id, id, revision, &requested, fallback, load)
-                .await
-            {
-                return Ok(view);
-            }
-        }
-        load().await
-    }
+    // @end-embedded-projections
 }
+
+// @embedded-projections
+pub(super) async fn read_published(
+    db: &DatabaseConnection,
+    cache: Option<&PublicRecordCache>,
+    tenant_id: Uuid,
+    id: Uuid,
+    requested_locale: &str,
+    tenant_default_locale: Option<&str>,
+) -> Result<__ENTITY__View, RecordError> {
+    let requested = domain::locale(requested_locale)?;
+    let fallback = tenant_default_locale.map(domain::locale).transpose()?;
+    let fallback = fallback.as_ref().map(|locale| locale.as_str());
+    let load = || repository::load(db, tenant_id, id, requested.as_str(), fallback, true);
+    if let Some(cache) = cache {
+        let revision = repository::published_revision(db, tenant_id, id).await?;
+        if let Some(view) = cache.load(tenant_id, id, revision, &requested, fallback, load).await {
+            return Ok(view);
+        }
+    }
+    load().await
+}
+// @end-embedded-projections

@@ -1,0 +1,67 @@
+use leptos::prelude::*;
+use leptos_ui_routing::RouteQueryWriter;
+use rustok_grid::GridMessages;
+use rustok_grid_leptos::DataGrid;
+use rustok_ui_leptos::Button;
+use uuid::Uuid;
+
+use crate::core::{self, list};
+use crate::i18n::t;
+use crate::model::{Record, RecordFilter, RecordPage};
+
+// Add a display column in core::columns and render its value in core::cell.
+// Example: a copy-ID action can use record.id, which also keys the grid row.
+// Add sortable fields to the owner list contract before enabling grid sorting.
+#[component]
+pub(super) fn RecordTable(
+    page: RecordPage,
+    filter: Memo<RecordFilter>,
+    query: RouteQueryWriter,
+    locale: Option<String>,
+    open: Callback<Option<Uuid>>,
+    editing: Signal<bool>,
+) -> impl IntoView {
+    let columns = core::columns(locale.as_deref());
+    let pagination = RwSignal::new(core::pagination(&page));
+    let items = StoredValue::new(page.items);
+    let records = Signal::derive(move || items.get_value());
+    let messages = GridMessages::for_locale(locale.as_deref());
+    let empty = t(locale.as_deref(), "records-empty", "No records found");
+    let title = t(locale.as_deref(), "records-heading", "Records");
+    let edit_label = t(locale.as_deref(), "record-edit-action", "Edit");
+    let cell_renderer = Callback::new(move |(record, column): (Record, String)| {
+        if column == "edit" {
+            let id = record.id;
+            let label = edit_label.clone();
+            let name = format!("{label} {}", record.title);
+            view! { <Button aria_label=name disabled=editing on_click=Box::new(move || open.run(Some(id)))>{label}</Button> }.into_any()
+        } else {
+            core::cell(&record, &column, locale.as_deref()).into_any()
+        }
+    });
+    let page_query = query.clone();
+    let on_page_change = Callback::new(move |page| {
+        if let Some(write) = list::page_write(filter.with_untracked(|filter| filter.page), page) {
+            page_query.apply_query_intent(write);
+        }
+    });
+    let on_page_size_change = Callback::new(move |size| {
+        if let Some(write) = list::page_size_write(size) {
+            query.apply_query_write(write);
+        }
+    });
+    view! {
+        <DataGrid
+            columns=columns
+            data=records
+            key_fn=|record: &Record| record.id
+            cell_renderer=cell_renderer
+            pagination=pagination
+            on_page_change=on_page_change
+            on_page_size_change=on_page_size_change
+            aria_label=title
+            empty_message=empty
+            messages=messages
+        />
+    }
+}

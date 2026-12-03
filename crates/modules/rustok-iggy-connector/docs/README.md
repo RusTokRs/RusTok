@@ -4,10 +4,29 @@
 stack. It owns bundled/external mode switching, connection lifecycle and
 low-level message I/O, without taking away transport-level semantics from `rustok-iggy`.
 
-Host-side configuration checks use
-`ExternalConnectorConfig::validate_connection_settings` before reporting
-external connection settings as configured. This is a structural check, not
-a broker authentication or reachability probe.
+Host-side configuration reads and Events profile admission use structural
+validation. Saving external settings in either admin client also runs a bounded
+SDK connection and authentication check before persistence. The check does not
+create topics. The settings screen reports readiness for the active configuration
+after startup has connected and admitted the broker topology.
+
+## Optional local broker
+
+The default `docker compose up -d` starts the stack without Iggy. To run a
+separately managed broker for external mode, use `docker compose --profile iggy up -d`.
+
+For local mode, install a compatible Apache Iggy 0.10 `iggy-server` executable on
+the RusToK host in `PATH` or at the configured `settings.rustok.events.iggy.bundled.executable`
+path. In a container, mount the executable read-only and mount the configured
+broker data directory writable by the RusToK process user. The default executable
+name is `iggy-server` and the default data directory is `./data/iggy-v010`.
+
+Open **Iggy Connector → Local Iggy → Enable module** after installation. Select
+`outbox_iggy` in **Events** if required and restart the server to activate the
+saved configuration. The connector starts and authenticates to the local process
+during boot in this mode. To stop the local broker, select `outbox` in Events or
+save external mode in the connector, then restart. This retains the local data
+directory and the external settings for a later switch.
 
 ## Purpose
 
@@ -27,7 +46,13 @@ a broker authentication or reachability probe.
   setup requests them, using the supplied partition and replication settings;
 - real external consumer-group cursors via the Iggy SDK; a cursor keeps receive
   and offset acknowledgement on the same backend consumer and permits only one
-  outstanding delivery;
+  outstanding delivery. Each receive issues a fresh opaque token, so another
+  cursor or an earlier delivery at the same broker position cannot acknowledge
+  the current delivery. A failed commit retains the pending token for a retry.
+  The SDK uses manual commits. Await `ConsumerCursor::shutdown`
+  before closing its transport when a worker stops. This releases broker membership
+  and leaves any delivery that the owner did not acknowledge available for redelivery.
+  When a process dies abruptly, the broker reclaims membership when the session ends;
 - no ownership over transport-level serialization, DLQ, replay and topology policy;
 - connector metadata includes only low-level facts (`stream`, `topic`, `partition`, optional `offset`, `message_id`, `delivery_attempt`, opaque `ack_token`) and does not define retry/DLQ/replay rules;
 - `ConnectorAckToken` centralizes the Iggy SDK cursor token seam, and subscribers check scope tokens before acknowledgement without adding transport policy.
@@ -60,6 +85,10 @@ See [the runtime decision](../../../../DECISIONS/2026-11-12-durable-side-effect-
   persistent consumer group.
 - the module-owned migration persists only connection metadata and secret
   references; the host adapter resolves values through `rustok-secrets`.
+- the bundled process uses the Apache Iggy 0.10 runtime and sets `IGGY_PATH`
+  to its configured data directory. The default `./data/iggy-v010` starts
+  separately from the legacy 0.9 directory. An explicitly configured path
+  must contain data written by the installed server version.
 
 ## Verification
 
@@ -73,3 +102,58 @@ See [the runtime decision](../../../../DECISIONS/2026-11-12-durable-side-effect-
 - [README crate](../README.md)
 - [Implementation plan](./implementation-plan.md)
 - [Documentation of `rustok-iggy`](../../rustok-iggy/docs/README.md)
+
+## Observed broker topic incarnation (source only)
+
+Connector startup admits the actual topic ID, creation time and sorted
+partition ID/creation-time set, checks the configured partition count against
+broker metadata and rejects duplicate partition IDs. Publication requires an
+admitted topic, verifies its observed incarnation before and after producer
+initialization, and disables implicit stream/topic creation on the send path.
+Explicit startup topology provisioning remains supported; it cannot rebind an
+already admitted topic in the same connector. Bundled delegates to external.
+IggyTransport binds its route fingerprint to the configuration and observed
+incarnations; embedded and standalone Outbox use distinct canonical route
+keys. Embedded fanout verifies the admitted topology even when primary
+publication is skipped on a committed checkpoint. An incompatible bound
+route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
+Broker credentials, message counts and offsets are not part of the fingerprint.
+
+Metadata is an observed incarnation, not a cryptographic cluster identity,
+broker-issued fencing token or evidence of retained deduplication state.
+Metadata-preserving restore, history eviction, broker changes after the
+last check, routing-algorithm changes and SDK reconnect races remain outside
+this guarantee. The dedicated deterministic DLQ publisher has its separate
+existing routing contract and is not covered by the new send checks. Source
+regressions authored; compile and live Iggy tests pending.
+
+## Stable partition routing authority (source only)
+
+Ordinary tenant-keyed publications use the single connector-owned
+`tenant_partition_index` function, with algorithm
+`siphash13-zero-utf8-ff-mod`: SipHash-1-3 with keys (0, 0), over the exact
+UTF-8 partition-key bytes followed by byte 0xff, then unsigned 64-bit digest
+modulo the nonzero configured partition count. The result is a zero-based SDK
+partition index; one-based connector receipt/log numbering is a separate
+projection. Tenant UUID keys retain the existing canonical string encoding.
+The pinned siphasher dependency is already present in the lockfile. No
+standard-library Hash/DefaultHasher behavior is part of the new wire contract.
+The algorithm is defined by its exact byte contract and fixed vectors,
+not by Rust's standard-library implementation.
+Fixed regression vectors cover UUIDs, UTF-8, multiple counts and zero count.
+Zero partition count is rejected by the canonical function; callers must
+handle absence explicitly. No compatibility helper remains.
+
+The canonical Outbox route fingerprint includes actual configuration,
+observed topology and the routing algorithm, without revision tags.
+Reconcile incompatible persisted route bindings before delivery; do not rewrite
+checkpoints or infer equality from an unknown historical hash. Unbound rows
+use the current route without rewriting their UUID. A partition count change
+still requires coordinated reconciliation. This is not a migration of broker
+messages or consumer offsets, nor a proof of historical ordering/deduplication.
+
+The deterministic poison-DLQ path intentionally retains its separate
+numeric UUID modulo mapping (one-based connector number), with explicit
+zero-count rejection and fixed vectors. It is not changed to tenant routing.
+Source tests added; compilation, live Iggy tests and old/new deployment
+equivalence verification remain pending.

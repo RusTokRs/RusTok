@@ -1,42 +1,40 @@
-import {
-  getFormatter,
-  getLocale,
-  getTranslations
-} from '@rustok/next-fluent/server';
+'use client';
+
+import { useCallback } from 'react';
+import { useFormatter, useLocale, useTranslations } from '@rustok/next-fluent/client';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { getPost } from '../api/posts';
-import type { PostResponse, GqlOpts } from '../api/posts';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { RichTextHtml } from '@rustok/richtext/view';
 import { postStatusPresentation } from '../model/presentation';
-import type { BlogMessageArgs, BlogMessageKey } from '../i18n';
 
 interface PostDetailPageProps {
   postId: string;
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
 
-export default async function PostDetailPage({
+export default function PostDetailPage({
   postId,
-  token,
+  expectedSessionId,
   tenantSlug,
   tenantId
 }: PostDetailPageProps) {
-  const locale = await getLocale();
-  const t = await getTranslations<BlogMessageKey, BlogMessageArgs>({
-    namespace: 'blog',
-    locale
-  });
-  const formatter = await getFormatter({ locale });
-  const opts: GqlOpts = {
-    token,
-    tenantSlug,
-    tenantId,
-    locale
-  };
-  const post: PostResponse | null = await getPost(postId, opts);
+  const locale = useLocale();
+  const t = useTranslations('blog');
+  const formatter = useFormatter();
+  const load = useCallback(async () => {
+    if (!expectedSessionId || !tenantSlug || !tenantId) {
+      throw new Error('Sign in to view blog posts.');
+    }
+    return getPost(postId, { expectedSessionId, tenantSlug, tenantId, locale });
+  }, [postId, expectedSessionId, tenantSlug, tenantId, locale]);
+  const { result } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading post…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  const post = result.data;
 
   if (!post) {
     return <p>{t('detail.notFound')}</p>;

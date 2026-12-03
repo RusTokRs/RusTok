@@ -102,7 +102,7 @@ pub fn format_duration(duration: Duration) -> String {
     }
 }
 
-/// Check if a string is a valid email address (basic validation)
+/// Check the platform's basic email syntax (not mailbox existence or full RFC/IDNA validation).
 pub fn is_valid_email(email: &str) -> bool {
     let email = email.trim();
     if email.is_empty() || email.len() > 254 {
@@ -126,13 +126,25 @@ pub fn is_valid_email(email: &str) -> bool {
         return false;
     }
 
-    // Check for invalid characters
-    let valid_local = local
-        .chars()
-        .all(|c| c.is_alphanumeric() || "._-+%".contains(c));
-    let valid_domain = domain
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == '.' || c == '-');
+    // Preserve the supported unquoted local-part alphabet, but dots must
+    // separate nonempty atoms rather than create empty mailbox segments.
+    let valid_local = local.split('.').all(|atom| {
+        !atom.is_empty()
+            && atom
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_-+%".contains(c))
+    });
+
+    // A domain is a sequence of nonempty labels. Hyphens may appear inside
+    // a label, not at either edge. The DNS limit is in ASCII wire octets;
+    // do not pretend UTF-8 byte length is the IDNA-encoded label length.
+    let valid_domain = domain.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && (!label.is_ascii() || label.len() <= 63)
+            && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+    });
 
     valid_local && valid_domain
 }
@@ -458,6 +470,27 @@ mod tests {
         assert!(!is_valid_email("invalid"));
         assert!(!is_valid_email("@example.com"));
         assert!(!is_valid_email("test@"));
+    }
+
+    #[test]
+    fn email_syntax_requires_nonempty_atoms_and_domain_labels() {
+        for invalid in [
+            ".user@example.com",
+            "user.@example.com",
+            "user..name@example.com",
+            "user@.",
+            "user@.example.com",
+            "user@example.com.",
+            "user@example..com",
+            "user@-example.com",
+            "user@example-.com",
+            "user@example.-com",
+        ] {
+            assert!(!is_valid_email(invalid), "{invalid} must be rejected");
+        }
+        assert!(!is_valid_email(&format!("user@{}.com", "a".repeat(64))));
+        assert!(is_valid_email(&format!("user@{}.com", "a".repeat(63))));
+        assert!(is_valid_email("user.name+tag@my-domain.example"));
     }
 
     #[test]

@@ -6,7 +6,8 @@ use rustok_core::{MigrationSource, SecurityContext};
 use rustok_pages::entities::{page, site_symbol};
 use rustok_pages::{PageTemplateService, PagesModule};
 use sea_orm::{
-    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Set,
+    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
+    Set,
 };
 use sea_orm_migration::SchemaManager;
 use serde_json::json;
@@ -60,6 +61,7 @@ async fn catalog_is_tenant_and_exact_locale_scoped_with_revision_cas() -> TestRe
     let service = PageTemplateService::new(db.clone());
     let actor = SecurityContext::system();
     symbol(&db, tenant, "en", "header").await?;
+    symbol(&db, tenant, "en", "unused").await?;
     assert!(
         service
             .save(
@@ -275,6 +277,119 @@ async fn preview_resolves_layout_without_writing_the_source() -> TestResult<()> 
             .is_err()
     );
     assert_eq!(source, json!({"pages":[{"id":"home","flyPageMeta":{"title":"Home","description":"Preview","slug":"home"},"component":{"id":"root","type":"wrapper","components":[{"id":"body","type":"text","content":"Body"}]}}]}).to_string());
+    Ok(())
+}
+
+#[tokio::test]
+async fn preview_rejects_site_symbols_whose_stored_identity_does_not_match_content()
+-> TestResult<()> {
+    let db = fixture().await?;
+    let tenant = Uuid::new_v4();
+    let service = PageTemplateService::new(db.clone());
+    let actor = SecurityContext::system();
+    symbol(&db, tenant, "en", "header").await?;
+
+    let row = site_symbol::Entity::find_by_id((tenant, "en".to_string(), "header".to_string()))
+        .one(&db)
+        .await?
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "site symbol fixture was not inserted",
+            )
+        })?;
+    let mut active: site_symbol::ActiveModel = row.into();
+    active.content = Set(json!({
+        "id": "different-symbol",
+        "components": [{
+            "id": "section",
+            "type": "text",
+            "content": "Corrupt identity"
+        }]
+    }));
+    active.update(&db).await?;
+
+    let save_error = service
+        .save(
+            tenant,
+            &actor,
+            "site",
+            "en",
+            vec!["header".into()],
+            vec![],
+            None,
+        )
+        .await
+        .expect_err("layout save must reject a mismatched stored symbol identity");
+    assert!(save_error.to_string().contains("identity mismatch"));
+
+    let source = json!({
+        "pages": [{
+            "id": "home",
+            "component": { "id": "root", "type": "wrapper", "components": [] }
+        }]
+    })
+    .to_string();
+    let error = service
+        .preview_document(tenant, &actor, "default", "en", &source)
+        .await
+        .expect_err("preview must reject a catalog row whose content id disagrees with its key");
+
+    assert!(error.to_string().contains("identity mismatch"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn preview_ignores_corrupt_symbol_rows_from_other_locales() -> TestResult<()> {
+    let db = fixture().await?;
+    let tenant = Uuid::new_v4();
+    let service = PageTemplateService::new(db.clone());
+    let actor = SecurityContext::system();
+    symbol(&db, tenant, "en", "header").await?;
+    symbol(&db, tenant, "ru", "header").await?;
+
+    let row = site_symbol::Entity::find_by_id((tenant, "ru".to_string(), "header".to_string()))
+        .one(&db)
+        .await?
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Russian site symbol fixture was not inserted",
+            )
+        })?;
+    let mut active: site_symbol::ActiveModel = row.into();
+    active.content = Set(json!({
+        "id": "different-symbol",
+        "components": [{
+            "id": "section",
+            "type": "text",
+            "content": "Corrupt Russian identity"
+        }]
+    }));
+    active.update(&db).await?;
+
+    let source = json!({
+        "pages": [{
+            "id": "home",
+            "flyPageMeta": {
+                "title": "Home",
+                "description": "Preview",
+                "slug": "home"
+            },
+            "component": { "id": "root", "type": "wrapper", "components": [] }
+        }]
+    })
+    .to_string();
+
+    service
+        .preview_document(tenant, &actor, "default", "en", &source)
+        .await
+        .expect("English preview must not read the Russian catalog");
+    let error = service
+        .preview_document(tenant, &actor, "default", "ru", &source)
+        .await
+        .expect_err("Russian preview must reject its own mismatched symbol identity");
+    assert!(error.to_string().contains("identity mismatch"));
     Ok(())
 }
 

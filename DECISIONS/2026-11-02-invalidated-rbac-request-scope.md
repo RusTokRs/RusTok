@@ -137,6 +137,49 @@ Fresh protected reads within a mutation payload and durable revocation
 during nested queries still require owner-specific checks. Source regressions
 are unrun.
 
+## Fresh nested reads versus command receipts (2026-11-27)
+
+The shared GraphQL read authority handle is host-composed and fail closed:
+missing provider, missing admission marker, wrong tenant, invalid scope or
+durable static revision drift prevents a fresh protected read. Explicit
+consumers check before reading and again before releasing the result. The
+host reuses the original scope binding and durable static reader, not
+unscoped persisted grants. This is an observation boundary, not a
+transaction fence or continuous credential/module policy authority.
+
+Blog moderation queue reads require effective Comments moderate AND list
+grants (manage implies both), retain the actual actor and permission ceiling
+instead of System, and recheck Blog module availability. User live role,
+can, tenant name and custom fields reads require current authority.
+The owner mutation record already carries role and tenant name; these two
+receipt fields are serialized directly without a new read. A denied fresh
+non-null field can still propagate a GraphQL null after commit. Other
+receipt projections and protected nested consumers remain open. No schema
+field type change. Source regressions authored, unrun.
+
+## Durable request credential observations (2026-11-27)
+
+Matching credential-bearing scopes now revalidate the admitted identity
+against live tenant, human account, recovery revision and session (including
+the absolute deadline), or OAuth app, grant, exact access registration,
+scopes and consent lineage. Initial and subsequent OAuth access checks
+share the same registration storage predicate; the scope retains only the
+admitted digest, never the bearer token. Service principals also verify
+that current app grants restricted by the original scopes still cover
+every admitted permission; human principals retain the static revision
+check. Loss of verification already observed at admission denies. Missing
+storage/evidence or a failed observation terminally invalidates that scope,
+including captured clones. Existing grant-only trusted scopes are unchanged.
+
+These are observations at async service, GraphQL root and explicit fresh
+read boundaries, not a single atomic credential/permission snapshot or
+transaction fence. The guarded local clock is used at each check; no new
+durable clock write is performed there. JWT key/witness revocation, newly
+enabled verification requirements, continuous module policy and unscoped or
+synchronous-only consumers require separate runtime authority integration.
+A revocation restored before any observation is not necessarily detected.
+Source regressions authored, unrun.
+
 ## Non-goals
 
 This change does not create an atomic revocation fence, ensure immediate
@@ -201,3 +244,130 @@ Within an invalidated task-local scope, further scope-aware checks for that acto
 fail. A new authenticated scope may be established at an appropriate boundary.
 This availability tradeoff prevents the targeted same-task ceiling fallback;
 other snapshot consumers remain an open security boundary.
+
+## Continuous static module-policy observation (2026-11-27)
+
+JWT admission retains the tenant-bound effective-policy content identity,
+composition revision and availability used to filter the original grants.
+The final admission compares that evidence with the independently resolved
+current owner policy. Authenticated scope-aware async checks re-observe the
+same evidence through the uncached Modules owner, after live credential and
+static RBAC observations. A difference (even if the grant set is unchanged),
+missing composition or read failure terminally invalidates the scope and its
+captured clones; it never refreshes the original ceiling. WebSocket admission
+compares the same evidence through the existing scope equality. Uncomposed
+hosts and trusted grant-only scopes retain their existing contracts.
+
+The recheck does not initialize missing composition, take writer fences or
+introduce new migrations. This is an optimistic observation, not an atomic
+revocation/effect fence. The effective-policy digest may repeat after a
+lifecycle ABA; the durable tenant lifecycle sequence and raw-DML continuity
+are separate work. Sync-only and unscoped consumers are not covered. Source
+regression covers policy drift without a notification and terminal invalidation
+after restoration; compilation and execution remain pending.
+
+Existing WebSocket lease revalidation uses the same JWT admission resolver in
+non-initializing mode. Only fresh credential admission retains the bootstrap
+path. A missing active composition cannot be recreated by a lease recheck.
+
+### Durable lifecycle cursor in request module authority (2026-11-27)
+
+The host retains the Modules owner's exact optional `module.lifecycle`
+cursor state (digest and monotonic sequence), plus the active composition
+revision and verified manifest hash. An uncached policy observation brackets
+its evaluation with composition and cursor reads; drift or unreadable evidence
+fails closed. The read-only cursor port sets transaction-local tenant scope,
+never inserts a cursor or locks a writer row, and distinguishes missing from
+issued zero state. The original authenticated scope, including WebSocket lease
+and captured clones, compares the complete owner observation. A canonical
+lifecycle transition/resync ABA is detected even if the final policy digest and
+grants equal those admitted earlier. Conservative invalidation is intentional
+for unrelated tenant lifecycle transitions and first cursor creation.
+
+This is not a transaction-spanning revocation fence. Raw SQL bypass of owner
+transition writers or deletion/recreation of owner generations is not covered
+by the sequence contract; database-level enforcement and PostgreSQL contention
+verification remain open. SQLite source regressions cover read-only absence,
+rollback and cursor ABA without notification; execution is pending.
+
+PostgreSQL source regression `lifecycle_cursor_observation_is_read_only_and_detects_committed_aba` uses independent pools and an uncommitted writer row lock. It asserts that the reader observes the previous committed state without blocking, rollback preserves the admitted state, a committed digest ABA advances the sequence, and another tenant remains isolated. The ignored integration test is authored but unrun.
+
+### Static intent physical change witness (2026-11-27)
+
+Migration `m20261127_000105_static_intent_authority_generation` installs a permanent per-tenant generation maintained transactionally by `tenant_modules` DML triggers. It complements, rather than changes, the lifecycle event cursor: INSERT/DELETE and changed enablement advance the witness; settings-only updates do not. SQLite additionally advances on override ID changes and rejects cross-tenant implicit REPLACE, including rowid conflicts. PostgreSQL forbids TRUNCATE of intent or witness history; both backends reject witness reset, deletion, identity replacement and overflow. Zero is the cutover baseline, not reconstructed history. No tenant FK removes witness history on deletion. RBAC uncached observations bracket policy evaluation with this owner-issued generation in addition to the lifecycle cursor and composition identity. A completed raw-DML ABA invalidates admitted scope and WebSocket leases, without event delivery. The witness is not a policy engine or event producer. DDL/privileged trigger bypass, database restore, composition raw-DML ABA and commit-time authorization fences remain distinct boundaries. Deployment must apply migrations before the new auth reader. Regression sources authored, not executed.
+
+PostgreSQL integration regression `static_intent_generation_observes_committed_sql_aba_and_rejects_history_reset` covers the registered migration, two independent pools, settings-only updates, reader visibility during an uncommitted write, rollback, committed direct-SQL ABA, tenant isolation and history reset/TRUNCATE denial. It is authored and ignored pending maintainer execution. The deployed application-role RLS/privilege matrix also requires verification; migrations run before auth reader cutover.
+
+## HTTP GraphQL original admission binding (2026-12-01)
+
+HTTP GraphQL consumes the original credential-bearing middleware admission
+marker together with its AuthContext and explicit principal kind. The
+marker must match the valid task-local state and exact original permission
+snapshot before GraphQL implication expansion. Do not resolve the bearer
+again or create a fresh task-local state: doing so can replace the original
+ceiling and lose terminal invalidation. Authenticated requests without the
+complete middleware evidence fail closed, and anonymous execution masks an
+outer scope. Standalone authenticated HTTP GraphQL composition requires the
+canonical auth middleware. Existing WS revalidation and durable root
+checks remain unchanged. Source regressions are unrun.
+
+## REST CurrentUser original admission (2026-12-01)
+
+Ordinary HTTP middleware publishes the admitted user snapshot and the
+original authorization header digest/tenant context alongside AuthContext,
+principal and RBAC evidence. REST extractors bind these to the original
+valid task-local state, recheck signing/clock and durable scope authority,
+and return the original user rather than refresh its grants. Missing or
+substituted evidence fails closed. Anonymous admission cannot be upgraded
+inside the request. Independent standalone extraction without middleware
+markers and protocol-owned endpoints retain their earlier contract. This
+is not a transaction fence; profile fields are admission-time data.
+Source regressions are unrun.
+
+## Native server-function HTTP admission (2026-12-01)
+
+The canonical host native dispatcher reuses REST original-admission
+validation before invoking module server functions that can read AuthContext
+from Leptos request parts. It requires explicit anonymous or authenticated
+middleware evidence, rejects partial context, and never replaces an admitted
+RBAC scope with a fresh one. Anonymous dispatch explicitly masks outer
+scope. This is a pre-dispatch observation, not a transaction fence, and does
+not change independent module routes or document SSR. Source regressions
+are unrun.
+
+## Connection-owned WebSocket RBAC validity (2026-12-01)
+
+Create one shared validity state when the connection publishes its admitted
+snapshot. Polling the GraphQL stream re-enters this exact state, rather than
+constructing another from equal immutable evidence. Terminal invalidation
+survives cancelled polls and later successful durable observations; revalidation
+and local output checks reject it. Failed revalidation invalidates the state.
+The state is connection-wide and its owner revokes captured callbacks on drop.
+Pre-init polls mask outer scope. This does not propagate task-locals through
+arbitrary detached tasks or revoke an already committed effect. Regression
+sources are unrun.
+
+## Request-owned lifetime for captured RBAC authority (2026-12-01)
+
+The ordinary task-local admission wrapper owns a non-cloneable RAII guard
+for handler execution. Returning, cancellation or unwind invalidates the
+shared state even if an isolated artifact callback still holds an Arc.
+Nested masking and independent nested admission preserve the outer owner.
+WebSocket owns the same guard for the connection and revokes before final
+transport cleanup, not between polls. Captures cannot extend the owner
+lifetime. No implicit task-local inheritance, streaming-body authority,
+transaction rollback or durable-job authorization is introduced. Source
+regressions are unrun.
+
+## Auth admin transaction settlement (2026-12-01)
+
+User/invite and OAuth admin writes require original credential binding and
+terminal task-local validity before and after the final transaction-local
+clock/signing observation, including idempotent invite settlement. Operator
+settlement uses the same helper. No extra SQL locks, independent checkout,
+or retry of uncertain commits is introduced. Existing durable owner locks
+remain the transaction authority. A failure before commit leaves writes
+uncommitted, including the transactional event. This is a last application
+checkpoint, not atomic synchronization with invalidation after COMMIT is
+submitted. Regression injects invalidation from a successful event callback;
+source is unrun.

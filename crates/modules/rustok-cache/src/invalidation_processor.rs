@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(consumer.stats().attempted, 1);
         assert_eq!(consumer.stats().in_flight, 1);
         task.abort();
-        let _ = task.await;
+        drop(task.await);
         tokio::task::yield_now().await;
 
         assert_eq!(consumer.last_generation("tenant.invalidate"), Some(3));

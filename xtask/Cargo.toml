@@ -6,6 +6,7 @@ description.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 diff.workspace = true
 flate2 = "1.1.9"
 glob.workspace = true
@@ -15,7 +16,7 @@ syn.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 serde = { version = "1.0", features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 anyhow = "1.0"
 semver = "1.0"
 reqwest = { workspace = true, features = ["blocking", "json"] }

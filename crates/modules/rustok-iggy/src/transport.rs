@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use tracing::{error, info};
@@ -22,12 +22,14 @@ pub struct IggyTransport {
     config: IggyConfig,
     connector: Arc<dyn IggyConnector>,
     serializer: Arc<dyn EventSerializer>,
+    admitted_route: String,
     #[cfg(feature = "iggy")]
     dlq_publisher: Mutex<Option<IggyDlqPublisher>>,
 }
 
 impl IggyTransport {
     pub async fn new(config: IggyConfig) -> Result<Self> {
+        config.validate().map_err(rustok_core::Error::External)?;
         let connector: Arc<dyn IggyConnector> = match config.mode {
             IggyMode::External => Arc::new(ExternalConnector::new()),
             IggyMode::Bundled => Arc::new(BundledConnector::new()),
@@ -52,6 +54,15 @@ impl IggyTransport {
             return Err(error);
         }
 
+        let admitted_route = match connector.verify_topology_identity().await {
+            Ok(identity) => Self::route_from_identity(&config, &identity),
+            Err(error) => {
+                if let Err(shutdown_error) = connector.shutdown().await {
+                    tracing::error!(%shutdown_error, "Failed to shut down Iggy after identity admission failure");
+                }
+                return Err(rustok_core::Error::External(error.to_string()));
+            }
+        };
         let serializer: Arc<dyn EventSerializer> = match config.serialization {
             crate::config::SerializationFormat::Json => Arc::new(JsonSerializer),
             crate::config::SerializationFormat::MessagePack => Arc::new(MessagePackSerializer),
@@ -68,9 +79,39 @@ impl IggyTransport {
             config,
             connector,
             serializer,
+            admitted_route,
             #[cfg(feature = "iggy")]
             dlq_publisher: Mutex::new(None),
         })
+    }
+
+    fn route_from_identity(config: &IggyConfig, observed: &str) -> String {
+        let evidence = serde_json::json!({
+            "tenant_partition_algorithm": rustok_iggy_connector::TENANT_PARTITION_ALGORITHM,
+            "configured": config.outbox_route_fingerprint(),
+            "observed": observed,
+        });
+        crate::config::sha256_hex(evidence.to_string().as_bytes())
+    }
+
+    /// Includes admitted topic/partition incarnations, unlike configuration alone.
+    pub fn admitted_route_fingerprint(&self) -> &str {
+        &self.admitted_route
+    }
+
+    /// Also required when an existing checkpoint skips primary publication.
+    pub async fn verify_admitted_route(&self) -> Result<()> {
+        let observed = self
+            .connector
+            .verify_topology_identity()
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        if Self::route_from_identity(&self.config, &observed) != self.admitted_route {
+            return Err(rustok_core::Error::External(
+                "Iggy admitted route changed".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub async fn shutdown(&self) -> Result<()> {
@@ -129,6 +170,18 @@ impl IggyTransport {
             Arc::clone(&self.serializer),
             cursor,
         ))
+    }
+
+    /// Reads durable offsets for an admitted topic via the same broker connection.
+    pub async fn committed_group_offsets(
+        &self,
+        group_name: &str,
+        topic: &str,
+    ) -> Result<BTreeMap<u32, u64>> {
+        self.connector
+            .committed_group_offsets(&self.config.topology.stream_name, topic, group_name)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
 
     pub async fn move_to_dlq(&self, entry: crate::dlq::DlqEntry) -> Result<()> {
@@ -246,5 +299,33 @@ mod tests {
     #[test]
     fn reliability_level_is_streaming() {
         assert_eq!(ReliabilityLevel::Streaming, ReliabilityLevel::Streaming);
+    }
+}
+
+#[cfg(test)]
+mod route_identity_tests {
+    use super::*;
+
+    #[test]
+    fn observed_route_changes_when_broker_incarnation_changes() {
+        let mut config = IggyConfig {
+            mode: IggyMode::External,
+            ..Default::default()
+        };
+        let before = IggyTransport::route_from_identity(&config, "topic-incarnation-a");
+        config.external.password = "rotated".into();
+        assert_eq!(
+            before,
+            IggyTransport::route_from_identity(&config, "topic-incarnation-a")
+        );
+        assert_ne!(
+            before,
+            IggyTransport::route_from_identity(&config, "topic-incarnation-b")
+        );
+        config.topology.domain_partitions += 1;
+        assert_ne!(
+            before,
+            IggyTransport::route_from_identity(&config, "topic-incarnation-a")
+        );
     }
 }

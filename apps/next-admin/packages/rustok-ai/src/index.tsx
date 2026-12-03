@@ -12,6 +12,8 @@
 
 import React from 'react';
 import { registerAdminModule } from '@/modules/registry';
+import type { AdminGraphqlExecutor } from '@/shared/api/graphql';
+import { readAiSessionEvents } from './api/read-session-events';
 
 registerAdminModule({
   id: 'ai',
@@ -28,21 +30,13 @@ registerAdminModule({
   ]
 });
 
-type AiAdminPageProps = {
+export type AiAdminPageProps = {
   graphql: AdminGraphqlExecutor;
-  token?: string | null;
-  tenantSlug?: string | null;
-  graphqlUrl?: string;
+  expectedSessionId: string;
+  tenantId: string;
+  tenantSlug: string;
   section?: 'overview' | 'diagnostics';
 };
-
-type AdminGraphqlExecutor = <V, T>(
-  query: string,
-  variables?: V,
-  token?: string | null,
-  tenantSlug?: string | null,
-  options?: { graphqlUrl?: string; tenantId?: string | null }
-) => Promise<T>;
 
 type Provider = {
   id: string;
@@ -381,23 +375,6 @@ const SESSION_QUERY = `
   }
 `;
 
-const AI_SESSION_EVENTS_SUBSCRIPTION = `
-  subscription AiSessionEvents($sessionId: UUID!) {
-    aiSessionEvents(sessionId: $sessionId) {
-      sessionId
-      runId
-      eventKind
-      contentDelta
-      accumulatedContent
-      errorMessage
-      toolCall { id name arguments }
-      usage { inputTokens outputTokens totalTokens }
-      sequence
-      createdAt
-    }
-  }
-`;
-
 const CREATE_PROVIDER_MUTATION = `
   mutation CreateAiProviderProfile($input: CreateAiProviderProfileInputGql!) {
     createAiProviderProfile(input: $input) {
@@ -508,25 +485,10 @@ async function gql<TData, TVars = Record<string, never>>(
   return props.graphql<TVars, TData>(
     query,
     variables,
-    props.token,
+    undefined,
     props.tenantSlug,
-    { graphqlUrl: props.graphqlUrl }
+    { tenantId: props.tenantId, expectedSessionId: props.expectedSessionId }
   );
-}
-
-function resolveGraphqlWsUrl(explicit?: string): string {
-  const graphqlUrl =
-    explicit ??
-    (process.env.NEXT_PUBLIC_API_URL
-      ? `${process.env.NEXT_PUBLIC_API_URL}/api/graphql`
-      : 'http://localhost:5150/api/graphql');
-  if (graphqlUrl.startsWith('https://')) {
-    return `${graphqlUrl.replace('https://', 'wss://')}/ws`;
-  }
-  if (graphqlUrl.startsWith('http://')) {
-    return `${graphqlUrl.replace('http://', 'ws://')}/ws`;
-  }
-  return `${graphqlUrl}/ws`;
 }
 
 function getClientLocale(): string | undefined {
@@ -1073,58 +1035,23 @@ export function AiAdminPage(props: AiAdminPageProps) {
     void loadBootstrap();
   }, [loadBootstrap]);
 
+  const { expectedSessionId, tenantId, tenantSlug } = props;
   React.useEffect(() => {
-    if (!selectedSession || typeof WebSocket === 'undefined') {
-      setLiveStream(null);
-      return;
-    }
-
-    const ws = new WebSocket(
-      resolveGraphqlWsUrl(props.graphqlUrl),
-      'graphql-transport-ws'
+    if (!selectedSession) return;
+    const controller = new AbortController();
+    const activeSession = selectedSession;
+    const disconnect = () => setLiveStream((current) =>
+      current ? { ...current, connected: false } : current
     );
-    const subscriptionId = `ai-session-${selectedSession}`;
-    let subscribed = false;
 
-    ws.onopen = () => {
-      ws.send(
-        JSON.stringify({
-          type: 'connection_init',
-          payload: {
-            token: props.token ?? undefined,
-            tenantSlug: props.tenantSlug ?? undefined,
-            locale: getClientLocale()
-          }
-        })
-      );
-    };
-
-    ws.onmessage = (event) => {
-      const payload = JSON.parse(String(event.data)) as {
-        type: string;
-        payload?: {
-          data?: { aiSessionEvents?: RunStreamEvent };
-          errors?: Array<{ message: string }>;
-        };
-      };
-
-      if (payload.type === 'connection_ack' && !subscribed) {
-        subscribed = true;
-        ws.send(
-          JSON.stringify({
-            id: subscriptionId,
-            type: 'subscribe',
-            payload: {
-              query: AI_SESSION_EVENTS_SUBSCRIPTION,
-              variables: { sessionId: selectedSession }
-            }
-          })
-        );
-        return;
-      }
-
-      const streamEvent = payload.payload?.data?.aiSessionEvents;
-      if (payload.type === 'next' && streamEvent) {
+    void readAiSessionEvents<RunStreamEvent>({
+      sessionId: activeSession,
+      expectedSessionId,
+      tenantId,
+      tenantSlug,
+      locale: getClientLocale(),
+      signal: controller.signal,
+      onEvent: (streamEvent) => {
         setLiveStream((current) => {
           if (
             current?.runId === streamEvent.runId &&
@@ -1151,50 +1078,22 @@ export function AiAdminPage(props: AiAdminPageProps) {
           streamEvent.eventKind === 'CANCELLED' ||
           streamEvent.eventKind === 'WAITING_APPROVAL'
         ) {
-          void loadSession(selectedSession);
+          void loadSession(activeSession);
         }
-        return;
       }
-
-      if (payload.type === 'error' || payload.payload?.errors?.length) {
-        setLiveStream((current) =>
-          current
-            ? {
-                ...current,
-                connected: false,
-                status: 'failed',
-                errorMessage:
-                  payload.payload?.errors?.[0]?.message ??
-                  'AI stream subscription failed'
-              }
-            : current
-        );
-      }
-    };
-
-    ws.onerror = () => {
-      setLiveStream((current) =>
-        current ? { ...current, connected: false } : current
-      );
-    };
-
-    ws.onclose = () => {
-      setLiveStream((current) =>
-        current ? { ...current, connected: false } : current
-      );
-    };
+    }).then(() => {
+      if (!controller.signal.aborted) disconnect();
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      disconnect();
+      setError(error instanceof Error ? error.message : 'AI event stream unavailable');
+    });
 
     return () => {
-      ws.close();
+      controller.abort();
       setLiveStream(null);
     };
-  }, [
-    loadSession,
-    props.graphqlUrl,
-    props.tenantSlug,
-    props.token,
-    selectedSession
-  ]);
+  }, [loadSession, expectedSessionId, tenantId, tenantSlug, selectedSession]);
 
   const selectedProviderTarget = providerTargets.find(
     (target) => target.id === providerForm.providerTargetId

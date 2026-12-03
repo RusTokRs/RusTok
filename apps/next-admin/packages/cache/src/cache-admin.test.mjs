@@ -106,7 +106,7 @@ test('GraphQL queries and mutations expose required schema fields', () => {
   assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /schemaVersion/);
 });
 
-test('getCacheHealth propagates token and tenantSlug and returns health payload', async () => {
+test('getCacheHealth propagates session scope and tenantSlug and returns health payload', async () => {
   const mockHealth = {
     redisConfigured: true,
     redisHealthy: true,
@@ -114,26 +114,28 @@ test('getCacheHealth propagates token and tenantSlug and returns health payload'
     backend: 'redis'
   };
 
-  const api = createApiModule(async (query, vars, token, tenant) => {
+  const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /cacheHealth/);
     assert.deepEqual(vars, {});
-    assert.equal(token, 'auth-token');
+    assert.equal(bearer, undefined);
+    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
     assert.equal(tenant, 'tenant-alpha');
     return { cacheHealth: mockHealth };
   });
 
   const res = await api.getCacheHealth({
-    token: 'auth-token',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'tenant-alpha'
   });
   assert.deepEqual(res, mockHealth);
 });
 
 test('getCacheSettings parses valid JSON and merges with defaults', async () => {
-  const api = createApiModule(async (query, vars, token, tenant) => {
+  const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /platformSettings/);
     assert.deepEqual(vars, { category: 'cache' });
-    assert.equal(token, 'token-123');
+    assert.equal(bearer, undefined);
+    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
     assert.equal(tenant, 'my-tenant');
     return {
       platformSettings: {
@@ -149,7 +151,7 @@ test('getCacheSettings parses valid JSON and merges with defaults', async () => 
   });
 
   const res = await api.getCacheSettings({
-    token: 'token-123',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'my-tenant'
   });
 
@@ -180,13 +182,14 @@ test('getCacheSettings falls back to DEFAULT_CACHE_SETTINGS on invalid JSON', as
 test('updateCacheSettings serializes payload and returns merged settings', async () => {
   let calledQuery = null;
   let calledVars = null;
-  let calledToken = null;
+  let calledSession = null;
   let calledTenant = null;
 
-  const mockGraphqlRequest = async (query, vars, token, tenant) => {
+  const mockGraphqlRequest = async (query, vars, bearer, tenant, options) => {
     calledQuery = query;
     calledVars = vars;
-    calledToken = token;
+    assert.equal(bearer, undefined);
+    calledSession = options.expectedSessionId;
     calledTenant = tenant;
     return {
       updatePlatformSettings: {
@@ -207,7 +210,7 @@ test('updateCacheSettings serializes payload and returns merged settings', async
   const updated = await api.updateCacheSettings(
     { mode: 'hybrid', redis_host: 'redis.internal', redis_db: 2 },
     8,
-    { token: 'secret-token', tenantSlug: 'tenant-beta' }
+    { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'tenant-beta' }
   );
 
   assert.equal(updated.schemaVersion, 9);
@@ -224,7 +227,7 @@ test('updateCacheSettings serializes payload and returns merged settings', async
     redis_host: 'redis.internal',
     redis_db: 2
   });
-  assert.equal(calledToken, 'secret-token');
+  assert.equal(calledSession, '11111111-1111-4111-8111-111111111111');
   assert.equal(calledTenant, 'tenant-beta');
 });
 

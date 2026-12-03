@@ -1,17 +1,16 @@
 'use client';
 
-import type { MessageKey, MessageArgs } from '../messages';
+import type { MessageKey } from '../messages';
 
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
-import { useSession } from 'next-auth/react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/shared/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { targetTitle, type RecordView } from '../model';
 import {
   createDraft,
@@ -23,25 +22,19 @@ import {
 
 export function RecordEditor({
   initial,
-  actor,
-  tenantId,
-  closeHref
+  scopeKey,
+  closeHref,
+  onChanged
 }: {
   initial: RecordView | null;
-  actor: string | null;
-  tenantId: string | null;
+  scopeKey: string;
   closeHref: string;
+  onChanged: () => void;
 }) {
-  const t = useTranslations<MessageKey, MessageArgs>('__ROUTE__');
+  const t = useTranslations('__ROUTE__');
   const locale = useLocale();
-  const router = useRouter();
-  const { data } = useSession();
-  const authorized = Boolean(
-    actor &&
-    tenantId &&
-    data?.user?.id === actor &&
-    data?.user?.tenantId === tenantId
-  );
+  const { scope } = useDashboardSessionScope();
+  const requestScope = scope?.key === scopeKey ? scope : null;
   const [record, setRecord] = useState(initial);
   const [language, setLanguage] = useState(initial?.requestedLocale ?? locale);
   const [title, setTitle] = useState(initial ? targetTitle(initial) : '');
@@ -53,13 +46,13 @@ export function RecordEditor({
   const dirty = title !== (record ? targetTitle(record) : '');
 
   async function perform(kind: 'load' | 'reload' | 'save' | 'publication') {
-    if (!authorized || pending.current) return;
+    if (!requestScope || pending.current) return;
     if (reloadRequired && (kind === 'save' || kind === 'publication')) return;
     const write = kind === 'save' || kind === 'publication';
     const opts = {
-      token: data?.user?.rustokToken,
-      tenantSlug: data?.user?.tenantSlug,
-      tenantId,
+      expectedSessionId: requestScope.sessionId,
+      tenantSlug: requestScope.tenantSlug,
+      tenantId: requestScope.tenantId,
       locale
     };
     const target = language.trim();
@@ -113,7 +106,7 @@ export function RecordEditor({
       setReloadRequired(false);
       if (write) {
         setSaved(true);
-        router.refresh();
+        onChanged();
       }
     } catch (error) {
       switch (errorCode(error)) {
@@ -141,7 +134,7 @@ export function RecordEditor({
     }
   }
 
-  if (!authorized) return null;
+  if (!requestScope) return null;
   return (
     <section className='space-y-4 rounded-lg border p-4'>
       <div className='flex items-center justify-between'>

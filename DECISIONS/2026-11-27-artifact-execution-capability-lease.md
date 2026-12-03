@@ -15,7 +15,7 @@ artifact may attempt capability calls after the original session, role grant,
 installation, readiness or capability policy changes. Worker callbacks may run
 outside the original task-local request scope.
 
-## Decision and ownership
+## Decision
 
 The server's composed artifact executor registers a non-renewable host-only
 lease for each host-generated execution ID. It binds the complete sandbox
@@ -31,7 +31,13 @@ event/schedule/hook and owner lifecycle/data-upgrade dispatch retain their
 own admission contracts; actor attribution cannot become user authorization.
 No bearer token, session evidence, or host lease is sent to guest or worker.
 
-## Invariants and concurrency
+## Sources of truth and ownership
+
+The host owns the live execution lease. Modules owns installation, grant, effective-policy and
+readiness evidence. Auth and RBAC own session and actor authority. A successful lease check
+permits only the declared owner call.
+
+## Invariants
 
 Before a capability reaches its owner, require a matching active lease, declared
 binding capability, current exact installation/grant, tenant policy/readiness
@@ -178,7 +184,12 @@ cached operator projections are not wired to this durable gate in this step.
 Drain old serving nodes and leases before relying on migration 000097;
 downgrade is denied. Direct administrative SQL is not an authorized writer.
 
-## Cross-owner transaction lock order (first integration)
+## Non-goals
+
+The lease provides no cancellation guarantee for an owner operation that already passed
+admission. It does not authorize raw host resources or grant automatic guest replay.
+
+## Data, transaction, and concurrency boundary
 
 For the Auth/RBAC and artifact serving/security/lifecycle seams examined here,
 the canonical order, omitting gates not required by a particular operation, is:
@@ -276,13 +287,19 @@ PostgreSQL contention regressions are authored but not executed.
 Coordinate reconciliation and installation writer rollout; do not infer
 production deadlock freedom from the authored tests.
 
-## Context, events and migration
+## Context dimensions
 
 Tenant, actor, phase, binding, release/installation, capability, execution ID,
 trace and idempotency identity remain bound. Non-HTTP channel policy inputs and the maintenance operator transport still require owner wiring. Locale, currency and timezone do not
 participate. The lease is not an event or durable record; existing audit and
 idempotency/reconciliation semantics remain unchanged. Migration 000095 adds
 a nonnegative selection generation to the permanent activation lock row.
+Migration 000107 preserves that row and its identity against ordinary SQL
+removal and reset, permits only unchanged or exact successor generations,
+and makes PostgreSQL platform fence DML share the nonwaiting advisory gate.
+SQLite fence reservation and registry triggers insert only absent rows;
+old writers must be drained before cutover. Direct exact advances may
+invalidate evidence but cannot restore a prior generation. Source tests unrun.
 Existing rows and absent rows start at zero; this is a cutover baseline, not
 historical continuity evidence. Drain old leases, stop old lifecycle writers,
 apply the migration and deploy writers/consumers together; old writers do
@@ -290,7 +307,12 @@ not advance the counter. Downgrade is denied. No RPC schema change is needed.
 Non-server compositions retain their explicit owner
 contracts and are not claimed covered by this lease.
 
-## Failure semantics and non-goals
+## Events and projections
+
+Execution and capability audit evidence is correlated by the host execution identity. The lease
+is live state and is not restored from status or audit projections.
+
+## Failure semantics
 
 A pre-launch denial prevents execution. A post-launch denial may follow already
 committed guest effects; it is an ambiguous outcome, not authorization to
@@ -298,6 +320,18 @@ auto-replay. This decision does not promise cancellation of already-admitted
 external calls, atomic domain effect authorization, durable lease recovery,
 or immediate interruption of capability-free computation. The next boundary
 is owner-transaction effect fencing, including independent service transports.
+
+## Migration and cutover
+
+Enable only the reviewed bindings after the applicable authority generations and owner adapters
+are installed. Restart abandons volatile leases. Durable installation and audit evidence keeps
+its existing owner.
+
+## Alternatives considered
+
+Checking authority only at launch leaves long-running callbacks admissible after revocation.
+Reusing a process-wide guest credential cannot bind a call to a specific execution and
+capability.
 
 ## Verification
 
@@ -322,3 +356,60 @@ metadata-only heartbeat writes. Existing FK actions remain authoritative;
 missing or invisible parents reject, and 55P03 requires a fresh transaction.
 This does not certify arbitrary SQL, other owner receipts, or full Auth/RBAC
 lock ordering.
+
+### Registry witness effect integrity (2026-12-01)
+
+The existing PostgreSQL BEFORE gate/AFTER witness order is retained. Migration
+`m20261201_000218_require_registry_witness_effect` refuses a release change if a required platform fence insert or witness insert/update is suppressed. It verifies the returned PostgreSQL successor, rejects active RLS on the internal fence/witness tables and checks SQLite row effects under the serialized writer. Missing/invalid live witnesses block migration rather than being reseeded. This does not reconstruct already lost history, prohibit all maintenance DML, or prove global lock freedom. Regression sources unrun.
+
+## All activation scopes share the platform gate (2026-12-01)
+
+The canonical activation owner reserves the UPSERT's PostgreSQL relation mode
+(ROW EXCLUSIVE NOWAIT) and any existing exact fence row (FOR UPDATE NOWAIT)
+after the platform advisory gate. This prevents a maintenance table/tuple
+lock from introducing a late wait beneath the slug. Active RLS on the fence
+relation is rejected. Migration `m20261201_000220_fence_all_activation_scopes` extends the existing nonblocking
+platform advisory guard to raw tenant fence INSERT/UPDATE as well: a first
+birth cannot wait on a tenant unique key while holding an uncoordinated
+scope. Normal canonical callers still wait for the platform advisory gate;
+only late relation/tuple contention fails immediately. Roll back the complete
+transaction before retrying. No generation reset or SQLite behavior change.
+Drain old writers before migration. This does not certify global deadlock
+freedom or protect privileged DDL. PostgreSQL source regression unrun.
+
+## Direct artifact grant continuity (2026-12-01)
+
+A live direct-session execution lease now retains the RBAC durable permission
+generation observed with its exact installation/scope/release binding key
+under the existing credential, user and role fences. Every subsequent direct
+preflight and postflight requires both the original key and the same generation.
+SQL effect admission compares the same witness on the effect transaction before
+slug/domain locks; existing role and credential locks retain relevant grant
+and membership authority until settlement. The generation observation reserves
+only ACCESS SHARE NOWAIT and rejects active PostgreSQL RLS; it does not lock
+the global row, advance the watermark or wait under the role fences. A revoke
+and regrant cannot renew an existing lease even if the same key returns.
+Unrelated tenant/static RBAC changes conservatively invalidate direct leases;
+no automatic replay or renewal. Background and lifecycle owner admission is
+unchanged. This is not a database-incarnation witness, does not retroactively
+undo external effects, and relies on the existing ordinary-DML generation
+coupling. SQLite regression source authored, unrun.
+
+## Security epoch visibility and storage (2026-12-01)
+
+The shared and exclusive commit fences require PostgreSQL READ COMMITTED and
+complete singleton visibility after their existing NOWAIT relation admission.
+An active RLS policy is not a complete global authority, even when it permits
+the singleton. Generic epoch reads and advances check visibility in their
+own SQL statement, avoiding an independent pool checkout; ordinary snapshot
+reads may still use snapshot isolation and are not commit fences. SQLite reads
+and writer reservations reject non-integer storage before modifying a row.
+The existing exact-successor, exhaustion and slug-before-epoch contracts remain;
+ordinary epoch row serialization is intentionally blocking. No migration or
+new counter. PostgreSQL isolation/RLS and SQLite corrupt-storage regression
+sources are unrun; the RLS test requires role creation privileges.
+
+## Consequences
+
+Every owner call receives fresh authority checks. When the decision is uncertain after launch,
+operators must reconcile the original execution and its effects before issuing a new command.

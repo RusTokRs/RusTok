@@ -7,7 +7,7 @@ use crate::app::modules::module_navigation_entries;
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::use_admin_locale;
 use crate::widgets::app_shell::core::{
-    NavChild, build_module_nav_groups, href_is_active, module_group_icon,
+    NavChild, build_module_nav_groups, can_inspect_rbac, href_is_active, module_group_icon,
 };
 
 #[component]
@@ -18,7 +18,9 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     let enabled_modules = use_enabled_modules();
 
     let module_nav_groups = Signal::derive(move || {
-        let enabled = enabled_modules.get();
+        let mut enabled = enabled_modules.get();
+        // RBAC has its own permission-gated navigation entry below.
+        enabled.remove("rbac");
         build_module_nav_groups(
             module_navigation_entries(),
             &enabled,
@@ -161,6 +163,13 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                     .into_any()
                 }}
 
+                <Show when=move || {
+                    enabled_modules.get().contains("rbac")
+                        && current_user.get().is_some_and(|user| can_inspect_rbac(&user.permissions))
+                }>
+                    <NavLink sidebar_open=sidebar_open href="/modules/rbac" icon="users" label="RBAC" />
+                </Show>
+
                 <div class="pt-3">
                     <Show when=move || sidebar_open.get()>
                         <NavGroupLabel label=move || i18n.translate("app.nav.group.account").to_string() />
@@ -228,17 +237,64 @@ fn NavContainer(
             .any(|child| href_is_active(&path, module_query.as_deref(), &child.href))
     });
     let is_open = Memo::new(move |_| sidebar_open.get() && (expanded.get() || is_active.get()));
+    let container_class = move || {
+        format!(
+            "flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {} {}",
+            if sidebar_open.get() {
+                ""
+            } else {
+                "justify-center"
+            },
+            if is_active.get() {
+                "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+            } else {
+                "text-sidebar-foreground/80"
+            }
+        )
+    };
+    let render_children = move || {
+        view! {
+            <div class="ml-4 space-y-1 border-l border-sidebar-border/70 pl-2">
+                {children
+                    .get_value()
+                    .into_iter()
+                    .map(|child| view! {
+                        <NavLink
+                            sidebar_open=Signal::derive(move || true)
+                            href=child.href
+                            icon="dot"
+                            label=child.label
+                        />
+                    })
+                    .collect_view()}
+            </div>
+        }
+    };
+
+    #[cfg(feature = "ssr")]
+    if use_context::<rustok_ui_transport::UiTransportPath>()
+        == Some(rustok_ui_transport::UiTransportPath::Graphql)
+    {
+        return view! {
+            <details class="group space-y-1" open=move || is_active.get()>
+                <summary title=move || label_for_title.get() class=container_class>
+                    <NavIcon d=icon />
+                    <span class="truncate">{move || label_for_button.get()}</span>
+                    <span class="ml-auto inline-flex h-4 w-4 items-center justify-center group-open:rotate-90">
+                        <NavIcon d="chevron" />
+                    </span>
+                </summary>
+                {render_children}
+            </details>
+        }.into_any();
+    }
 
     view! {
         <div class="space-y-1">
             <button
                 type="button"
                 title=move || label_for_title.get()
-                class=move || format!(
-                    "flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {} {}",
-                    if sidebar_open.get() { "" } else { "justify-center" },
-                    if is_active.get() { "bg-sidebar-accent text-sidebar-accent-foreground font-medium" } else { "text-sidebar-foreground/80" }
-                )
+                class=container_class
                 on:click=move |_| set_expanded(expanded, !expanded.get())
             >
                 <NavIcon d=icon />
@@ -256,25 +312,10 @@ fn NavContainer(
                 </span>
             </button>
             <Show when=move || is_open.get()>
-                <div class="ml-4 space-y-1 border-l border-sidebar-border/70 pl-2">
-                    {children
-                        .get_value()
-                        .into_iter()
-                        .map(|child| {
-                            view! {
-                                <NavLink
-                                    sidebar_open=Signal::derive(move || true)
-                                    href=child.href
-                                    icon="dot"
-                                    label=child.label
-                                />
-                            }
-                        })
-                        .collect_view()}
-                </div>
+                {render_children}
             </Show>
         </div>
-    }
+    }.into_any()
 }
 
 #[component]

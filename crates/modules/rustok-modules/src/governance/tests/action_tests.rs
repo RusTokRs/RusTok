@@ -95,10 +95,16 @@ async fn release_yank_persists_release_and_audit_fact_together() {
         .await
         .expect("yank release");
     assert!(!previous_authority.is_current(&database).await.unwrap());
-    let authority = crate::ArtifactRegistryExecutionAuthority::capture(&database, &ArtifactReleaseRef {
-        slug: "sample_module".into(), version: "1.0.0".into(),
-        digest: format!("sha256:{}", "a".repeat(64)),
-    }).await.unwrap();
+    let authority = crate::ArtifactRegistryExecutionAuthority::capture(
+        &database,
+        &ArtifactReleaseRef {
+            slug: "sample_module".into(),
+            version: "1.0.0".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        },
+    )
+    .await
+    .unwrap();
     service
         .yank_release(command.clone())
         .await
@@ -246,10 +252,16 @@ async fn release_unyank_is_a_separate_idempotent_transition() {
         .expect("un-yank release");
     assert_eq!(result.status, "active");
     assert!(!previous_authority.is_current(&database).await.unwrap());
-    let authority = crate::ArtifactRegistryExecutionAuthority::capture(&database, &ArtifactReleaseRef {
-        slug: "sample_module".into(), version: "1.0.0".into(),
-        digest: format!("sha256:{}", "a".repeat(64)),
-    }).await.unwrap();
+    let authority = crate::ArtifactRegistryExecutionAuthority::capture(
+        &database,
+        &ArtifactReleaseRef {
+            slug: "sample_module".into(),
+            version: "1.0.0".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        },
+    )
+    .await
+    .unwrap();
     service
         .unyank_release(command)
         .await

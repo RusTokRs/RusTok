@@ -10,7 +10,9 @@ pub struct Model {
     pub revision: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    // @publication
     pub published_at: Option<DateTimeWithTimeZone>,
+    // @end-publication
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

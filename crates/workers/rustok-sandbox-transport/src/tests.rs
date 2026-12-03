@@ -341,7 +341,7 @@ async fn worker_disconnect_aborts_without_an_in_process_fallback() {
         .register_isolated_worker(GrpcRhaiExecutor::from_channel(channel))
         .expect("register worker");
     server.abort();
-    let _ = server.await;
+    drop(server.await);
     let error = SandboxRuntime::new(executors, Arc::new(EchoBroker))
         .execute(request())
         .await

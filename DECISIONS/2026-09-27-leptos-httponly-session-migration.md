@@ -83,3 +83,15 @@ End-to-end browser tests verify that tokens are not exposed to JavaScript and se
 ## Consequences
 
 Eliminates XSS-based credential theft via JavaScript storage inspection. Requires server-side session management and CSRF protection for cookie-based browser mutations.
+
+## Composed HTTP host cookie enforcement (2026-12-01)
+
+The server host enforces Secure monotonically on all emitted Set-Cookie
+fields using its existing production and trusted-proxy policy, independently
+of the Leptos UI adapter's local cookie formatting. This includes embedded
+storefront refresh rotation, native server functions and deletion cookies.
+Preserve cookie values, other attributes and field order; mark values
+sensitive. Never remove an existing Secure flag. Standalone UI servers
+remain outside this host guard and require separate deployment verification.
+This does not confer native authorization on a UI snapshot or replace CSRF
+protection. Source regressions are unrun.

@@ -26,8 +26,9 @@ use rustok_events::{
     CHECKOUT_OPERATION_PARK_REASON_MANUAL_RECONCILIATION as PARK_REASON_MANUAL_RECONCILIATION,
     CheckoutOperationEvent,
 };
+use rustok_order::{OrderError, OrderService};
 use rustok_outbox::TransactionalEventBus;
-use rustok_payment::{PaymentError, PaymentProviderOperationJournal};
+use rustok_payment::{PaymentError, PaymentProviderOperationJournal, PaymentService};
 
 use crate::entities::{checkout_operation, checkout_reconciliation_action};
 
@@ -2000,11 +2001,14 @@ async fn ensure_order_tenant(
             "tenant_id and order_id must not be nil UUID".to_string(),
         ));
     }
-    let found = rustok_order::entities::order::Entity::find_by_id(order_id)
-        .filter(rustok_order::entities::order::Column::TenantId.eq(tenant_id))
-        .one(db)
-        .await?;
-    if found.is_none() {
+    let found = OrderService::order_exists_for_tenant_with_db(db, tenant_id, order_id)
+        .await
+        .map_err(|error| match error {
+            OrderError::Database(db_error) => CheckoutOperationError::Database(db_error),
+            OrderError::Validation(message) => CheckoutOperationError::Validation(message),
+            other => CheckoutOperationError::Conflict(other.to_string()),
+        })?;
+    if !found {
         return Err(CheckoutOperationError::Validation(format!(
             "checkout operation cannot bind order {order_id}: it does not belong to tenant {tenant_id}"
         )));
@@ -2022,12 +2026,15 @@ async fn ensure_payment_collection_tenant(
             "tenant_id and payment_collection_id must not be nil UUID".to_string(),
         ));
     }
-    let found =
-        rustok_payment::entities::payment_collection::Entity::find_by_id(payment_collection_id)
-            .filter(rustok_payment::entities::payment_collection::Column::TenantId.eq(tenant_id))
-            .one(db)
-            .await?;
-    if found.is_none() {
+    let found = PaymentService::new(db.clone())
+        .collection_exists_for_tenant(tenant_id, payment_collection_id)
+        .await
+        .map_err(|error| match error {
+            PaymentError::Database(db_error) => CheckoutOperationError::Database(db_error),
+            PaymentError::Validation(message) => CheckoutOperationError::Validation(message),
+            other => CheckoutOperationError::Conflict(other.to_string()),
+        })?;
+    if !found {
         return Err(CheckoutOperationError::Validation(format!(
             "checkout operation cannot bind payment collection {payment_collection_id}: it does not belong to tenant {tenant_id}"
         )));

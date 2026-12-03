@@ -39,6 +39,7 @@ const serverCargo = read("apps/server/Cargo.toml");
 const services = read("apps/server/src/services/mod.rs");
 const deployment = read("apps/server/src/services/product_catalog_deployment.rs");
 const bootstrap = read("apps/server/src/services/server_bootstrap.rs");
+const appRuntime = read("apps/server/src/services/app_runtime.rs");
 const composition = read("apps/server/src/services/commerce_provider_runtime.rs");
 const registrySource = read("crates/modules/rustok-product/contracts/product-fba-registry.json");
 const plan = read("crates/modules/rustok-product/docs/implementation-plan.md");
@@ -123,16 +124,20 @@ forbidAll(deployment, [
 ], "server Product catalog fail-closed deployment");
 
 requireAll(bootstrap, [
-  "configure_product_catalog_deployment(&runtime_ctx).await?;",
-  "bootstrap_app_runtime(runtime_ctx.clone(), auth_config.clone()).await?;",
-], "server bootstrap Product deployment");
-const configureIndex = bootstrap.indexOf(
-  "configure_product_catalog_deployment(&runtime_ctx).await?;",
+  "bootstrap_app_runtime_inner(runtime_ctx.clone(), auth_config.clone()).await?;",
+], "server router must use the shared app runtime bootstrap");
+requireAll(appRuntime, [
+  "bootstrap_app_runtime_inner(runtime_ctx, auth_config).await?;",
+], "standalone app must use the shared app runtime bootstrap");
+const sharedBootstrap = appRuntime.slice(
+  appRuntime.indexOf("pub(super) async fn bootstrap_app_runtime_inner("),
 );
-const bootstrapIndex = bootstrap.indexOf(
-  "bootstrap_app_runtime(runtime_ctx.clone(), auth_config.clone()).await?;",
+const configureIndex = sharedBootstrap.search(
+  /let Some\(product_catalog_result\)\s*=\s*await_worker_startup_or_stop\(\s*&stop,\s*configure_product_catalog_deployment\(&runtime_ctx\)\s*,?\s*\)\s*\.await/,
 );
-if (!(configureIndex >= 0 && bootstrapIndex >= 0 && configureIndex < bootstrapIndex)) {
+const admissionIndex = sharedBootstrap.indexOf("product_catalog_result?;");
+const composeIndex = sharedBootstrap.indexOf("build_shared_runtime_extensions_with_host_providers(");
+if (!(configureIndex >= 0 && configureIndex < admissionIndex && admissionIndex < composeIndex)) {
   failures.push("server bootstrap must configure Product deployment before app runtime composition");
 }
 

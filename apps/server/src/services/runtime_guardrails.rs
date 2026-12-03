@@ -81,13 +81,15 @@ pub async fn collect_runtime_guardrail_snapshot(
             RuntimeGuardrailStatus::Critical,
         );
     }
-    observe_worker(
-        &mut snapshot,
-        "Flex field-definition durable cache reconciliation",
-        ctx.shared_get::<FieldDefinitionCacheGenerationReconciliationHandle>()
-            .map(|handle| handle.is_ready()),
-        RuntimeGuardrailStatus::Critical,
-    );
+    if ctx.settings().runtime.serves_http() {
+        observe_worker(
+            &mut snapshot,
+            "Flex field-definition durable cache reconciliation",
+            ctx.shared_get::<FieldDefinitionCacheGenerationReconciliationHandle>()
+                .map(|handle| handle.is_ready()),
+            RuntimeGuardrailStatus::Critical,
+        );
+    }
     observe_worker(
         &mut snapshot,
         "RBAC cache invalidation runtime",
@@ -109,13 +111,15 @@ pub async fn collect_runtime_guardrail_snapshot(
             .map(|handle| handle.is_running()),
         RuntimeGuardrailStatus::Degraded,
     );
-    observe_worker(
-        &mut snapshot,
-        "field definition cache invalidation consumer",
-        ctx.shared_get::<FieldDefinitionCacheInvalidationHandle>()
-            .map(|handle| handle.is_running()),
-        RuntimeGuardrailStatus::Degraded,
-    );
+    if ctx.settings().runtime.serves_http() {
+        observe_worker(
+            &mut snapshot,
+            "field definition cache invalidation consumer",
+            ctx.shared_get::<FieldDefinitionCacheInvalidationHandle>()
+                .map(|handle| handle.is_running()),
+            RuntimeGuardrailStatus::Degraded,
+        );
+    }
     apply_rollout_status(&mut snapshot);
     snapshot
 }
@@ -282,6 +286,25 @@ mod tests {
         apply_rollout_status(&mut observe);
         assert_eq!(observe.observed_status, RuntimeGuardrailStatus::Critical);
         assert_eq!(observe.status, RuntimeGuardrailStatus::Degraded);
+    }
+
+    #[tokio::test]
+    async fn worker_mode_does_not_require_graphql_owned_cache_workers() {
+        use crate::common::settings::{RuntimeHostMode, RustokSettings};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("guardrail test database");
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::Worker;
+        let ctx = ServerRuntimeContext::new(db, settings);
+        let snapshot = collect_runtime_guardrail_snapshot(&ctx).await;
+
+        assert!(!snapshot.reasons.iter().any(|reason| {
+            reason.contains("Flex field-definition durable cache reconciliation")
+                || reason.contains("field definition cache invalidation consumer")
+        }));
     }
 
     #[test]

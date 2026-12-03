@@ -9,17 +9,126 @@ use crate::services::app_lifecycle::{
     ServerBootstrapInitializationLock, connect_runtime_workers_with_runtime,
 };
 use crate::services::app_router::compose_application_router;
-use crate::services::app_runtime::bootstrap_app_runtime;
+use crate::services::app_runtime::bootstrap_app_runtime_inner;
 use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::channel_cache_invalidation::start_channel_cache_invalidation_listener;
-use crate::services::product_catalog_deployment::configure_product_catalog_deployment;
 #[cfg(feature = "mod-product")]
 use crate::services::product_index_refresh_worker;
-use crate::services::profile_media_public_image_deployment::configure_profile_media_public_image_deployment;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::rbac_invalidation_generation::start_rbac_invalidation_generation_watchdog;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+
+// The outer bootstrap mutex serializes phases, but does not itself make
+// replay safe. A failed or cancelled phase may have published services or
+// started workers; never construct a second generation in the same context.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BootstrapStatus {
+    #[default]
+    Fresh,
+    Starting,
+    ContextReady,
+    RuntimeReady,
+    RouterReady,
+    Failed,
+}
+
+#[derive(Clone, Default)]
+struct BootstrapProgress(std::sync::Arc<std::sync::Mutex<BootstrapStatus>>);
+
+#[derive(Clone, Copy)]
+pub(super) enum BootstrapPhase {
+    Context,
+    Runtime,
+    Router,
+}
+
+pub(super) struct BootstrapAttempt {
+    progress: BootstrapProgress,
+    target: BootstrapStatus,
+    completed: bool,
+}
+
+impl BootstrapAttempt {
+    /// Call while holding ServerBootstrapInitializationLock. No async work
+    /// occurs under the progress mutex, including during cancellation.
+    pub(super) fn begin(ctx: &ServerRuntimeContext, phase: BootstrapPhase) -> Result<Self> {
+        let progress = ctx.shared_get_or_insert_with(BootstrapProgress::default);
+        let target = match phase {
+            BootstrapPhase::Context => BootstrapStatus::ContextReady,
+            BootstrapPhase::Runtime => BootstrapStatus::RuntimeReady,
+            BootstrapPhase::Router => BootstrapStatus::RouterReady,
+        };
+        {
+            let mut status = progress
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let allowed = match phase {
+                BootstrapPhase::Context => *status == BootstrapStatus::Fresh,
+                BootstrapPhase::Runtime | BootstrapPhase::Router => {
+                    matches!(
+                        *status,
+                        BootstrapStatus::Fresh | BootstrapStatus::ContextReady
+                    )
+                }
+            };
+            if !allowed {
+                return Err(crate::error::Error::Message(
+                    "runtime bootstrap has already started or completed; use a fresh runtime context"
+                        .to_string(),
+                ));
+            }
+            *status = BootstrapStatus::Starting;
+        }
+        Ok(Self {
+            progress,
+            target,
+            completed: false,
+        })
+    }
+
+    pub(super) fn complete(mut self) {
+        *self
+            .progress
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = self.target;
+        self.completed = true;
+    }
+}
+
+impl Drop for BootstrapAttempt {
+    fn drop(&mut self) {
+        if !self.completed {
+            *self
+                .progress
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = BootstrapStatus::Failed;
+        }
+    }
+}
+
+/// Standalone lower-level callers may construct contexts without host
+/// bootstrap. Only report an observed incomplete/failed bootstrap attempt.
+pub(crate) fn bootstrap_readiness_failure(ctx: &ServerRuntimeContext) -> Option<&'static str> {
+    let progress = ctx.shared_get::<BootstrapProgress>()?;
+    let status = *progress
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match status {
+        BootstrapStatus::Starting => Some("runtime bootstrap is in progress"),
+        BootstrapStatus::ContextReady => Some("application runtime bootstrap has not completed"),
+        BootstrapStatus::Failed => {
+            Some("runtime bootstrap failed or was cancelled; restart required")
+        }
+        BootstrapStatus::Fresh | BootstrapStatus::RuntimeReady | BootstrapStatus::RouterReady => {
+            None
+        }
+    }
+}
 
 /// Runs host-independent startup validation and one-time initialization.
 pub async fn initialize_server_context(
@@ -36,6 +145,7 @@ pub async fn initialize_server_context(
             "server shutdown started before runtime initialization".to_string(),
         ));
     };
+    let attempt = BootstrapAttempt::begin(runtime_ctx, BootstrapPhase::Context)?;
     check_production_environment(
         mac_root,
         database_uri,
@@ -69,6 +179,7 @@ pub async fn initialize_server_context(
             "server shutdown started during runtime initialization".to_string(),
         ));
     }
+    attempt.complete();
     Ok(())
 }
 
@@ -142,20 +253,20 @@ pub(crate) fn check_production_environment(
         }
         Err(std::env::VarError::NotUnicode(_)) => {
             return Err(crate::error::Error::Message(
-                "FATAL: RUSTOK_DEV_SEED_PASSWORD must be valid UTF-8 in production."
-                    .to_string(),
+                "FATAL: RUSTOK_DEV_SEED_PASSWORD must be valid UTF-8 in production.".to_string(),
             ));
         }
         _ => {}
     }
 
-    if let Some((variable, password)) = configured_superadmin_password() {
+    if let Some((variable, password)) = configured_superadmin_password()? {
         let trimmed_password = password.trim();
         if known_sample_superadmin_password(trimmed_password).is_some()
-            || trimmed_password.len() < 8
+            || trimmed_password.chars().count() < crate::auth::DEFAULT_MIN_PASSWORD_LENGTH_CHARS
         {
             return Err(crate::error::Error::Message(format!(
-                "FATAL: env var {variable} contains a weak or known sample superadmin password. Set a unique secret of at least 8 characters before starting the release build."
+                "FATAL: env var {variable} contains a weak or known sample superadmin password. Set a unique secret of at least {} characters before starting the release build.",
+                crate::auth::DEFAULT_MIN_PASSWORD_LENGTH_CHARS
             )));
         }
     }
@@ -207,35 +318,57 @@ pub(crate) fn sample_database_credentials_pattern(uri: &str) -> Option<&'static 
         "sqlite:",
         "localhost:5432/rustok_dev",
         "127.0.0.1:5432/rustok_dev",
-        ".example.com",
-        ".example.net",
-        ".example.org",
-        ".example",
-        ".invalid",
-        ".test",
     ];
     let normalized = uri.trim().to_ascii_lowercase();
-    known_placeholder_fragment(&normalized).or_else(|| {
-        SAMPLE_PATTERNS
-            .iter()
-            .copied()
-            .find(|pattern| normalized.contains(pattern))
-    })
+    known_placeholder_fragment(&normalized)
+        .or_else(|| {
+            SAMPLE_PATTERNS
+                .iter()
+                .copied()
+                .find(|pattern| normalized.contains(pattern))
+        })
+        .or_else(|| {
+            let host = url::Url::parse(uri.trim())
+                .ok()?
+                .host_str()?
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
+            let reserved_domain = [
+                ("example.com", ".example.com"),
+                ("example.net", ".example.net"),
+                ("example.org", ".example.org"),
+            ]
+            .into_iter()
+            .find_map(|(suffix, pattern)| {
+                (host == suffix || host.ends_with(&format!(".{suffix}"))).then_some(pattern)
+            });
+            reserved_domain.or_else(|| match host.rsplit('.').next()? {
+                "example" => Some(".example"),
+                "invalid" => Some(".invalid"),
+                "test" => Some(".test"),
+                _ => None,
+            })
+        })
 }
 
-fn configured_superadmin_password() -> Option<(&'static str, String)> {
-    for key in [
-        "SUPERADMIN_PASSWORD",
-        "SEED_ADMIN_PASSWORD",
-    ] {
-        if let Ok(value) = std::env::var(key) {
-            let value = value.trim().to_string();
-            if !value.is_empty() {
-                return Some((key, value));
+fn configured_superadmin_password() -> Result<Option<(&'static str, String)>> {
+    for key in ["SUPERADMIN_PASSWORD", "SEED_ADMIN_PASSWORD"] {
+        match std::env::var(key) {
+            Ok(value) => {
+                let value = value.trim().to_string();
+                if !value.is_empty() {
+                    return Ok(Some((key, value)));
+                }
+            }
+            Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(crate::error::Error::Message(format!(
+                    "FATAL: env var {key} must be valid UTF-8 in production."
+                )));
             }
         }
     }
-    None
+    Ok(None)
 }
 
 pub(crate) fn known_sample_superadmin_password(password: &str) -> Option<&'static str> {
@@ -277,31 +410,15 @@ pub async fn bootstrap_application_router(
             "server shutdown started before application router bootstrap".to_string(),
         ));
     };
+    // Reject conflicting caller input before claiming a generation or
+    // publishing services. An invalid settings argument does not consume
+    // the bootstrap generation.
+    runtime_ctx.require_matching_settings(&rustok_settings)?;
+    let attempt = BootstrapAttempt::begin(&runtime_ctx, BootstrapPhase::Router)?;
+    let settings_snapshot = runtime_ctx.bind_router_settings_snapshot(settings_snapshot)?;
     tracing::info!("RusTok application bootstrap started");
 
-    let Some(product_catalog_result) =
-        await_worker_startup_or_stop(&stop, configure_product_catalog_deployment(&runtime_ctx))
-            .await
-    else {
-        return Err(crate::error::Error::Message(
-            "server shutdown started during product catalog deployment bootstrap".to_string(),
-        ));
-    };
-    product_catalog_result?;
-
-    let Some(profile_media_result) = await_worker_startup_or_stop(
-        &stop,
-        configure_profile_media_public_image_deployment(&runtime_ctx),
-    )
-    .await
-    else {
-        return Err(crate::error::Error::Message(
-            "server shutdown started during profile media deployment bootstrap".to_string(),
-        ));
-    };
-    profile_media_result?;
-
-    let runtime = bootstrap_app_runtime(runtime_ctx.clone(), auth_config.clone()).await?;
+    let runtime = bootstrap_app_runtime_inner(runtime_ctx.clone(), auth_config.clone()).await?;
     if stop.is_stopping() {
         return Err(crate::error::Error::Message(
             "server shutdown started after application runtime bootstrap".to_string(),
@@ -313,9 +430,9 @@ pub async fn bootstrap_application_router(
         router,
         runtime_ctx.clone(),
         ServerAuthRuntime::new(runtime_ctx.clone(), auth_config),
-        settings_snapshot,
+        settings_snapshot.as_ref().clone(),
         runtime,
-        &rustok_settings,
+        runtime_ctx.settings(),
     )?;
     if stop.is_stopping() {
         return Err(crate::error::Error::Message(
@@ -403,6 +520,7 @@ pub async fn bootstrap_application_router(
         ));
     }
     tracing::info!("RusTok runtime workers connected");
+    attempt.complete();
     Ok(router)
 }
 
@@ -418,7 +536,7 @@ mod tests {
 
     struct EnvGuard {
         _guard: std::sync::MutexGuard<'static, ()>,
-        vars: Vec<(&'static str, Option<String>)>,
+        vars: Vec<(&'static str, Option<std::ffi::OsString>)>,
     }
 
     impl EnvGuard {
@@ -426,7 +544,7 @@ mod tests {
             let guard = TEST_ENV_LOCK.lock().unwrap();
             let mut vars = Vec::new();
             for &k in keys {
-                vars.push((k, std::env::var(k).ok()));
+                vars.push((k, std::env::var_os(k)));
                 unsafe {
                     std::env::remove_var(k);
                 }
@@ -457,6 +575,105 @@ mod tests {
         "SEED_ADMIN_PASSWORD",
         "RUSTOK_DEV_SEED_PASSWORD",
     ];
+
+    #[test]
+    fn bootstrap_phase_replay_cannot_replace_published_runtime() {
+        use super::{BootstrapAttempt, BootstrapPhase, bootstrap_readiness_failure};
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let clone = ctx.clone();
+        let context = BootstrapAttempt::begin(&ctx, BootstrapPhase::Context).unwrap();
+        assert!(bootstrap_readiness_failure(&clone).is_some());
+        assert!(BootstrapAttempt::begin(&clone, BootstrapPhase::Router).is_err());
+        context.complete();
+        assert!(bootstrap_readiness_failure(&clone).is_some());
+        assert!(BootstrapAttempt::begin(&clone, BootstrapPhase::Context).is_err());
+        BootstrapAttempt::begin(&clone, BootstrapPhase::Router)
+            .unwrap()
+            .complete();
+        assert!(bootstrap_readiness_failure(&ctx).is_none());
+        for phase in [
+            BootstrapPhase::Context,
+            BootstrapPhase::Runtime,
+            BootstrapPhase::Router,
+        ] {
+            assert!(BootstrapAttempt::begin(&ctx, phase).is_err());
+        }
+        assert!(
+            bootstrap_readiness_failure(&ctx).is_none(),
+            "rejected replay must not poison the winner"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_bootstrap_is_terminal_for_all_entrypoints() {
+        use super::{BootstrapAttempt, BootstrapPhase, bootstrap_readiness_failure};
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let clone = ctx.clone();
+        let mut startup = Box::pin(async move {
+            let initialization = super::ServerBootstrapInitializationLock::ensure(&clone);
+            let _guard = initialization.lock().await;
+            let _attempt = BootstrapAttempt::begin(&clone, BootstrapPhase::Runtime).unwrap();
+            clone.shared_insert(17_u32);
+            std::future::pending::<()>().await;
+        });
+        assert!(futures_util::poll!(&mut startup).is_pending());
+        drop(startup);
+        assert!(
+            bootstrap_readiness_failure(&ctx)
+                .unwrap()
+                .contains("cancelled")
+        );
+        assert_eq!(
+            ctx.shared_get::<u32>(),
+            Some(17),
+            "published state remains owned by shutdown"
+        );
+        for phase in [
+            BootstrapPhase::Context,
+            BootstrapPhase::Runtime,
+            BootstrapPhase::Router,
+        ] {
+            assert!(BootstrapAttempt::begin(&ctx, phase).is_err());
+        }
+        let fresh = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        assert!(BootstrapAttempt::begin(&fresh, BootstrapPhase::Runtime).is_ok());
+    }
+
+    #[tokio::test]
+    async fn mismatched_router_settings_fail_before_bootstrap_publication() {
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let mut supplied = ctx.settings().clone();
+        supplied
+            .runtime
+            .request_trust
+            .trusted_proxy_cidrs
+            .push("127.0.0.1/32".into());
+        let error = super::bootstrap_application_router(
+            axum::Router::new(),
+            ctx.clone(),
+            crate::auth::test_auth_config("test-secret-must-be-at-least-32-bytes-long".into()),
+            serde_json::json!({}),
+            supplied,
+        )
+        .await
+        .expect_err("conflicting settings must fail before any bootstrap work");
+        assert!(error.to_string().contains("settings do not match"));
+        assert!(!ctx.shared_contains::<super::BootstrapProgress>());
+        assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
+        assert!(super::bootstrap_readiness_failure(&ctx).is_none());
+    }
 
     #[tokio::test]
     async fn waiting_context_initialization_exits_on_stop_without_acquiring_lock() {
@@ -605,7 +822,10 @@ mod tests {
     fn production_secret_validation_rejects_development_seed_password_variable() {
         let _env = EnvGuard::new(SUPERADMIN_ENV_KEYS);
         unsafe {
-            std::env::set_var("RUSTOK_DEV_SEED_PASSWORD", "a-strong-but-development-only-password");
+            std::env::set_var(
+                "RUSTOK_DEV_SEED_PASSWORD",
+                "a-strong-but-development-only-password",
+            );
         }
         let secret = "aB3!zY7@qW8#eR2$".repeat(5);
         let error = check_production_environment(
@@ -669,6 +889,31 @@ mod tests {
         assert!(error.to_string().contains("known sample credentials"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn production_secret_validation_rejects_non_unicode_superadmin_password() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let _env = EnvGuard::new(SUPERADMIN_ENV_KEYS);
+        unsafe {
+            std::env::set_var(
+                "SUPERADMIN_PASSWORD",
+                std::ffi::OsString::from_vec(vec![0xff]),
+            );
+        }
+        let error = check_production_environment(
+            &"aB3!zY7@qW8#eR2$".repeat(5),
+            "postgres://app:strong@db/rustok",
+            true,
+        )
+        .expect_err("non-UTF-8 superadmin secrets must fail closed");
+        assert!(
+            error
+                .to_string()
+                .contains("SUPERADMIN_PASSWORD must be valid UTF-8 in production")
+        );
+    }
+
     #[test]
     fn production_secret_validation_rejects_weak_or_short_superadmin_password() {
         let _env = EnvGuard::new(SUPERADMIN_ENV_KEYS);
@@ -681,6 +926,21 @@ mod tests {
                 .expect_err("short superadmin password must fail");
         assert!(
             error_short
+                .to_string()
+                .contains("weak or known sample superadmin password")
+        );
+
+        let multibyte_short = "🔐".repeat(crate::auth::DEFAULT_MIN_PASSWORD_LENGTH_CHARS - 1);
+        unsafe {
+            std::env::set_var("SUPERADMIN_PASSWORD", &multibyte_short);
+        }
+        let error_multibyte =
+            check_production_environment(&secret, "postgres://app:strong@db/rustok", true)
+                .expect_err(
+                    "passwords below the character limit must fail regardless of UTF-8 byte length",
+                );
+        assert!(
+            error_multibyte
                 .to_string()
                 .contains("weak or known sample superadmin password")
         );
@@ -751,6 +1011,24 @@ mod tests {
                 "postgres://app:strong@db.example.com:5432/rustok_prod"
             ),
             Some(".example.com")
+        );
+        assert_eq!(
+            sample_database_credentials_pattern("postgres://app:strong@db.test:5432/rustok_prod"),
+            Some(".test")
+        );
+        assert_eq!(
+            sample_database_credentials_pattern(
+                "postgres://app:strong@db.testnet.internal:5432/rustok_prod"
+            ),
+            None,
+            "a host label that merely starts with a reserved suffix must not be rejected"
+        );
+        assert_eq!(
+            sample_database_credentials_pattern(
+                "postgres://app:strong@db.testing:5432/rustok_prod"
+            ),
+            None,
+            "the testing label is not the reserved .test TLD"
         );
         assert_eq!(
             known_sample_superadmin_password("dev-password-123"),

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rustok_grid::{ColumnAlign, GridColumnDef};
 
 use crate::i18n::t;
@@ -21,6 +23,7 @@ pub struct RbacPermissionsSectionViewModel {
 pub struct RbacPermissionRowViewModel {
     pub module_slug: String,
     pub permission: String,
+    pub inactive: bool,
     pub roles: Vec<String>,
 }
 
@@ -32,8 +35,11 @@ pub struct RbacAdminOverviewViewModel {
     pub module_permissions: Vec<RbacModulePermissionGroup>,
 }
 
-pub fn rbac_role_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
-    vec![
+pub fn rbac_role_grid_columns(
+    locale: Option<&str>,
+    include_actions: bool,
+) -> Vec<GridColumnDef> {
+    let mut columns = vec![
         GridColumnDef::new("name", t(locale, "rbac.roles.name", "Role"))
             .width(200)
             .align(ColumnAlign::Left),
@@ -56,7 +62,40 @@ pub fn rbac_role_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
         .width(400)
         .align(ColumnAlign::Left)
         .not_sortable(),
-    ]
+    ];
+    if include_actions {
+        columns.push(
+            GridColumnDef::new("actions", t(locale, "rbac.roles.actions", "Actions"))
+                .width(170)
+                .align(ColumnAlign::Center)
+                .not_sortable(),
+        );
+    }
+    columns
+}
+
+/// Parse multiline/comma/semicolon separated editor input without duplicates.
+/// The RBAC owner still validates each permission against live actor authority.
+pub fn parse_role_permission_text(value: &str) -> Vec<String> {
+    value
+        .split(|character| matches!(character, '\n' | ',' | ';'))
+        .map(str::trim)
+        .filter(|permission| !permission.is_empty())
+        .map(ToOwned::to_owned)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Return every persisted grant for an editor, including dormant grants.
+pub fn role_permissions_for_edit(role: &RbacRoleInfo) -> Vec<String> {
+    role.permissions
+        .iter()
+        .chain(&role.inactive_permissions)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 pub fn rbac_permission_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
@@ -89,13 +128,14 @@ pub fn build_rbac_permission_rows(
         for perm in &group.permissions {
             let mut matching_roles = Vec::new();
             for role in roles {
-                if role.permissions.contains(perm) {
+                if role.permissions.contains(perm) || role.inactive_permissions.contains(perm) {
                     matching_roles.push(role.display_name.clone());
                 }
             }
             rows.push(RbacPermissionRowViewModel {
                 module_slug: group.module_slug.clone(),
                 permission: perm.clone(),
+                inactive: group.inactive_permissions.contains(perm),
                 roles: matching_roles,
             });
         }
@@ -117,6 +157,7 @@ pub fn filter_rbac_roles(roles: &[RbacRoleInfo], search: &str) -> Vec<RbacRoleIn
                 || role
                     .permissions
                     .iter()
+                    .chain(&role.inactive_permissions)
                     .any(|p| p.to_lowercase().contains(&query))
         })
         .cloned()
@@ -212,6 +253,18 @@ mod tests {
     }
 
     #[test]
+    fn role_permission_text_parser_trims_splits_and_deduplicates() {
+        assert_eq!(
+            parse_role_permission_text(" users:read,\nproducts:update ; users:read \n\norders:read "),
+            vec![
+                "orders:read".to_string(),
+                "products:update".to_string(),
+                "users:read".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn overview_view_model_formats_bootstrap_without_framework_runtime() {
         let view_model = build_rbac_admin_overview_view_model(
             Some("en"),
@@ -223,6 +276,7 @@ mod tests {
                 module_permissions: vec![RbacModulePermissionGroup {
                     module_slug: "catalog".to_string(),
                     permissions: vec!["catalog.read".to_string()],
+                    inactive_permissions: Vec::new(),
                 }],
                 roles: vec![RbacRoleInfo {
                     id: None,
@@ -231,6 +285,7 @@ mod tests {
                     description: None,
                     is_system: true,
                     permissions: vec!["settings:read".to_string()],
+                    inactive_permissions: Vec::new(),
                 }],
             },
         );
@@ -290,6 +345,28 @@ mod tests {
     }
 
     #[test]
+    fn role_editor_selection_includes_dormant_grants_without_duplicates() {
+        let role = RbacRoleInfo {
+            id: None,
+            slug: "editor".to_string(),
+            display_name: "Editor".to_string(),
+            description: None,
+            is_system: false,
+            permissions: vec!["catalog:read".to_string(), "users:read".to_string()],
+            inactive_permissions: vec!["posts:read".to_string(), "users:read".to_string()],
+        };
+
+        assert_eq!(
+            role_permissions_for_edit(&role),
+            vec![
+                "catalog:read".to_string(),
+                "posts:read".to_string(),
+                "users:read".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn filter_rbac_roles_by_name_and_permission() {
         let roles = vec![
             RbacRoleInfo {
@@ -299,6 +376,7 @@ mod tests {
                 description: None,
                 is_system: true,
                 permissions: vec!["settings:read".to_string(), "users:create".to_string()],
+                inactive_permissions: Vec::new(),
             },
             RbacRoleInfo {
                 id: None,
@@ -307,11 +385,13 @@ mod tests {
                 description: None,
                 is_system: true,
                 permissions: vec!["catalog:read".to_string()],
+                inactive_permissions: vec!["legacy:read".to_string()],
             },
         ];
 
         assert_eq!(filter_rbac_roles(&roles, "admin").len(), 1);
         assert_eq!(filter_rbac_roles(&roles, "settings").len(), 1);
+        assert_eq!(filter_rbac_roles(&roles, "legacy:read").len(), 1);
         assert_eq!(filter_rbac_roles(&roles, "nonexistent").len(), 0);
         assert_eq!(filter_rbac_roles(&roles, "").len(), 2);
     }
@@ -322,10 +402,12 @@ mod tests {
             RbacModulePermissionGroup {
                 module_slug: "users".to_string(),
                 permissions: vec!["users:create".to_string(), "users:read".to_string()],
+                inactive_permissions: vec!["users:create".to_string()],
             },
             RbacModulePermissionGroup {
                 module_slug: "catalog".to_string(),
                 permissions: vec!["catalog:read".to_string()],
+                inactive_permissions: Vec::new(),
             },
         ];
         let roles = vec![RbacRoleInfo {
@@ -334,13 +416,20 @@ mod tests {
             display_name: "Admin".to_string(),
             description: None,
             is_system: true,
-            permissions: vec!["users:create".to_string(), "catalog:read".to_string()],
+            permissions: vec!["catalog:read".to_string()],
+            inactive_permissions: vec!["users:create".to_string()],
         }];
 
         let rows = build_rbac_permission_rows(&groups, &roles);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].permission, "catalog:read");
         assert_eq!(rows[0].roles, vec!["Admin".to_string()]);
+        let dormant = rows
+            .iter()
+            .find(|row| row.permission == "users:create")
+            .unwrap();
+        assert!(dormant.inactive);
+        assert_eq!(dormant.roles, vec!["Admin".to_string()]);
 
         let filtered_mod = filter_rbac_permission_rows(&rows, "", Some("users"));
         assert_eq!(filtered_mod.len(), 2);

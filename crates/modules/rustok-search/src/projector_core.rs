@@ -8,6 +8,10 @@ use uuid::Uuid;
 use rustok_core::{Error, Result};
 use rustok_telemetry::metrics;
 
+use crate::projector::{
+    CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL, LEGACY_CHANNEL_VISIBILITY_SQL,
+};
+
 #[derive(Clone)]
 pub struct SearchProjector {
     db: DatabaseConnection,
@@ -30,7 +34,10 @@ impl SearchProjector {
 
         let stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            crate::projector::CORE_SCOPE_COUNT_SQL,
+            format!(
+                "SELECT COUNT(*) AS total FROM search_documents sd
+                 WHERE sd.tenant_id = $1 AND ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+            ),
             vec![tenant_id.into()],
         );
 
@@ -46,7 +53,10 @@ impl SearchProjector {
 
         let legacy_stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            crate::projector::PRODUCT_CHANNEL_VISIBILITY_LEGACY_COUNT_SQL,
+            format!(
+                "SELECT COUNT(*) AS total FROM search_documents sd
+                 WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL} AND {LEGACY_CHANNEL_VISIBILITY_SQL}"
+            ),
             vec![tenant_id.into()],
         );
 
@@ -86,7 +96,7 @@ impl SearchProjector {
         let result = async {
             self.delete_documents_in(
                 &tx,
-                "DELETE FROM search_documents WHERE tenant_id = $1 AND entity_type = 'node'",
+                &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL}"),
                 vec![tenant_id.into()],
             )
             .await?;
@@ -117,7 +127,7 @@ impl SearchProjector {
         let result = async {
             self.delete_documents_in(
                 &tx,
-                "DELETE FROM search_documents WHERE tenant_id = $1 AND entity_type = 'product'",
+                &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL}"),
                 vec![tenant_id.into()],
             )
             .await?;
@@ -234,17 +244,19 @@ impl SearchProjector {
         let result = async {
             self.delete_documents_in(
                 &tx,
-                r#"
-                DELETE FROM search_documents
-                WHERE tenant_id = $1
-                  AND entity_type = 'node'
-                  AND document_id IN (
+                &format!(
+                    r#"
+                DELETE FROM search_documents sd
+                WHERE sd.tenant_id = $1
+                  AND {CORE_NODE_SCOPE_SQL}
+                  AND sd.document_id IN (
                       SELECT id FROM nodes
                       WHERE tenant_id = $1
                         AND category_id = $2
                         AND deleted_at IS NULL
                   )
-                "#,
+                "#
+                ),
                 vec![tenant_id.into(), category_id.into()],
             )
             .await?;
@@ -356,7 +368,7 @@ impl SearchProjector {
     {
         self.delete_documents_in(
             conn,
-            "DELETE FROM search_documents WHERE tenant_id = $1 AND entity_type = 'node' AND document_id = $2",
+            &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL} AND sd.document_id = $2"),
             vec![tenant_id.into(), node_id.into()],
         )
         .await
@@ -374,7 +386,7 @@ impl SearchProjector {
     {
         self.delete_documents_in(
             conn,
-            "DELETE FROM search_documents WHERE tenant_id = $1 AND entity_type = 'node' AND document_id = $2 AND locale = $3",
+            &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL} AND sd.document_id = $2 AND sd.locale = $3"),
             vec![tenant_id.into(), node_id.into(), locale.to_string().into()],
         )
         .await
@@ -386,7 +398,7 @@ impl SearchProjector {
     {
         self.delete_documents_in(
             conn,
-            "DELETE FROM search_documents WHERE tenant_id = $1 AND entity_type = 'product' AND document_id = $2",
+            &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL} AND sd.document_id = $2"),
             vec![tenant_id.into(), product_id.into()],
         )
         .await
@@ -766,5 +778,95 @@ fn classify_error(error: &Error) -> &'static str {
         Error::Scripting(_) => "scripting",
         Error::InvalidIdFormat(_) => "invalid_id",
         Error::Internal(_) => "internal",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ProductChannelProjectionReconciler, SearchDiagnosticsService};
+    use sea_orm::{ConnectOptions, Database};
+
+    #[tokio::test]
+    #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
+    async fn postgres_core_projection_preserves_module_local_node_and_product() {
+        let url = std::env::var("RUSTOK_SEARCH_TEST_DATABASE_URL").unwrap();
+        let mut options = ConnectOptions::new(url);
+        options.min_connections(1).max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TEMP TABLE search_documents (
+                document_key text PRIMARY KEY, tenant_id uuid NOT NULL, document_id uuid NOT NULL,
+                source_module text NOT NULL, entity_type text NOT NULL, locale text NOT NULL,
+                payload jsonb NOT NULL DEFAULT '{}', is_public bool NOT NULL DEFAULT true,
+                status text NOT NULL DEFAULT 'published', title text NOT NULL DEFAULT '',
+                indexed_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE TEMP TABLE nodes (
+                id uuid, tenant_id uuid, kind text, status text, deleted_at timestamptz, updated_at timestamptz
+            );
+            CREATE TEMP TABLE node_translations (id uuid, node_id uuid, locale text, title text);
+            CREATE TEMP TABLE products (id uuid, tenant_id uuid, status text, updated_at timestamptz);
+            CREATE TEMP TABLE product_translations (id uuid, product_id uuid, locale text, title text);",
+        )
+        .await
+        .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO search_documents (document_key, tenant_id, document_id, source_module, entity_type, locale)
+             VALUES (CONCAT('node:', $2::uuid, ':en'), $1, $2, 'content', 'node', 'en'),
+                    (CONCAT('product:', $2::uuid, ':en'), $1, $2, 'commerce', 'product', 'en'),
+                    (CONCAT('scaffold:node:', $1::uuid, ':', $2::uuid, ':en'), $1, $2, 'scaffold', 'node', 'en'),
+                    (CONCAT('scaffold:product:', $1::uuid, ':', $2::uuid, ':en'), $1, $2, 'scaffold', 'product', 'en')",
+            [tenant_id.into(), id.into()],
+        ))
+        .await
+        .unwrap();
+
+        let before = SearchDiagnosticsService::snapshot(&db, tenant_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                before.total_documents,
+                before.content_documents,
+                before.product_documents
+            ),
+            (4, 1, 1)
+        );
+        assert_eq!(before.orphaned_documents, 2);
+
+        let projector = SearchProjector::new(db.clone());
+        projector
+            .delete_node_locale(tenant_id, id, "en")
+            .await
+            .unwrap();
+        projector.delete_product(tenant_id, id).await.unwrap();
+
+        let after = SearchDiagnosticsService::snapshot(&db, tenant_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                after.total_documents,
+                after.content_documents,
+                after.product_documents
+            ),
+            (2, 0, 0)
+        );
+        assert_eq!(after.orphaned_documents, 0);
+        assert!(
+            SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let report = ProductChannelProjectionReconciler::new(db)
+            .sweep_due(10)
+            .await
+            .unwrap();
+        assert_eq!(report.due_tenants, 0);
     }
 }

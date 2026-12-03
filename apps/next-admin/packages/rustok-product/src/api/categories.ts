@@ -7,6 +7,7 @@
  */
 
 import { graphqlRequest } from '@/shared/api/graphql';
+import { requireSchemaWriteConfirmation } from './write-confirmation';
 import type {
   GqlOpts,
   CatalogCategorySummary,
@@ -134,7 +135,7 @@ export async function listCatalogCategories(
   opts: GqlOpts,
   locale = 'en'
 ): Promise<CatalogCategorySummary[]> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     return [];
   }
 
@@ -146,7 +147,8 @@ export async function listCatalogCategories(
     CATALOG_CATEGORIES_QUERY,
     { tenantId: opts.tenantId, locale },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
   return data.catalogCategories.items;
@@ -157,7 +159,7 @@ export async function createCatalogCategory(
   payload: CreateCatalogCategoryPayload,
   locale = 'en'
 ): Promise<boolean> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to create catalog category.');
   }
 
@@ -185,10 +187,11 @@ export async function createCatalogCategory(
     CREATE_CATALOG_CATEGORY_MUTATION,
     { idempotencyKey, locale, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return Boolean(data.createCatalogCategory);
+  return requireSchemaWriteConfirmation(data.createCatalogCategory);
 }
 
 export async function createCategoryAttributeGroup(
@@ -196,7 +199,7 @@ export async function createCategoryAttributeGroup(
   payload: CreateCategoryAttributeGroupPayload,
   locale = 'en'
 ): Promise<boolean> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to create category attribute group.');
   }
 
@@ -221,17 +224,18 @@ export async function createCategoryAttributeGroup(
     CREATE_CATEGORY_GROUP_MUTATION,
     { idempotencyKey, locale, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return Boolean(data.createCatalogCategoryAttributeGroup);
+  return requireSchemaWriteConfirmation(data.createCatalogCategoryAttributeGroup);
 }
 
 export async function setCatalogCategorySchemaMode(
   opts: GqlOpts,
   payload: SetCategorySchemaModePayload
 ): Promise<boolean> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to update category schema mode.');
   }
 
@@ -255,17 +259,18 @@ export async function setCatalogCategorySchemaMode(
     SET_CATEGORY_SCHEMA_MODE_MUTATION,
     { idempotencyKey, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
 
-  return Boolean(data.setCatalogCategorySchemaMode);
+  return requireSchemaWriteConfirmation(data.setCatalogCategorySchemaMode);
 }
 
 export async function bindCategoryAttribute(
   opts: GqlOpts,
   payload: BindCategoryAttributePayload
 ): Promise<boolean> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to bind category attribute.');
   }
 
@@ -298,10 +303,11 @@ export async function bindCategoryAttribute(
     BIND_CATEGORY_ATTRIBUTE_MUTATION,
     { idempotencyKey, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
 
-  return Boolean(data.bindCatalogCategoryAttribute);
+  return requireSchemaWriteConfirmation(data.bindCatalogCategoryAttribute);
 }
 
 export async function getCategoryEffectiveForm(
@@ -309,7 +315,7 @@ export async function getCategoryEffectiveForm(
   categoryId: string,
   locale = 'en'
 ): Promise<ProductEffectiveForm | null> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     return null;
   }
 
@@ -321,7 +327,8 @@ export async function getCategoryEffectiveForm(
     CATEGORY_EFFECTIVE_FORM_QUERY,
     { tenantId: opts.tenantId, categoryId, locale },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
   return data.productEffectiveForm;

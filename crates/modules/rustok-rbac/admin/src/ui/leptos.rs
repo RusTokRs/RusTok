@@ -1,23 +1,23 @@
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use leptos::task::spawn_local;
+use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::DataGrid;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{
+    Button, ButtonVariant, Input, Label, Select, SelectOption, Size, Textarea,
+};
 
 use crate::core::{
     RbacPermissionRowViewModel, build_rbac_admin_overview_view_model, build_rbac_permission_rows,
     filter_rbac_permission_rows, filter_rbac_roles, format_rbac_admin_bootstrap_error,
-    rbac_permission_grid_columns, rbac_role_grid_columns,
+    parse_role_permission_text, rbac_permission_grid_columns, rbac_role_grid_columns,
+    role_permissions_for_edit,
 };
 use crate::i18n::t;
 use crate::model::RbacRoleInfo;
 use crate::transport;
 
-/// Builds a resource the response resolves.
-///
-/// The module admin mounts inside the layout route that declares `SsrMode::Async`, so a
-/// `LocalResource` here is `pending()` on the server and the reader is served the `Suspense`
-/// fallback. See `DECISIONS/2026-11-13-standalone-admin-editor-delivery.md`.
 fn loaded_resource<S, Fut, T>(
     source: impl Fn() -> S + Send + Sync + 'static,
     fetcher: impl Fn(S) -> Fut + Send + Sync + 'static,
@@ -34,12 +34,28 @@ where
 pub fn RbacAdmin() -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
+    let current_user = use_current_user();
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let locale_source = locale.clone();
+    let (refresh_epoch, set_refresh_epoch) = signal(0_u64);
 
     let bootstrap = loaded_resource(
-        move || (token.get(), tenant.get()),
-        move |_| async move { transport::fetch_bootstrap().await },
+        move || {
+            (
+                token.get(),
+                tenant.get(),
+                current_user.get(),
+                locale_source.clone(),
+                refresh_epoch.get(),
+            )
+        },
+        move |(token, tenant, user, locale, _)| async move {
+            transport::fetch_bootstrap(token, tenant, locale, user).await
+        },
     );
+    let on_mutated = Callback::new(move |_| {
+        set_refresh_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
+    });
 
     let rbac_bootstrap = bootstrap;
     view! {
@@ -63,10 +79,24 @@ pub fn RbacAdmin() -> impl IntoView {
                     let loc = locale.clone();
                     rbac_bootstrap.get().map(move |result| match result {
                         Ok(data) => {
+                            let current_permissions = data
+                                .granted_permissions
+                                .iter()
+                                .filter_map(|permission| permission.parse::<rustok_api::Permission>().ok())
+                                .collect::<Vec<_>>();
+                            let can_manage_roles = rustok_api::has_any_effective_permission(
+                                &current_permissions,
+                                &[
+                                    rustok_api::Permission::SETTINGS_MANAGE,
+                                    rustok_api::Permission::USERS_MANAGE,
+                                ],
+                            );
                             let loc_str = loc.as_deref();
                             let view_model = build_rbac_admin_overview_view_model(loc_str, data.clone());
                             let granted_permissions = view_model.granted_permissions;
                             let permission_rows = build_rbac_permission_rows(&data.module_permissions, &data.roles);
+                            let role_token = token.get();
+                            let role_tenant = tenant.get();
 
                             view! {
                                 <section class="grid gap-4 lg:grid-cols-3">
@@ -104,7 +134,14 @@ pub fn RbacAdmin() -> impl IntoView {
                                     </div>
                                 </section>
 
-                                <RbacRolesGridSection roles=data.roles locale=loc.clone() />
+                                <RbacRolesGridSection
+                                    roles=data.roles
+                                    locale=loc.clone()
+                                    token=role_token
+                                    tenant=role_tenant
+                                    can_manage_roles=can_manage_roles
+                                    on_mutated=on_mutated.clone()
+                                />
 
                                 <RbacPermissionsGridSection rows=permission_rows locale=loc.clone() />
                             }
@@ -134,24 +171,223 @@ fn InfoCard(label: String, value: String) -> impl IntoView {
 }
 
 #[component]
-fn RbacRolesGridSection(roles: Vec<RbacRoleInfo>, locale: Option<String>) -> impl IntoView {
+fn RbacRolesGridSection(
+    roles: Vec<RbacRoleInfo>,
+    locale: Option<String>,
+    token: Option<String>,
+    tenant: Option<String>,
+    can_manage_roles: bool,
+    on_mutated: Callback<()>,
+) -> impl IntoView {
     let loc_str = locale.as_deref();
-    let is_ru = loc_str.map(|l| l.starts_with("ru")).unwrap_or(false);
-    let columns = rbac_role_grid_columns(loc_str);
+    let is_ru = loc_str.map(|locale| locale.starts_with("ru")).unwrap_or(false);
+    let columns = rbac_role_grid_columns(loc_str, can_manage_roles);
 
     let (search, set_search) = signal(String::new());
+    let roles = RwSignal::new(roles);
     let selection = RwSignal::new(RowSelection::new());
-    let pagination = RwSignal::new(GridPagination::new(1, 10, roles.len() as u64));
+    let pagination = RwSignal::new(GridPagination::new(1, 10, roles.get_untracked().len() as u64));
     let filters = RwSignal::new(ColumnFilters::new());
 
-    let stored_roles = StoredValue::new(roles);
+    let (editor_open, set_editor_open) = signal(false);
+    let (editing_role, set_editing_role) = signal(None::<RbacRoleInfo>);
+    let (name, set_name) = signal(String::new());
+    let (slug, set_slug) = signal(String::new());
+    let (description, set_description) = signal(String::new());
+    let (permissions_text, set_permissions_text) = signal(String::new());
+    let (pending_delete, set_pending_delete) = signal(None::<String>);
+    let (saving, set_saving) = signal(false);
+    let (error, set_error) = signal(None::<String>);
 
     let filtered_roles = Memo::new(move |_| {
-        let q = search.get();
-        let all = stored_roles.get_value();
-        let list = filter_rbac_roles(&all, &q);
-        pagination.update(|p| p.total = list.len() as u64);
+        let query = search.get();
+        let list = filter_rbac_roles(&roles.get(), &query);
+        pagination.update(|state| state.total = list.len() as u64);
         list
+    });
+
+    let create_label = t(loc_str, "rbac.roles.create", "Create role");
+    let edit_label = t(loc_str, "rbac.roles.edit", "Edit");
+    let save_label = t(loc_str, "rbac.roles.save", "Save role");
+    let cancel_label = t(loc_str, "rbac.roles.cancel", "Cancel");
+    let delete_label = t(loc_str, "rbac.roles.delete", "Delete");
+    let edit_title = t(loc_str, "rbac.roles.editTitle", "Edit role");
+    let roles_title = t(loc_str, "rbac.roles.title", "Roles");
+    let name_label = t(loc_str, "rbac.roles.form.name", "Name");
+    let slug_label = t(loc_str, "rbac.roles.form.slug", "Slug");
+    let description_label = t(loc_str, "rbac.roles.form.description", "Description");
+    let permissions_label = t(loc_str, "rbac.roles.form.permissions", "Permissions");
+    let permissions_help = t(
+        loc_str,
+        "rbac.roles.form.permissionsHelp",
+        "One permission per line; commas and semicolons are also accepted. Disabled modules never activate their grants.",
+    );
+    let super_admin_help = t(
+        loc_str,
+        "rbac.roles.superAdminPermissions",
+        "super_admin permissions are immutable.",
+    );
+    let delete_help = t(
+        loc_str,
+        "rbac.roles.deleteHelp",
+        "A role cannot be deleted while assigned to users. This operation cannot be undone.",
+    );
+    let delete_confirm = t(loc_str, "rbac.roles.deleteConfirm", "Confirm delete");
+    let create_title = create_label.clone();
+    let edit_title_for_form = edit_title.clone();
+
+    let open_create = Callback::new(move |_| {
+        set_editing_role.set(None);
+        set_name.set(String::new());
+        set_slug.set(String::new());
+        set_description.set(String::new());
+        set_permissions_text.set(String::new());
+        set_pending_delete.set(None);
+        set_error.set(None);
+        set_editor_open.set(true);
+    });
+
+    let open_edit = Callback::new(move |role: RbacRoleInfo| {
+        set_name.set(role.display_name.clone());
+        set_slug.set(role.slug.clone());
+        set_description.set(role.description.clone().unwrap_or_default());
+        set_permissions_text.set(role_permissions_for_edit(&role).join("\n"));
+        set_editing_role.set(Some(role));
+        set_pending_delete.set(None);
+        set_error.set(None);
+        set_editor_open.set(true);
+    });
+
+    let request_delete = Callback::new(move |role_slug: String| {
+        set_pending_delete.set(Some(role_slug));
+        set_error.set(None);
+        set_editor_open.set(false);
+    });
+
+    let token_for_save = token.clone();
+    let tenant_for_save = tenant.clone();
+    let locale_for_save = locale.clone();
+    let on_mutated_after_save = on_mutated.clone();
+    let save_role = Callback::new(move |_| {
+        if saving.get_untracked() {
+            return;
+        }
+        let editing = editing_role.get_untracked();
+        let name_value = name.get_untracked().trim().to_string();
+        let slug_value = slug.get_untracked().trim().to_lowercase();
+        if name_value.is_empty() {
+            set_error.set(Some(if is_ru {
+                "Название роли не может быть пустым".to_string()
+            } else {
+                "Role name cannot be empty".to_string()
+            }));
+            return;
+        }
+        if editing.is_none() && slug_value.is_empty() {
+            set_error.set(Some(if is_ru {
+                "Укажите slug роли".to_string()
+            } else {
+                "Role slug is required".to_string()
+            }));
+            return;
+        }
+
+        let description_value = description.get_untracked().trim().to_string();
+        let description_value = (!description_value.is_empty()).then_some(description_value);
+        let permission_values = parse_role_permission_text(&permissions_text.get_untracked());
+        let update_permissions = if editing.as_ref().is_some_and(|role| role.slug == "super_admin") {
+            None
+        } else {
+            Some(permission_values.clone())
+        };
+
+        let token = token_for_save.clone();
+        let tenant = tenant_for_save.clone();
+        let locale = locale_for_save.clone();
+        set_saving.set(true);
+        set_error.set(None);
+        let on_mutated = on_mutated_after_save.clone();
+
+        spawn_local(async move {
+            let result = match editing {
+                Some(role) => {
+                    transport::update_role(
+                        token,
+                        tenant,
+                        locale,
+                        role.slug,
+                        name_value,
+                        description_value,
+                        update_permissions,
+                    )
+                    .await
+                }
+                None => {
+                    transport::create_role(
+                        token,
+                        tenant,
+                        locale,
+                        name_value,
+                        slug_value,
+                        description_value,
+                        permission_values,
+                    )
+                    .await
+                }
+            };
+
+            set_saving.set(false);
+            match result {
+                Ok(updated_role) => {
+                    roles.update(|items| {
+                        if let Some(existing) = items.iter_mut().find(|item| item.slug == updated_role.slug) {
+                            *existing = updated_role.clone();
+                        } else {
+                            items.push(updated_role.clone());
+                        }
+                        items.sort_by(|left, right| left.slug.cmp(&right.slug));
+                    });
+                    set_editor_open.set(false);
+                    set_editing_role.set(None);
+                    set_error.set(None);
+                    on_mutated.run(());
+                }
+                Err(transport_error) => set_error.set(Some(transport_error.to_string())),
+            }
+        });
+    });
+
+    let token_for_delete = token.clone();
+    let tenant_for_delete = tenant.clone();
+    let locale_for_delete = locale.clone();
+    let on_mutated_after_delete = on_mutated.clone();
+    let confirm_delete = Callback::new(move |_| {
+        if saving.get_untracked() {
+            return;
+        }
+        let Some(role_slug) = pending_delete.get_untracked() else {
+            return;
+        };
+        let token = token_for_delete.clone();
+        let tenant = tenant_for_delete.clone();
+        let locale = locale_for_delete.clone();
+        set_saving.set(true);
+        set_error.set(None);
+        let on_mutated = on_mutated_after_delete.clone();
+
+        spawn_local(async move {
+            let result = transport::delete_role(token, tenant, locale, role_slug.clone()).await;
+            set_saving.set(false);
+            match result {
+                Ok(()) => {
+                    roles.update(|items| items.retain(|role| role.slug != role_slug));
+                    set_pending_delete.set(None);
+                    set_error.set(None);
+                    on_mutated.run(());
+                }
+                Err(transport_error) => set_error.set(Some(transport_error.to_string())),
+            }
+        });
     });
 
     let cell_renderer = Callback::new(move |(item, col_id): (RbacRoleInfo, String)| {
@@ -183,22 +419,57 @@ fn RbacRolesGridSection(roles: Vec<RbacRoleInfo>, locale: Option<String>) -> imp
             }
             "permissions_count" => {
                 let count = item.permissions.len();
+                let inactive = item.inactive_permissions.len();
                 view! {
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-muted text-foreground">
                         {count}
+                        {if inactive > 0 { format!(" ({} {})", inactive, if is_ru { "неактивных" } else { "inactive" }) } else { String::new() }}
                     </span>
                 }
                 .into_any()
             }
             "preview" => {
-                let perms = item.permissions;
+                let perms = role_permissions_for_edit(&item);
+                let inactive = item.inactive_permissions;
                 view! {
                     <div class="flex flex-wrap gap-1 max-h-16 overflow-y-auto py-1">
-                        {perms.into_iter().take(6).map(|p| view! {
-                            <span class="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-                                {p}
-                            </span>
+                        {perms.into_iter().map(|permission| {
+                            let dormant = inactive.contains(&permission);
+                            let label = if dormant { format!("{} ({})", permission, if is_ru { "неактивно" } else { "inactive" }) } else { permission };
+                            view! {
+                                <span class="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                                    {label}
+                                </span>
+                            }
                         }).collect_view()}
+                    </div>
+                }
+                .into_any()
+            }
+            "actions" => {
+                let role_for_edit = item.clone();
+                let slug_for_delete = item.slug.clone();
+                let can_delete = slug_for_delete != "super_admin";
+                let edit_callback = open_edit.clone();
+                let delete_callback = request_delete.clone();
+                view! {
+                    <div class="flex items-center justify-center gap-2">
+                        <Button
+                            variant=ButtonVariant::Outline
+                            size=Size::Sm
+                            on_click=Some(Box::new(move || edit_callback.run(role_for_edit.clone())))
+                        >
+                            {edit_label.clone()}
+                        </Button>
+                        {can_delete.then(|| view! {
+                            <Button
+                                variant=ButtonVariant::Destructive
+                                size=Size::Sm
+                                on_click=Some(Box::new(move || delete_callback.run(slug_for_delete.clone())))
+                            >
+                                {delete_label.clone()}
+                            </Button>
+                        })}
                     </div>
                 }
                 .into_any()
@@ -212,26 +483,160 @@ fn RbacRolesGridSection(roles: Vec<RbacRoleInfo>, locale: Option<String>) -> imp
     } else {
         "No roles found".to_string()
     };
+    let editor_disabled = Signal::derive(move || saving.get());
+    let slug_disabled = Signal::derive(move || saving.get() || editing_role.get().is_some());
+    let permissions_disabled = Signal::derive(move || {
+        saving.get() || editing_role.get().is_some_and(|role| role.slug == "super_admin")
+    });
 
     view! {
         <section class="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h2 class="text-lg font-semibold text-card-foreground">
-                        {if is_ru { "Таблица ролей" } else { "Roles Table" }}
-                    </h2>
+                    <h2 class="text-lg font-semibold text-card-foreground">{roles_title}</h2>
                     <p class="text-sm text-muted-foreground">
                         {if is_ru { "Встроенные роли платформы и связанные разрешения" } else { "Platform roles and associated permission scopes" }}
                     </p>
                 </div>
-                <input
-                    type="text"
-                    placeholder=if is_ru { "Поиск ролей..." } else { "Search roles..." }
-                    class="w-full sm:w-64 px-3 py-1.5 border border-border rounded-lg text-sm bg-background text-foreground"
-                    prop:value=move || search.get()
-                    on:input=move |ev| set_search.set(event_target_value(&ev))
-                />
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <Input
+                        value=search
+                        set_value=set_search
+                        placeholder=if is_ru { "Поиск ролей..." } else { "Search roles..." }
+                        class="w-full sm:w-64"
+                    />
+                    {can_manage_roles.then(|| view! {
+                        <Button on_click=Some(Box::new(move || open_create.run(())))>
+                            {create_label.clone()}
+                        </Button>
+                    })}
+                </div>
             </div>
+
+            <Show when=move || editor_open.get()>
+                <div class="rounded-xl border border-border bg-background p-4 space-y-4">
+                    <div>
+                        <h3 class="text-base font-semibold text-card-foreground">
+                            {move || if editing_role.get().is_some() { edit_title_for_form.clone() } else { create_title.clone() }}
+                        </h3>
+                        <p class="text-sm text-muted-foreground">
+                            {if is_ru { "Изменения проверяются RBAC owner в актуальной транзакции." } else { "Changes are validated by the RBAC owner inside the current authority transaction." }}
+                        </p>
+                    </div>
+                    <div class="grid gap-4 md:grid-cols-2">
+                        <div class="space-y-2">
+                            <Label r#for="rbac-role-name">{name_label.clone()}</Label>
+                            <Input
+                                id="rbac-role-name"
+                                value=name
+                                set_value=set_name
+                                required=true
+                                disabled=editor_disabled
+                                placeholder=if is_ru { "Название роли" } else { "Role name" }
+                            />
+                        </div>
+                        <div class="space-y-2">
+                            <Label r#for="rbac-role-slug">{slug_label.clone()}</Label>
+                            <Input
+                                id="rbac-role-slug"
+                                value=slug
+                                set_value=set_slug
+                                required=true
+                                disabled=slug_disabled
+                                placeholder="support"
+                            />
+                        </div>
+                        <div class="space-y-2 md:col-span-2">
+                            <Label r#for="rbac-role-description">{description_label.clone()}</Label>
+                            <Textarea
+                                id="rbac-role-description"
+                                value=description
+                                set_value=set_description
+                                rows=3
+                                disabled=editor_disabled
+                                placeholder=if is_ru { "Назначение роли" } else { "Role purpose" }
+                            />
+                        </div>
+                        <div class="space-y-2 md:col-span-2">
+                            <Label r#for="rbac-role-permissions">{permissions_label.clone()}</Label>
+                            <Textarea
+                                id="rbac-role-permissions"
+                                value=permissions_text
+                                set_value=set_permissions_text
+                                rows=8
+                                disabled=permissions_disabled
+                                class="font-mono"
+                                placeholder="users:read\nproducts:read"
+                            />
+                            <p class="text-xs text-muted-foreground">{permissions_help.clone()}</p>
+                            <Show when=move || editing_role.get().is_some_and(|role| role.slug == "super_admin")>
+                                <p class="text-xs text-muted-foreground">{super_admin_help.clone()}</p>
+                            </Show>
+                        </div>
+                    </div>
+                    <Show when=move || error.get().is_some()>
+                        <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                            {move || error.get().unwrap_or_default()}
+                        </div>
+                    </Show>
+                    <div class="flex items-center gap-2">
+                        <Button
+                            disabled=editor_disabled
+                            loading=Signal::derive(move || saving.get())
+                            on_click=Some(Box::new(move || save_role.run(())))
+                        >
+                            {save_label.clone()}
+                        </Button>
+                        <Button
+                            variant=ButtonVariant::Outline
+                            disabled=editor_disabled
+                            on_click=Some(Box::new(move || {
+                                set_editor_open.set(false);
+                                set_editing_role.set(None);
+                                set_error.set(None);
+                            }))
+                        >
+                            {cancel_label.clone()}
+                        </Button>
+                    </div>
+                </div>
+            </Show>
+
+            <Show when=move || pending_delete.get().is_some()>
+                <div class="rounded-xl border border-destructive/30 bg-destructive/5 p-4 space-y-3" role="alertdialog" aria-live="assertive">
+                    <p class="text-sm font-medium text-card-foreground">
+                        {move || pending_delete.get().map(|slug| {
+                            if is_ru { format!("Удалить роль «{slug}»?") } else { format!("Delete role “{slug}”?") }
+                        }).unwrap_or_default()}
+                    </p>
+                    <p class="text-xs text-muted-foreground">{delete_help.clone()}</p>
+                    <Show when=move || error.get().is_some()>
+                        <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                            {move || error.get().unwrap_or_default()}
+                        </div>
+                    </Show>
+                    <div class="flex items-center gap-2">
+                        <Button
+                            variant=ButtonVariant::Destructive
+                            disabled=Signal::derive(move || saving.get())
+                            loading=Signal::derive(move || saving.get())
+                            on_click=Some(Box::new(move || confirm_delete.run(())))
+                        >
+                            {delete_confirm.clone()}
+                        </Button>
+                        <Button
+                            variant=ButtonVariant::Outline
+                            disabled=Signal::derive(move || saving.get())
+                            on_click=Some(Box::new(move || {
+                                set_pending_delete.set(None);
+                                set_error.set(None);
+                            }))
+                        >
+                            {cancel_label.clone()}
+                        </Button>
+                    </div>
+                </div>
+            </Show>
 
             <DataGrid
                 aria_label=t(loc_str, "rbac.roles.table", "Roles")
@@ -254,10 +659,10 @@ fn RbacPermissionsGridSection(
     locale: Option<String>,
 ) -> impl IntoView {
     let loc_str = locale.as_deref();
-    let is_ru = loc_str.map(|l| l.starts_with("ru")).unwrap_or(false);
+    let is_ru = loc_str.map(|locale| locale.starts_with("ru")).unwrap_or(false);
     let columns = rbac_permission_grid_columns(loc_str);
 
-    let mut available_modules: Vec<String> = rows.iter().map(|r| r.module_slug.clone()).collect();
+    let mut available_modules: Vec<String> = rows.iter().map(|row| row.module_slug.clone()).collect();
     available_modules.sort();
     available_modules.dedup();
 
@@ -266,53 +671,65 @@ fn RbacPermissionsGridSection(
     let selection = RwSignal::new(RowSelection::new());
     let pagination = RwSignal::new(GridPagination::new(1, 25, rows.len() as u64));
     let filters = RwSignal::new(ColumnFilters::new());
-
     let stored_rows = StoredValue::new(rows);
 
+    let module_options = Signal::derive(move || {
+        let mut options = vec![SelectOption::new(
+            "all",
+            if is_ru { "Все модули" } else { "All modules" },
+        )];
+        options.extend(
+            available_modules
+                .iter()
+                .cloned()
+                .map(|module| SelectOption::new(module.clone(), module)),
+        );
+        options
+    });
+
     let filtered_rows = Memo::new(move |_| {
-        let q = search.get();
-        let m = selected_module.get();
+        let query = search.get();
+        let module = selected_module.get();
         let all = stored_rows.get_value();
-        let list = filter_rbac_permission_rows(&all, &q, Some(m.as_str()));
-        pagination.update(|p| p.total = list.len() as u64);
+        let list = filter_rbac_permission_rows(&all, &query, Some(module.as_str()));
+        pagination.update(|state| state.total = list.len() as u64);
         list
     });
 
     let cell_renderer = Callback::new(
         move |(item, col_id): (RbacPermissionRowViewModel, String)| {
             match col_id.as_str() {
-            "module" => view! {
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-medium border border-border bg-muted/40 text-foreground">
-                    {item.module_slug}
-                </span>
-            }
-            .into_any(),
-            "permission" => view! {
-                <span class="font-mono text-xs font-semibold text-foreground">
-                    {item.permission}
-                </span>
-            }
-            .into_any(),
-            "roles" => {
-                let roles = item.roles;
-                view! {
-                    <div class="flex flex-wrap gap-1">
-                        {roles
-                            .into_iter()
-                            .map(|r| {
-                                view! {
-                                    <span class="rounded border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground">
-                                        {r}
-                                    </span>
-                                }
-                            })
-                            .collect_view()}
-                    </div>
+                "module" => view! {
+                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-medium border border-border bg-muted/40 text-foreground">
+                        {item.module_slug}
+                    </span>
                 }
-                .into_any()
+                .into_any(),
+                "permission" => view! {
+                    <span class="font-mono text-xs font-semibold text-foreground">
+                        {item.permission}
+                        {if item.inactive { if is_ru { " (неактивно)" } else { " (inactive)" } } else { "" }}
+                    </span>
+                }
+                .into_any(),
+                "roles" => {
+                    let role_names = item.roles;
+                    view! {
+                        <div class="flex flex-wrap gap-1">
+                            {role_names
+                                .into_iter()
+                                .map(|role| view! {
+                                    <span class="rounded border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground">
+                                        {role}
+                                    </span>
+                                })
+                                .collect_view()}
+                        </div>
+                    }
+                    .into_any()
+                }
+                _ => ().into_any(),
             }
-            _ => ().into_any(),
-        }
         },
     );
 
@@ -321,39 +738,28 @@ fn RbacPermissionsGridSection(
     } else {
         "No permissions found".to_string()
     };
+    let permissions_title = t(loc_str, "rbac.permissions.title", "Permissions Catalog");
 
     view! {
         <section class="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h2 class="text-lg font-semibold text-card-foreground">
-                        {if is_ru { "Каталог разрешений" } else { "Permissions Catalog" }}
-                    </h2>
+                    <h2 class="text-lg font-semibold text-card-foreground">{permissions_title}</h2>
                     <p class="text-sm text-muted-foreground">
                         {if is_ru { "Все разрешения платформы, сгруппированные по модулям" } else { "All platform permissions indexed by module ownership" }}
                     </p>
                 </div>
                 <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                    <select
-                        class="px-3 py-1.5 border border-border rounded-lg text-sm bg-background text-foreground"
-                        prop:value=move || selected_module.get()
-                        on:change=move |ev| set_selected_module.set(event_target_value(&ev))
-                    >
-                        <option value="all">{if is_ru { "Все модули" } else { "All Modules" }}</option>
-                        {available_modules
-                            .into_iter()
-                            .map(|m| {
-                                let label = m.clone();
-                                view! { <option value=m>{label}</option> }
-                            })
-                            .collect_view()}
-                    </select>
-                    <input
-                        type="text"
+                    <Select
+                        options=module_options
+                        value=selected_module
+                        set_value=set_selected_module
+                    />
+                    <Input
+                        value=search
+                        set_value=set_search
                         placeholder=if is_ru { "Поиск прав..." } else { "Search permissions..." }
-                        class="w-full sm:w-64 px-3 py-1.5 border border-border rounded-lg text-sm bg-background text-foreground"
-                        prop:value=move || search.get()
-                        on:input=move |ev| set_search.set(event_target_value(&ev))
+                        class="w-full sm:w-64"
                     />
                 </div>
             </div>

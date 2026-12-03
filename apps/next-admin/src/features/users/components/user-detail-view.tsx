@@ -11,9 +11,9 @@ import {
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { graphqlRequest } from '@/shared/api/graphql';
-import { useSession } from 'next-auth/react';
+import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { assignUserRole, listRoles, type RoleInfo } from '@rustok/rbac-admin';
@@ -51,9 +51,19 @@ const FALLBACK_ROLES: RoleInfo[] = [
 
 export default function UserDetailView({ userId }: { userId: string }) {
   const t = useTranslations('users');
-  const { data: session } = useSession();
-  const token = session?.user?.rustokToken;
-  const tenantSlug = session?.user?.tenantSlug;
+  const { scope, loading } = useDashboardSessionScope();
+  if (loading) return <p role='status'>{t('detail.loading')}</p>;
+  if (!scope) return <p role='alert'>{t('toast.detail.load.error')}</p>;
+  return <UserDetailSession key={JSON.stringify([scope.key, userId])} userId={userId} scope={scope} />;
+}
+
+function UserDetailSession({ userId, scope }: { userId: string; scope: DashboardSessionScope }) {
+  const t = useTranslations('users');
+  const { tenantSlug, tenantId, sessionId } = scope;
+  const opts = useMemo(
+    () => ({ tenantSlug, tenantId, expectedSessionId: sessionId }),
+    [tenantSlug, tenantId, sessionId]
+  );
 
   const [user, setUser] = useState<UserDetail | null>(null);
   const [roles, setRoles] = useState<RoleInfo[]>(FALLBACK_ROLES);
@@ -64,19 +74,21 @@ export default function UserDetailView({ userId }: { userId: string }) {
   const [editRole, setEditRole] = useState('');
 
   useEffect(() => {
-    if (!token) return;
-    (async () => {
+    let active = true;
+    void (async () => {
       try {
         const [userResult, rolesResult] = await Promise.allSettled([
           graphqlRequest<{ id: string }, { user: UserDetail | null }>(
             USER_QUERY,
             { id: userId },
-            token,
-            tenantSlug
+            undefined,
+            tenantSlug,
+            opts
           ),
-          listRoles({ token, tenantSlug })
+          listRoles(opts)
         ]);
 
+        if (!active) return;
         if (userResult.status !== 'fulfilled') {
           throw userResult.reason;
         }
@@ -92,15 +104,16 @@ export default function UserDetailView({ userId }: { userId: string }) {
           setEditRole(userData.user.role?.toLowerCase() ?? 'customer');
         }
       } catch {
-        toast.error(t('toast.detail.load.error'));
+        if (active) toast.error(t('toast.detail.load.error'));
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     })();
-  }, [userId, token, tenantSlug, t]);
+    return () => { active = false; };
+  }, [userId, tenantSlug, opts, t]);
 
   const handleSave = async () => {
-    if (!token || !user) return;
+    if (!user) return;
     setIsSaving(true);
     try {
       const trimmedName = editName.trim() || null;
@@ -116,8 +129,9 @@ export default function UserDetailView({ userId }: { userId: string }) {
             id: userId,
             input: { name: trimmedName }
           },
-          token,
-          tenantSlug
+          undefined,
+          tenantSlug,
+          opts
         );
         updatedUser = data.updateUser;
         setUser(updatedUser);
@@ -127,12 +141,12 @@ export default function UserDetailView({ userId }: { userId: string }) {
       if (roleChanged) {
         await assignUserRole(
           { userId, roleSlug: editRole },
-          { token, tenantSlug }
+          opts
         );
         const refreshed = await graphqlRequest<
           { id: string },
           { user: UserDetail | null }
-        >(USER_QUERY, { id: userId }, token, tenantSlug);
+        >(USER_QUERY, { id: userId }, undefined, tenantSlug, opts);
         if (refreshed.user) {
           updatedUser = refreshed.user;
         }
@@ -153,7 +167,7 @@ export default function UserDetailView({ userId }: { userId: string }) {
   };
 
   const handleDisable = async () => {
-    if (!token || !user) return;
+    if (!user) return;
     try {
       const data = await graphqlRequest<
         { id: string; input: { status: string } },
@@ -161,8 +175,9 @@ export default function UserDetailView({ userId }: { userId: string }) {
       >(
         UPDATE_USER_MUTATION,
         { id: userId, input: { status: 'INACTIVE' } },
-        token,
-        tenantSlug
+        undefined,
+        tenantSlug,
+        opts
       );
       setUser(data.updateUser);
       toast.success(t('toast.detail.deactivate.success'));

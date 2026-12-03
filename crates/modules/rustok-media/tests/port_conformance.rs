@@ -428,6 +428,64 @@ async fn exercise_provider(
 }
 
 #[tokio::test]
+async fn retain_reference_rolls_back_if_receipt_completion_fails() {
+    let (service, _, database, _directory) = test_service().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let asset = service
+        .upload(png_upload(tenant_id, "receipt-rollback.png"))
+        .await
+        .expect("asset should upload");
+    database
+        .execute_unprepared(
+            "CREATE TRIGGER reject_completed_receipt BEFORE UPDATE ON owner_operation_receipts \
+             WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'receipt failed'); END",
+        )
+        .await
+        .expect("failure injection trigger should be installed");
+
+    let request = MediaAssetReferenceInput {
+        owner_module: "conformance".to_string(),
+        reference_id: Uuid::new_v4(),
+    };
+    let context = write_context(tenant_id, "retain-rollback");
+    let port: &dyn MediaAssetWritePort = service.as_ref();
+    let error = port
+        .retain_asset_reference(context.clone(), asset.id, request.clone())
+        .await
+        .expect_err("completion failure must reject the retain");
+    assert!(error.retryable);
+
+    let read: &dyn MediaAssetReadPort = service.as_ref();
+    let page = read
+        .list_asset_references(
+            read_context(tenant_id),
+            rustok_media::MediaAssetReferenceListRequest {
+                owner_module: request.owner_module.clone(),
+                after_reference_id: None,
+                limit: 10,
+            },
+        )
+        .await
+        .expect("owner references should be readable after rollback");
+    assert!(page.references.is_empty());
+
+    database
+        .execute_unprepared("DROP TRIGGER reject_completed_receipt")
+        .await
+        .expect("failure injection trigger should be removed");
+    let retained = port
+        .retain_asset_reference(context.clone(), asset.id, request.clone())
+        .await
+        .expect("the same key should retry after rollback");
+    let replayed = port
+        .retain_asset_reference(context, asset.id, request)
+        .await
+        .expect("the successful retry should be replayed");
+    assert_eq!(replayed, retained);
+}
+
+#[tokio::test]
 async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
     let (service, public_images, database, _directory) = test_service().await;
     let tenant_id = Uuid::new_v4();
@@ -486,7 +544,7 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         Server::builder()
             .add_service(server_service)
             .serve_with_incoming_shutdown(incoming, async {
-                let _ = shutdown_rx.await;
+                drop(shutdown_rx.await);
             })
             .await
             .expect("loopback gRPC server should run");
@@ -536,6 +594,6 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         rebased_descriptor.url
     );
 
-    let _ = shutdown_tx.send(());
+    drop(shutdown_tx.send(()));
     server.await.expect("loopback server task should stop");
 }

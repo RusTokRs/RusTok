@@ -1,0 +1,298 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ *
+ * This file is part of RusTok.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ *
+ * You may not remove or alter this copyright notice or license header.
+ */
+
+//! Exact localized percentage and currency display.
+//!
+//! Keep the experimental ICU4X API private. This module owns presentation
+//! only: it never chooses a currency, rounds money or converts minor units.
+
+use std::sync::OnceLock;
+
+use fluent_bundle::{FluentArgs, FluentValue};
+use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
+use icu_decimal::DecimalFormatter;
+use icu_decimal::input::Decimal;
+use icu_experimental::dimension::currency::{CurrencyCode, formatter::CurrencyFormatter};
+use icu_experimental::dimension::percent::formatter::PercentFormatter;
+use icu_locale::Locale;
+
+use crate::decimal::{
+    DecimalFormatError, MAX_FLUENT_FRACTION_DIGITS, bounded_integer, is_safe_fluent_number,
+    parse_exact_decimal, round_half_expand,
+};
+use crate::formatting::{FormattingFailure, mark_format_failure};
+use crate::normalize_unicode_locale;
+
+fn display_locale(locale: &str) -> Result<Locale, DecimalFormatError> {
+    normalize_unicode_locale(locale)
+        .and_then(|locale| locale.parse::<Locale>().ok())
+        .ok_or(DecimalFormatError::InvalidLocale)
+}
+
+/// Reusable locale-aware percent formatter for exact decimal ratios.
+///
+/// Input is a ratio: `"0.1250"` means 12.50 percent, not 0.1250 percent.
+/// No floating-point conversion or rounding is performed. The visible
+/// fractional scale after shifting by two decimal places is preserved.
+pub struct UiPercentFormatter {
+    formatter: PercentFormatter<DecimalFormatter>,
+}
+
+impl UiPercentFormatter {
+    /// Construct a formatter with locale-default grouping and percent patterns.
+    pub fn new(locale: &str) -> Result<Self, DecimalFormatError> {
+        let locale = display_locale(locale)?;
+        let formatter = PercentFormatter::try_new((&locale).into(), Default::default())
+            .map_err(|_| DecimalFormatError::FormatterUnavailable)?;
+        Ok(Self { formatter })
+    }
+
+    /// Formats a bounded exact ratio with a locale-specific percent pattern.
+    pub fn format(&self, ratio: &str) -> Result<String, DecimalFormatError> {
+        let decimal = parse_exact_decimal(ratio)?;
+        Ok(self.format_ratio(decimal, None, None))
+    }
+
+    fn format_ratio(
+        &self,
+        mut decimal: Decimal,
+        minimum_fraction: Option<i16>,
+        maximum_fraction: Option<i16>,
+    ) -> String {
+        // The input boundary is at most 256 bytes, far below the fixed_decimal
+        // i16 magnitude limit even after the two-place shift.
+        decimal.multiply_pow10(2);
+        decimal.trim_start();
+        // A maximum is a precision ceiling, not a request to discard
+        // authored trailing zeroes that already fit within that ceiling.
+        let inherited_scale = -(*decimal.magnitude_range().start()).min(0);
+        let scale_floor = match maximum_fraction {
+            Some(maximum) => {
+                round_half_expand(&mut decimal, -maximum);
+                decimal.trim_end();
+                inherited_scale.min(maximum)
+            }
+            None => inherited_scale,
+        }.max(minimum_fraction.unwrap_or(0));
+        let actual_scale = -(*decimal.magnitude_range().start()).min(0);
+        decimal.pad_end(-actual_scale.max(scale_floor));
+        self.formatter.format(&decimal).to_string()
+    }
+}
+
+/// Reusable locale-aware currency display formatter.
+///
+/// The caller supplies a validated, already scaled major-unit amount and
+/// its currency code. This formatter preserves the supplied decimal scale
+/// and does not implement currency minor-unit rules, exchange rates,
+/// accounting signs or cash rounding. ICU's standard symbol is used; when
+/// no symbol is available, ICU may display the code itself.
+pub struct UiCurrencyFormatter {
+    formatter: CurrencyFormatter,
+}
+
+impl UiCurrencyFormatter {
+    /// Construct a formatter using locale-default grouping and currency symbols.
+    pub fn new(locale: &str) -> Result<Self, DecimalFormatError> {
+        let locale = display_locale(locale)?;
+        let formatter = CurrencyFormatter::try_new((&locale).into(), Default::default())
+            .map_err(|_| DecimalFormatError::FormatterUnavailable)?;
+        Ok(Self { formatter })
+    }
+
+    /// Format an exact major-unit amount and an explicit uppercase currency code.
+    ///
+    /// A three-letter code is a syntactic display identifier, not proof of an
+    /// assigned ISO 4217 currency or a valid business transaction. The money
+    /// domain owns that validation and the required fractional scale.
+    pub fn format(&self, amount: &str, currency: &str) -> Result<String, DecimalFormatError> {
+        let currency = parse_currency_code(currency)?;
+        let decimal = parse_exact_decimal(amount)?;
+        Ok(self.format_amount(decimal, &currency))
+    }
+
+    fn format_amount(&self, mut decimal: Decimal, currency: &CurrencyCode) -> String {
+        decimal.trim_start();
+        self.formatter.format_fixed_decimal(&decimal, currency).to_string()
+    }
+}
+
+fn parse_currency_code(currency: &str) -> Result<CurrencyCode, DecimalFormatError> {
+    if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return Err(DecimalFormatError::InvalidCurrencyCode);
+    }
+    currency
+        .parse()
+        .map(CurrencyCode)
+        .map_err(|_| DecimalFormatError::InvalidCurrencyCode)
+}
+
+enum DimensionOptions {
+    Percent {
+        minimum_fraction: Option<i16>,
+        maximum_fraction: Option<i16>,
+    },
+    Currency(CurrencyCode),
+}
+
+pub(crate) fn dimension_style(named: &FluentArgs<'_>) -> bool {
+    matches!(
+        named.get("style"),
+        Some(FluentValue::String(style)) if matches!(style.as_ref(), "percent" | "currency")
+    )
+}
+
+// The same option parser serves catalog admission and runtime callbacks.
+// Money precision belongs to the domain: do not allow FTL to round currency.
+fn parse_options(named: &FluentArgs<'_>) -> Option<DimensionOptions> {
+    let FluentValue::String(style) = named.get("style")? else {
+        return None;
+    };
+    let mut currency = None;
+    let mut minimum_fraction = None;
+    let mut maximum_fraction = None;
+
+    for (key, value) in named.iter() {
+        match (style.as_ref(), key, value) {
+            (_, "style", FluentValue::String(_)) => {}
+            (_, "useGrouping", FluentValue::String(value)) if value.as_ref() == "true" => {}
+            ("currency", "currency", FluentValue::String(value)) => {
+                currency = Some(parse_currency_code(value).ok()?);
+            }
+            ("currency", "currencyDisplay", FluentValue::String(value))
+                if value.as_ref() == "symbol" => {}
+            ("percent", "minimumFractionDigits", value) => {
+                minimum_fraction = Some(i16::try_from(
+                    bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS)?
+                ).ok()?);
+            }
+            ("percent", "maximumFractionDigits", value) => {
+                maximum_fraction = Some(i16::try_from(
+                    bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS)?
+                ).ok()?);
+            }
+            _ => return None,
+        }
+    }
+
+    match style.as_ref() {
+        "currency" => Some(DimensionOptions::Currency(currency?)),
+        "percent" if minimum_fraction.zip(maximum_fraction).is_none_or(|(min, max)| min <= max) =>
+            Some(DimensionOptions::Percent { minimum_fraction, maximum_fraction }),
+        _ => None,
+    }
+}
+
+fn parse_input(value: &FluentValue<'_>, options: &DimensionOptions) -> Option<Decimal> {
+    match value {
+        FluentValue::String(value) => parse_exact_decimal(value).ok(),
+        FluentValue::Number(number)
+            if matches!(options, DimensionOptions::Percent { .. })
+                && is_safe_fluent_number(number) =>
+        {
+            let mut decimal = parse_exact_decimal(&number.value.to_string()).ok()?;
+            // A Fluent numeric literal can carry a visible fractional scale.
+            // Preserve it before scaling the ratio, rather than padding the
+            // final percent as though it were the original ratio.
+            if let Some(minimum) = number.options.minimum_fraction_digits {
+                let existing = (*decimal.magnitude_range().start()).min(0);
+                decimal.pad_end(existing.min(-i16::try_from(minimum).ok()?));
+            }
+            Some(decimal)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn valid_dimension_call(
+    positional: &ast::InlineExpression<&str>,
+    named: &FluentArgs<'_>,
+) -> bool {
+    let Some(options) = parse_options(named) else {
+        return false;
+    };
+    match positional {
+        ast::InlineExpression::StringLiteral { value } => {
+            parse_input(&FluentValue::from(unescape_unicode_to_string(value)), &options).is_some()
+        }
+        ast::InlineExpression::NumberLiteral { value } => {
+            parse_input(&FluentValue::try_number(value), &options).is_some()
+        }
+        // Variables and references can only be checked at resolution time.
+        _ => true,
+    }
+}
+
+/// Currency/percent NUMBER returns display text, never a plural operand.
+/// Fluent permits a function as a selector; reject this unsupported case
+/// explicitly instead of letting all plural variants miss silently.
+pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>) -> bool {
+    let ast::InlineExpression::FunctionReference { id, arguments } = selector else {
+        return false;
+    };
+    id.name == crate::bundle::NUMBER_FUNCTION
+        && arguments.named.iter().any(|argument| {
+            argument.name.name == "style"
+                && matches!(&argument.value,
+                    ast::InlineExpression::StringLiteral { value }
+                        if matches!(unescape_unicode_to_string(value).as_ref(), "currency" | "percent"))
+        })
+}
+
+/// Two lazily loaded display formatters per source catalog. Neither a
+/// request-controlled currency nor an amount becomes a cache key.
+pub(crate) struct DimensionCache {
+    locale: String,
+    percent: OnceLock<Result<UiPercentFormatter, DecimalFormatError>>,
+    currency: OnceLock<Result<UiCurrencyFormatter, DecimalFormatError>>,
+}
+
+impl DimensionCache {
+    pub(crate) fn new(locale: &str) -> Self {
+        Self {
+            locale: locale.to_string(),
+            percent: OnceLock::new(),
+            currency: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn format<'a>(
+        &self,
+        positional: &[FluentValue<'a>],
+        named: &FluentArgs<'_>,
+    ) -> FluentValue<'a> {
+        let result = (|| {
+            let [value] = positional else { return None };
+            let options = parse_options(named)?;
+            let decimal = parse_input(value, &options)?;
+            match options {
+                DimensionOptions::Percent { minimum_fraction, maximum_fraction } => {
+                    let formatter = self.percent
+                        .get_or_init(|| UiPercentFormatter::new(&self.locale))
+                        .as_ref().ok()?;
+                    Some(formatter.format_ratio(decimal, minimum_fraction, maximum_fraction))
+                }
+                DimensionOptions::Currency(currency) => {
+                    let formatter = self.currency
+                        .get_or_init(|| UiCurrencyFormatter::new(&self.locale))
+                        .as_ref().ok()?;
+                    Some(formatter.format_amount(decimal, &currency))
+                }
+            }
+        })();
+        match result {
+            Some(display) => display.into(),
+            None => {
+                mark_format_failure(FormattingFailure::Number);
+                FluentValue::Error
+            }
+        }
+    }
+}

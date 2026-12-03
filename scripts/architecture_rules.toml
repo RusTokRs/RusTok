@@ -7,6 +7,9 @@ allowed_internal_dep_exceptions = [
   # Shared backend infra still outside rustok-* naming.
   "migration",
   "alloy",
+  # The registered Flex owner uses this package name. The host composes its
+  # published GraphQL, REST and attached-field contracts (docs/modules/registry.md).
+  "flex",
 ]
 
 [domain]

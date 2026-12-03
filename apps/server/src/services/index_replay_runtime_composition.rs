@@ -287,6 +287,11 @@ pub(crate) fn materialize_index_replay_runtime(
     } else {
         None
     };
+    if let Some(keyring) = &continuation {
+        extensions.insert(rustok_index::SharedIndexBrowseContinuationProvider(
+            std::sync::Arc::new(keyring.clone()),
+        ));
+    }
     replay_shadow_transport::materialize_index_replay_shadow_transport(
         extensions,
         continuation.clone(),

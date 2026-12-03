@@ -1,0 +1,42 @@
+struct FixtureAuthority(DatabaseConnection);
+
+#[async_trait::async_trait]
+impl rustok_api::admin_delegation::AdminDelegationAuthority for FixtureAuthority {
+    async fn authorize(
+        &self,
+        auth: &AuthContext,
+        module: &str,
+        permission: Permission,
+    ) -> Result<std::time::Duration, rustok_api::PortError> {
+        if !rustok_api::is_tenant_module_enabled(&self.0, auth.tenant_id, module)
+            .await
+            .unwrap()
+        {
+            return Err(rustok_api::PortError::forbidden(
+                "admin_delegation.module_disabled",
+                "Module disabled",
+            ));
+        }
+        if !rustok_api::has_effective_permission(&auth.permissions, &permission) {
+            return Err(rustok_api::PortError::forbidden("record.scope", "Permission denied"));
+        }
+        Ok(std::time::Duration::from_secs(3))
+    }
+}
+
+#[tokio::test]
+async fn native_admin_reauthorizes_the_same_write_before_receipt_replay() {
+    let fixture = Fixture::new().await;
+    let actor = auth(&fixture.tenant, Action::Create);
+    let body = json!({
+        "input": { "locale": "en", "title": "Draft" },
+        "idempotency_key": Uuid::new_v4(),
+    });
+    let first = fixture.execute("create-record", &fixture.tenant, Some(actor.clone()), body.clone()).await;
+    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+    let replay = fixture.execute("create-record", &fixture.tenant, Some(actor.clone()), body.clone()).await;
+    assert_eq!(first, replay);
+    let mut revoked = actor;
+    revoked.permissions.clear();
+    assert_error(fixture.execute("create-record", &fixture.tenant, Some(revoked), body).await, "PERMISSION_DENIED");
+}

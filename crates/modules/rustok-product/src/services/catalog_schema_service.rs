@@ -27,7 +27,7 @@ pub use attribute_lifecycle::{
     UpdateAttributeDefinitionInput,
 };
 mod categories;
-mod effective_forms;
+pub(crate) mod effective_forms;
 pub(crate) mod policy;
 mod schemas;
 mod values;
@@ -202,6 +202,22 @@ pub struct ProductAttributeListRecord {
     pub label: String,
 }
 
+impl ProductAttributeListRecord {
+    /// Convert an attribute that can filter Product-level Search results into a value and label.
+    pub fn into_search_filter_option(self) -> Option<(String, String)> {
+        if !self.is_filterable || !matches!(self.scope.as_str(), "product" | "both") {
+            return None;
+        }
+        let label = if self.label.trim().is_empty() {
+            &self.code
+        } else {
+            &self.label
+        };
+        let label = format!("{label} ({})", self.code);
+        Some((self.code, label))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AttributeOptionTranslationInput {
     pub locale: String,
@@ -342,6 +358,20 @@ pub struct CatalogCategoryListRecord {
     pub path: String,
     pub kind: CatalogCategoryKind,
     pub name: String,
+}
+
+impl CatalogCategoryListRecord {
+    /// Convert a structural category into the exact category ID and label accepted by Search.
+    pub fn into_search_filter_option(self) -> Option<(String, String)> {
+        if self.kind != CatalogCategoryKind::Structural {
+            return None;
+        }
+        let label = [self.path, self.name, self.code]
+            .into_iter()
+            .find(|value| !value.trim().is_empty())
+            .unwrap_or_default();
+        Some((self.id.to_string(), label))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -567,12 +597,6 @@ impl BindCategoryAttributeInput {
         validate_bounded_json_object("metadata", &self.metadata)?;
         Ok(())
     }
-}
-
-#[derive(FromQueryResult)]
-struct CategoryParentRow {
-    path: String,
-    level: i32,
 }
 
 #[derive(FromQueryResult)]
@@ -934,24 +958,6 @@ fn json_depth(value: &Value) -> usize {
         Value::Object(values) => 1 + values.values().map(json_depth).max().unwrap_or(0),
         _ => 0,
     }
-}
-
-async fn load_category_parent<C>(
-    conn: &C,
-    tenant_id: Uuid,
-    category_id: Uuid,
-) -> CommerceResult<CategoryParentRow>
-where
-    C: ConnectionTrait,
-{
-    CategoryParentRow::find_by_statement(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        "SELECT path, level FROM catalog_categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
-        vec![tenant_id.into(), category_id.into()],
-    ))
-    .one(conn)
-    .await?
-    .ok_or_else(|| CommerceError::Validation("parent category not found".into()))
 }
 
 async fn ensure_structural_category<C>(
@@ -1698,5 +1704,56 @@ mod tests {
     fn bounded_json_object_requires_an_object() {
         assert!(validate_bounded_json_object("metadata", &Value::Array(Vec::new())).is_err());
         assert!(validate_bounded_json_object("metadata", &serde_json::json!({})).is_ok());
+    }
+
+    #[test]
+    fn search_filter_options_project_only_supported_product_filters() {
+        let category = CatalogCategoryListRecord {
+            id: Uuid::new_v4(),
+            parent_id: None,
+            code: "bags".into(),
+            slug: "bags".into(),
+            path: "Accessories / Bags".into(),
+            kind: CatalogCategoryKind::Structural,
+            name: "Bags".into(),
+        };
+        assert_eq!(
+            category.clone().into_search_filter_option(),
+            Some((category.id.to_string(), "Accessories / Bags".into()))
+        );
+        for kind in [CatalogCategoryKind::Virtual, CatalogCategoryKind::Collection] {
+            let non_structural = CatalogCategoryListRecord {
+                kind,
+                ..category.clone()
+            };
+            assert_eq!(non_structural.into_search_filter_option(), None);
+        }
+
+        let attribute = ProductAttributeListRecord {
+            id: Uuid::new_v4(),
+            code: "color".into(),
+            value_type: AttributeValueType::Select,
+            scope: "both".into(),
+            is_localized: false,
+            is_filterable: true,
+            is_searchable: true,
+            is_sortable: true,
+            show_on_storefront: true,
+            label: "Color".into(),
+        };
+        assert_eq!(
+            attribute.clone().into_search_filter_option(),
+            Some(("color".into(), "Color (color)".into()))
+        );
+        let variant = ProductAttributeListRecord {
+            scope: "variant".into(),
+            ..attribute.clone()
+        };
+        assert_eq!(variant.into_search_filter_option(), None);
+        let sort_only = ProductAttributeListRecord {
+            is_filterable: false,
+            ..attribute
+        };
+        assert_eq!(sort_only.into_search_filter_option(), None);
     }
 }

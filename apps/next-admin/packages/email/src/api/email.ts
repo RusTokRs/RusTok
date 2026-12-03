@@ -1,8 +1,9 @@
 import { graphqlRequest } from '@/lib/graphql';
 
 export interface GqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
 }
 
 // ---------- Types ----------
@@ -87,8 +88,9 @@ export async function getEmailSettings(
   >(
     PLATFORM_SETTINGS_QUERY,
     { category: 'email' },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   const schemaVersion = data.platformSettings.schemaVersion;
@@ -133,8 +135,9 @@ export async function updateEmailSettings(
         expectedSchemaVersion
       }
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   const schemaVersion = data.updatePlatformSettings.schemaVersion;

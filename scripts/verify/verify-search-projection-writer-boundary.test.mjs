@@ -31,7 +31,7 @@ const DRIVER = `
         pub(crate) async fn delete_entity(&self, tenant_id: Uuid, entity_type: &str) -> Result<()> { Ok(()) }
         pub(crate) async fn delete_tenant(&self, tenant_id: Uuid) -> Result<()> { Ok(()) }
         async fn delete_scope(&self) -> Result<()> {
-            let sql = "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2";
+            let sql = "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2";
             let values = vec![tenant_id.into(), self.source.source_module().into()];
             Ok(())
         }
@@ -183,12 +183,12 @@ test("rejects a driver that lost the entity delete capability", () => {
 
 test("rejects a driver that stopped scoping deletes by source module", () => {
   const driver = DRIVER.replace(
-    '"DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2"',
+    '"DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2"',
     '"DELETE FROM search_documents WHERE tenant_id = $1"',
   );
   withFixture({ driver }, ({ status, stderr }) => {
     assert.equal(status, 1);
-    assert.match(stderr, /DELETE FROM search_documents WHERE tenant_id = \$1 AND source_module = \$2/);
+    assert.match(stderr, /DELETE FROM search_documents sd WHERE sd\.tenant_id = \$1 AND sd\.source_module = \$2/);
   });
 });
 

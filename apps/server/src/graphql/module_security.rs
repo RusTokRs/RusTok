@@ -303,9 +303,12 @@ mod tests {
                 .any(|field| field.name == "moduleCompositionSnapshot"
                     && field.authority == ModuleAuthority::Read)
         );
-        assert!(!policy.0.iter().any(|field| {
-            matches!(field.name, "activeBuild" | "buildHistory")
-        }));
+        assert!(
+            !policy
+                .0
+                .iter()
+                .any(|field| { matches!(field.name, "activeBuild" | "buildHistory") })
+        );
 
         let mut sub_request =
             Request::new(r#"subscription BuildState { buildProgress { buildId } }"#);

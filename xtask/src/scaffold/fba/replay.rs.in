@@ -1,0 +1,328 @@
+#[cfg(feature = "grpc-client")]
+use std::{collections::HashSet, num::NonZeroU64, time::Duration};
+
+#[cfg(feature = "grpc-client")]
+use rustok_api::{
+    PortActor, PortCallPolicy, PortContext, TenantLocale,
+    localized_index::{
+        LocalizedIndexReader, LocalizedIndexRow, MAX_LOCALIZED_INDEX_LOAD, MAX_LOCALIZED_INDEX_SCAN,
+    },
+};
+use rustok_api::{
+    PortError,
+    localized_index::{LocalizedIndexKey, LocalizedIndexPage},
+};
+#[cfg(feature = "grpc-client")]
+use uuid::Uuid;
+
+#[cfg(feature = "grpc-client")]
+use super::{
+    AUTHORIZATION,
+    client::{GrpcRecords, tokio_timeout},
+};
+use super::{
+    id,
+    proto::{self, index_request::Operation},
+};
+use crate::IndexReplay;
+
+impl From<LocalizedIndexKey> for proto::IndexKey {
+    fn from(key: LocalizedIndexKey) -> Self {
+        Self {
+            id: key.id.to_string(),
+            locale: key.locale,
+        }
+    }
+}
+
+impl TryFrom<proto::IndexKey> for LocalizedIndexKey {
+    type Error = PortError;
+
+    fn try_from(key: proto::IndexKey) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: id(&key.id)?,
+            locale: key.locale,
+        })
+    }
+}
+
+#[cfg(feature = "grpc-server")]
+pub(super) fn operation(input: Option<Operation>) -> Result<IndexReplay, PortError> {
+    match input {
+        Some(Operation::RecordId(value)) => Ok(IndexReplay::Record(id(&value)?)),
+        Some(Operation::Scan(scan)) => Ok(IndexReplay::Scan {
+            locale: scan.locale,
+            after: scan.after.map(TryInto::try_into).transpose()?,
+            limit: scan.limit as usize,
+        }),
+        Some(Operation::Load(load)) => Ok(IndexReplay::Load(
+            load.keys
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+        )),
+        None => Err(PortError::validation(
+            "record.index_operation_required",
+            "An Index replay operation is required",
+        )),
+    }
+}
+
+#[cfg(feature = "grpc-server")]
+impl From<LocalizedIndexPage> for proto::IndexPage {
+    fn from(page: LocalizedIndexPage) -> Self {
+        Self {
+            rows: page
+                .rows
+                .into_iter()
+                .map(|row| proto::IndexRow {
+                    tenant_id: row.tenant_id.to_string(),
+                    key: Some(row.key.into()),
+                    revision: row.revision.get(),
+                    published_title: row.published_title,
+                    publication_times: row.publication_times.map(|times| proto::PublicationTimes {
+                        published_micros: times.published_micros,
+                        created_micros: times.created_micros,
+                        updated_micros: times.updated_micros,
+                    }),
+                })
+                .collect(),
+            next: page.next.map(Into::into),
+        }
+    }
+}
+
+#[cfg(feature = "grpc-client")]
+pub(super) async fn request(
+    client: &GrpcRecords,
+    context: PortContext,
+    operation: IndexReplay,
+) -> Result<LocalizedIndexPage, PortError> {
+    let deadline =
+        Duration::from_millis(crate::validate_context(&context, PortCallPolicy::read())?);
+    crate::validate_service_actor(&context, client.actor)?;
+    let tenant = id(&context.tenant_id)?;
+    let wire_operation = match &operation {
+        IndexReplay::Record(id) => Operation::RecordId(id.to_string()),
+        IndexReplay::Scan {
+            locale,
+            after,
+            limit,
+        } if (1..=MAX_LOCALIZED_INDEX_SCAN).contains(limit) => Operation::Scan(proto::IndexScan {
+            locale: locale.clone(),
+            after: after.clone().map(Into::into),
+            limit: *limit as u32,
+        }),
+        IndexReplay::Load(keys) if (1..=MAX_LOCALIZED_INDEX_LOAD).contains(&keys.len()) => {
+            Operation::Load(proto::IndexLoad {
+                keys: keys.iter().cloned().map(Into::into).collect(),
+            })
+        }
+        _ => {
+            return Err(PortError::validation(
+                "record.index_batch_invalid",
+                "Invalid localized Index replay batch size",
+            ));
+        }
+    };
+    let mut request = tonic::Request::new(proto::IndexRequest {
+        tenant_id: context.tenant_id,
+        correlation_id: context.correlation_id,
+        traceparent: context.traceparent,
+        deadline_ms: deadline.as_millis() as u64,
+        operation: Some(wire_operation),
+    });
+    request
+        .metadata_mut()
+        .insert(AUTHORIZATION, client.credential.clone());
+    request.set_timeout(deadline);
+    let page = tokio_timeout(deadline, client.client.clone().replay_index(request))
+        .await?
+        .into_inner();
+    decode(page, tenant, operation)
+}
+
+#[cfg(feature = "grpc-client")]
+pub(super) async fn published_revision(
+    client: &GrpcRecords,
+    context: PortContext,
+    key: LocalizedIndexKey,
+) -> Result<Option<NonZeroU64>, PortError> {
+    let deadline = Duration::from_millis(crate::validate_context(&context, PortCallPolicy::read())?);
+    crate::validate_service_actor(&context, client.actor)?;
+    let mut probe = tonic::Request::new(proto::PublishedRevisionRequest {
+        tenant_id: context.tenant_id.clone(),
+        correlation_id: context.correlation_id.clone(),
+        traceparent: context.traceparent.clone(),
+        deadline_ms: deadline.as_millis() as u64,
+        key: Some(key.clone().into()),
+    });
+    probe.metadata_mut().insert(AUTHORIZATION, client.credential.clone());
+    probe.set_timeout(deadline);
+    let response = tokio_timeout(deadline, async {
+        match client.client.clone().read_published_revision(probe).await {
+            Err(status) if status.code() == tonic::Code::Unimplemented => Ok(None),
+            result => result.map(|response| Some(response.into_inner())),
+        }
+    }).await?;
+    let Some(response) = response else {
+        // Older owners can still prove publication through the full exact read.
+        return Ok(request(client, context, IndexReplay::Load(vec![key])).await?.rows
+            .into_iter()
+            .find_map(|row| row.published_title.map(|_| row.revision)));
+    };
+    let response_key = response.key.and_then(|key| LocalizedIndexKey::try_from(key).ok());
+    if response.tenant_id != context.tenant_id || response_key.as_ref() != Some(&key) {
+        return Err(invalid_response());
+    }
+    response.revision.map(|value| NonZeroU64::new(value).ok_or_else(invalid_response)).transpose()
+}
+
+#[cfg(feature = "grpc-client")]
+fn decode(
+    page: proto::IndexPage,
+    tenant: Uuid,
+    operation: IndexReplay,
+) -> Result<LocalizedIndexPage, PortError> {
+    let key = |input: Option<proto::IndexKey>| {
+        let key: LocalizedIndexKey = input
+            .ok_or_else(invalid_response)
+            .and_then(|value| LocalizedIndexKey::try_from(value).map_err(|_| invalid_response()))?;
+        if !TenantLocale::new(&key.locale).is_ok_and(|locale| locale.as_str() == key.locale) {
+            return Err(invalid_response());
+        }
+        Ok(key)
+    };
+    let next = page.next.map(|value| key(Some(value))).transpose()?;
+    let rows = page
+        .rows
+        .into_iter()
+        .map(|row| {
+            let tenant_id = id(&row.tenant_id).map_err(|_| invalid_response())?;
+            if tenant_id != tenant {
+                return Err(invalid_response());
+            }
+            Ok(LocalizedIndexRow {
+                tenant_id,
+                key: key(row.key)?,
+                revision: NonZeroU64::new(row.revision).ok_or_else(invalid_response)?,
+                published_title: row.published_title,
+                publication_times: row.publication_times.map(|times| {
+                    rustok_api::localized_index::LocalizedPublicationTimes {
+                        published_micros: times.published_micros,
+                        created_micros: times.created_micros,
+                        updated_micros: times.updated_micros,
+                    }
+                }),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let distinct = rows.iter().map(|row| &row.key).collect::<HashSet<_>>();
+    if distinct.len() != rows.len() {
+        return Err(invalid_response());
+    }
+    let in_scope = match operation {
+        IndexReplay::Record(id) => next.is_none() && rows.iter().all(|row| row.key.id == id),
+        IndexReplay::Load(keys) => {
+            let keys = keys.into_iter().collect::<HashSet<_>>();
+            next.is_none() && distinct.into_iter().all(|key| keys.contains(key))
+        }
+        IndexReplay::Scan {
+            locale,
+            after,
+            limit,
+        } => {
+            // PostgreSQL owns compound ordering, including its locale collation.
+            rows.len() <= limit
+                && rows.iter().all(|row| {
+                    locale
+                        .as_ref()
+                        .is_none_or(|locale| locale == &row.key.locale)
+                })
+                && after.as_ref().is_none_or(|after| !distinct.contains(after))
+                && next.as_ref().is_none_or(|next| {
+                    rows.len() == limit && Some(next) == rows.last().map(|row| &row.key)
+                })
+        }
+    };
+    if !in_scope {
+        return Err(invalid_response());
+    }
+    Ok(LocalizedIndexPage { rows, next })
+}
+
+#[cfg(feature = "grpc-client")]
+fn invalid_response() -> PortError {
+    PortError::invariant_violation(
+        "record.index_response_invalid",
+        "Invalid localized Index replay response",
+    )
+}
+
+#[cfg(feature = "grpc-client")]
+impl GrpcRecords {
+    fn index_context(&self, tenant: Uuid) -> PortContext {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service(self.actor.to_string()),
+            "und",
+            "localized-index",
+        )
+        .with_deadline(Duration::from_secs(3))
+    }
+}
+
+#[cfg(feature = "grpc-client")]
+#[async_trait::async_trait]
+impl LocalizedIndexReader for GrpcRecords {
+    async fn published_revision(
+        &self,
+        tenant_id: Uuid,
+        key: LocalizedIndexKey,
+    ) -> Result<Option<NonZeroU64>, PortError> {
+        published_revision(self, self.index_context(tenant_id), key).await
+    }
+
+    async fn load_record(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Vec<LocalizedIndexRow>, PortError> {
+        Ok(
+            request(self, self.index_context(tenant_id), IndexReplay::Record(id))
+                .await?
+                .rows,
+        )
+    }
+
+    async fn scan(
+        &self,
+        tenant_id: Uuid,
+        locale: Option<String>,
+        after: Option<LocalizedIndexKey>,
+        limit: usize,
+    ) -> Result<LocalizedIndexPage, PortError> {
+        request(
+            self,
+            self.index_context(tenant_id),
+            IndexReplay::Scan {
+                locale,
+                after,
+                limit,
+            },
+        )
+        .await
+    }
+
+    async fn load(
+        &self,
+        tenant_id: Uuid,
+        keys: Vec<LocalizedIndexKey>,
+    ) -> Result<Vec<LocalizedIndexRow>, PortError> {
+        Ok(
+            request(self, self.index_context(tenant_id), IndexReplay::Load(keys))
+                .await?
+                .rows,
+        )
+    }
+}

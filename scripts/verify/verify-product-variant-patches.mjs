@@ -61,7 +61,7 @@ export function run() {
   'retry must replay the frozen draft with the original key, Variant and scope');
   const next = read('apps/next-admin/packages/rustok-product/src/api/products.ts');
   const nextDto = section(next, 'export type UpdateVariantInput = {', '\n};');
-  const nextAction = section(read('apps/next-admin/src/app/dashboard/product/actions.ts'), 'export async function updateVariantAction(', '\nexport async function ');
+  const nextAction = section(read('apps/next-admin/packages/rustok-product/src/transport/editor-commands.ts'), 'async function updateVariantAction(', '\n  async function ');
   const nextInput = section(nextAction, 'const input = {', 'const updated = await updateVariant(');
   require(nextInput.includes('...request.input,') && nextAction.includes('isVariantUpdateInput(request.input)'), 'Next action: validate and forward the original sparse patch');
   for (const field of ['sku', 'barcode', 'shippingProfileSlug', 'weight', 'weightUnit']) {

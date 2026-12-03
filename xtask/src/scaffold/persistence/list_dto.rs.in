@@ -1,0 +1,43 @@
+use super::__ENTITY__View;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordOrder {
+    #[default]
+    NewestFirst,
+    OldestFirst,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordPublication {
+    Draft,
+    Published,
+}
+
+#[derive(Debug, Clone)]
+pub struct List__ENTITY__Records {
+    pub page: u32,
+    pub per_page: Option<u16>,
+    pub search: Option<String>,
+    pub publication: Option<RecordPublication>,
+    pub order: RecordOrder,
+}
+
+impl Default for List__ENTITY__Records {
+    fn default() -> Self {
+        Self {
+            page: 1,
+            per_page: None,
+            search: None,
+            publication: None,
+            order: RecordOrder::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct __ENTITY__Page {
+    pub items: Vec<__ENTITY__View>,
+    pub total: u64,
+    pub page: u32,
+    pub per_page: u16,
+}

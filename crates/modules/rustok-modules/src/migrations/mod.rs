@@ -97,6 +97,15 @@ mod m20261127_000099_registry_release_fk_fences;
 mod m20261127_000100_registry_request_fk_fences;
 mod m20261127_000101_registry_authority_witness_integrity;
 mod m20261127_000102_security_epoch_integrity;
+mod m20261127_000103_artifact_http_effect_receipts;
+mod m20261127_000104_lifecycle_cursor_integrity;
+mod m20261127_000105_static_intent_authority_generation;
+mod m20261128_000106_security_receipt_key_fence;
+mod m20261128_000107_activation_fence_integrity;
+mod m20261201_000218_require_registry_witness_effect;
+mod m20261201_000220_fence_all_activation_scopes;
+mod m20261201_000224_require_sealed_permission_registration;
+mod m20261202_000225_require_registry_release_owner_fence;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -201,6 +210,15 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261127_000100_registry_request_fk_fences::Migration),
         Box::new(m20261127_000101_registry_authority_witness_integrity::Migration),
         Box::new(m20261127_000102_security_epoch_integrity::Migration),
+        Box::new(m20261127_000103_artifact_http_effect_receipts::Migration),
+        Box::new(m20261127_000104_lifecycle_cursor_integrity::Migration),
+        Box::new(m20261127_000105_static_intent_authority_generation::Migration),
+        Box::new(m20261128_000106_security_receipt_key_fence::Migration),
+        Box::new(m20261128_000107_activation_fence_integrity::Migration),
+        Box::new(m20261201_000218_require_registry_witness_effect::Migration),
+        Box::new(m20261201_000220_fence_all_activation_scopes::Migration),
+        Box::new(m20261201_000224_require_sealed_permission_registration::Migration),
+        Box::new(m20261202_000225_require_registry_release_owner_fence::Migration),
     ]
 }
 

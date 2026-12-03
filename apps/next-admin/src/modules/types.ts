@@ -8,9 +8,9 @@ export type AdminSlot =
   | 'sidebar:footer';
 
 export type AdminRenderContext = {
-  token: string | null;
-  tenantSlug: string | null;
-  tenantId: string | null;
+  expectedSessionId: string;
+  tenantSlug: string;
+  tenantId: string;
   enabledModules: string[];
 };
 

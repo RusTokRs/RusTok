@@ -5,6 +5,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, header},
     response::Response,
 };
+use leptos::prelude::{ServerFnError, use_context};
 
 #[derive(Clone, Copy)]
 pub enum SnapshotTenant<'a> {
@@ -64,6 +65,41 @@ pub async fn verified_snapshot_from_headers(
         },
         Some(cookie),
     )
+}
+
+fn is_same_origin_form(headers: &HeaderMap) -> bool {
+    let single = |name: &str, expected: &str| {
+        let mut values = headers.get_all(name).iter();
+        values.next().and_then(|value| value.to_str().ok()) == Some(expected)
+            && values.next().is_none()
+    };
+    !headers.contains_key(header::AUTHORIZATION)
+        && single("sec-fetch-site", "same-origin")
+        && single("sec-fetch-mode", "navigate")
+        && single("sec-fetch-dest", "document")
+}
+
+/// Admit a plain HTML form on the standalone host. Browser Fetch Metadata
+/// distinguishes same-origin navigations. Missing or ambiguous metadata fails closed.
+pub async fn require_same_origin_form() -> Result<(), ServerFnError> {
+    let denied = || ServerFnError::new("A same-origin browser form is required");
+    let headers = leptos_axum::extract::<HeaderMap>()
+        .await
+        .map_err(|_| denied())?;
+    is_same_origin_form(&headers)
+        .then_some(())
+        .ok_or_else(denied)
+}
+
+/// Resolve the verified cookie session after admitting the browser form.
+pub async fn same_origin_form_session() -> Result<crate::model::AuthSession, ServerFnError> {
+    require_same_origin_form().await?;
+    let denied = || ServerFnError::new("An authenticated same-origin form is required");
+    let snapshot = use_context::<ServerAuthSnapshot>().ok_or_else(denied)?;
+    if snapshot.user.is_none() {
+        return Err(denied());
+    }
+    snapshot.session.ok_or_else(denied)
 }
 
 /// Do not consume credentials for HEAD, prefetch or subresources.
@@ -129,6 +165,20 @@ pub fn apply_snapshot_cookie(response: &mut Response, cookie: Option<HeaderValue
 mod tests {
     use super::*;
     use axum::response::IntoResponse;
+
+    #[test]
+    fn form_admission_requires_unambiguous_same_origin_navigation() {
+        let mut headers = HeaderMap::new();
+        headers.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
+        headers.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+        assert!(!is_same_origin_form(&headers));
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-site"));
+        assert!(!is_same_origin_form(&headers));
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(is_same_origin_form(&headers));
+        headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(!is_same_origin_form(&headers));
+    }
     #[test]
     fn tenant_and_bearer_fence_cookie_admission() {
         let mut headers = HeaderMap::new();

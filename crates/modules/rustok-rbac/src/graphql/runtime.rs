@@ -47,27 +47,45 @@ pub trait RbacGraphqlRoleWriter: Send + Sync {
         }
     }
 
+    /// Hosts without a local authorization cache must explicitly override this
+    /// with Ok(()). Missing invalidation wiring is not a safe no-op.
     async fn invalidate_role_users(
+        &self,
+        _tenant_id: &Uuid,
+        _role_id: &Uuid,
+    ) -> Result<(), RbacGraphqlRoleWriteError> {
+        Err(RbacGraphqlRoleWriteError::Internal(
+            "RBAC host must explicitly implement local role-user invalidation".to_string(),
+        ))
+    }
+
+    /// Expire local authorization after an unconfirmed grant-changing commit.
+    /// No generation is confirmed: implementations must not publish or
+    /// acknowledge a durable invalidation marker. Hosts with a namespace cache
+    /// should clear it rather than rely on a fallible membership lookup.
+    async fn role_permissions_commit_unconfirmed(
         &self,
         tenant_id: &Uuid,
         role_id: &Uuid,
     ) -> Result<(), RbacGraphqlRoleWriteError> {
-        let _ = (tenant_id, role_id);
-        Ok(())
+        self.invalidate_role_users(tenant_id, role_id).await
     }
 
     /// Notify the host after a role-grant replacement and its durable generation commit.
     ///
     /// The generation is a global recovery watermark, not a per-role event.
-    /// The compatibility default invokes the older membership hook; hosts with
-    /// distributed caches should also reconcile or publish the committed marker.
+    /// Hosts must explicitly reconcile or publish it. The default first expires
+    /// local users, then reports missing committed-generation handling.
     async fn role_permissions_committed(
         &self,
         tenant_id: &Uuid,
         role_id: &Uuid,
         _generation: u64,
     ) -> Result<(), RbacGraphqlRoleWriteError> {
-        self.invalidate_role_users(tenant_id, role_id).await
+        self.invalidate_role_users(tenant_id, role_id).await?;
+        Err(RbacGraphqlRoleWriteError::Internal(
+            "RBAC host must explicitly handle committed permission-generation fan-out".to_string(),
+        ))
     }
 }
 
@@ -143,8 +161,76 @@ pub struct RbacMutationAuthorityHandle(pub Arc<dyn RbacMutationAuthority>);
 
 #[cfg(test)]
 mod tests {
-    use super::RbacLockedMutationAuthority;
+    use super::{
+        RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter, RbacLockedMutationAuthority,
+    };
     use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use uuid::Uuid;
+
+    struct MissingInvalidationWriter;
+
+    #[async_trait::async_trait]
+    impl RbacGraphqlRoleWriter for MissingInvalidationWriter {
+        async fn replace_user_role(
+            &self,
+            _tenant_id: &Uuid,
+            _actor_id: &Uuid,
+            _user_id: &Uuid,
+            _role: UserRole,
+        ) -> Result<(), RbacGraphqlRoleWriteError> {
+            Ok(())
+        }
+    }
+
+    struct LocalOnlyInvalidationWriter;
+
+    #[async_trait::async_trait]
+    impl RbacGraphqlRoleWriter for LocalOnlyInvalidationWriter {
+        async fn replace_user_role(
+            &self,
+            _tenant_id: &Uuid,
+            _actor_id: &Uuid,
+            _user_id: &Uuid,
+            _role: UserRole,
+        ) -> Result<(), RbacGraphqlRoleWriteError> {
+            Ok(())
+        }
+
+        async fn invalidate_role_users(
+            &self,
+            _tenant_id: &Uuid,
+            _role_id: &Uuid,
+        ) -> Result<(), RbacGraphqlRoleWriteError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_local_invalidation_handler_fails_closed() {
+        let writer = MissingInvalidationWriter;
+        let tenant = Uuid::new_v4();
+        let role = Uuid::new_v4();
+
+        assert!(writer.invalidate_role_users(&tenant, &role).await.is_err());
+        assert!(
+            writer
+                .role_permissions_commit_unconfirmed(&tenant, &role)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn committed_generation_requires_explicit_host_acknowledgement() {
+        let writer = LocalOnlyInvalidationWriter;
+        assert!(
+            writer
+                .role_permissions_committed(&Uuid::new_v4(), &Uuid::new_v4(), 1)
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn locked_authority_intersects_effective_grants_without_expanding_manage() {

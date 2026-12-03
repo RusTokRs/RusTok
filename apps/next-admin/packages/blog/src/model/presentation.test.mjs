@@ -74,16 +74,21 @@ async function executeDetail(locale, post) {
   const formatter = createFormatter({ locale, timeZone: 'Europe/Minsk' });
   const passthrough = ({ children }) => createElement('div', {}, children);
   const exports = {};
+  let request;
   const dependencies = {
-    '@rustok/next-fluent/server': {
-      getLocale: async () => locale,
-      getTranslations: async (options) => {
-        assert.deepEqual(options, { namespace: 'blog', locale });
+    react: { useCallback: (load) => load },
+    '@rustok/next-fluent/client': {
+      useLocale: () => locale,
+      useTranslations: (namespace) => {
+        assert.equal(namespace, 'blog');
         return t;
       },
-      getFormatter: async (options) => {
-        assert.deepEqual(options, { locale });
-        return formatter;
+      useFormatter: () => formatter
+    },
+    '@/shared/hooks/use-admin-query': {
+      useAdminQuery: (load) => {
+        request = load();
+        return { result: { status: 'ready', data: post } };
       }
     },
     '../api/posts': {
@@ -109,12 +114,13 @@ async function executeDetail(locale, post) {
     (id) => (id in dependencies ? dependencies[id] : require(id)),
     exports
   );
-  const result = await exports.default({
+  const result = exports.default({
     postId: 'post-a',
-    token: 'token',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'tenant',
     tenantId: 'tenant-a'
   });
+  await request;
   const nodes = viewNodes(result);
   const text = nodes.filter((node) => typeof node === 'string').join('');
   return { nodes, text, calls, t, formatter };
@@ -154,7 +160,7 @@ test('actual detail component binds owner locale and formats publication through
       {
         id: 'post-a',
         options: {
-          token: 'token',
+          expectedSessionId: '11111111-1111-4111-8111-111111111111',
           tenantSlug: 'tenant',
           tenantId: 'tenant-a',
           locale

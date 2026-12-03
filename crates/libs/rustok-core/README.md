@@ -17,9 +17,11 @@ does not define or re-export `Port*` types.
 - Define the shared retention-policy vocabulary and deadline validation used by evidence-owning domains.
 - Provide custom-fields schema decoding, validation, and attached-value locale
   resolution using field definitions and values supplied by the caller.
+- Provide `table_search::TableSearch` for a bounded text predicate over a
+  caller-selected column and share the PostgreSQL query syntax with ranked Search.
 - Re-export canonical foundational runtime contracts from dedicated modules.
 - Expose event foundation contracts, including EventBus stats, in-memory transport reliability, and backpressure observability controls, dispatcher retry semantics, and dispatch latency hooks.
-- Stay free from host-specific transport, ORM, and UI concerns.
+- Keep host transports, owner persistence and UI out of shared helpers.
 - Remain free from domain-specific orchestration logic (auth lifecycle, user CRUD, commerce flows).
 
 ## Entry points
@@ -61,3 +63,13 @@ and [root-delivery decision](../../../DECISIONS/2026-11-18-acknowledged-root-eve
 SQL-only transaction retry admission is owned by `resilience::retry`:
 classify driver PostgreSQL SQLSTATE, explicitly roll back, and bound retries.
 Do not use generic RetryPolicy for authorization transactions or unknown commits.
+
+## Event dispatch admission boundary
+
+`events::EventDispatchFence`, `with_event_dispatch_fence` and
+`check_event_dispatch` carry a caller-owned admission check through an awaited
+transport future without a dependency on Outbox. An active fence can refuse
+a mismatched event or exhausted authority. It must release database locks
+before returning; the check is not a remote broker token. Direct callers
+without a fence retain the existing behavior. Do not spawn/detach an effect
+from a scoped transport; task-local authority does not follow spawned work.

@@ -2,6 +2,8 @@ import { Icons } from '@/shared/ui/icons';
 
 export interface PermissionCheck {
   permission?: string;
+  /** Owner-issued navigation capability, not a local authorization decision. */
+  capability?: 'rbac.read';
   plan?: string;
   feature?: string;
   role?: string;

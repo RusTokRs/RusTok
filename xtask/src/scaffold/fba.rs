@@ -1,0 +1,131 @@
+use std::path::PathBuf;
+
+use super::ScaffoldOptions;
+
+pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, String)> {
+    let Some(resource) = &options.fba_resource else {
+        return Vec::new();
+    };
+    let name = crate::manifest_validation::to_pascal_case(
+        options
+            .entity
+            .as_deref()
+            .expect("validated persisted FBA profile"),
+    );
+    let package = options.crate_name();
+    let port_path = format!("ports/proto/rustok/{}/record.proto", options.slug);
+    let sources = [
+        ("ports/Cargo.toml", include_str!("fba/ports.toml.in")),
+        ("ports/build.rs", include_str!("fba/build.rs.in")),
+        ("ports/src/lib.rs", include_str!("fba/contract.rs.in")),
+        ("ports/src/grpc/mod.rs", include_str!("fba/grpc.rs.in")),
+        ("ports/src/grpc/client.rs", include_str!("fba/client.rs.in")),
+        ("ports/src/grpc/server.rs", include_str!("fba/server.rs.in")),
+        (port_path.as_str(), include_str!("fba/record.proto.in")),
+        (
+            "src/services/record/port.rs",
+            include_str!("fba/owner.rs.in"),
+        ),
+        (
+            "src/services/record/deployment.rs",
+            include_str!("fba/deployment.rs.in"),
+        ),
+        ("src/bin/service.rs", include_str!("fba/service.rs.in")),
+        ("tests/fba.rs", include_str!("fba/scenario.rs.in")),
+    ];
+    sources
+        .into_iter()
+        .chain(
+            options
+                .has_publication()
+                .then_some([
+                    (
+                        "src/services/record/visibility.rs",
+                        include_str!("fba/visibility.rs.in"),
+                    ),
+                    (
+                        "src/services/record/index/mod.rs",
+                        include_str!("fba/index.rs.in"),
+                    ),
+                    (
+                        "src/services/record/index/reader.rs",
+                        include_str!("persistence/index_reader.rs.in"),
+                    ),
+                    ("ports/src/grpc/replay.rs", include_str!("fba/replay.rs.in")),
+                    ("ports/src/grpc/admin.rs", include_str!("fba/admin_grpc.rs.in")),
+                ])
+                .into_iter()
+                .flatten(),
+        )
+        .chain(
+            options
+                .has_fba_public_graphql()
+                .then_some([
+                    ("src/graphql/mod.rs", include_str!("fba/storefront.rs.in")),
+                    (
+                        "src/services/record/public_list.rs",
+                        include_str!("fba/storefront_reader.rs.in"),
+                    ),
+                    (
+                        "contracts/graphql/storefront_records.graphql",
+                        include_str!("persistence/graphql/storefront_records.graphql.in"),
+                    ),
+                    (
+                        "contracts/graphql/storefront_record.graphql",
+                        include_str!("persistence/graphql/storefront_record.graphql.in"),
+                    ),
+                ])
+                .into_iter()
+                .flatten(),
+        )
+        .chain(options.has_fba_admin().then_some([
+            ("src/graphql/admin.rs", include_str!("fba/admin_graphql.rs.in")),
+            ("src/services/record/admin_gateway.rs", include_str!("fba/admin_gateway.rs.in")),
+        ]).into_iter().flatten())
+        .map(|(path, source)| {
+            let code = super::persistence::select_profile(source, options.has_publication(), false)
+                .replace("__PACKAGE__", &package)
+                .replace("__OWNER__", &package.replace('-', "_"))
+                .replace("__SLUG__", &options.slug)
+                .replace("__FBA_ADMIN_GRAPHQL__", if options.has_fba_admin() {
+                    "mod admin;\nmod types;\npub use admin::__MODULE_STEM__AdminMutation;\n\n#[derive(Default, async_graphql::MergedObject)]\npub struct __MODULE_STEM__Query(admin::AdminQuery, StorefrontQuery);"
+                } else { "" })
+                .replace("__FBA_ADMIN_DATA__", if options.has_fba_admin() { "admin: crate::admin::AdminGateway," } else { "" })
+                .replace("__FBA_ADMIN_DATA_INIT__", if options.has_fba_admin() { "admin: crate::admin::AdminGateway::new(inputs.host().clone())," } else { "" })
+                .replace("__FBA_STOREFRONT_QUERY__", if options.has_fba_admin() { "StorefrontQuery" } else { "__MODULE_STEM__Query" })
+                .replace("__ENV__", &options.slug.to_ascii_uppercase())
+                .replace("__MODULE__", module)
+                .replace("__MODULE_STEM__", module)
+                .replace("__MODULE_FIELD__", &super::options::graphql_field_prefix(module))
+                .replace("__ENTITY__", &name)
+                .replace(
+                    "__ENTITY_SLUG__",
+                    options.entity.as_deref().unwrap_or_default(),
+                )
+                .replace("__RESOURCE__", resource)
+                .replace("__PAGE_SIZE_KEY__", super::persistence::PAGE_SIZE_KEY)
+                .replace(
+                    "__STOREFRONT_ROUTE__",
+                    &format!(
+                        "{:?}",
+                        options
+                            .mounts_record_storefront()
+                            .then(|| options.kebab_name())
+                    ),
+                )
+                .replace(
+                    "__PUBLIC_CACHE_ENABLED__",
+                    if options.with_public_cache {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                )
+                .replace(
+                    "__PUBLIC_DISCOVERY_KEY__",
+                    super::persistence::PUBLIC_DISCOVERY_KEY,
+                );
+            (PathBuf::from(path), code)
+        })
+        .collect()
+}

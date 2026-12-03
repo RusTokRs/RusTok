@@ -131,6 +131,10 @@ resolved for a locale. Old writers must be stopped during the CAS migration.
 
 ## Integration
 
+The Next Admin page and starter catalog use the same-origin GraphQL gateway.
+The current Auth owner permission snapshot controls visibility of starter
+management. The Pages owner checks authorization again on each write.
+
 - `rustok-content` supplies content status and locale helpers.
 - `rustok-page-builder` supplies FBA capability and rollout contracts.
 - `fly` supplies current document validation and deterministic rendering.

@@ -52,15 +52,21 @@ impl PostgresIggyAmbiguityEvidence {
     async fn setup(address_env: &'static str, scope: &str) -> TestResult<Option<Self>> {
         ensure_distinct_mode_addresses()?;
         let Some(database_url) = postgres_database_url() else {
-            eprintln!(
-                "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Social Graph publish/mark ambiguity evidence"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Social Graph publish/mark ambiguity evidence"
+                );
+            }
             return Ok(None);
         };
         let Some(config) = external_iggy_config(address_env, scope)? else {
-            eprintln!(
-                "{address_env} is not set; skipping Social Graph publish/mark ambiguity evidence"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{address_env} is not set; skipping Social Graph publish/mark ambiguity evidence"
+                );
+            }
             return Ok(None);
         };
 
@@ -84,17 +90,25 @@ impl PostgresIggyAmbiguityEvidence {
         }
         .await;
         if let Err(error) = migration_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 
         let fixture = ExternalConnector::new();
         if let Err(error) = fixture.connect(&ConnectorConfig::from(&config)).await {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 
@@ -403,6 +417,7 @@ fn external_iggy_config(address_env: &'static str, scope: &str) -> TestResult<Op
             stream_name: unique_name(scope),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

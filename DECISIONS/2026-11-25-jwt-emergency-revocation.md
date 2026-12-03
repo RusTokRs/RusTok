@@ -8,7 +8,6 @@
 - Supersedes: None
 - Superseded by: None
 
-
 The missing-ID and raw-root compatibility provisions (where present) are superseded by [Mandatory JWT key identity](2026-11-25-jwt-mandatory-key-identity.md). The remaining security invariants are retained.
 
 ## Context
@@ -45,7 +44,37 @@ timestamp and conservative lease horizon. The root must authenticate the
 existing ledger before mutation. Static generation zero must be enrolled
 before this command can target a binding.
 
-## Enforcement and recovery
+## Sources of truth and ownership
+
+Auth owns the ledger revocation timestamp and bounded outstanding verification receipts. The
+operator CLI submits intent to that authority.
+
+## Invariants
+
+First revocation is durable and immutable. Later file publication cannot reinstate the revoked
+binding.
+
+## Non-goals
+
+This emergency fence does not replace ordinary planned verification retirement or session and
+OAuth revocation records.
+
+## Data, transaction, and concurrency boundary
+
+Revoke in the durable ledger under its existing guarded update and honor the preexisting receipt
+horizon before claiming cluster completion.
+
+## Context dimensions
+
+Scope revocation to exact purpose and key identity, bound to the configured root and trusted
+operator transport.
+
+## Events and projections
+
+Local snapshots and status reports project revocation state. An older snapshot has only its
+remaining admitted authority.
+
+## Failure semantics
 
 Lease renewal checks the revocation before the exact-generation predicate,
 including for outdated replica snapshots. A replica observing a revoked key
@@ -83,6 +112,16 @@ Stop older host and CLI binaries before enabling this contract. Older
 binaries do not implement revocation and must not be mixed with this release.
 All revocations are permanent and consume no extra lifetime identity slots.
 
+## Migration and cutover
+
+Enroll the replacement through the ordinary keyring procedure. Use the revocation command for
+the compromised enrolled identity.
+
+## Alternatives considered
+
+Removing a key from one distributed file cannot fence disconnected replicas. A reversible
+override would let a retired binding return.
+
 ## Verification
 
 Source regressions cover durable/idempotent revocation, unknown targets,
@@ -91,3 +130,8 @@ stale and current replica refusal, sticky local fencing,
 same-generation rejection, recovery with a new signer, historical-key
 revocation, restart and cross-purpose material reuse. Compile and exercise
 real independent-pool PostgreSQL/partition races before production.
+
+## Consequences
+
+The revoked identity is permanently unavailable. Exact cluster coverage may depend on the
+admitted receipt horizon.

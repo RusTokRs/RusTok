@@ -21,7 +21,7 @@ use rustok_product_ports::{
 use rustok_server::modules::{ManifestManager, build_registry};
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
+    jwt::JwtKeyringFixture, postgres_database_url, unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
@@ -82,6 +82,9 @@ async fn standalone_product_command_reaches_the_http_hosts_index() -> TestResult
 
 async fn verify(owner_url: &str, channel_url: &str, host_url: &str) -> TestResult<()> {
     let fixture = tempfile::tempdir()?;
+    let mut keyring = tempfile::NamedTempFile::new_in(fixture.path())?;
+    let jwt = JwtKeyringFixture::generate().map_err(|_| "could not generate fixture JWT keys")?;
+    serde_json::to_writer(keyring.as_file_mut(), &jwt.document(1))?;
     let broker = json!({
         "mode": "external",
         "external": {
@@ -183,6 +186,7 @@ async fn verify(owner_url: &str, channel_url: &str, host_url: &str) -> TestResul
         .current_dir(fixture.path())
         .env("DATABASE_URL", host_url)
         .env("RUSTOK_CONFIG_DIR", fixture.path())
+        .env("RUSTOK_JWT_KEYRING_FILE", keyring.path())
         .env("RUSTOK_MODULES_MANIFEST", manifest.path())
         .env("RUSTOK_ENV", "development")
         .env("RUSTOK_BINDING", "127.0.0.1")

@@ -77,3 +77,15 @@ fn registry_only_mode_skips_runtime_worker_requirements() {
         .expect("worker checks must remain present");
     assert!(skip < first_worker);
 }
+
+
+#[test]
+fn flex_cache_workers_are_required_only_for_graphql_serving_profiles() {
+    let lifecycle = source("apps/server/src/services/app_lifecycle.rs");
+    let guardrails = source("apps/server/src/services/runtime_guardrails.rs");
+    let schema = source("apps/server/src/services/graphql_schema.rs");
+
+    assert!(lifecycle.contains("required: ctx.settings().runtime.serves_http()"));
+    assert!(guardrails.contains("if ctx.settings().runtime.serves_http()"));
+    assert!(schema.contains("if !ctx.settings().runtime.serves_http()"));
+}

@@ -6,10 +6,11 @@ use std::error::Error;
 use chrono::Utc;
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
-use rustok_pages::entities::page_body;
+use rustok_pages::entities::{page_body, site_symbol};
 use rustok_pages::{PageTemplateService, PagesModule, SaveSiteSymbolInput, SiteSymbolService};
 use sea_orm::{
-    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Set,
+    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
+    Set,
 };
 use sea_orm_migration::SchemaManager;
 use serde_json::json;
@@ -200,6 +201,155 @@ async fn tenant_and_locale_isolation() -> TestResult<()> {
     let fetched_missing = service.get(tenant2, &actor, "main-nav", "en").await?;
     assert!(fetched_missing.is_none());
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn nested_symbol_dependencies_are_validated_and_protected_from_deletion() -> TestResult<()> {
+    let db = fixture().await?;
+    let tenant = Uuid::new_v4();
+    let service = SiteSymbolService::new(db);
+    let actor = SecurityContext::system();
+
+    service
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                symbol_id: "inner".into(),
+                locale: "en".into(),
+                name: None,
+                content: json!({
+                    "components": [{ "id": "inner-copy", "type": "text", "content": "Inner" }]
+                }),
+            },
+        )
+        .await?;
+
+    service
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                symbol_id: "outer".into(),
+                locale: "en".into(),
+                name: None,
+                content: json!({
+                    "components": [{
+                        "id": "opaque-parent",
+                        "type": "custom-wrapper",
+                        "components": {
+                            "id": "inner-slot",
+                            "type": "symbol",
+                            "symbolId": "inner",
+                            "components": []
+                        }
+                    }]
+                }),
+            },
+        )
+        .await?;
+
+    let delete_error = service.delete(tenant, &actor, "inner", "en").await;
+    assert!(
+        delete_error.is_err(),
+        "a definition referenced by another symbol must not be deleted"
+    );
+    assert!(service.get(tenant, &actor, "inner", "en").await?.is_some());
+
+    let cycle_error = service
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                symbol_id: "inner".into(),
+                locale: "en".into(),
+                name: None,
+                content: json!({
+                    "components": [{
+                        "id": "outer-slot",
+                        "type": "symbol",
+                        "symbolId": "outer",
+                        "components": []
+                    }]
+                }),
+            },
+        )
+        .await;
+    assert!(cycle_error.is_err(), "catalog updates must reject cycles");
+
+    let missing_error = service
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                symbol_id: "dangling".into(),
+                locale: "en".into(),
+                name: None,
+                content: json!({
+                    "components": [{
+                        "id": "missing-slot",
+                        "type": "symbol",
+                        "symbolId": "missing",
+                        "components": []
+                    }]
+                }),
+            },
+        )
+        .await;
+    assert!(
+        missing_error.is_err(),
+        "catalog updates must reject missing nested definitions"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_rejects_mismatched_stored_symbol_identity() -> TestResult<()> {
+    let db = fixture().await?;
+    let tenant = Uuid::new_v4();
+    let service = SiteSymbolService::new(db.clone());
+    let actor = SecurityContext::system();
+    service
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                symbol_id: "header".into(),
+                locale: "en".into(),
+                name: Some("Header".into()),
+                content: json!({"id": "header", "components": []}),
+            },
+        )
+        .await?;
+
+    let row = site_symbol::Entity::find_by_id((tenant, "en".to_string(), "header".to_string()))
+        .one(&db)
+        .await?
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "site symbol fixture was not inserted",
+            )
+        })?;
+    let mut active: site_symbol::ActiveModel = row.into();
+    active.content = Set(json!({"id": "different", "components": []}));
+    active.update(&db).await?;
+
+    let error = service
+        .delete(tenant, &actor, "header", "en")
+        .await
+        .expect_err("delete must not operate on a row whose content identity is corrupt");
+    assert!(error.to_string().contains("identity mismatch"));
+
+    assert!(
+        site_symbol::Entity::find_by_id((tenant, "en".to_string(), "header".to_string()))
+            .one(&db)
+            .await?
+            .is_some(),
+        "the corrupt row must remain available for explicit repair"
+    );
     Ok(())
 }
 

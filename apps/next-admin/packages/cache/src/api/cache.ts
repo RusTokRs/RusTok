@@ -1,8 +1,9 @@
 import { graphqlRequest } from '@/lib/graphql';
 
 export interface GqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
 }
 
 export interface CacheHealthPayload {
@@ -96,8 +97,9 @@ export async function getCacheHealth(
   const data = await graphqlRequest<Record<string, never>, CacheHealthResponse>(
     CACHE_HEALTH_QUERY,
     {},
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.cacheHealth;
 }
@@ -111,8 +113,9 @@ export async function getCacheSettings(
   >(
     PLATFORM_SETTINGS_QUERY,
     { category: 'cache' },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   const schemaVersion = data.platformSettings.schemaVersion;
@@ -160,8 +163,9 @@ export async function updateCacheSettings(
         expectedSchemaVersion
       }
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   const schemaVersion = data.updatePlatformSettings.schemaVersion;

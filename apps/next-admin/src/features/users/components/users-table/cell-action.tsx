@@ -21,7 +21,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { AssignRoleDialog, listRoles, type RoleInfo } from '@rustok/rbac-admin';
-import { useSession } from 'next-auth/react';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { useTranslations } from '@rustok/next-fluent/client';
 import type { User } from '@/entities/user';
 
@@ -45,9 +45,7 @@ const FALLBACK_ROLES: RoleInfo[] = [
 export const CellAction: React.FC<CellActionProps> = ({ data, roles }) => {
   const t = useTranslations('users');
   const router = useRouter();
-  const { data: session } = useSession();
-  const token = session?.user?.rustokToken;
-  const tenantSlug = session?.user?.tenantSlug;
+  const { scope } = useDashboardSessionScope();
 
   const [roleDialogOpen, setRoleDialogOpen] = React.useState(false);
   const [availableRoles, setAvailableRoles] = React.useState<RoleInfo[]>(
@@ -59,18 +57,24 @@ export const CellAction: React.FC<CellActionProps> = ({ data, roles }) => {
       setAvailableRoles(roles);
       return;
     }
-    if (token) {
-      listRoles({ token, tenantSlug })
+    if (scope && roleDialogOpen) {
+      let active = true;
+      listRoles({
+        tenantSlug: scope.tenantSlug,
+        tenantId: scope.tenantId,
+        expectedSessionId: scope.sessionId
+      })
         .then((fetched) => {
-          if (fetched && fetched.length > 0) {
+          if (active && fetched && fetched.length > 0) {
             setAvailableRoles(fetched);
           }
         })
         .catch(() => {
-          toast.error(t('toast.load.error'));
+          if (active) toast.error(t('toast.load.error'));
         });
+      return () => { active = false; };
     }
-  }, [roles, token, tenantSlug]);
+  }, [roles, roleDialogOpen, scope, t]);
 
   const handleCopyId = () => {
     navigator.clipboard.writeText(data.id);

@@ -2,6 +2,10 @@
 
 Next.js admin UI package for community forum management, category hierarchies, topic moderation, and reply restructuring.
 
+The host composes the Forum workspaces. Their reads and commands use the
+same-origin GraphQL gateway with tenant and expected session binding. After an
+acknowledged command, the workspace reloads the affected Forum data.
+
 ## Responsibilities
 
 - **Category Hierarchy Management**: Full administrative tree workspace for forum categories with reordering, nesting, topic policy toggles, and archival/restoration (`CategoryTreeAdmin`, `CategoryEditorDialog`).

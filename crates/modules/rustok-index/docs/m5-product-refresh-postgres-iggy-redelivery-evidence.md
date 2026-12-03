@@ -23,6 +23,12 @@ A successful source review or compile is not runtime evidence. The protected run
 On 2026-11-17, both scenarios passed twice locally against isolated PostgreSQL 16
 and Iggy 0.9.0. The harness invokes the shared refresh handler directly.
 
+On 2026-12-02, both scenarios passed in one run against isolated PostgreSQL 18.6
+and Apache Iggy 0.10.0. The consumer explicitly left its group with manual commits.
+The replacement received the same offset and exact bytes. The failed-ACK case kept
+one applied Inbox row and then processed the next variant event. In the behind-source
+case, the Inbox remained empty until the owner caught up and the redelivery applied.
+
 ## Required services
 
 Provide explicit, evidence-scoped settings:
@@ -71,7 +77,7 @@ The expected order is therefore:
 3. check the owner revision and apply the canonical source mutation UUID and graph epoch through `PostgresMutationStore`;
 4. observe one `index_entities` row at the current source version and one `index_inbox` row in `applied` state;
 5. attempt the deliberately mismatched acknowledgement and receive an acknowledgement failure;
-6. drop the first consumer and transport without a committed source offset;
+6. leave the first consumer group and close the transport without committing its outstanding offset;
 7. reopen the same stream and production consumer group;
 8. require the same broker offset, same typed envelope UUID and exact raw payload bytes;
 9. process the redelivery through the same production source and mutation path;
@@ -85,7 +91,7 @@ This proves the intended cross-adapter recovery boundary without a second ingest
 
 A separate isolated scenario publishes a canonical locale refresh whose `source_version` is exactly one greater than the current authoritative Product source revision.
 
-The generic source-refresh worker must return `SourceVersionBehind` before mutation persistence or broker acknowledgement. The harness requires no matching `index_inbox` row, then restarts the Iggy transport and production consumer group and requires the same broker offset and exact raw payload bytes again.
+The generic source-refresh worker must return `SourceVersionBehind` before mutation persistence or broker acknowledgement. The harness requires no matching `index_inbox` row, then leaves the consumer group and closes the transport. The replacement group must read the same broker offset and exact raw payload bytes.
 When the Product revision catches up, the same delivery applies the current graph epoch
 and commits the broker offset.
 
@@ -139,6 +145,12 @@ database, then checks the relay's dispatched state and the host consumer group's
 
 The fixture passed locally on 2026-11-17 against PostgreSQL 16 and Iggy 0.9.0 with loopback gRPC.
 This result covers one localized Product update. The redelivery scenarios above remain separate.
+
+On 2026-12-02 the fixture passed again on PostgreSQL 18.6 and Apache Iggy 0.10.0.
+The current host startup used a private, generated four-purpose JWT keyring. The run
+observed the committed Product title in the separately stored Index, verified its
+applied inbox identity and source version, confirmed the owner Outbox dispatch,
+and waited for zero lag on the host's persistent Iggy offset.
 
 Build the three standalone executables with their `service` features:
 

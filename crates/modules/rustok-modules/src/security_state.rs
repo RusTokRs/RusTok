@@ -108,23 +108,38 @@ impl ArtifactRegistryExecutionAuthority {
         let revision = match revision {
             Some(value) if value > 0 => value as u64,
             None if listed.is_none() => 0,
-            _ => return Err(ModuleArtifactSecurityError::Store("invalid registry release authority revision".into())),
+            _ => {
+                return Err(ModuleArtifactSecurityError::Store(
+                    "invalid registry release authority revision".into(),
+                ));
+            }
         };
         let checksum: Option<String> = row.try_get("", "checksum_sha256").map_err(store_error)?;
         let status: Option<String> = row.try_get("", "status").map_err(store_error)?;
         let status = match (listed, status.as_deref()) {
             (None, None) => ModuleArtifactRegistryReleaseStatus::Unlisted,
-            (Some(_), Some(value)) if checksum.as_deref() == Some(release.digest.trim_start_matches("sha256:")) =>
-                registry_release_status(value),
+            (Some(_), Some(value))
+                if checksum.as_deref() == Some(release.digest.trim_start_matches("sha256:")) =>
+            {
+                registry_release_status(value)
+            }
             (Some(_), Some(_)) => ModuleArtifactRegistryReleaseStatus::Unlisted,
-            _ => return Err(ModuleArtifactSecurityError::Store("invalid registry release status".into())),
+            _ => {
+                return Err(ModuleArtifactSecurityError::Store(
+                    "invalid registry release status".into(),
+                ));
+            }
         };
         if status == ModuleArtifactRegistryReleaseStatus::Unavailable {
             return Err(ModuleArtifactSecurityError::AuthorizationDenied(
                 "registry release is unavailable".into(),
             ));
         }
-        Ok(Self { release: release.clone(), revision, status })
+        Ok(Self {
+            release: release.clone(),
+            revision,
+            status,
+        })
     }
 
     pub(crate) fn status(&self) -> ModuleArtifactRegistryReleaseStatus {
@@ -143,8 +158,12 @@ impl ArtifactRegistryExecutionAuthority {
         tx: &DatabaseTransaction,
     ) -> Result<(), ModuleArtifactSecurityError> {
         crate::installation::acquire_artifact_activation_lock(
-            tx, &crate::ModuleInstallationScope::Platform, &self.release.slug,
-        ).await.map_err(store_error)?;
+            tx,
+            &crate::ModuleInstallationScope::Platform,
+            &self.release.slug,
+        )
+        .await
+        .map_err(store_error)?;
         if Self::load_on(tx, &self.release).await? != *self {
             return Err(ModuleArtifactSecurityError::AuthorizationDenied(
                 "registry release authority has changed".into(),
@@ -380,18 +399,21 @@ where
         // slug lock. The host can acquire credential/RBAC row fences first and
         // retain them through the durable state, receipt and outbox commit.
         match action {
-            SecurityAction::Quarantine => self
-                .authorizer
-                .authorize_quarantine(&transaction, &command)
-                .await?,
-            SecurityAction::ClearQuarantine => self
-                .authorizer
-                .authorize_clear_quarantine(&transaction, &command)
-                .await?,
-            SecurityAction::Revoke => self
-                .authorizer
-                .authorize_revoke(&transaction, &command)
-                .await?,
+            SecurityAction::Quarantine => {
+                self.authorizer
+                    .authorize_quarantine(&transaction, &command)
+                    .await?
+            }
+            SecurityAction::ClearQuarantine => {
+                self.authorizer
+                    .authorize_clear_quarantine(&transaction, &command)
+                    .await?
+            }
+            SecurityAction::Revoke => {
+                self.authorizer
+                    .authorize_revoke(&transaction, &command)
+                    .await?
+            }
         }
         if let Some(receipt) =
             admit_security_operation(&transaction, &command, action, &request_digest).await?
@@ -781,6 +803,17 @@ async fn admit_security_operation(
     )
     .await
     .map_err(store_error)?;
+    // Even the replay lookup must not wait for a conflicting relation lock
+    // while holding the slug. The stronger write mode is acquired only
+    // after the epoch for a new operation.
+    if transaction.get_database_backend() == sea_orm::DbBackend::Postgres {
+        transaction
+            .execute_unprepared(
+                "LOCK TABLE module_artifact_security_operations IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await
+            .map_err(store_error)?;
+    }
     if let Some(receipt) =
         load_operation(transaction, &command.context, action, request_digest).await?
     {
@@ -801,6 +834,16 @@ async fn reserve_operation(
     request_digest: &str,
 ) -> Result<Option<ModuleArtifactSecurityReceipt>, ModuleArtifactSecurityError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
+    if backend == SupportedBackend::Postgres {
+        // The receipt trigger fences unique-key admission, but the INSERT
+        // itself also needs a relation lock before any row trigger can run.
+        transaction
+            .execute_unprepared(
+                "LOCK TABLE module_artifact_security_operations IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await
+            .map_err(store_error)?;
+    }
     let inserted = transaction
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -1003,7 +1046,6 @@ mod tests {
         }
     }
 
-
     struct DenySecurityTransitions;
 
     #[async_trait]
@@ -1166,12 +1208,11 @@ mod tests {
 
         // A completed receipt must not bypass current authorization. Replay
         // still enters the owner transaction and asks the host to revalidate.
-        let denied_replay_service =
-            SeaOrmModuleArtifactSecurityService::with_infrastructure(
-                database.clone(),
-                DenySecurityTransitions,
-                ControlPlaneInfrastructure::for_database(database.clone()),
-            );
+        let denied_replay_service = SeaOrmModuleArtifactSecurityService::with_infrastructure(
+            database.clone(),
+            DenySecurityTransitions,
+            ControlPlaneInfrastructure::for_database(database.clone()),
+        );
         assert!(matches!(
             denied_replay_service.quarantine(command.clone()).await,
             Err(ModuleArtifactSecurityError::AuthorizationDenied(_))
@@ -1301,7 +1342,6 @@ mod tests {
         tx.rollback().await.unwrap();
     }
 
-
     #[tokio::test]
     async fn commit_authority_is_rechecked_for_new_commands_and_exact_replays() {
         let database = Database::connect("sqlite::memory:")
@@ -1380,7 +1420,10 @@ mod tests {
             .resolve(&command.release)
             .await
             .expect("read state after denied replay");
-        assert_eq!(replayed_state.status, ModuleArtifactSecurityStatus::Quarantined);
+        assert_eq!(
+            replayed_state.status,
+            ModuleArtifactSecurityStatus::Quarantined
+        );
         assert_eq!(replayed_state.revision, 1);
 
         let operation_count = database
@@ -1404,7 +1447,10 @@ mod tests {
             .expect("event count row")
             .try_get::<i64>("", "total")
             .expect("event count");
-        assert_eq!(operation_count, 1, "denied replay must not duplicate receipts");
+        assert_eq!(
+            operation_count, 1,
+            "denied replay must not duplicate receipts"
+        );
         assert_eq!(event_count, 1, "denied replay must not duplicate events");
     }
 
@@ -1553,25 +1599,30 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_security_receipt_is_not_reserved_while_waiting_for_earlier_fences() {
-        use std::time::Duration;
-        use sea_orm::{DatabaseConnection, DatabaseTransaction};
         use super::{admit_security_operation, reserve_operation};
+        use sea_orm::{DatabaseConnection, DatabaseTransaction};
+        use std::time::Duration;
 
         async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
             let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
             tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
-                .await.unwrap();
+                .await
+                .unwrap();
             tx
         }
 
         let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("security_receipt_order_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = transaction(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE TABLE module_artifact_activation_locks (
+        setup
+            .execute_unprepared(
+                "CREATE TABLE module_artifact_activation_locks (
                 scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL,
                 PRIMARY KEY (scope_kind, scope_tenant_key, slug));
              CREATE TABLE module_security_epoch (
@@ -1580,8 +1631,10 @@ mod tests {
              CREATE TABLE module_artifact_security_operations (
                 idempotency_key UUID PRIMARY KEY, operation_kind TEXT NOT NULL,
                 request_digest TEXT NOT NULL, principal_id UUID NOT NULL,
-                trace_id TEXT NOT NULL, correlation_id UUID NOT NULL, receipt_json TEXT);"
-        ).await.unwrap();
+                trace_id TEXT NOT NULL, correlation_id UUID NOT NULL, receipt_json TEXT);",
+            )
+            .await
+            .unwrap();
         setup.commit().await.unwrap();
 
         for hold_slug in [true, false] {
@@ -1590,10 +1643,16 @@ mod tests {
             let holder = transaction(&db, &schema).await;
             if hold_slug {
                 crate::installation::acquire_artifact_activation_lock(
-                    &holder, &crate::ModuleInstallationScope::Platform, &command.release.slug,
-                ).await.unwrap();
+                    &holder,
+                    &crate::ModuleInstallationScope::Platform,
+                    &command.release.slug,
+                )
+                .await
+                .unwrap();
             } else {
-                crate::SeaOrmSecurityEpochStore::lock_for_advance(&holder).await.unwrap();
+                crate::SeaOrmSecurityEpochStore::lock_for_advance(&holder)
+                    .await
+                    .unwrap();
             }
 
             let worker_db = db.clone();
@@ -1603,13 +1662,22 @@ mod tests {
             let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
             let worker = tokio::spawn(async move {
                 let tx = transaction(&worker_db, &worker_schema).await;
-                let row = tx.query_one_raw(Statement::from_string(
-                    DbBackend::Postgres, "SELECT pg_backend_pid() AS pid",
-                )).await.unwrap().unwrap();
+                let row = tx
+                    .query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        "SELECT pg_backend_pid() AS pid",
+                    ))
+                    .await
+                    .unwrap()
+                    .unwrap();
                 pid_tx.send(row.try_get::<i32>("", "pid").unwrap()).unwrap();
                 let result = admit_security_operation(
-                    &tx, &worker_command, SecurityAction::Quarantine, &worker_digest,
-                ).await;
+                    &tx,
+                    &worker_command,
+                    SecurityAction::Quarantine,
+                    &worker_digest,
+                )
+                .await;
                 tx.rollback().await.unwrap();
                 result
             });
@@ -1618,28 +1686,53 @@ mod tests {
             let probe = transaction(&db, &schema).await;
             tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
-                    let row = probe.query_one_raw(Statement::from_string(
-                        DbBackend::Postgres,
-                        format!("SELECT cardinality(pg_blocking_pids({pid})) AS blockers"),
-                    )).await.unwrap().unwrap();
+                    let row = probe
+                        .query_one_raw(Statement::from_string(
+                            DbBackend::Postgres,
+                            format!("SELECT cardinality(pg_blocking_pids({pid})) AS blockers"),
+                        ))
+                        .await
+                        .unwrap()
+                        .unwrap();
                     if row.try_get::<i32>("", "blockers").unwrap() > 0 {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-            }).await.expect("worker must reach the earlier fence");
+            })
+            .await
+            .expect("worker must reach the earlier fence");
             // If admission had reserved the key first, this insert would wait
             // on its uncommitted unique-index entry. Roll back the probe.
-            probe.execute_unprepared("SET LOCAL lock_timeout = '1s'").await.unwrap();
-            assert!(reserve_operation(
-                &probe, &command.context, SecurityAction::Quarantine, &digest,
-            ).await.unwrap().is_none());
+            probe
+                .execute_unprepared("SET LOCAL lock_timeout = '1s'")
+                .await
+                .unwrap();
+            assert!(
+                reserve_operation(
+                    &probe,
+                    &command.context,
+                    SecurityAction::Quarantine,
+                    &digest,
+                )
+                .await
+                .unwrap()
+                .is_none()
+            );
             probe.rollback().await.unwrap();
             holder.rollback().await.unwrap();
-            assert!(tokio::time::timeout(Duration::from_secs(5), worker)
-                .await.unwrap().unwrap().unwrap().is_none());
+            assert!(
+                tokio::time::timeout(Duration::from_secs(5), worker)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .is_none()
+            );
         }
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[test]

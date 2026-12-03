@@ -1,7 +1,6 @@
 'use client';
 
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
 
 import { deleteStarter, updateStarterMetadata } from '../api/pages';
@@ -10,7 +9,7 @@ import type { GqlOpts, PageStarterSummary } from '../api/pages';
 type Selection = {
   key: string;
   revision: string;
-  token: string | null | undefined;
+  expectedSessionId: string | null | undefined;
   tenantId: string | null | undefined;
   tenantSlug: string | null | undefined;
 };
@@ -18,14 +17,15 @@ type Selection = {
 export function StarterCatalogManager({
   starters,
   error: catalogError,
-  opts
+  opts,
+  onChanged
 }: {
   starters: PageStarterSummary[];
   error: string | null;
   opts: GqlOpts;
+  onChanged: () => void;
 }) {
   const t = useTranslations('pages');
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const inFlight = useRef(false);
   const latestOpts = useRef(opts);
@@ -39,13 +39,13 @@ export function StarterCatalogManager({
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const matchesContext = (selected: Selection) =>
-    selected.token === latestOpts.current.token &&
+    selected.expectedSessionId === latestOpts.current.expectedSessionId &&
     selected.tenantId === latestOpts.current.tenantId &&
     selected.tenantSlug === latestOpts.current.tenantSlug;
 
   function select(item: PageStarterSummary) {
     if (!item.revision || inFlight.current) return;
-    setSelection({ key: item.key, revision: item.revision, token: opts.token, tenantId: opts.tenantId, tenantSlug: opts.tenantSlug });
+    setSelection({ key: item.key, revision: item.revision, expectedSessionId: opts.expectedSessionId, tenantId: opts.tenantId, tenantSlug: opts.tenantSlug });
     setName(item.name);
     setCategory(item.category);
     setDescription(item.description ?? '');
@@ -72,7 +72,7 @@ export function StarterCatalogManager({
         setSelection(null);
         setConfirming(false);
         setFeedback({ ok: true, message: success });
-        router.refresh();
+        onChanged();
       } catch (cause) {
         setFeedback({ ok: false, message: matchesContext(selected)
           ? `${t('starter.operationError')}: ${cause instanceof Error ? cause.message : t('starter.unavailable')}`
@@ -91,7 +91,7 @@ export function StarterCatalogManager({
         setSelection(null);
         setConfirming(false);
         setFeedback(null);
-        router.refresh();
+        onChanged();
       }}>{t('starter.reload')}</button>
       {catalogError ? <p role='alert'>{t('starter.unavailable')}: {catalogError}</p> : (
         <ul>
@@ -111,7 +111,7 @@ export function StarterCatalogManager({
             await updateStarterMetadata({
               key: chosen.key, expectedRevision: chosen.revision, name, category,
               description: description.trim() ? description : null, defaultTemplateKey: layout
-            }, { token: chosen.token, tenantId: chosen.tenantId, tenantSlug: chosen.tenantSlug });
+            }, { expectedSessionId: chosen.expectedSessionId, tenantId: chosen.tenantId, tenantSlug: chosen.tenantSlug });
           }, t('starter.updated'));
         }}>
           <p>{selection.key}</p>
@@ -127,7 +127,7 @@ export function StarterCatalogManager({
               <button type='button' disabled={pending} onClick={() => {
                 const chosen = selection;
                 run(chosen, async () => {
-                  const deleted = await deleteStarter(chosen.key, chosen.revision, { token: chosen.token, tenantId: chosen.tenantId, tenantSlug: chosen.tenantSlug });
+                  const deleted = await deleteStarter(chosen.key, chosen.revision, { expectedSessionId: chosen.expectedSessionId, tenantId: chosen.tenantId, tenantSlug: chosen.tenantSlug });
                   if (!deleted) throw new Error(t('starter.notDeleted'));
                 }, t('starter.deleted'));
               }}>{t('starter.confirmDelete')}</button>{' '}

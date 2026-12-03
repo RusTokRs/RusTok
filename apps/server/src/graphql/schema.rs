@@ -304,6 +304,9 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
         builder
     };
     let builder = builder
+        .data(rustok_api::graphql::GraphqlReadAuthorityHandle(Arc::new(
+            super::security::HostGraphqlReadAuthority,
+        )))
         .data(db)
         .data(event_bus)
         .data(transactional_event_bus)
@@ -323,7 +326,11 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
     };
 
     let builder = if let Some(search_rate_limiter) = search_rate_limiter {
-        builder.data(search_rate_limiter)
+        builder
+            .data(search_rate_limiter)
+            .data(rustok_api::graphql::PublicSearchGuard(|ctx| {
+                Box::pin(rustok_search::graphql::enforce_public_search_rate_limit(ctx))
+            }))
     } else {
         builder
     };

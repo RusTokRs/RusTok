@@ -85,7 +85,7 @@ const port = requireMarkers(portPath, [
   '.admission()',
   '.apply(compiled)',
   'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',
-  'verify_persisted_schemas(transaction, query, required_schemas).await',
+  'verify_persisted_schemas(transaction, tenant_id, required_schemas).await',
   'compiled.exact_count.as_ref()',
 ]);
 const availabilityOffset = port.indexOf('.apply_link_target_availability(query, compiled, &self.registry)');

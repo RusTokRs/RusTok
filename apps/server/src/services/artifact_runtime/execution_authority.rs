@@ -52,6 +52,7 @@ struct ExecutionLease {
     policy: SandboxPolicy,
     deadline: Instant,
     direct_scope: Option<CapturedArtifactRequestScope>,
+    direct_grant_generation: Option<u64>,
 }
 
 impl ExecutionLease {
@@ -122,30 +123,36 @@ impl ExecutionAuthority {
         }
     }
 
-    async fn check_direct(&self, lease: &ExecutionLease) -> bool {
-        let Some(scope) = lease.direct_scope.as_ref() else {
-            return true;
-        };
-        let Some(provider) = self.provider.as_ref() else {
-            return false;
-        };
-        let Some(actor_id) = lease
+    async fn observe_direct_grant_generation(&self, lease: &ExecutionLease) -> Option<u64> {
+        let scope = lease.direct_scope.as_ref()?;
+        let provider = self.provider.as_ref()?;
+        let actor_id = lease
             .context
             .actor_id
             .as_deref()
-            .and_then(|value| Uuid::parse_str(value).ok())
-        else {
-            return false;
-        };
-        scope
+            .and_then(|value| Uuid::parse_str(value).ok())?;
+        let (keys, generation) = scope
             .run(provider.artifact_runtime_permission_keys(
                 lease.tenant_id(),
                 actor_id,
                 &lease.artifact,
             ))
             .await
-            .is_ok_and(|keys| keys.contains(&lease.binding.permission))
-            && lease.credential_live()
+            .ok()?;
+        (keys.contains(&lease.binding.permission) && lease.credential_live()).then_some(generation)
+    }
+
+    async fn check_direct(&self, lease: &ExecutionLease) -> bool {
+        if lease.direct_scope.is_none() {
+            return true;
+        }
+        match (
+            lease.direct_grant_generation,
+            self.observe_direct_grant_generation(lease).await,
+        ) {
+            (Some(admitted), Some(current)) => admitted == current,
+            _ => false,
+        }
     }
 
     pub(super) async fn begin(
@@ -247,15 +254,22 @@ impl ExecutionAuthority {
             // monotonic deadline only after the last durable preflight.
             deadline: Instant::now(),
             direct_scope,
+            direct_grant_generation: None,
         };
         // Last pre-execution policy and credential check, after resolving the
         // sandbox grant snapshot. No SQL transaction spans guest execution.
         if !lease.credential_live()
-            || !self.check_direct(&lease).await
             || !check_security(resolver, &lease).await
             || !check_policy(resolver, &lease).await.unwrap_or(false)
         {
             return Err(lease.denial());
+        }
+        if lease.direct_scope.is_some() {
+            lease.direct_grant_generation = Some(
+                self.observe_direct_grant_generation(&lease)
+                    .await
+                    .ok_or_else(|| lease.denial())?,
+            );
         }
         let mut duration = Duration::from_millis(policy.limits.wall_clock_ms);
         if let Some(scope) = lease.direct_scope.as_ref() {
@@ -374,7 +388,12 @@ impl ArtifactSqlEffectAuthorizer for ExecutionAuthority {
     ) -> SandboxResult<Box<dyn ArtifactSqlEffectFence>> {
         if !matches!(
             call.capability.as_str(),
-            "platform.data" | "platform.data.objects" | "platform.events"
+            "platform.data"
+                | "platform.data.objects"
+                | "platform.events"
+                | "platform.http"
+                | "platform.mcp"
+                | "platform.secrets"
         ) {
             return Err(SandboxError::CapabilityDenied(call.capability.clone()));
         }
@@ -421,7 +440,7 @@ impl ArtifactSqlEffectFence for SqlEffectFence {
                 .ok_or_else(|| self.deny())?;
             // Same transaction as the effect. No independently committed
             // credential or membership check and no second pool checkout.
-            let (keys, deadline) = scope
+            let (keys, generation, deadline) = scope
                 .run(
                     provider.lock_artifact_runtime_permission_keys_on(
                         tx,
@@ -436,7 +455,9 @@ impl ArtifactSqlEffectFence for SqlEffectFence {
                 )
                 .await
                 .map_err(|_| self.deny())?;
-            if !keys.contains(&self.lease.binding.permission) {
+            if !keys.contains(&self.lease.binding.permission)
+                || self.lease.direct_grant_generation != Some(generation)
+            {
                 return Err(self.deny());
             }
             Some(deadline)
@@ -609,39 +630,40 @@ impl<B: CapabilityBroker> CapabilityBroker for FencedCapabilityBroker<B> {
             return Err(denied());
         }
         let response = self.inner.invoke(call, grant).await?;
-        if call.capability.as_str() == "platform.data.objects" {
-            // Object bytes are fetched after the metadata transaction commits.
-            // Revalidate before releasing them (and before acknowledging a
-            // completed external object-store operation). Mutations carry
-            // durable owner receipts so a denied response can be replayed
-            // under a fresh, still-authorized execution.
-            let current = authority.lookup(call)?;
-            if !Arc::ptr_eq(&current, &lease) {
-                return Err(denied());
-            }
-            let current_installation = resolve_granted_artifact_capability(
-                &self.resolver.db,
-                &ArtifactCapabilityExecution {
-                    installation_id: lease.artifact.installation_id,
-                    tenant_id: lease.tenant_id(),
-                    slug: lease.artifact.release.slug.clone(),
-                    version: lease.artifact.release.version.clone(),
-                    digest: lease.artifact.release.digest.clone(),
-                },
-                &call.capability,
-            )
-            .await?;
-            if current_installation != lease.artifact
-                || !check_policy(&self.resolver, &lease).await.unwrap_or(false)
-                || !authority.check_direct(&lease).await
-                || !check_security(&self.resolver, &lease).await
-            {
-                return Err(denied());
-            }
-            let current = authority.lookup(call)?;
-            if !Arc::ptr_eq(&current, &lease) {
-                return Err(denied());
-            }
+
+        // Every owner broker may perform an asynchronous read or an external
+        // service call after its admission check. Revalidate the exact lease,
+        // installation, policy, direct credential and release security before
+        // releasing any successful output. For non-transactional external
+        // calls this does not undo an already-admitted effect: an invalidated
+        // response is deliberately returned as denied and must not be
+        // automatically replayed.
+        let current = authority.lookup(call)?;
+        if !Arc::ptr_eq(&current, &lease) {
+            return Err(denied());
+        }
+        let current_installation = resolve_granted_artifact_capability(
+            &self.resolver.db,
+            &ArtifactCapabilityExecution {
+                installation_id: lease.artifact.installation_id,
+                tenant_id: lease.tenant_id(),
+                slug: lease.artifact.release.slug.clone(),
+                version: lease.artifact.release.version.clone(),
+                digest: lease.artifact.release.digest.clone(),
+            },
+            &call.capability,
+        )
+        .await?;
+        if current_installation != lease.artifact
+            || !check_policy(&self.resolver, &lease).await.unwrap_or(false)
+            || !authority.check_direct(&lease).await
+            || !check_security(&self.resolver, &lease).await
+        {
+            return Err(denied());
+        }
+        let current = authority.lookup(call)?;
+        if !Arc::ptr_eq(&current, &lease) {
+            return Err(denied());
         }
         Ok(response)
     }

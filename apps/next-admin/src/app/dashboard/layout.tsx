@@ -1,4 +1,5 @@
 import { EnabledModulesProvider } from '@/app/providers/enabled-modules-provider';
+import { RbacReadAccessProvider } from '@/shared/lib/rbac-read-access';
 import { AppSidebar, Header, InfoSidebar } from '@/widgets/app-shell';
 import { KBar } from '@/widgets/command-palette';
 import { InfobarProvider } from '@/shared/ui/shadcn/infobar';
@@ -21,18 +22,20 @@ export default async function DashboardLayout({
 
   return (
     <EnabledModulesProvider>
-      <KBar>
-        <SidebarProvider defaultOpen={defaultOpen}>
-          <InfobarProvider defaultOpen={false}>
-            <AppSidebar />
-            <SidebarInset>
-              <Header />
-              {children}
-            </SidebarInset>
-            <InfoSidebar side='right' />
-          </InfobarProvider>
-        </SidebarProvider>
-      </KBar>
+      <RbacReadAccessProvider>
+        <KBar>
+          <SidebarProvider defaultOpen={defaultOpen}>
+            <InfobarProvider defaultOpen={false}>
+              <AppSidebar />
+              <SidebarInset>
+                <Header />
+                {children}
+              </SidebarInset>
+              <InfoSidebar side='right' />
+            </InfobarProvider>
+          </SidebarProvider>
+        </KBar>
+      </RbacReadAccessProvider>
     </EnabledModulesProvider>
   );
 }

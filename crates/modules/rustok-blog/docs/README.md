@@ -34,7 +34,7 @@ executable wiring defines the currently implemented behavior.
   `HostRuntimeContext`;
 - category REST CRUD under `/api/blog/categories` requires
   `blog_categories:*`;
-- `CategoryService::new(db, event_bus)` is the Category service constructor; Category settings are bounded owner extension state: JSON objects only, at most 64 KiB encoded, with the same invariant applied to writes and persisted-state reads; migration `m20260924_000029_enforce_blog_category_settings_contract` also enforces the shape and logical JSON-size ceiling at the database boundary;
+- `CategoryService::new(db, event_bus)` is the Category service constructor. Category settings are bounded owner extension state. Writes and persisted-state reads require a JSON object of at most 64 KiB encoded. The SQLite and PostgreSQL definitions in `m20261029_000001_create_blog_schema` enforce the shape and size at the database boundary;
 - category owner mutations and tenant Blog-scope Search reindex publication
   share one transaction;
 - moderation REST uses `blog_posts:manage`;
@@ -68,7 +68,9 @@ is responsibility-oriented while public Rust paths remain deliberate owner API:
   category operations share `src/services/category/`, with public service wiring
   in `owner.rs`, writes in `commands/` and projection reads in `name_projection.rs`;
 - platform capability adapters: `src/integrations/`;
-- GraphQL and HTTP adapters: `src/graphql/` and `src/controllers/`;
+- GraphQL and HTTP adapters: `src/graphql/` and `src/controllers/`. The
+  GraphQL type mappings keep their private contract tests in
+  `src/graphql/types/tests.rs`;
 - crate facade and stable re-exports: `src/lib.rs`;
 - public integration suite: `tests/integration/main.rs` declares scenario
   modules for posts, taxonomy, comments, and public contracts. Run the entire
@@ -234,6 +236,12 @@ SSR/hydrate selects native `#[server]` functions and standalone CSR selects the
 parallel GraphQL contract. Selected-transport failures are returned directly;
 mutations are never retried through another protocol.
 
+Next Admin Blog screens use the host's same-origin GraphQL gateway for reads
+and writes. Routes pass the tenant and expected session ID to the Blog client
+package. The gateway validates that context against the current session and
+holds the access credential. The post list reloads through the gateway after
+an acknowledged row action and keeps its route filters and cursor parameters.
+
 ## Retained slice plans
 
 - [implementation-plan-slice-103.md](./implementation-plan-slice-103.md) — retained source-verified slice plan; compile/runtime execution not run by the implementation agent.
@@ -266,3 +274,8 @@ mutations are never retried through another protocol.
 - [implementation-plan-slice-95.md](./implementation-plan-slice-95.md) — retained source-verified slice plan; compile/runtime execution not run by the implementation agent.
 - [implementation-plan-slice-96.md](./implementation-plan-slice-96.md) — retained source-verified slice plan; compile/runtime execution not run by the implementation agent.
 - [implementation-plan-slice-97.md](./implementation-plan-slice-97.md) — retained source-verified slice plan; compile/runtime execution not run by the implementation agent.
+
+Nested GraphQL moderation queue reads require the live host read authority,
+Blog module availability, and effective Comments moderate plus list grants.
+The original actor/security ceiling reaches Comments; no System substitution.
+Revalidate after reading before releasing the queue. Source regressions unrun.

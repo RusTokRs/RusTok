@@ -1,6 +1,8 @@
 use rustok_api::Action;
 use rustok_core::SecurityContext;
+// @embedded-projections
 use rustok_core::search_projection::SOURCE_REINDEX_TARGET_PREFIX;
+// @end-embedded-projections
 use rustok_outbox_storage::TransactionalEventBus;
 use sea_orm::{ColumnTrait, DatabaseTransaction, QueryFilter, TransactionTrait, sea_query::Expr};
 use uuid::Uuid;
@@ -20,12 +22,29 @@ impl __ENTITY__Service {
         requested_locale: &str,
     ) -> Result<__ENTITY__View, RecordError> {
         self.authorize(security, Action::Publish)?;
+        let tx = self.db.begin().await?;
+        let view = self.set_publication_on(
+            &tx, tenant_id, security.user_id, id, revision, published, requested_locale,
+        ).await?;
+        tx.commit().await?;
+        Ok(view)
+    }
+
+    pub(super) async fn set_publication_on(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor: Option<Uuid>,
+        id: Uuid,
+        revision: i64,
+        published: bool,
+        requested_locale: &str,
+    ) -> Result<__ENTITY__View, RecordError> {
         repository::validate_scope(tenant_id, id)?;
         let locale = domain::locale(requested_locale)?;
         let next = domain::next_revision(revision)?;
         let now = chrono::Utc::now().fixed_offset();
 
-        let tx = self.db.begin().await?;
         let required_state = if published {
             record::Column::PublishedAt.is_null()
         } else {
@@ -37,19 +56,18 @@ impl __ENTITY__Service {
                 Expr::value(published.then_some(now)),
             )
             .filter(required_state)
-            .exec(&tx)
+            .exec(tx)
             .await?;
 
-        let view = repository::load(&tx, tenant_id, id, locale.as_str(), None, false).await?;
+        let view = repository::load(tx, tenant_id, id, locale.as_str(), None, false).await?;
         if updated.rows_affected == 0 {
             if view.revision != revision || view.published != published {
                 return Err(RecordError::Conflict);
             }
         } else {
-            self.request_reindex(&tx, tenant_id, security.user_id, id, view.revision)
+            self.request_reindex(tx, tenant_id, actor, id, view.revision)
                 .await?;
         }
-        tx.commit().await?;
         Ok(view)
     }
 
@@ -76,6 +94,7 @@ impl __ENTITY__Service {
         )
         .await
         .map_err(RecordError::Outbox)?;
+        // @embedded-projections
         TransactionalEventBus::publish_root_in_tx(
             tx,
             tenant_id,
@@ -86,6 +105,8 @@ impl __ENTITY__Service {
             },
         )
         .await
-        .map_err(RecordError::Outbox)
+        .map_err(RecordError::Outbox)?;
+        // @end-embedded-projections
+        Ok(())
     }
 }

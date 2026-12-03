@@ -1,9 +1,13 @@
-import type { GqlOpts, MediaItem } from '../api/media';
+'use client';
+
+import { useCallback, useMemo } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import type { GqlOpts } from '../api/media';
 import { formatBytes, listMedia, mediaUsage } from '../api/media';
 import { MediaActions } from '../components/media-actions';
 
 interface MediaPageProps {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
@@ -14,25 +18,27 @@ interface MediaPageProps {
  * modules' flows; this surface lists, inspects, and deletes tenant assets
  * (the same assets page-builder images reference).
  */
-export default async function MediaPage({
-  token,
+export default function MediaPage({
+  expectedSessionId,
   tenantSlug,
   tenantId
 }: MediaPageProps) {
-  const opts: GqlOpts = { token, tenantSlug, tenantId };
-  let items: MediaItem[] = [];
-  let usage: { fileCount: number; totalBytes: number } | null = null;
-  let loadError: string | null = null;
-  try {
-    const [list, stats] = await Promise.all([
-      listMedia(opts),
-      mediaUsage(opts)
-    ]);
-    items = list.items;
-    usage = stats;
-  } catch (cause) {
-    loadError = cause instanceof Error ? cause.message : 'Failed to load media';
+  const opts = useMemo<GqlOpts>(
+    () => ({ expectedSessionId, tenantSlug, tenantId }),
+    [expectedSessionId, tenantSlug, tenantId]
+  );
+  const load = useCallback(async () => {
+    if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
+      throw new Error('Sign in to view the media library.');
+    }
+    return Promise.all([listMedia(opts), mediaUsage(opts)]);
+  }, [opts]);
+  const { result, reload } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading media…</p>;
+  if (result.status === 'error') {
+    return <p role='alert'>Media could not be loaded: {result.message}</p>;
   }
+  const [{ items }, usage] = result.data;
 
   return (
     <section>
@@ -42,9 +48,7 @@ export default async function MediaPage({
           {usage.fileCount} files, {formatBytes(usage.totalBytes)} total
         </p>
       ) : null}
-      {loadError ? (
-        <p role='alert'>Media could not be loaded: {loadError}</p>
-      ) : items.length === 0 ? (
+      {items.length === 0 ? (
         <p>No media assets yet.</p>
       ) : (
         <table>
@@ -77,7 +81,7 @@ export default async function MediaPage({
                 <td>{item.ownerModule}</td>
                 <td>{item.createdAt}</td>
                 <td>
-                  <MediaActions opts={opts} mediaId={item.id} />
+                  <MediaActions opts={opts} mediaId={item.id} onChanged={reload} />
                 </td>
               </tr>
             ))}

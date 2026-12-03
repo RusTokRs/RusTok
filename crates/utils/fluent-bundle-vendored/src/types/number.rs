@@ -1,0 +1,378 @@
+use std::borrow::Cow;
+use std::default::Default;
+use std::str::FromStr;
+
+use intl_pluralrules::operands::PluralOperands;
+
+use crate::args::FluentArgs;
+use crate::resolver::MAX_FORMATTED_BYTES;
+use crate::types::FluentValue;
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum FluentNumberType {
+    #[default]
+    Cardinal,
+    Ordinal,
+}
+
+impl From<&str> for FluentNumberType {
+    fn from(input: &str) -> Self {
+        match input {
+            "cardinal" => Self::Cardinal,
+            "ordinal" => Self::Ordinal,
+            _ => Self::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum FluentNumberStyle {
+    #[default]
+    Decimal,
+    Currency,
+    Percent,
+}
+
+impl From<&str> for FluentNumberStyle {
+    fn from(input: &str) -> Self {
+        match input {
+            "decimal" => Self::Decimal,
+            "currency" => Self::Currency,
+            "percent" => Self::Percent,
+            _ => Self::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum FluentNumberCurrencyDisplayStyle {
+    #[default]
+    Symbol,
+    Code,
+    Name,
+}
+
+impl From<&str> for FluentNumberCurrencyDisplayStyle {
+    fn from(input: &str) -> Self {
+        match input {
+            "symbol" => Self::Symbol,
+            "code" => Self::Code,
+            "name" => Self::Name,
+            _ => Self::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct FluentNumberOptions {
+    pub r#type: FluentNumberType,
+    pub style: FluentNumberStyle,
+    pub currency: Option<String>,
+    pub currency_display: FluentNumberCurrencyDisplayStyle,
+    pub use_grouping: bool,
+    pub minimum_integer_digits: Option<usize>,
+    pub minimum_fraction_digits: Option<usize>,
+    pub maximum_fraction_digits: Option<usize>,
+    pub minimum_significant_digits: Option<usize>,
+    pub maximum_significant_digits: Option<usize>,
+}
+
+impl Default for FluentNumberOptions {
+    fn default() -> Self {
+        Self {
+            r#type: Default::default(),
+            style: Default::default(),
+            currency: None,
+            currency_display: Default::default(),
+            use_grouping: true,
+            minimum_integer_digits: None,
+            minimum_fraction_digits: None,
+            maximum_fraction_digits: None,
+            minimum_significant_digits: None,
+            maximum_significant_digits: None,
+        }
+    }
+}
+
+impl FluentNumberOptions {
+    pub fn merge(&mut self, opts: &FluentArgs) {
+        for (key, value) in opts.iter() {
+            match (key, value) {
+                ("type", FluentValue::String(n)) => {
+                    self.r#type = n.as_ref().into();
+                }
+                ("style", FluentValue::String(n)) => {
+                    self.style = n.as_ref().into();
+                }
+                ("currency", FluentValue::String(n)) => {
+                    self.currency = Some(n.to_string());
+                }
+                ("currencyDisplay", FluentValue::String(n)) => {
+                    self.currency_display = n.as_ref().into();
+                }
+                ("useGrouping", FluentValue::String(n)) => {
+                    self.use_grouping = n != "false";
+                }
+                ("minimumIntegerDigits", FluentValue::Number(n)) => {
+                    self.minimum_integer_digits = Some(n.into());
+                }
+                ("minimumFractionDigits", FluentValue::Number(n)) => {
+                    self.minimum_fraction_digits = Some(n.into());
+                }
+                ("maximumFractionDigits", FluentValue::Number(n)) => {
+                    self.maximum_fraction_digits = Some(n.into());
+                }
+                ("minimumSignificantDigits", FluentValue::Number(n)) => {
+                    self.minimum_significant_digits = Some(n.into());
+                }
+                ("maximumSignificantDigits", FluentValue::Number(n)) => {
+                    self.maximum_significant_digits = Some(n.into());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FluentNumber {
+    pub value: f64,
+    pub options: FluentNumberOptions,
+}
+
+impl FluentNumber {
+    pub const fn new(value: f64, options: FluentNumberOptions) -> Self {
+        Self { value, options }
+    }
+
+    pub fn as_string(&self) -> Cow<'static, str> {
+        let mut val = self.value.to_string();
+        if let Some(minfd) = self.options.minimum_fraction_digits {
+            if let Some(pos) = val.find('.') {
+                let frac_num = val.len() - pos - 1;
+                let missing = minfd.saturating_sub(frac_num);
+                if missing > MAX_FORMATTED_BYTES.saturating_sub(val.len())
+                    || val.try_reserve(missing).is_err()
+                {
+                    return val.into();
+                }
+                val.extend(std::iter::repeat('0').take(missing));
+            } else if minfd != 0 {
+                let padding = minfd.saturating_add(1);
+                if padding > MAX_FORMATTED_BYTES.saturating_sub(val.len())
+                    || val.try_reserve(padding).is_err()
+                {
+                    return val.into();
+                }
+                val.push('.');
+                val.extend(std::iter::repeat('0').take(minfd));
+            }
+        }
+        val.into()
+    }
+}
+
+impl FromStr for FluentNumber {
+    type Err = std::num::ParseFloatError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        f64::from_str(input).map(|n| {
+            let mfd = input.find('.').map(|pos| input.len() - pos - 1);
+            let opts = FluentNumberOptions {
+                minimum_fraction_digits: mfd,
+                ..Default::default()
+            };
+            Self::new(n, opts)
+        })
+    }
+}
+
+impl From<FluentNumber> for FluentValue<'_> {
+    fn from(input: FluentNumber) -> Self {
+        FluentValue::Number(input)
+    }
+}
+
+macro_rules! from_num {
+    ($num:ty) => {
+        impl From<$num> for FluentNumber {
+            fn from(n: $num) -> Self {
+                Self {
+                    value: n as f64,
+                    options: FluentNumberOptions::default(),
+                }
+            }
+        }
+        impl From<&$num> for FluentNumber {
+            fn from(n: &$num) -> Self {
+                Self {
+                    value: *n as f64,
+                    options: FluentNumberOptions::default(),
+                }
+            }
+        }
+        impl From<FluentNumber> for $num {
+            fn from(input: FluentNumber) -> Self {
+                input.value as $num
+            }
+        }
+        impl From<&FluentNumber> for $num {
+            fn from(input: &FluentNumber) -> Self {
+                input.value as $num
+            }
+        }
+        impl From<$num> for FluentValue<'_> {
+            fn from(n: $num) -> Self {
+                FluentValue::Number(n.into())
+            }
+        }
+        impl From<&$num> for FluentValue<'_> {
+            fn from(n: &$num) -> Self {
+                FluentValue::Number(n.into())
+            }
+        }
+    };
+    ($($num:ty)+) => {
+        $(from_num!($num);)+
+    };
+}
+
+const MAX_PLURAL_FRACTION_DIGITS: usize = 19;
+const MAX_PLURAL_INTEGER_VALUE: f64 = 18_446_744_073_709_551_616.0;
+
+impl TryFrom<&FluentNumber> for PluralOperands {
+    type Error = &'static str;
+
+    fn try_from(input: &FluentNumber) -> Result<Self, Self::Error> {
+        if !input.value.is_finite() || input.value.abs() >= MAX_PLURAL_INTEGER_VALUE {
+            return Err("Fluent number is outside the supported plural operand range");
+        }
+
+        let rendered = input.value.to_string();
+        if rendered
+            .split_once('.')
+            .is_some_and(|(_, fraction)| fraction.len() > MAX_PLURAL_FRACTION_DIGITS)
+        {
+            return Err("Fluent number has too many visible fraction digits");
+        }
+
+        let mut operands = PluralOperands::try_from(rendered.as_str())?;
+        if let Some(minimum_fraction_digits) = input.options.minimum_fraction_digits {
+            if minimum_fraction_digits > MAX_PLURAL_FRACTION_DIGITS {
+                return Err("Fluent number has too many minimum fraction digits");
+            }
+            if minimum_fraction_digits > operands.v {
+                let exponent = u32::try_from(minimum_fraction_digits - operands.v)
+                    .map_err(|_| "Fluent number fraction scale is out of range")?;
+                let factor = 10_u64
+                    .checked_pow(exponent)
+                    .ok_or("Fluent number fraction scale overflows plural operands")?;
+                operands.f = operands
+                    .f
+                    .checked_mul(factor)
+                    .ok_or("Fluent number fraction operand overflows u64")?;
+                operands.v = minimum_fraction_digits;
+            }
+        }
+
+        Ok(operands)
+    }
+}
+
+from_num!(i8 i16 i32 i64 i128 isize);
+from_num!(u8 u16 u32 u64 u128 usize);
+from_num!(f32 f64);
+
+#[cfg(test)]
+mod tests {
+    use super::{FluentNumber, FluentNumberOptions};
+    use crate::types::FluentValue;
+    use crate::{FluentBundle, FluentResource};
+    use intl_pluralrules::operands::PluralOperands;
+
+    #[test]
+    fn value_from_copy_ref() {
+        let x = 1i16;
+        let y = &x;
+        let z: FluentValue = y.into();
+        assert_eq!(z, FluentValue::try_number("1"));
+    }
+
+    #[test]
+    fn plural_operand_conversion_rejects_invalid_values_and_overflow() {
+        for value in [f64::NAN, f64::INFINITY, 1e30, 1e-30] {
+            let number = FluentNumber::new(value, FluentNumberOptions::default());
+            assert!(PluralOperands::try_from(&number).is_err());
+        }
+
+        let unbounded_padding = FluentNumber::new(
+            1.0,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(usize::MAX),
+                ..Default::default()
+            },
+        );
+        assert!(PluralOperands::try_from(&unbounded_padding).is_err());
+
+        let overflowing_padding = FluentNumber::new(
+            0.12345678901234567,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(21),
+                ..Default::default()
+            },
+        );
+        assert!(PluralOperands::try_from(&overflowing_padding).is_err());
+
+        let supported_padding = FluentNumber::new(
+            0.12345678901234567,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(19),
+                ..Default::default()
+            },
+        );
+        assert_eq!(PluralOperands::try_from(&supported_padding).unwrap().v, 19);
+    }
+
+    #[test]
+    fn plural_matching_rejects_invalid_numbers_without_panicking() {
+        let bundle: FluentBundle<FluentResource> =
+            FluentBundle::new(vec!["en".parse().unwrap()]);
+        let scope = crate::resolver::Scope::new(&bundle, None, None);
+        let one: FluentValue<'_> = "one".into();
+
+        for number in [
+            FluentNumber::new(1e-30, FluentNumberOptions::default()),
+            FluentNumber::new(
+                1.0,
+                FluentNumberOptions {
+                    minimum_fraction_digits: Some(usize::MAX),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let value = FluentValue::Number(number);
+            assert!(!one.matches(&value, &scope));
+        }
+    }
+
+    #[test]
+    fn number_string_padding_is_bounded_and_zero_precision_is_a_noop() {
+        let zero_precision = FluentNumber::new(
+            1.0,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(zero_precision.as_string(), "1");
+
+        let excessive_precision = FluentNumber::new(
+            1.5,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(usize::MAX),
+                ..Default::default()
+            },
+        );
+        assert_eq!(excessive_precision.as_string(), "1.5");
+    }
+}

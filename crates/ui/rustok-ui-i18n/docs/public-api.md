@@ -20,7 +20,8 @@ New module-owned UI code should prefer `rustok_ui_i18n::prelude::*` when a glob 
 - `I18nError`
 - `FluentArgs`
 - `declare_module_i18n!`
-- `fluent_args!`
+- `fluent_args!` / `try_fluent_args!`
+- `TryFluentValue` / `FluentArgumentError`
 - `t!`
 - `module_t!`
 - `validate_message_key`
@@ -31,8 +32,28 @@ New module-owned UI code should prefer `rustok_ui_i18n::prelude::*` when a glob 
 - `AcceptLanguagePreference` / `AcceptLanguageError`
 
 `FluentArgs` is retained in this tier because argument-bearing public formatting methods accept it directly and the public macros construct it. `LazyUiMessages` is a high-level opt-in rather than a replacement for `UiMessages`: it keeps embedded bytes static but defers each locale's Fluent parse and bundle allocation until lookup reaches that locale. `declared_locales()` reports canonical declarations without claiming their unparsed FTL is usable; `loaded_locales()` reports successful loads. Its `validate()` and `prepare()` methods still inspect the complete catalog.
+Both facades and the module macro expose `known_diagnostics()`: eager iteration reuses
+the cached lenient report, while lazy iteration combines declaration errors with observed
+resource errors and a missing-default error if its declared resource has failed.
+Lazy `initialization_diagnostics()` remains declaration-only and
+`loaded_bundle_diagnostics()` remains resource-only. No unused locale is loaded for
+lazy diagnostics; concurrent iteration is not an atomic snapshot.
 
 The prelude is additive. Existing crate-root imports remain valid.
+
+Prefer `try_fluent_args!(count = count, name = name)` for checked numeric arguments. It returns
+`Result<FluentArgs, FluentArgumentError>` and checks integer primitives before Fluent's lossy
+`From` conversion. It supports strings, floats, integer references, optional values and explicit
+Fluent values; custom types may implement `TryFluentValue`. Already-converted Fluent values and
+floats cannot recover precision lost upstream. `fluent_args!`, `t!`, and `module_t!`
+use the same checked conversion without changing their return types. On failure,
+`fluent_args!` discards the partial set and returns a private invalid sentinel;
+high-level strict resolution rejects it and lenient resolution returns its literal fallback.
+Use `try_fluent_args!` for typed construction errors or arguments consumed by raw Fluent
+APIs. A custom type previously using only an upstream `From` implementation must now
+implement `TryFluentValue`. Direct `FluentArgs::set` remains an upstream escape hatch;
+pass exact display text separately for values
+outside the bounded numeric contract.
 
 ## Supported lower-level interoperability surface
 
@@ -63,11 +84,14 @@ The following APIs are intentionally available for callers that need catalog con
 
 Schema extraction applies the bounded locale-input policy and reports canonical locale
 identities. Catalog schema validation uses the same normalized locale identity for the
-configured default, rejects duplicate normalized locale entries, and compares variable
+configured default, rejects duplicate normalized locale entries and repeated authored base variants
+before canonicalization, and compares variable
 sets across non-default messages.
 
 The `Accept-Language` APIs own only bounded field syntax, exact q-value ordering, and locale
-canonicalization/projection. They deliberately do not encode host precedence, tenant allowlists,
+canonicalization/projection. Unknown HTTP-token parameter names are ignored, but malformed
+parameter names reject the affected range. Preferred-locale helpers preserve the ordered
+projections' result in a single pass. They deliberately do not encode host precedence, tenant allowlists,
 or final default selection. They stay outside the prelude so module-owned UI packages consume an
 effective locale instead of starting local negotiation chains.
 
@@ -131,3 +155,136 @@ Before adding another `pub` item, answer all of the following:
 - Is request-controlled input bounded where this crate owns the parsing boundary?
 
 If the answer reveals an implementation detail rather than a consumer contract, prefer `pub(crate)` from the start.
+
+The `t!` macro accepts unbound facades with an explicit locale and locale-bound
+translators without a locale argument. Both forms support identifier and string
+argument names. Message schema variables include transitive message references
+but do not leak term-local parameters into the external argument contract. The patched Fluent
+0.16 resolver restores the enclosing term's arguments after nested calls, so subsequent local
+reads are supported across all admission and rendering paths. `BundleBuildError::UnsafeTermScope`
+is retained for API compatibility but no longer emitted by admission. Missing and cyclic
+references still fail admission. During rendering, a missing term-local interpolation
+produces `I18nError::FormattingFailed` via the patched Fluent resolver rather than a
+successful placeholder. Lenient lookup returns the literal fallback. Optional missing
+term-local selectors retain their default-variant behavior; external arguments cannot
+satisfy local term parameters. Strict preparation reuses the runtime AST schemas for cross-locale
+parity; lenient initialization skips invalid resources with diagnostics. Explicit raw
+`FluentValue::Error` arguments are rejected by high-level resolution as `I18nError::InvalidArgument`.
+
+
+### Exact decimal display
+
+`UiDecimalFormatter::new(locale, use_grouping)` binds ICU4X formatting preferences to a reusable
+formatter; `format("1234.50")` returns localized display text without rounding through `f64`.
+`DecimalFormatError` reports bounded, payload-free failures. The input accepts ASCII decimal digits,
+an optional minus and fractional part, but not exponent notation. Keep a separate numeric argument
+for Fluent plural selection. The formatter does not select a host locale or own monetary precision.
+
+### Date/time display
+
+`UiDateTimeFormatter::new(locale, date_style, time_style)` accepts at least one `UiDateStyle`
+(short, medium, long, full) or `UiTimeStyle` (short, medium). `format` accepts bounded ISO dates
+and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
+input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
+locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.
+
+For an explicit IANA zone, use `format_in_time_zone(value, zone)` or
+`format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.
+The latter takes a catalog-literal zone; dynamically chosen user zones use the Rust API.
+Zoned strings require time fields, and may include Z, ±HH:MM and 1–9 fractional digits.
+An offset identifies the instant; without one, interpret the value as wall time in the supplied
+zone and reject DST gaps or overlaps with typed `DateTimeFormatError` variants. Fluent reports
+`DateTimeFormattingFailed` for runtime failures. Conversion uses the bundled IANA rules, never
+an OS zone database or system default. Date/time styles do not display the zone name or fraction.
+
+### Exact percent and currency display
+
+`UiPercentFormatter::new(locale)?.format("0.1250")` displays a ratio as a percentage without
+rounding. `UiCurrencyFormatter::new(locale)?.format("1234.50", "EUR")` displays a major-unit
+amount with locale-default grouping and standard currency symbol, preserving its scale. The
+currency identifier must be three uppercase ASCII letters; syntactic acceptance is not business
+validation. Use the canonical money owner for validation, minor-unit conversion and precision.
+Both return display strings. Use them directly or use
+`NUMBER($amount, style: "currency", currency: "EUR")` and
+`NUMBER($ratio, style: "percent", maximumFractionDigits: 2)` in FTL.
+Currency requires an exact decimal string and rejects rounding options. Percent accepts
+an exact ratio string or a bounded Fluent numeric ratio; optional fraction precision
+applies after scaling. The maximum clamps the scaled input's visible fractional
+scale without stripping in-range trailing zeroes; the minimum is a padding floor.
+Signed zero is accepted for precision options that permit zero.
+Both use the source catalog locale and locale-default grouping,
+return strings and must not be direct selectors. Use a separate numeric argument
+for plural selection. For a runtime-selected currency use the explicit Rust formatter.
+
+### Shared admission boundaries
+
+Public Fluent message and attribute identifiers are limited to 256 bytes at both
+catalog admission and lookup. Admission reports `BundleBuildError::InvalidEntryIdentifier`
+with a bounded identifier and a `MessageKeyError` reason. Locale identities must fit
+the 64-byte bound after canonicalization as well as before parsing; oversized aliases
+cannot become unreachable catalog keys. Malformed non-ASCII or control-byte HTTP
+language ranges are ignored without discarding valid ranges.
+
+Checked numeric arguments and FTL literals reject integral f64 values whose shortest
+decimal representation differs from the exact represented integer. Use exact decimal
+strings and the explicit display formatters for larger amounts.
+
+Exact numeric variants use value equality in the workspace-patched Fluent
+resolver. For example, `NUMBER($n, minimumFractionDigits: 2)` with a value of
+1 can select `[1]` or `[1.00]`, irrespective of display options. The first
+matching authored variant still wins; category variants retain Fluent plural
+operand behavior. Repeated identifiers or numerically equivalent keys within
+one select expression are rejected as `BundleBuildError::DuplicateVariantKey`
+by both bundle admission and schema extraction. The patch does not change public FluentValue equality.
+
+Resolver budget exhaustion includes nested inline placeables and retains the
+upstream `TooManyPlaceables` diagnostic in `I18nError::FormattingFailed`.
+The limit remains 100 per resolution; failure does not affect later lookups.
+
+Raw Fluent runtime cycle tracking uses the identity of an active pattern, not its
+contents. UI catalog admission remains deliberately stricter: every static
+message/term reference cycle is rejected, whether or not a branch is selected.
+
+FTL resource admission and standalone schema extraction both use the patched
+`fluent-syntax` parser with a 64-frame combined expression nesting bound.
+Excessive nesting is reported via `BundleBuildError::FluentParse` with a
+`NestingLimitExceeded` diagnostic; ordinary sibling expressions do not count
+against this depth bound. The runtime placeable budget is independent.
+
+`MAX_SCHEMA_EXPANSION_UNITS` bounds per-resource expanded variable schema work
+(64 units plus UTF-8 name length per attempted insertion). All admission and
+schema extraction paths report `BundleBuildError::SchemaExpansionLimit` when
+the budget is exhausted. Lenient loading skips that resource and retains the
+diagnostic; other resources have independent budgets. Units are an explicit
+work/allocation proxy, not measured memory bytes.
+
+Raw Fluent bundle callers receive `ResolverError::FunctionFailed` for failed
+registered callbacks; nested callbacks do not receive unresolved arguments.
+The high-level facade retains `NumericFormattingFailed` and
+`DateTimeFormattingFailed` for specific formatter failures, and preserves
+other resolver diagnostics as `FormattingFailed`.
+
+The exported `MAX_FORMATTED_BYTES` limits final/temporary formatted buffers
+and cumulative string argument materialization independently to 1 MiB of UTF-8
+bytes. Exceeding the limit produces a raw `OutputLimitExceeded` diagnostic and
+high-level `FormattingFailed`; streaming output can retain an already-written
+prefix. This is not a general process-memory or callback allocation limit.
+
+Resource and catalog declaration limits are exported as `MAX_FTL_RESOURCE_BYTES`,
+`MAX_FTL_CATALOG_BYTES` and `MAX_CATALOG_DECLARATIONS`. They report
+`ResourceTooLarge`, `CatalogTooLarge` or `TooManyCatalogDeclarations` without
+retaining source text. Oversized catalog envelopes reject all declarations,
+independent of lazy lookup order. Oversized individual resources within an
+accepted envelope retain normal strict/lenient semantics. Both FTL parser
+modes reject calls with over 64 combined arguments as `TooManyCallArguments`
+(reported by i18n as `FluentParse`).
+
+Unicode escape diagnostics use complete UTF-8 scalar ranges (empty at EOF).
+The patched Fluent decoder handles malformed direct helper inputs without
+panicking and preserves the existing replacement-character policy for invalid
+scalar values. The accepted escaped opening brace decodes to a literal brace.
+
+`MAX_RESOLUTION_STEPS` is a separate 4096-step resolver budget. Exhaustion
+produces `ResolverError::ResolutionLimitExceeded`; raw formatting discards the
+result, streaming returns an error, and strict UI rendering reports
+`FormattingFailed`. The count is a work proxy, not a timing guarantee.

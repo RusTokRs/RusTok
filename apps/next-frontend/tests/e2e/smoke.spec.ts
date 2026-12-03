@@ -9,3 +9,104 @@ test('next storefront host renders without browser runtime errors', async ({ pag
   await expect(page.locator('body')).toBeVisible();
   await expect.poll(() => pageErrors).toEqual([]);
 });
+
+test('storefront search keeps one request per submit and discards stale results', async ({ page }) => {
+  test.skip(
+    !process.env.RUSTOK_NEXT_FRONTEND_E2E_URL &&
+    !process.env.NEXT_PUBLIC_TENANT_SLUG &&
+    !process.env.NEXT_PUBLIC_DEFAULT_TENANT_SLUG,
+    'A mounted storefront with tenant module policy is required.'
+  );
+  const searches: string[] = [];
+  let releaseSlow!: () => void;
+  const slowResult = new Promise<void>((resolve) => { releaseSlow = resolve; });
+
+  await page.route('**/api/graphql', async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes('query StorefrontSearch(')) {
+      const search: string = variables.input.query;
+      searches.push(search);
+      if (searches.length > 20) return route.abort();
+      if (search === 'slow') await slowResult;
+      return route.fulfill({ json: { data: { storefrontSearch: {
+        total: 1, queryLogId: null, presetKey: null, tookMs: 1,
+        engine: 'postgres', rankingProfile: 'balanced', facets: [],
+        items: [{ id: search, entityType: 'product', sourceModule: 'product', title: `Result for ${search}`,
+          snippet: null, score: 1, locale: 'en', url: null, payload: '{}' }]
+      } } } });
+    }
+    if (query.includes('query StorefrontSearchSuggestions(')) {
+      return route.fulfill({ json: { data: { storefrontSearchSuggestions: [] } } });
+    }
+    if (query.includes('query StorefrontSearchFilterPresets')) {
+      return route.fulfill({ json: { data: { storefrontSearchFilterPresets: [] } } });
+    }
+    await route.continue();
+  });
+
+  try {
+    await page.goto('/en/search?q=canvas');
+    await expect(page.getByText('Result for canvas', { exact: true })).toBeVisible();
+    const initialSearches = searches.length;
+    const field = page.getByPlaceholder('Search products and published content');
+    const submit = page.getByRole('button', { name: 'Search', exact: true });
+    await field.fill('slow');
+    await submit.click();
+    await expect.poll(() => searches.includes('slow')).toBe(true);
+    await field.fill('latest');
+    await submit.click();
+    await expect(page.getByText('Result for latest', { exact: true })).toBeVisible();
+
+    const slowResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/graphql') &&
+      response.request().postDataJSON().variables?.input?.query === 'slow' &&
+      response.request().postDataJSON().query.includes('query StorefrontSearch(')
+    );
+    releaseSlow();
+    await (await slowResponse).finished();
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect(page.getByText('Result for latest', { exact: true })).toBeVisible();
+    expect(searches.slice(initialSearches)).toEqual(['slow', 'latest']);
+  } finally {
+    releaseSlow();
+  }
+});
+
+test('both storefronts render the live remote Product catalog', async ({ page, browser }) => {
+  const api = process.env.RUSTOK_STOREFRONT_PROBE_API;
+  const tenant = process.env.RUSTOK_STOREFRONT_PROBE_TENANT;
+  const productId = process.env.RUSTOK_STOREFRONT_PROBE_PRODUCT;
+  test.skip(!api || !tenant || !productId, 'Run against the mounted standalone Product fixture.');
+  const nativeOrigin = new URL(api!);
+  expect(nativeOrigin.hostname).toBe('127.0.0.1');
+
+  const nativePage = await browser.newPage({ extraHTTPHeaders: { 'x-tenant-slug': tenant! } });
+  try {
+    for (const [storefront, path, searchPlaceholder, emptyMessage] of [
+      [
+        nativePage,
+        new URL('/en/modules/products', nativeOrigin).href,
+        'Search published products',
+        'No published products are available yet.',
+      ],
+      [page, '/en/products', 'Search products in catalog...', 'No products found'],
+    ] as const) {
+      const matches = await storefront.goto(`${path}?search=Published`);
+      expect(matches?.status()).toBe(200);
+      await expect(storefront.getByText('Published fixture', { exact: true }).first()).toBeVisible();
+      await expect(storefront.locator(`a[href*='${productId}']`).first()).toBeVisible();
+
+      const searchBox = storefront.getByPlaceholder(searchPlaceholder, { exact: true });
+      await expect(searchBox).toHaveValue('Published');
+      await searchBox.fill('no-fixture-match-451e');
+      await searchBox.press('Enter');
+      await expect(storefront).toHaveURL(/[?&]search=no-fixture-match-451e(?:&|$)/);
+      await expect(storefront.getByText(emptyMessage, { exact: true })).toBeVisible();
+      await expect(storefront.getByText('Published fixture', { exact: true })).toHaveCount(0);
+    }
+  } finally {
+    await nativePage.close();
+  }
+});

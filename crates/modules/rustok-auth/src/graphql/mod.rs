@@ -155,7 +155,38 @@ mod tests {
 
     use crate::AuthAdminMutationError;
 
-    use super::map_error;
+    use super::{map_auth_lifecycle_error, map_error};
+
+    struct TenantAdmissionQuery;
+
+    #[async_graphql::Object]
+    impl TenantAdmissionQuery {
+        async fn admission(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<bool> {
+            Err(map_auth_lifecycle_error(
+                ctx,
+                crate::AuthLifecycleMutationError::TenantUnavailable,
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn tenant_admission_failure_is_generic_not_found() {
+        let schema = async_graphql::Schema::build(
+            TenantAdmissionQuery,
+            async_graphql::EmptyMutation,
+            async_graphql::EmptySubscription,
+        )
+        .finish();
+        let response = schema.execute("{ admission }").await;
+        assert_eq!(response.errors.len(), 1);
+        let error = &response.errors[0];
+        let code = error.extensions.as_ref().and_then(|ext| ext.get("code"));
+        assert_eq!(
+            code,
+            Some(&async_graphql::Value::String("NOT_FOUND".into()))
+        );
+        assert_eq!(error.message, "Not found");
+    }
 
     #[test]
     fn oauth_mutation_conflicts_keep_the_conflict_error_code() {
@@ -172,6 +203,75 @@ mod tests {
             .and_then(|value| value.as_str().map(ToOwned::to_owned));
 
         assert_eq!(code.as_deref(), Some("CONFLICT"));
+    }
+
+    struct LifecycleErrorQuery;
+
+    #[async_graphql::Object]
+    impl LifecycleErrorQuery {
+        async fn invalid_verification_token(
+            &self,
+            ctx: &async_graphql::Context<'_>,
+        ) -> async_graphql::Result<bool> {
+            Err(map_auth_lifecycle_error(
+                ctx,
+                crate::AuthLifecycleMutationError::InvalidVerificationToken,
+            ))
+        }
+
+        async fn invalid_invite_token(
+            &self,
+            ctx: &async_graphql::Context<'_>,
+        ) -> async_graphql::Result<bool> {
+            Err(map_auth_lifecycle_error(
+                ctx,
+                crate::AuthLifecycleMutationError::InvalidInviteToken,
+            ))
+        }
+
+        async fn duplicate_email(
+            &self,
+            ctx: &async_graphql::Context<'_>,
+        ) -> async_graphql::Result<bool> {
+            Err(map_auth_lifecycle_error(
+                ctx,
+                crate::AuthLifecycleMutationError::EmailAlreadyExists,
+            ))
+        }
+    }
+
+    fn lifecycle_error_code(error: &async_graphql::ServerError) -> Option<String> {
+        match error.extensions.as_ref()?.get("code")? {
+            async_graphql::Value::String(code) => Some(code.clone()),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn lifecycle_credential_errors_keep_transport_semantics() {
+        let schema = async_graphql::Schema::build(
+            LifecycleErrorQuery,
+            async_graphql::EmptyMutation,
+            async_graphql::EmptySubscription,
+        )
+        .finish();
+        let response = schema
+            .execute("{ invalidVerificationToken invalidInviteToken duplicateEmail }")
+            .await;
+
+        let codes = response
+            .errors
+            .iter()
+            .map(lifecycle_error_code)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            codes,
+            vec![
+                Some("UNAUTHENTICATED".to_string()),
+                Some("UNAUTHENTICATED".to_string()),
+                Some("BAD_USER_INPUT".to_string()),
+            ],
+        );
     }
 }
 
@@ -206,13 +306,16 @@ fn map_auth_lifecycle_error(ctx: &Context<'_>, error: AuthLifecycleMutationError
     let t = |key: &str| translate(locale, key);
     match error {
         AuthLifecycleMutationError::EmailAlreadyExists => {
-            FieldError::new(t("auth.email_already_exists"))
+            <FieldError as GraphQLError>::bad_user_input(&t("auth.email_already_exists"))
         }
         AuthLifecycleMutationError::InvalidCredentials => {
             unauthenticated_auth_error(&t("auth.invalid_credentials"))
         }
         AuthLifecycleMutationError::UserInactive => {
             unauthenticated_auth_error(&t("auth.user_inactive"))
+        }
+        AuthLifecycleMutationError::TenantUnavailable => {
+            <FieldError as GraphQLError>::not_found("Not found")
         }
         AuthLifecycleMutationError::AccountLocked => {
             unauthenticated_auth_error(&t("auth.account_locked"))
@@ -238,6 +341,9 @@ fn map_auth_lifecycle_error(ctx: &Context<'_>, error: AuthLifecycleMutationError
         AuthLifecycleMutationError::InvalidResetToken => {
             unauthenticated_auth_error(&t("auth.invalid_reset_token"))
         }
+        AuthLifecycleMutationError::InvalidVerificationToken => {
+            unauthenticated_auth_error("Invalid verification token")
+        }
         AuthLifecycleMutationError::InvalidEmailChangeToken => {
             unauthenticated_auth_error("Invalid or expired email change token")
         }
@@ -246,7 +352,7 @@ fn map_auth_lifecycle_error(ctx: &Context<'_>, error: AuthLifecycleMutationError
             <FieldError as GraphQLError>::internal_error("Email delivery is unavailable")
         }
         AuthLifecycleMutationError::InvalidInviteToken => {
-            FieldError::new(t("auth.invalid_invite_token"))
+            unauthenticated_auth_error(&t("auth.invalid_invite_token"))
         }
         AuthLifecycleMutationError::Validation(message) => {
             <FieldError as GraphQLError>::bad_user_input(&message)

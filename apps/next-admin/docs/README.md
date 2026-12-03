@@ -128,6 +128,20 @@ and surface read errors. Runtime and browser verification remain required.
   headers, binds tenant scope to the authenticated identity, refreshes expiring
   access credentials server-side, and forwards only the server-held access
   token. Cross-origin requests are rejected.
+- The dashboard, Blog, Pages, Media, Search, Cache, Email, Events, Forms, Iggy,
+  AI, MCP, Translation, Workflow, Commerce, Forum, OAuth applications, SEO index
+  operations, and Product workspaces use the GraphQL gateway.
+  Requests carry tenant scope and the expected session ID so the gateway can
+  reject actions prepared before an account switch.
+- The Modules workspace uses the GraphQL gateway for module management and a
+  same-origin registry route for the existing REST governance operations.
+  The registry route admits only publish-request status, review decisions and
+  release governance commands. It validates the session with the same server
+  adapter and forwards the original idempotency key on writes.
+- The AI workspace opens the owner’s `aiSessionEvents` subscription through a
+  same-origin stream route. The route validates the session and uses the
+  server-held access token for the upstream WebSocket. The browser receives
+  newline-delimited events for its selected AI session.
 - Confirmed logout revokes the expected backend refresh lineage before clearing
   Auth.js and Rustok host cookies. Generic Auth.js signout is not forwarded.
   The Auth backend derives a generation-specific HMAC-SHA256 operation proof
@@ -211,8 +225,8 @@ and surface read errors. Runtime and browser verification remain required.
 
 ### Product editorial transaction
 
-The Product host save action forwards typed locale/value batches in the existing create/update
-input. It must not issue a subsequent value-save request or compensate create with deletion.
+The Product editor transport includes typed locale/value batches in the existing create/update
+input.
 The editor loads attribute values for each selected locale, retains dirty localized drafts
 independently, and coalesces nonlocalized edits into one shared batch.
 Publication, document/category changes, values and the success receipt belong to one Product owner
@@ -227,15 +241,15 @@ The Next app CI job runs the Product package tests through `npm run test:product
 
 The shared GraphQL executor uses Apollo 4 `CombinedGraphQLErrors.errors` with `errorPolicy: all`
 and preserves bounded `code`, `retryable` and `outcome` extensions; partial data with an error is
-not success. Product Server Actions serialize confirmed/rejected/unknown outcomes instead of
-relying on exception text surviving production redaction. Only receipt-finalized domain refusals
+not success. The Product editor transport uses confirmed/rejected/unknown owner outcomes.
+Only receipt-finalized domain refusals
 marked `outcome: rejected` can release a retained attempt. A generic nonretryable admission or
 context error is not a decision about an earlier uncertain commit.
 
 Editorial attempts bind the authenticated tenant/actor snapshot and a caller UUID. Server-side
-scope changes do not forward a retry under another identity. Successful owner acknowledgement
-survives cache-invalidation failure. The editor keeps its document predecessor until its own
-confirmed write; router prop refreshes do not silently rebase dirty fields. Child/portal callbacks
+scope checks bind a retry to its original identity. Successful owner acknowledgement
+survives a failed reload of the workspace. The editor keeps its document predecessor until its own
+confirmed write, preserving dirty fields after a workspace reload. Child/portal callbacks
 are guarded while an editorial attempt is unresolved. Initial money/GraphQL Int admission happens
 before retaining the command, leaving invalid scalar drafts editable.
 
@@ -302,3 +316,20 @@ This does not make cookie delivery transactional. Cleanup errors after
 revocation, expired Auth.js identity with a remaining Rustok cookie,
 concurrent login/logout and stale domain intent remain recovery gates.
 Mounted verification with the locked Auth.js dependency is pending.
+
+### Accept-Language field bounds
+
+The Next admin host parser applies the Rust owner's 4096-byte UTF-8 field
+bound, 64 raw-range bound and 64-byte individual locale bound. Individual
+ranges containing non-ASCII or forbidden control bytes are ignored before
+trimming, including malformed ignored parameters. This does not change host
+precedence or the supported-locale allowlist. Run `npm run test:i18n` in this
+application to exercise the focused parser regression.
+
+The proxy and request configuration now share `resolveEffectiveLocale` from
+`src/i18n/config.ts`. Invalid or unsupported query/cookie/header values cannot
+mask a valid lower-priority preference. HTTP ranges are canonicalized by the
+pinned next-fluent Unicode locale utility and ranked by exact quality before
+matching the host allowlist. Wildcards and q=0 ranges are not positive candidates;
+the configured default still applies when no positive supported preference
+matches. This is not a full RFC exclusion-based negotiation engine.

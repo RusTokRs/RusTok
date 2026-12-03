@@ -7,8 +7,10 @@ ordering and pagination through the shared router. The editor creates
 drafts, opens and saves an explicit translation, and controls publication.
 
 With `--ui admin` the manifest registers this package at `/modules/__ROUTE__`.
-With `--ui dual`, the package remains a preview while the storefront is in
-development.
+When the current tenant enables the module, the host adds Records, Settings
+and Record settings to the left sidebar. The host checks availability again
+for direct navigation.
+`--ui dual` registers the same workspace together with the storefront.
 
 The `settings` route lists the available settings sections. The
 `settings/records` section edits the tenant's default page size and public
@@ -19,8 +21,11 @@ an idempotency key. This is the same mutation used by module management.
 
 ## Data contract
 
-SSR and hydrate use same-origin server functions with the platform's trusted
-tenant, session and effective locale. CSR reads and mutates through the
+Embedded SSR and hydrate use same-origin server functions with the platform's
+trusted tenant, session and effective locale. The standalone admin renders
+ordinary links and HTML forms. It reads and submits through the same owner
+GraphQL contract using the verified host session. Form submissions require
+the browser's same-origin navigation metadata. CSR reads and mutates through the
 published [GraphQL documents](../contracts/graphql/) and the host's auth state.
 Both use the same owner authorization, module admission, tenant page-size
 setting, edit revision and durable publication path. Transport errors never
@@ -29,7 +34,9 @@ retry through another protocol.
 The editor shows the requested and effective languages and the available
 translations. A fallback title is displayed separately from the empty field
 for a missing translation. A conflict or an unconfirmed write preserves the
-operator's input and requires a fresh owner read before another edit.
+operator's input in hydrated clients and requires a fresh owner read before
+another edit. Standalone forms reject stale revisions before submission and
+the owner checks the revision again while writing.
 
 ## Structure
 
@@ -41,9 +48,18 @@ operator's input and requires a fresh owner read before another edit.
 - src/core/settings.rs validates the page size and builds an edit of the
   current revisioned settings document.
 - src/model.rs owns framework-neutral client DTOs.
-- src/transport/ owns native and GraphQL reads and commands.
-- src/ui/leptos/ renders the record workspace.
+- src/transport/ owns native and GraphQL reads and commands. `form.rs`
+  dispatches standalone HTML submissions through the same owner operations.
+- src/ui/leptos/mod.rs dispatches host subpaths. src/ui/leptos/records.rs
+  loads the record workspace, table.rs binds the shared grid, and settings.rs
+  renders the settings sections and form.
+- src/ui/leptos/standalone.rs renders navigation and forms that work without
+  browser hydration.
 - locales/en.ftl and locales/ru.ftl contain operator copy.
+
+The manifest and route dispatch include a commented section example. The grid
+core and settings save command include a commented record ID column and display
+setting. Add the corresponding labels and controls in both admin clients.
 
 ## Verification
 

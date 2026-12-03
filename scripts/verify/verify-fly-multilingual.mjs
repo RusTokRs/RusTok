@@ -127,14 +127,14 @@ requireMarkers('runtimePipeline', [
   'materialize_runtime_locale_context(&translation_context)',
   'materialize_localized_page_metadata(document, &localized_input_context)',
   'materialize_context(&localized_document, &localized_input_context)',
-  'materialize_bindings(&localized_document, &effective_context)',
+  'prepare_scoped_bindings(&localized_document, &effective_context)',
   'project_locale_policy_defaults_before_translation_materialization',
   'project_translation_catalog_materializes_before_bindings',
 ], 'multilingual Fly runtime ordering');
 requireMarkers('runtimeValidation', [
-  'validate_project_locale_policy(document)',
-  'validate_translation_definitions(document)',
-  'validate_localized_page_routes(document)',
+  'validate_project_locale_policy(effective_document)',
+  'validate_translation_definitions(effective_document)',
+  'validate_localized_page_routes(effective_document)',
   'strict_project_locale_policy_promotes_missing_coverage_to_errors',
   'duplicate_localized_slugs_block_publish_validation',
 ], 'locale, translation, and route publish validation');

@@ -2659,4 +2659,70 @@ impl OrderService {
             .await?;
         Ok(map_order_return_response(updated, items))
     }
+
+    /// Returns the subset of `order_ids` owned by `tenant_id` whose current status is `paid`.
+    pub async fn filter_paid_order_ids(
+        &self,
+        tenant_id: Uuid,
+        order_ids: &[Uuid],
+    ) -> OrderResult<HashSet<Uuid>> {
+        Self::filter_paid_order_ids_with_db(&self.db, tenant_id, order_ids).await
+    }
+
+    /// Returns the subset of `order_ids` owned by `tenant_id` whose current status is `paid`
+    /// using an existing database connection.
+    pub async fn filter_paid_order_ids_with_db(
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        order_ids: &[Uuid],
+    ) -> OrderResult<HashSet<Uuid>> {
+        if tenant_id.is_nil() {
+            return Err(OrderError::Validation(
+                "tenant_id must not be nil".to_string(),
+            ));
+        }
+        if order_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let rows = entities::order::Entity::find()
+            .select_only()
+            .column(entities::order::Column::Id)
+            .filter(entities::order::Column::TenantId.eq(tenant_id))
+            .filter(entities::order::Column::Id.is_in(order_ids.iter().copied()))
+            .filter(entities::order::Column::Status.eq(STATUS_PAID))
+            .into_tuple::<Uuid>()
+            .all(db)
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Checks whether an order exists within `tenant_id` without exposing Order entities.
+    pub async fn order_exists_for_tenant(
+        &self,
+        tenant_id: Uuid,
+        order_id: Uuid,
+    ) -> OrderResult<bool> {
+        Self::order_exists_for_tenant_with_db(&self.db, tenant_id, order_id).await
+    }
+
+    /// Checks whether an order exists within `tenant_id` using an existing database connection.
+    pub async fn order_exists_for_tenant_with_db(
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        order_id: Uuid,
+    ) -> OrderResult<bool> {
+        if tenant_id.is_nil() || order_id.is_nil() {
+            return Err(OrderError::Validation(
+                "tenant_id and order_id must not be nil".to_string(),
+            ));
+        }
+        let found = entities::order::Entity::find_by_id(order_id)
+            .select_only()
+            .column(entities::order::Column::Id)
+            .filter(entities::order::Column::TenantId.eq(tenant_id))
+            .into_tuple::<Uuid>()
+            .one(db)
+            .await?;
+        Ok(found.is_some())
+    }
 }

@@ -22,6 +22,7 @@
 - `ExternalConnector`
 - `IggyConnectorControl` / `SharedIggyConnectorControl`
 - `ConnectorConfig`
+- `TopicDurability` / `TopicTopologyOptions`
 - `PublishRequest`
 - `SubscriberMessage` / `SubscriberMessageMetadata`
 - `ConsumerCursor` for persistent external consumer-group receive/ack
@@ -54,15 +55,15 @@ must remain stable across retries. Explicit direct-mode publication awaits
 the broker reply rather than accepting background enqueue as delivery.
 No-SDK external connections and publications fail closed. The dedicated
 poison-DLQ path retains its existing identity and partition mapping.
-The strength of the broker response still depends on topic/server durability
-and the reviewed broker deduplication policy. Successful direct send is not
-a physical persistence proof or consumer cursor acknowledgement. An empty
-confirmation list can be legitimate (including a duplicate response); no
-broker offsets or persistence guarantees are inferred. Older publications
-without the header identity cannot be retroactively deduplicated. Changing
-topology, partition count or broker destination requires coordinated drain
-and recovery. Do not treat SDK producer idempotence as cross-process Outbox
-exactly-once delivery.
+The connector applies the configured topic retention, replication and
+durability policy during topology setup. Persisted message and consumer-offset
+durability are the defaults; the actual broker policy is verified and included
+in the admitted topic incarnation. A successful send still does not prove
+consumer completion or cross-process exactly-once delivery. An empty
+confirmation list can be legitimate (including a duplicate response). Older
+publications without the header identity cannot be retroactively deduplicated.
+Changing topology, partition count, retention or durability requires
+coordinated route reconciliation.
 
 The relay sends invalid stored envelopes directly to its DLQ before invoking
 the target. Every target error, including validation/serialization after a
@@ -72,3 +73,81 @@ unconfirmed and may redeliver the same identity. A successful transport
 reply followed by SQL failure or process death may also redeliver; the
 existing fenced SQL acknowledgement and consumer idempotency still apply.
 No transaction spans the database and the broker.
+
+## Outbox last-effect admission (source only)
+
+The connector checks the active caller-owned dispatch fence after producer
+initialization, immediately before awaiting the direct send, using the same
+canonical event UUID. Bundled mode delegates to that same connector. A
+refusal does not start that send; direct non-relay callers remain compatible.
+No SQL lock spans network I/O. This is not broker-native fencing: SDK
+internal retries, a pause after the check, already sent requests and broker
+identity/deduplication continuity remain outside the guarantee. Source only;
+compilation and live-broker verification are pending.
+
+## Observed broker topic incarnation (source only)
+
+Connector startup admits the actual topic ID, creation time and sorted
+partition ID/creation-time set, checks the configured partition count against
+broker metadata and rejects duplicate partition IDs. Publication requires an
+admitted topic, verifies its observed incarnation before and after producer
+initialization, and disables implicit stream/topic creation on the send path.
+Explicit startup topology provisioning remains supported; it cannot rebind an
+already admitted topic in the same connector. Bundled delegates to external.
+IggyTransport binds its route fingerprint to the configuration and observed
+incarnations; embedded and standalone Outbox use distinct canonical route
+keys. Embedded fanout verifies the admitted topology even when primary
+publication is skipped on a committed checkpoint. An incompatible bound
+route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
+Broker credentials, message counts and offsets are not part of the fingerprint.
+
+Metadata is an observed incarnation, not a cryptographic cluster identity,
+broker-issued fencing token or evidence of retained deduplication state.
+Metadata-preserving restore, history eviction, broker changes after the
+last check, routing-algorithm changes and SDK reconnect races remain outside
+this guarantee. The dedicated deterministic DLQ publisher has its separate
+existing routing contract and is not covered by the new send checks. Source
+regressions authored; compile and live Iggy tests pending.
+
+## Enforced topic policy (source only)
+
+`ConnectorConfig` carries per-topic message expiry, maximum topic size,
+message durability and consumer-offset durability. Topology setup creates
+topics with the requested replication factor and persisted durability,
+reconciles mutable expiry/size settings, and fails closed when create-only
+replication/durability differs. The admitted topic fingerprint includes the
+effective broker policy so a policy change cannot reuse an old Outbox route
+checkpoint silently. Zero expiry/size are represented by absent values rather
+than the broker's server-default sentinel. Compilation and live-broker
+verification remain pending.
+
+## Stable partition routing authority (source only)
+
+Ordinary tenant-keyed publications use the single connector-owned
+`tenant_partition_index` function, with algorithm
+`siphash13-zero-utf8-ff-mod`: SipHash-1-3 with keys (0, 0), over the exact
+UTF-8 partition-key bytes followed by byte 0xff, then unsigned 64-bit digest
+modulo the nonzero configured partition count. The result is a zero-based SDK
+partition index; one-based connector receipt/log numbering is a separate
+projection. Tenant UUID keys retain the existing canonical string encoding.
+The pinned siphasher dependency is already present in the lockfile. No
+standard-library Hash/DefaultHasher behavior is part of the new wire contract.
+The algorithm is defined by its exact byte contract and fixed vectors,
+not by Rust's standard-library implementation.
+Fixed regression vectors cover UUIDs, UTF-8, multiple counts and zero count.
+Zero partition count is rejected by the canonical function; callers must
+handle absence explicitly. No compatibility helper remains.
+
+The canonical Outbox route fingerprint includes actual configuration,
+observed topology and the routing algorithm, without revision tags.
+Reconcile incompatible persisted route bindings before delivery; do not rewrite
+checkpoints or infer equality from an unknown historical hash. Unbound rows
+use the current route without rewriting their UUID. A partition count change
+still requires coordinated reconciliation. This is not a migration of broker
+messages or consumer offsets, nor a proof of historical ordering/deduplication.
+
+The deterministic poison-DLQ path intentionally retains its separate
+numeric UUID modulo mapping (one-based connector number), with explicit
+zero-count rejection and fixed vectors. It is not changed to tenant routing.
+Source tests added; compilation, live Iggy tests and old/new deployment
+equivalence verification remain pending.

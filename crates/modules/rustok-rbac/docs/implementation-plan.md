@@ -1,9 +1,71 @@
 # Implementation plan for `rustok-rbac`
 
+## Static revision table-lock hierarchy (verification pending; 2026-12-01)
+
+PostgreSQL static membership and grant BEFORE guards reserve the strongest
+mode used by the downstream revision UPDATE (`ROW EXCLUSIVE NOWAIT` on
+users or roles respectively). Read-only parents retain `ROW SHARE NOWAIT`.
+The append-only migration replaces only the two guard functions, retaining
+trigger order, row fences and durable generation coupling. Quiesce relation
+writers before applying. Source regressions cover SHARE contention for
+insert/update/delete, compatible FK reads and rollback; runtime evidence
+pending. Other cross-owner lock paths remain open.
+
+## Locked credential verification continuity (verification pending; 2026-12-01)
+
+The shared host human administrative credential fence now rejects loss of
+email verification observed at admission, using the locked actor row and
+the exact valid request scope. Loss terminally invalidates the scope. Final
+credential revalidation also preserves verification observed on the initial
+user read when verification is optional. This covers RBAC role/grant
+control-plane transactions, human Auth admin and artifact effect admission
+through the common fence without an extra DB read or lock. Source regression
+covers unchanged recovery and role revisions, denial, restoration and fresh
+admission. It is not a new verification epoch or universal commit fence.
+Compilation and execution remain pending.
+
+## Coherent human snapshot coverage (verification pending; 2026-12-01)
+
+Final HTTP/WS human admission and async scope checks now require both the
+original static revision and effective coverage of the admitted grant ceiling
+from one typed owner observation. Reuse the cache's grant/revision snapshot
+query, preserve module/OAuth narrowing, reject missing subjects and storage
+errors, and never widen the scope. Regression sources model equal revisions
+with different persisted grants on SQLite and PostgreSQL, wildcard narrowing,
+revision drift, unavailable storage and host admission/scope denial. Equal
+restored authority, independent database incarnation identity, synchronous
+gates and commit-time effect fencing remain separate. Compile and execution
+evidence pending.
+
+## Reused-generation notification coverage (verification pending; 2026-12-01)
+
+The host no longer treats a matching scalar generation and predecessor as
+proof of the notification target. In-order notification handling validates the
+key and globally fences cached permissions and request scopes before advancing
+the checkpoint. This closes the delayed pre-restore notification / reused
+new generation case without changing the owner schema or wire format. The
+regression exercises cache eviction, request epoch change, rejection of a
+pre-recovery fill and the acknowledged generation. The original writer's local
+targeted invalidation remains; remote event-driven invalidation is now broader.
+A restore with no observable generation transition still needs coordinated
+recovery. Compile and runtime verification remain pending.
+
+## Read-only coherent role overview (verification pending; 2026-11-27)
+
+Removed GraphQL read-triggered system-role repair and unified GraphQL/native
+role overview on one owner statement. Metadata, grants and localized names
+are observed together; empty roles and tenant isolation are preserved.
+The regression covers read-only empty listings, unchanged invalidation state,
+malformed cross-tenant links and transport parity. Compilation and runtime
+verification remain pending. Explicit bootstrap and repair are unchanged.
+
 ## GraphQL role-grant durable invalidation (verification pending; 2026-11-02)
 
-The owner GraphQL `update_role` transaction now reserves the existing durable
-RBAC invalidation generation with a supplied grant replacement. The server clears
+The owner GraphQL `update_role` transaction now uses the existing durable
+RBAC invalidation generation advanced by actual grant-link changes. PostgreSQL
+flushes the named deferred constraints at the SQL-only tail; SQLite advances
+on the relation writes. A supplied empty-to-empty replacement alone reserves
+a separate marker. Incomplete delete or insert effects reject the transaction. The server clears
 its local permission cache and attempts namespace-wide fan-out after commit.
 Metadata-only updates do not reserve a generation; identical supplied grant sets
 are still rewritten and advance it. Missing/exhausted generation storage aborts
@@ -11,8 +73,20 @@ the edit. PostgreSQL late reservation also rejects a contended table or row
 with NOWAIT; reservation retains the typed driver error through the server
 write adapter. Standalone committed role replacement retries typed pre-commit
 conflicts after explicit rollback and fresh locked facts; no-op and commit
-failure never retry. Nested bootstrap assignment errors and request-bound
-Auth/GraphQL whole-transaction retry remain open. An optional legacy host callback still needs its own generation
+failure never retry. Bootstrap assignment statements now preserve driver errors through the
+standalone replacement adapter; begin/commit/rollback diagnostics do not
+enter that statement variant. Account deactivation retries only watermark
+reservation conflicts with fresh credential admission. Admin creation now
+retries typed account insertion/role assignment failures; admin update
+retries generation reservation conflicts before event publication. GraphQL role
+create/update/delete now retry typed owner SQL failures after explicit rollback
+and fresh host authority; update/delete retain the original target UUID.
+Host admission/deadline and commit failures are not replayed. An opt-in
+PostgreSQL GraphQL fixture holds the real generation row, denies the second
+host lock call and verifies rollback of name/grants, unchanged generation and
+no notifier call. The adapter is a test double, not real session revocation.
+Compilation, execution, actual host credential re-admission and other Auth
+retry evidence remain open. An optional legacy host callback still needs its own generation
 reconciliation. Added owner/host regressions have not been compiled or executed.
 
 This is a durable watermark plus eventual watchdog reconciliation, not an outbox,
@@ -86,7 +160,7 @@ has not taken the higher UUID, in both former orders. Compilation is pending.
 - Runtime kind: `Core`
 - Rollback unit: `Component`
 - Data boundary owner: `roles`, `permissions`, `role_permissions`, `user_roles`, `rbac_invalidation_generations`, `rbac_artifact_release_permission_definitions`, `rbac_artifact_release_permission_translations`, `rbac_artifact_permission_installations`, `rbac_artifact_permission_definitions`, `rbac_artifact_permission_translations`, `rbac_artifact_role_permissions`, `rbac_artifact_role_permission_operations`
-- Native migrations: 5 canonical migrations (`m20260714_900001`, `m20260714_900002`, `m20260716_000001`, `m20260717_000001`, `m20260803_000001`)
+- Native migrations: owner inventory in `RbacModule::migrations`, including the permanent release admission seal.
 - Supported migration policy: `AdditiveOnly`
 - Predecessor standby strategy: `Standby DB + Slot`
 - Rollback eligibility: `AutomaticSingleAttempt`
@@ -94,6 +168,46 @@ has not taken the higher UUID, in both former orders. Compilation is pending.
 - External side effects & fences: Monotonic RBAC epoch binding; sealed role and artifact-permission outbox event publication commits in owner transaction; removed grants become dormant; rollback never restores revoked grants.
 - Uncertain-outcome recovery: Crash-safe idempotent projections; transaction rollback restores canonical schema.
 - Responsible module owner: Platform RBAC Owner
+
+## Artifact continuity preview (source verification pending)
+
+Migration `m20261201_000222_seal_artifact_release_vocabulary` seals the complete language-neutral
+permission set for each release digest in
+`rbac_artifact_release_permission_admissions`, including an explicit empty
+set. The trusted manifest supplies the module and exact keys; repeat admission
+can update localized copy but cannot add, remove, or rebind keys. PostgreSQL
+uses a nonwaiting per-release transaction advisory fence at READ COMMITTED
+with complete visibility and late table locks NOWAIT; SQLite reserves the
+writer before reading. The seal and all definitions/translation writes commit
+atomically. SQL guards reject sealed definition birth/removal, witness
+replacement/removal and PostgreSQL truncation. No automatic legacy seal
+backfill: drain old writers, re-admit each existing release from a trusted
+manifest, requiring exact nonempty persisted release keys and every existing
+scoped projection to match. Mismatches require operator reconciliation;
+existing grants are not rewritten. Do not downgrade by deleting seals.
+
+Projection and continuity require the durable seal and compare it with the
+actual definitions; an unknown release is not an admitted empty release.
+Projection also verifies the exact scoped definition set before commit.
+Suppressed localization writes reject admission or projection.
+Continuity observes the durable watermark and both seals/definitions in one
+snapshot (PostgreSQL repeatable read or SQLite transaction). Equal admitted
+empty sets may approve continuity without carrying any grants. The v2 receipt
+digest remains unchanged; regenerate earlier previews under the new seal
+contract. No wire-field change. The RBAC owner exposes
+`RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on`
+for a caller-owned transaction's SQL-only tail. It rechecks sealed vocabulary,
+flushes named deferred RBAC generation effects on PostgreSQL, takes the
+current singleton with NOWAIT (SQLite writer reservation), and recomputes
+the entire approved receipt without advancing the watermark. Reject stale or
+altered evidence; rollback the whole owner transaction on error. Earlier
+selection/role/grant/receipt locks must already be held and no earlier lock
+or RBAC write may follow. This is a receipt/generation fence only: Modules
+must still wire the actual grant carry/reconciliation, role-level authority
+and rollback under the same transaction. The global recovery watermark
+alone is not a complete grant or credential authorization witness. Privileged
+SQL/restore and arbitrary scoped grant DML remain separate boundaries.
+Source regressions are unrun.
 
 ## Current role ownership verification
 
@@ -304,6 +418,23 @@ close the component.
 
 ### Artifact permission identity, mutation, and events
 
+- Current artifact authority holders are now protected at common locked
+  user-admin update/deactivation admission, including password, email, status,
+  profile and role changes. The owner checks every tenant membership with the
+  same direct-session admitted/live module ceiling used for destination roles.
+  Source regression covers multiple memberships, missing ceilings, OAuth,
+  foreign tenant isolation, and grant removal; unrun. Host execution and
+  PostgreSQL contention evidence remain pending.
+
+- Membership delegation now applies the direct-session artifact control-plane
+  rule to user-admin creation and replacement of artifact-bearing roles,
+  independently of their static grant ceiling. Invitations cannot delegate
+  dynamic grants until a durable artifact binding exists; both issuance and
+  acceptance check the locked destination. Source regression covers direct,
+  OAuth, missing ceilings, tenant isolation and a grant added after an initial
+  empty observation; unrun. PostgreSQL concurrency and end-to-end account
+  management coverage remain open.
+
 - Source runtime admission now requires an admitted direct session, using
   the host credential transaction with tenant/user/session and ordered role
   locks. One RBAC query returns exact scope/installation/module/release keys
@@ -413,9 +544,9 @@ incident trace still requires owner execution evidence.
 
 ### P1 — operator parity and lifecycle
 
-- [ ] Decide whether remote/headless role management is required.
-- [ ] Define custom-role and arbitrary permission mutation ownership.
-- [ ] Route native operator management through owner policy without parallel writes.
+- [x] Keep remote/headless role management as the public GraphQL contract.
+- [x] Keep custom-role and arbitrary permission mutation ownership in the RBAC GraphQL owner resolvers.
+- [x] Route native operator management through the same owner resolvers and host authority handles without parallel writes.
 - [ ] Identify idempotent, non-authoritative event consumers.
 - [ ] Complete incident and live negative transport evidence.
 
@@ -425,11 +556,14 @@ incident trace still requires owner execution evidence.
   grants, definitions/translations, and parent rows.
 - [ ] Exercise provider, consumer, and degraded paths in a composed host.
 - [ ] Prove the RBAC evaluator remains the only decision engine.
-- [ ] Complete native operator parity before FFA promotion.
+- [ ] Complete full native operator parity before FFA promotion (role CRUD is now shared with the owner; remaining parity work stays tracked here).
 
 ## Verification
 
 - Contract tests cover every public use case.
+- Native and GraphQL role mutations share the owner operation documents and resolver implementation.
+- At-most-once mutation transports must never fall back after a possibly committed response loss.
+- Run `cargo check -p rustok-rbac-admin --features ssr`, `cargo check -p rustok-rbac-admin --features hydrate`, and `cargo test -p rustok-rbac-admin`.
 
 ## Verification commands
 
@@ -544,7 +678,10 @@ exists.
 - Artifact grant generation coupling: migration 000017 advances the existing
   watermark on actual grant row changes, including direct SQL. PostgreSQL
   uses deferred constraint triggers and NOWAIT for late watermark/role locks;
-  SQLite uses its serialized writer. Remove explicit duplicate owner
+  SQLite uses its serialized writer. Artifact PostgreSQL advancement rejects
+  incomplete RLS visibility and zero-row UPDATE; both SQLite trigger families
+  require one changed watermark row. Source regressions cover suppressed
+  writes and PostgreSQL table contention, unrun. Remove explicit duplicate owner
   reservation; cutover advances once. Regression sources cover direct SQL,
   rollback, no-ops, exhaustion and PostgreSQL commit/role contention. Drain
   old writers. Static direct relation coupling, bulk ordering, retry and
@@ -582,14 +719,191 @@ exists.
   payloads retain committed receipt serialization. Source regressions cover
   absent/substituted authority, widened context, aliases and operation
   selection. Unrun. Fresh protected reads nested inside mutation payloads
-  and durable nested read authority remain open.
+  and durable nested read authority remain open for unmigrated consumers.
 
-- Revision-bound permission cache: bracket production fills with durable
-  revision reads and recheck the local epoch after publication. Bound hits
-  compare exact grants and original revision in one statement. Legacy entries
-  retain exact validation; missing/corrupt evidence and storage failure do not
-  authorize stale grants. Source regression covers raw grant ABA and mutation
+- Fresh nested read authority: require host provider and original scope
+  binding, before/after durable static revision checks for Blog moderation
+  and User live role/can/tenant name/custom fields. Blog preserves the
+  actor ceiling and requires both moderate and list grants. Owner-issued
+  User mutation role/tenant name are receipt data, not new reads. Source
+  regressions authored, unrun. Other protected nested fields, full receipt
+  materialization and continuous credential/module authority remain open.
+
+- Durable request credential observations: matching authenticated scope
+  rechecks tenant, human account/recovery revision, direct session or exact
+  OAuth app/access registration/consent lineage; service app grants must
+  cover original scoped permissions. Terminal failure without grant fallback;
+  shared registration predicate with JWT admission. Tests cover revoked
+  session, service grant loss/revocation and delegated consent replacement.
+  Source tests unrun. Continuous module policy, signing-key authority,
+  synchronous-only consumers and atomic credential/effect fencing remain open.
+
+- Revision-bound permission cache: bracket production fills with the original
+  durable revision and coherent grant/revision validation after publication,
+  then recheck the local epoch. Bound hits use the same validation. Raw spelling
+  mismatches use a coherent typed observation, not a split grant/revision read.
+  Source regression models unchanged counters with revoked grants and a parseable
+  wildcard spelling change during publication. Non-opted-in adapters retain
+  exact validation; opted-in caches refill unbound nonempty candidates and
+  require absent subject evidence for unbound empty hits. Source regressions
+  cover an unbound matching production candidate and repeated contradictory
+  unbound grants without a subject revision. Missing/corrupt evidence and
+  storage failure do not authorize stale grants. Source regression covers raw grant ABA and mutation
   during publication, plus transient subject visibility between absent
   revision observations and bounded rejection of repeated contradictions.
   Tests and performance evidence pending; revision-only
   optimization requires a trustworthy database incarnation/restore contract.
+
+### Tenant-bound role labels and administrator continuity
+
+Persisted role membership reads join the subject's tenant and the role's
+tenant, excluding malformed cross-tenant links. The persisted role planner
+distinguishes effective hierarchy rank from actual canonical system
+`super_admin` membership: only the latter participates in last-active-admin
+continuity. Custom-role replacement and status/removal checks use the same
+membership predicate. Existing hierarchy and permission-ceiling checks remain.
+Source regressions cover a malformed foreign membership and the distinction
+between inferred rank and canonical membership; compilation and execution
+remain pending.
+
+## Artifact operation receipt contention (source only)
+
+PostgreSQL owner assignment acquires a nonwaiting transaction-scoped advisory
+fence over the exact tenant/idempotency-key namespace before receipt lookup or
+insert; different actors or target roles do not change that key. Contention
+returns a distinct HTTP 409 in-progress response after rollback. Definition
+row and relation admission and receipt-table admission are also nonwaiting.
+The unique receipt constraint is still authoritative; raw SQL writers that
+bypass the owner advisory fence, receipt retention after destructive cleanup,
+commit outcome recovery and full cross-owner ordering remain open. SQLite
+continues to serialize writers. The opt-in PostgreSQL fence test and REST
+mapping regression are authored, not executed.
+
+### Administrator continuity under snapshot isolation (source only)
+
+The continuity role is now a write fence, not just a row lock: the canonical
+super_admin row receives an exact no-op update before counting remaining
+active members. PostgreSQL REPEATABLE READ/SERIALIZABLE transactions whose
+snapshot predates a committed continuity check cannot both authorize removals
+from the old active set; serialization failure requires whole-transaction
+retry. The no-op does not change grant_revision or the role's timestamp.
+SQLite retains its existing writer fence. Persisted role planners and the
+standalone status/removal continuity boundary reserve the existing target
+membership, destination and continuity roles in canonical UUID order before
+reading hierarchy or membership facts. Missing custom destination fails
+closed. Callers must retain the transaction through the effect. Raw user
+status DML bypassing the owner, privileged database maintenance, and complete
+cross-owner lock ordering are not covered by this change. PostgreSQL
+regression source authored; compilation and execution remain pending.
+
+## Continuous static module-policy observation (2026-11-27)
+
+JWT admission retains the tenant-bound effective-policy content identity,
+composition revision and availability used to filter the original grants.
+The final admission compares that evidence with the independently resolved
+current owner policy. Authenticated scope-aware async checks re-observe the
+same evidence through the uncached Modules owner, after live credential and
+static RBAC observations. A difference (even if the grant set is unchanged),
+missing composition or read failure terminally invalidates the scope and its
+captured clones; it never refreshes the original ceiling. WebSocket admission
+compares the same evidence through the existing scope equality. Uncomposed
+hosts and trusted grant-only scopes retain their existing contracts.
+
+The recheck does not initialize missing composition, take writer fences or
+introduce new migrations. This is an optimistic observation, not an atomic
+revocation/effect fence. The effective-policy digest may repeat after a
+lifecycle ABA; the durable tenant lifecycle sequence and raw-DML continuity
+are separate work. Sync-only and unscoped consumers are not covered. Source
+regression covers policy drift without a notification and terminal invalidation
+after restoration; compilation and execution remain pending.
+
+### Durable lifecycle cursor in request module authority (2026-11-27)
+
+The host retains the Modules owner's exact optional `module.lifecycle`
+cursor state (digest and monotonic sequence), plus the active composition
+revision and verified manifest hash. An uncached policy observation brackets
+its evaluation with composition and cursor reads; drift or unreadable evidence
+fails closed. The read-only cursor port sets transaction-local tenant scope,
+never inserts a cursor or locks a writer row, and distinguishes missing from
+issued zero state. The original authenticated scope, including WebSocket lease
+and captured clones, compares the complete owner observation. A canonical
+lifecycle transition/resync ABA is detected even if the final policy digest and
+grants equal those admitted earlier. Conservative invalidation is intentional
+for unrelated tenant lifecycle transitions and first cursor creation.
+
+This is not a transaction-spanning revocation fence. Raw SQL bypass of owner
+transition writers or deletion/recreation of owner generations is not covered
+by the sequence contract; database-level enforcement and PostgreSQL contention
+verification remain open. SQLite source regressions cover read-only absence,
+rollback and cursor ABA without notification; execution is pending.
+
+PostgreSQL source regression `lifecycle_cursor_observation_is_read_only_and_detects_committed_aba` uses independent pools and an uncommitted writer row lock. It asserts that the reader observes the previous committed state without blocking, rollback preserves the admitted state, a committed digest ABA advances the sequence, and another tenant remains isolated. The ignored integration test is authored but unrun.
+
+- Permanent artifact operation key witnesses (m20261127_000206_preserve_artifact_operation_witnesses): retain exact tenant/key
+  across receipt cleanup; backfill existing receipts, guard raw DML, reject
+  retired-key replay, and retain the existing live receipt contract. Source
+  regressions cover SQLite cleanup, UUID aliases, conflict algorithms and
+  rollback; PostgreSQL execution and full uncertain-commit recovery remain open.
+
+### Lifecycle cursor continuity integrity
+
+The tenant `module.lifecycle` cursor is durable security authority, not
+disposable consumer progress. The Modules migration prevents ordinary DML
+from deleting, replacing, moving or resetting that cursor, including SQLite
+implicit REPLACE deletes through rowid or alternate UUID representations.
+New lifecycle cursors start at zero with no digest; existing legacy
+sequence-zero digests are preserved. An advance requires the exact next
+integer sequence and a different valid digest. Exact no-op writes remain
+legal. PostgreSQL TRUNCATE is rejected for the cursor table because it would
+bypass per-row history; other consumers retain normal row mutation semantics.
+Install with old writers drained, validate existing rows and reject
+inconsistent identity/sequence evidence rather than reconstruct history.
+Lifecycle cursors persist even after tenant removal; do not reuse tenant IDs.
+The owner cursor remains the source of truth. No new generation table.
+This does not couple direct tenant_modules edits to the cursor or prove that
+a manually supplied successor digest describes the current policy; the
+existing content observation remains necessary. Privileged DDL, restores
+and pre-cutover lost history are not covered. Source regressions unrun.
+
+  PostgreSQL source regression now checks the raw receipt INSERT/DELETE key
+  fence, cleanup, witness immutability/TRUNCATE and rollback reuse; owner
+  witness reads acquire a nonwaiting relation fence. Unrun.
+
+### Static intent physical change witness (2026-11-27)
+
+Migration `m20261127_000105_static_intent_authority_generation` installs a permanent per-tenant generation maintained transactionally by `tenant_modules` DML triggers. It complements, rather than changes, the lifecycle event cursor: INSERT/DELETE and changed enablement advance the witness; settings-only updates do not. SQLite additionally advances on override ID changes and rejects cross-tenant implicit REPLACE, including rowid conflicts. PostgreSQL forbids TRUNCATE of intent or witness history; both backends reject witness reset, deletion, identity replacement and overflow. Zero is the cutover baseline, not reconstructed history. No tenant FK removes witness history on deletion. RBAC uncached observations bracket policy evaluation with this owner-issued generation in addition to the lifecycle cursor and composition identity. A completed raw-DML ABA invalidates admitted scope and WebSocket leases, without event delivery. The witness is not a policy engine or event producer. DDL/privileged trigger bypass, database restore, composition raw-DML ABA and commit-time authorization fences remain distinct boundaries. Deployment must apply migrations before the new auth reader. Regression sources authored, not executed.
+
+PostgreSQL integration regression `static_intent_generation_observes_committed_sql_aba_and_rejects_history_reset` covers the registered migration, two independent pools, settings-only updates, reader visibility during an uncommitted write, rollback, committed direct-SQL ABA, tenant isolation and history reset/TRUNCATE denial. It is authored and ignored pending maintainer execution. The deployed application-role RLS/privilege matrix also requires verification; migrations run before auth reader cutover.
+
+## Static relation durable invalidation (2026-11-27)
+
+Migration m20261127_000207_couple_static_relation_generation advances the existing global recovery watermark for actual
+membership and static grant inserts/deletes, authority-tuple updates and
+role tenant/slug/system identity updates. Cascades use the same row triggers;
+metadata and exact tuple updates do not advance it. PostgreSQL defers the
+increments to commit by default and refuses contested watermark table/row
+locks with NOWAIT. SQLite advances inside the serialized statement. Existing
+membership and grant revision witnesses are unchanged. Cutover advances once.
+Standalone committed replacement and Auth admin role updates flush only the
+named deferred static constraints at the SQL-only tail (SQLite already
+advanced) and use the resulting generation instead of reserving an extra
+marker. Status-only updates still reserve explicitly. GraphQL replacement now uses the relation-owned watermark for actual grant
+changes; repair notification markers remain conservative additional
+advances pending consumer migration. Generation is a recovery watermark, not
+an operation counter; gaps require namespace-wide reconciliation. Drain old
+writers before applying. No uncertain commit retry. Source tests unrun.
+
+- SQLite static relation rowid guards (m20261127_000208_fence_static_relation_rowids) prohibit hidden-rowid changes
+  and colliding inserts even with recursive triggers disabled and REPLACE/IGNORE.
+  The purpose is to preserve existing per-owner revision and global generation
+  coverage when the conflict victim would otherwise bypass DELETE triggers.
+  Normal owner inserts/updates/deletes remain supported. Source regression unrun.
+
+- Static RBAC parent cascade admission: BEFORE DELETE fences exact
+  memberships/grants and surviving revision owners in PostgreSQL without
+  waiting, before native FK cascades. Existing deferred watermark remains
+  the only generation writer. Source regression covers child/parent and
+  relation contention, rollback on busy watermark, unrelated scope and
+  successful revision/generation advancement. Compilation and runtime
+  verification unrun; artifact RESTRICT and tenant-wide/cross-owner
+  deletion workflows remain unchanged/open.

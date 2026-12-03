@@ -106,6 +106,21 @@ expectNotContains(
   "item.split(';')[0]",
   "q-value-ignoring Accept-Language splitting in the next-admin host",
 );
+expectContains(
+  "apps/next-admin/src/proxy.ts",
+  "resolveEffectiveLocale({",
+  "admin proxy to use the shared host locale selector",
+);
+expectContains(
+  "apps/next-admin/src/i18n/request.ts",
+  "resolveEffectiveLocale({",
+  "admin request config to use the shared host locale selector",
+);
+expectNotContains(
+  "apps/next-admin/src/proxy.ts",
+  "split(',')",
+  "first-range HTTP locale selection in the admin proxy",
+);
 expectNotContains(
   "apps/next-frontend/src/i18n.ts",
   'return "";',

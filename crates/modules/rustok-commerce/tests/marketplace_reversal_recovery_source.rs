@@ -33,19 +33,24 @@ fn marketplace_reversal_recovery_source_preserves_owner_and_transport_contracts(
     assert!(adapter.contains("marketplace_reversal"));
     assert!(adapter.contains("decimal_to_minor_exact"));
     assert!(adapter.contains("return Ok(None)"));
-    assert!(adapter.contains("DatabaseBackend::Postgres"));
-    assert!(adapter.contains("event_metadata::text"));
-    assert!(adapter.contains("DatabaseBackend::Sqlite"));
-    assert!(adapter.contains("CAST(event_metadata AS TEXT)"));
-    assert!(adapter.contains("DatabaseBackend::MySql"));
-    assert!(adapter.contains("CAST(event_metadata AS CHAR)"));
+    assert!(adapter.contains("has_marketplace_reversal"));
+    assert!(adapter.contains("marketplace_reversal_event_inbox"));
+    assert!(adapter.contains("list_processed_events_by_types"));
+    assert!(!adapter.contains("entities::provider_event"));
+    assert!(!adapter.contains("payment_provider_events"));
     assert!(!adapter.contains("raw_payload"));
 
-    assert!(backfill.contains("marketplace_reversal_adaptation_failures"));
-    assert!(backfill.contains("next_retry_at > CURRENT_TIMESTAMP"));
+    assert!(backfill.contains("select_pending_reversal_candidates"));
+    assert!(adapter.contains("marketplace_reversal_adaptation_failure"));
+    assert!(adapter.contains("NextRetryAt"));
     assert!(backfill.contains("record_failure"));
     assert!(backfill.contains("mark_resolved"));
+    assert!(!backfill.contains("entities::provider_event"));
+    assert!(!backfill.contains("payment_provider_events"));
     assert!(!backfill.contains("raw_payload"));
+
+    assert!(!adaptation_failures.contains("entities::provider_event"));
+    assert!(!operator.contains("entities::provider_event"));
 
     assert!(adaptation_failures.contains("RetryableError"));
     assert!(adaptation_failures.contains("OperatorReview"));

@@ -173,11 +173,26 @@ pub(crate) struct DataPurgeFixturePolicy {
 
 #[async_trait]
 impl ArtifactDataPurgeAuthorizer for DataPurgeFixturePolicy {
+    type LockedAuthority = ();
+
+    async fn prepare_purge(&self) -> Result<(), ArtifactDataError> {
+        Ok(())
+    }
+
+    async fn lock_purge_authority_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _request: &ArtifactDataPurgeRequest,
+    ) -> Result<Self::LockedAuthority, ArtifactDataError> {
+        Ok(())
+    }
+
     async fn authorize_purge_on(
         &self,
         transaction: &DatabaseTransaction,
         request: &ArtifactDataPurgeRequest,
         owner: &ArtifactDataPurgeAuthorizationContext,
+        _authority: &Self::LockedAuthority,
     ) -> Result<(), ArtifactDataError> {
         if owner.scope != self.scope
             || request.context.actor_id != self.actor_id
@@ -205,6 +220,15 @@ impl ArtifactDataPurgeAuthorizer for DataPurgeFixturePolicy {
         if row.is_none() {
             return Err(ArtifactDataError::PolicyDenied);
         }
+        Ok(())
+    }
+
+    async fn ensure_purge_authority_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _request: &ArtifactDataPurgeRequest,
+        _authority: &Self::LockedAuthority,
+    ) -> Result<(), ArtifactDataError> {
         Ok(())
     }
 }

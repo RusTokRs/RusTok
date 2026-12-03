@@ -27,7 +27,7 @@ fn fallback_chain_preserves_script_region_and_variant_levels() {
 
     assert_eq!(
         locale_candidates(Some("de-DE-1901"), "en-GB"),
-        vec!["de-DE-1901", "de-DE", "de", "en-GB", "en"]
+        vec!["de-DE-1901", "de-DE", "de", "en-GB", "en-001", "en"]
     );
 }
 

@@ -1,10 +1,13 @@
+'use client';
+
 import Link from 'next/link';
 import React from 'react';
-import { redirect } from 'next/navigation';
-
-import { auth } from '@/auth';
+import { useCallback } from 'react';
+import { useSession } from 'next-auth/react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { graphqlRequest } from '@/shared/api/graphql';
-import { fetchEnabledModules } from '@/shared/api/modules';
+import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
@@ -65,51 +68,15 @@ query RecentActivity($limit: Int!) {
 }
 `;
 
-async function loadOverviewData(
-  token?: string | null,
-  tenantSlug?: string | null
-) {
-  if (!token || !tenantSlug) {
-    return {
-      stats: null,
-      recentActivity: [],
-      enabledModules: [],
-      error: 'No active admin session'
-    };
-  }
-
-  try {
-    const [statsData, activityData, modulesData] = await Promise.all([
-      graphqlRequest<undefined, DashboardStatsResponse>(
-        DASHBOARD_STATS_QUERY,
-        undefined,
-        token,
-        tenantSlug
-      ),
-      graphqlRequest<{ limit: number }, RecentActivityResponse>(
-        RECENT_ACTIVITY_QUERY,
-        { limit: 8 },
-        token,
-        tenantSlug
-      ),
-      fetchEnabledModules({ token, tenantSlug })
-    ]);
-
-    return {
-      stats: statsData.dashboardStats,
-      recentActivity: activityData.recentActivity,
-      enabledModules: modulesData,
-      error: null
-    };
-  } catch (error) {
-    return {
-      stats: null,
-      recentActivity: [],
-      enabledModules: [],
-      error:
-        error instanceof Error ? error.message : 'Failed to load dashboard data'
-    };
-  }
+async function loadOverviewData(scope: DashboardSessionScope) {
+  const { tenantSlug, tenantId, sessionId } = scope;
+  const options = { tenantId, expectedSessionId: sessionId };
+  const [statsData, activityData] = await Promise.all([
+    graphqlRequest<undefined, DashboardStatsResponse>(DASHBOARD_STATS_QUERY, undefined, undefined, tenantSlug, options),
+    graphqlRequest<{ limit: number }, RecentActivityResponse>(RECENT_ACTIVITY_QUERY, { limit: 8 }, undefined, tenantSlug, options)
+  ]);
+  if (!statsData.dashboardStats) throw new Error('Dashboard statistics are unavailable.');
+  return { stats: statsData.dashboardStats, recentActivity: activityData.recentActivity };
 }
 
 function formatTimeAgo(value: string): string {
@@ -133,17 +100,19 @@ function formatTimeAgo(value: string): string {
   }).format(timestamp);
 }
 
-export default async function DashboardPage() {
-  const session = await auth();
-  if (!session) redirect('/auth/sign-in');
-
-  const token = session.user?.rustokToken ?? null;
-  const tenantSlug = session.user?.tenantSlug ?? null;
-  const userName = session.user?.name ?? session.user?.email ?? 'Admin';
-  const { stats, recentActivity, enabledModules, error } =
-    await loadOverviewData(token, tenantSlug);
-
-  if (error) {
+export default function DashboardPage() {
+  const { scope, loading } = useDashboardSessionScope();
+  const { data: session } = useSession();
+  const { enabledModules } = useEnabledModulesContext();
+  const userName = session?.user?.name ?? session?.user?.email ?? 'Admin';
+  const load = useCallback(async () => {
+    if (!scope) throw new Error('No active admin session');
+    return loadOverviewData(scope);
+  }, [scope]);
+  const { result } = useAdminQuery(load);
+  if (loading || result.status === 'loading') return <p role='status'>Loading dashboard…</p>;
+  if (result.status === 'error' || !scope) {
+    const error = result.status === 'error' ? result.message : 'No active admin session';
     return (
       <PageContainer
         pageTitle={`Welcome back, ${userName}`}
@@ -159,10 +128,11 @@ export default async function DashboardPage() {
     );
   }
 
+  const { stats, recentActivity } = result.data;
   const renderContext: AdminRenderContext = {
-    token,
-    tenantSlug,
-    tenantId: session.user?.tenantId ?? null,
+    expectedSessionId: scope.sessionId,
+    tenantSlug: scope.tenantSlug,
+    tenantId: scope.tenantId,
     enabledModules
   };
 
@@ -184,13 +154,13 @@ export default async function DashboardPage() {
         <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4'>
           <StatCard
             title='Total users'
-            value={(stats?.totalUsers ?? 0).toLocaleString()}
-            change={stats?.usersChange}
+            value={stats.totalUsers.toLocaleString()}
+            change={stats.usersChange}
             helper='vs previous period'
             icon={<IconUsers className='size-5' />}
           />
           {metricComponents.map((comp) => (
-            <React.Fragment key={comp.id}>
+            <React.Fragment key={JSON.stringify([scope.key, comp.id])}>
               {comp.render(renderContext)}
             </React.Fragment>
           ))}
@@ -199,7 +169,7 @@ export default async function DashboardPage() {
         {sectionComponents.length > 0 && (
           <div className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
             {sectionComponents.map((comp) => (
-              <React.Fragment key={comp.id}>
+              <React.Fragment key={JSON.stringify([scope.key, comp.id])}>
                 {comp.render(renderContext)}
               </React.Fragment>
             ))}

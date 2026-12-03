@@ -11,6 +11,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import {
   fetchStorefrontSearch,
   fetchStorefrontFilterPresets,
@@ -55,13 +56,20 @@ export function SearchStorefrontPage(
   const [isLoadingSuggestions, startSuggestionsTransition] =
     React.useTransition();
   const [isLoadingPresets, startPresetsTransition] = React.useTransition();
+  const { graphql, token, tenantSlug, graphqlUrl, locale, initialQuery } = props;
+  const requestScope = React.useMemo(
+    () => ({ graphql, token, tenantSlug, graphqlUrl, locale }),
+    [graphql, token, tenantSlug, graphqlUrl, locale]
+  );
+  const resultRequest = React.useRef(0);
 
-  const loadResults = React.useEffectEvent(
+  const loadResults = React.useCallback(
     async (
       nextQuery: string,
       nextPreset: string | null,
       filters: SearchCatalogFilters
     ) => {
+      const request = ++resultRequest.current;
       const trimmed = nextQuery.trim();
       if (!trimmed) {
         setResults(null);
@@ -74,13 +82,15 @@ export function SearchStorefrontPage(
           trimmed,
           nextPreset,
           filters,
-          props
+          requestScope
         );
+        if (request !== resultRequest.current) return;
         startResultsTransition(() => {
           setResults(payload);
           setSearchError(null);
         });
       } catch (error) {
+        if (request !== resultRequest.current) return;
         startResultsTransition(() => {
           setSearchError(
             error instanceof Error
@@ -89,27 +99,43 @@ export function SearchStorefrontPage(
           );
         });
       }
-    }
+    },
+    [requestScope, startResultsTransition]
   );
 
-  const loadPresets = React.useEffectEvent(async () => {
-    try {
-      const payload = await fetchStorefrontFilterPresets(props);
-      startPresetsTransition(() => {
-        setPresets(payload);
-        setPresetsError(null);
-      });
-    } catch (error) {
-      startPresetsTransition(() => {
-        setPresetsError(
-          error instanceof Error ? error.message : 'Failed to load presets'
-        );
-      });
-    }
+  const loadInitialResults = React.useEffectEvent((value: string) => {
+    void loadResults(value, selectedPreset || null, catalogFilters);
   });
 
-  const loadSuggestions = React.useEffectEvent(async (nextQuery: string) => {
-    const trimmed = nextQuery.trim();
+  React.useEffect(() => {
+    loadInitialResults(initialQuery ?? '');
+    return () => { resultRequest.current += 1; };
+  }, [initialQuery, requestScope]);
+
+  React.useEffect(() => {
+    let active = true;
+    void fetchStorefrontFilterPresets(requestScope).then(
+      (payload) => {
+        if (!active) return;
+        startPresetsTransition(() => {
+          setPresets(payload);
+          setPresetsError(null);
+        });
+      },
+      (error: unknown) => {
+        if (!active) return;
+        startPresetsTransition(() => {
+          setPresetsError(
+            error instanceof Error ? error.message : 'Failed to load presets'
+          );
+        });
+      }
+    );
+    return () => { active = false; };
+  }, [requestScope, startPresetsTransition]);
+
+  React.useEffect(() => {
+    const trimmed = deferredQuery.trim();
     if (trimmed.length < 2) {
       startSuggestionsTransition(() => {
         setSuggestions([]);
@@ -118,38 +144,28 @@ export function SearchStorefrontPage(
       return;
     }
 
-    try {
-      const payload = await fetchStorefrontSuggestions(trimmed, props);
-      startSuggestionsTransition(() => {
-        setSuggestions(payload);
-        setSuggestionsError(null);
-      });
-    } catch (error) {
-      startSuggestionsTransition(() => {
-        setSuggestionsError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to load storefront suggestions'
-        );
-      });
-    }
-  });
-
-  React.useEffect(() => {
-    void loadResults(
-      props.initialQuery ?? '',
-      selectedPreset || null,
-      catalogFilters
+    let active = true;
+    void fetchStorefrontSuggestions(trimmed, requestScope).then(
+      (payload) => {
+        if (!active) return;
+        startSuggestionsTransition(() => {
+          setSuggestions(payload);
+          setSuggestionsError(null);
+        });
+      },
+      (error: unknown) => {
+        if (!active) return;
+        startSuggestionsTransition(() => {
+          setSuggestionsError(
+            error instanceof Error
+              ? error.message
+              : 'Failed to load storefront suggestions'
+          );
+        });
+      }
     );
-  }, [loadResults, props.initialQuery, selectedPreset]);
-
-  React.useEffect(() => {
-    void loadSuggestions(deferredQuery);
-  }, [deferredQuery, loadSuggestions]);
-
-  React.useEffect(() => {
-    void loadPresets();
-  }, [loadPresets]);
+    return () => { active = false; };
+  }, [deferredQuery, requestScope, startSuggestionsTransition]);
 
   return (
     <section className='rounded-[1.75rem] border border-zinc-300 p-7 dark:border-zinc-700'>
@@ -405,13 +421,17 @@ export function SearchStorefrontPage(
             ) : null}
             {results.items.map((item) => (
               <article
-                key={item.id}
+                key={`${item.sourceModule}:${item.entityType}:${item.id}:${item.locale ?? ''}`}
                 className='rounded-[1.125rem] border border-zinc-200 p-4 dark:border-zinc-800'
               >
                 <div className='text-xs uppercase text-zinc-500'>
                   {item.entityType} • {item.sourceModule}
                 </div>
-                <h3 className='mt-2 text-lg font-semibold'>{item.title}</h3>
+                <h3 className='mt-2 text-lg font-semibold'>
+                  {item.url && /^\/(?![\/\\])/.test(item.url)
+                    ? <Link className='underline' href={item.url}>{item.title}</Link>
+                    : item.title}
+                </h3>
                 <p className='mt-2 text-zinc-600 dark:text-zinc-300'>
                   {item.snippet ?? 'No snippet returned.'}
                 </p>

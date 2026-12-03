@@ -1,5 +1,6 @@
 'use client';
 
+import type { OAuthAppSession } from '@/shared/api/oauth-apps';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -291,14 +292,12 @@ function AppFields({
 }
 
 export function CreateAppDialog({
-  token,
-  tenantSlug,
+  session,
   open,
   onOpenChange,
   onSuccess
 }: {
-  token?: string | null;
-  tenantSlug?: string | null;
+  session: OAuthAppSession;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess: (app: OAuthApp) => void;
@@ -350,18 +349,13 @@ export function CreateAppDialog({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!token) {
-      setError('Sign in again to manage app connections.');
-      return;
-    }
 
     setLoading(true);
     setError(null);
 
     try {
       const created = await createOAuthApp(
-        token,
-        tenantSlug,
+        session,
         parseCreateInput(
           name,
           slug,
@@ -444,15 +438,13 @@ export function CreateAppDialog({
 }
 
 export function EditAppDialog({
-  token,
-  tenantSlug,
+  session,
   app,
   open,
   onOpenChange,
   onSuccess
 }: {
-  token?: string | null;
-  tenantSlug?: string | null;
+  session: OAuthAppSession;
   app: OAuthApp | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -492,18 +484,13 @@ export function EditAppDialog({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!token) {
-      setError('Sign in again to manage app connections.');
-      return;
-    }
 
     setLoading(true);
     setError(null);
 
     try {
       const updated = await updateOAuthApp(
-        token,
-        tenantSlug,
+        session,
         app.id,
         parseUpdateInput(
           name,
@@ -569,15 +556,13 @@ export function EditAppDialog({
 }
 
 export function RotateSecretDialog({
-  token,
-  tenantSlug,
+  session,
   app,
   open,
   onOpenChange,
   onSuccess
 }: {
-  token?: string | null;
-  tenantSlug?: string | null;
+  session: OAuthAppSession;
   app: OAuthApp | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -592,16 +577,12 @@ export function RotateSecretDialog({
   }
 
   const handleRotate = async () => {
-    if (!token) {
-      setError('Sign in again to manage app connections.');
-      return;
-    }
 
     setLoading(true);
     setError(null);
 
     try {
-      const rotated = await rotateOAuthAppSecret(token, tenantSlug, app.id);
+      const rotated = await rotateOAuthAppSecret(session, app.id);
       setResult(rotated);
       onSuccess(rotated.app);
     } catch (nextError) {
@@ -664,15 +645,13 @@ export function RotateSecretDialog({
 }
 
 export function RevokeAppDialog({
-  token,
-  tenantSlug,
+  session,
   app,
   open,
   onOpenChange,
   onSuccess
 }: {
-  token?: string | null;
-  tenantSlug?: string | null;
+  session: OAuthAppSession;
   app: OAuthApp | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -691,16 +670,12 @@ export function RevokeAppDialog({
   };
 
   const handleRevoke = async () => {
-    if (!token) {
-      setError('Sign in again to manage app connections.');
-      return;
-    }
 
     setLoading(true);
     setError(null);
 
     try {
-      await revokeOAuthApp(token, tenantSlug, app.id);
+      await revokeOAuthApp(session, app.id);
       onSuccess(app.id);
       toast.success('OAuth app revoked');
     } catch (nextError) {

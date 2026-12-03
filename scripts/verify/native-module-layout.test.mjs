@@ -1024,6 +1024,40 @@ test("ambiguous Rust transport declarations are rejected", () => {
   });
 });
 
+test("Next.js layout inspects owner source and excludes installed dependencies", (t) => {
+  fixture((ctx) => {
+    ctx.write("rustok-module.toml",
+      '[module]\nslug = "sample"\nui_classification = "admin_only"\n' +
+      '[crate]\nentry_type = "SampleModule"\n[provides.admin_ui]\n' +
+      'leptos_crate = "rustok-sample-admin"\nnext_package = "@rustok/sample-admin"\n' +
+      'route_segment = "sample"\nnav_label = "Sample"\n');
+    writeFfaSurface(ctx, "admin");
+    writeNextSurface(ctx, "admin", "@rustok/sample-admin", "sample");
+    const packageRoot = "apps/next-admin/packages/sample-admin";
+    const dependency = packageRoot + "/node_modules/dependency/index.ts";
+    ctx.writeRoot(dependency, "export const dependency = true;\n");
+    ctx.writeRoot(packageRoot + "/node_modules/.bin/.keep", "");
+    try {
+      symlinkSync(join(ctx.root, dependency), join(ctx.root, packageRoot, "node_modules/.bin/tool"));
+    } catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        t.skip("symlinks require elevated privileges on Windows");
+        return;
+      }
+      throw error;
+    }
+    assert.deepEqual(lint(ctx), []);
+
+    symlinkSync(join(ctx.root, dependency), join(ctx.root, packageRoot, "src/linked.ts"));
+    assert.match(lint(ctx).join("\n"), /src[/\\]linked\.ts: symlinks are forbidden/);
+    ctx.writeRoot(packageRoot + "/package.json", JSON.stringify({
+      name: "@rustok/sample-admin",
+      main: "./node_modules/dependency/index.ts",
+    }));
+    assert.match(lint(ctx).join("\n"), /main entry points into installed dependencies/);
+  });
+});
+
 test("comment-only Next.js package mentions do not satisfy host and route imports", () => {
   fixture((ctx) => {
     ctx.write("rustok-module.toml",

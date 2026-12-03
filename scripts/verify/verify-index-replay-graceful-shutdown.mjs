@@ -68,16 +68,21 @@ if (operator.includes('StopHandle')) {
 const schemaInitPath = 'apps/server/src/services/graphql_schema.rs';
 const schemaInit = requireMarkers(schemaInitPath, [
   'use crate::services::app_lifecycle::StopHandle;',
-  'let stop_handle = stop_handle_from_context(ctx);',
-  'let handle = StopHandle::ensure(ctx);',
-  'IndexReplayStopKeepalive',
-  '_receiver: handle.subscribe()',
-  'Keeps at least one watch receiver alive for API-only hosts',
+  'let stop_handle = ctx.shared_get::<StopHandle>().ok_or_else(',
+  'serving runtime lifecycle must initialize before GraphQL schema construction',
   'stop_handle,',
 ]);
-if (schemaInit.includes('stop_handle.stop()')) {
-  fail(`${schemaInitPath} schema composition must never trigger shutdown`);
+if (schemaInit.includes('stop_handle.stop()') || schemaInit.includes('StopHandle::ensure(')) {
+  fail(`${schemaInitPath} schema composition must only consume the boot-owned shutdown handle`);
 }
+requireMarkers('apps/server/src/services/server_bootstrap.rs', [
+  'pub async fn initialize_server_context(',
+  'let stop = StopHandle::ensure(runtime_ctx);',
+]);
+requireMarkers('apps/server/src/services/stop_handle.rs', [
+  'ctx.shared_get_or_insert_with(|| Self::new().0)',
+  'self.stop_tx.send_replace(true)',
+]);
 requireMarkers('apps/server/src/graphql/schema.rs', [
   'pub stop_handle: StopHandle,',
   '.data(stop_handle)',

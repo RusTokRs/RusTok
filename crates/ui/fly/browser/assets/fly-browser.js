@@ -732,7 +732,6 @@ function fencePeerWriteConflict(adapter, details = {}) {
 }
 
 function reportSaveFailure(adapter, failure, request) {
-  adapter.root.dataset.flySaveFailed = "true";
   const code = nonEmptyString(failure.code);
   if (code === "REVISION_CONFLICT" || code === "PAGE_DOCUMENT_REVISION_CONFLICT") {
     const expectedRevision = nonEmptyString(failure.expected_revision);
@@ -749,6 +748,9 @@ function reportSaveFailure(adapter, failure, request) {
       source: "server",
       reason: "because the server rejected a stale revision",
     });
+    // reportPeerWriteConflict replaces the visible problem and clears this marker.
+    // Restore it so the host still knows the working copy contains a rejected save.
+    adapter.root.dataset.flySaveFailed = "true";
     return;
   }
   reportBrowserProblem(
@@ -1065,6 +1067,7 @@ export class FlyBrowserAdapter {
     this.hoveredId = null;
     this.activeDrag = null;
     this.activeDrop = null;
+    this.iframePointerInside = false;
     this.zoom = 1;
     this.lifecycleState = ADAPTER_LIFECYCLE.CREATED;
     this.abortController = new AbortController();
@@ -1290,7 +1293,7 @@ export class FlyBrowserAdapter {
   // announced with `fly:select`, whatever caused it: the host bootstrap retargets the
   // server-rendered forms on that event, so a change without it leaves the forms on the
   // previous component. Selecting the selected component again announces nothing.
-  select(componentId, source) {
+  select(componentId, source, sourceElement = null) {
     const next = componentId || null;
     const changed = next !== this.selectedId;
     this.selectedId = next;
@@ -1302,12 +1305,12 @@ export class FlyBrowserAdapter {
         detail: { componentId: next, source },
       }),
     );
-    // In the hydrated workspace, Leptos owns selection and updates its local
-    // controller. The adapter still mirrors selectedId for SSR forms, but must not
-    // post a second request. SSR and iframe/inspector selections use this transport.
+    // A hydrated control island owns only selections originating inside that island.
+    // Raw canvas markup can remain classic-JS-owned beside hydrated Dioxus controls.
     const wasmOwnsSelection =
       source === "ssr-control" &&
-      this.root.querySelector("[data-fly-wasm-hydrated='true']");
+      sourceElement instanceof Element &&
+      sourceElement.closest("[data-fly-wasm-hydrated='true']") !== null;
     if (
       this.postIntents &&
       this.intentEndpoint &&
@@ -1343,6 +1346,9 @@ export class FlyBrowserAdapter {
     if (this.lastSequence !== null && envelope.sequence <= this.lastSequence)
       return;
     this.lastSequence = envelope.sequence;
+    if (envelope.message?.type === "pointer_moved") {
+      this.iframePointerInside = true;
+    }
     this.applyBrowserMessage(envelope.message);
     const detail = {
       protocol: envelope.protocol,
@@ -1453,6 +1459,7 @@ export class FlyBrowserAdapter {
         break;
       case "teardown":
         this.root.dataset.flyCanvasConnected = "false";
+        this.iframePointerInside = false;
         this.geometry.clear();
         this.dropAxes.clear();
         // Not a selection: the canvas went away, and the forms that the server rendered still
@@ -1479,7 +1486,15 @@ export class FlyBrowserAdapter {
         (event) => {
           const blockId = element.dataset.flyBlockId;
           if (!blockId) return;
-          if (element.closest("[data-fly-wasm-hydrated='true']")) return;
+          if (element.closest("[data-fly-wasm-hydrated='true']")) {
+            const nativeDragHandle =
+              event.target instanceof Element &&
+              event.target.closest(
+                "[data-fly-action='begin-block-drag'][draggable='true']",
+              );
+            if (!nativeDragHandle) event.preventDefault();
+            return;
+          }
           event.dataTransfer?.setData("application/x-fly-block", blockId);
           event.dataTransfer?.setData("text/plain", blockId);
           this.activeDrag = { kind: "block", block_id: blockId };
@@ -1516,7 +1531,7 @@ export class FlyBrowserAdapter {
         // Preview links and form controls must not navigate or submit while the
         // author is selecting a component in the canvas.
         event.preventDefault();
-        this.select(componentId, "ssr-control");
+        this.select(componentId, "ssr-control", componentElement);
       },
       { signal },
     );
@@ -1536,7 +1551,8 @@ export class FlyBrowserAdapter {
         const componentId = componentElement.dataset.flyComponentId;
         if (!componentId) return;
         if (componentElement.closest("[data-fly-wasm-hydrated='true']")) {
-          this.select(componentId, "ssr-control");
+          this.select(componentId, "ssr-control", componentElement);
+          event.preventDefault();
           return;
         }
         event.dataTransfer?.setData(
@@ -1544,7 +1560,7 @@ export class FlyBrowserAdapter {
           componentId,
         );
         event.dataTransfer?.setData("text/plain", componentId);
-        this.select(componentId, "ssr-control");
+        this.select(componentId, "ssr-control", componentElement);
         this.activeDrag = { kind: "component", component_id: componentId };
         this.activeDrop = null;
         this.root.dataset.flyDragging = "component";
@@ -1593,7 +1609,7 @@ export class FlyBrowserAdapter {
             break;
           }
           case "select-component":
-            this.select(actionElement.dataset.flyComponentId, "ssr-control");
+            this.select(actionElement.dataset.flyComponentId, "ssr-control", actionElement);
             break;
           default: {
             if (!action.startsWith("intent:")) break;
@@ -1639,20 +1655,50 @@ export class FlyBrowserAdapter {
       },
       { signal },
     );
-    // Mouse pointer-up is not delivered to an iframe after the pointer leaves its
-    // browsing context. Cancel the host-owned drag at the boundary so it cannot
-    // remain armed and commit unexpectedly when the pointer later re-enters.
     this.iframe.addEventListener(
-      "pointerleave",
+      "pointerenter",
       () => {
-        if (this.activeDrag) this.cancelDrag();
+        this.iframePointerInside = true;
       },
       { signal },
+    );
+    this.iframe.addEventListener(
+      "mouseenter",
+      () => {
+        this.iframePointerInside = true;
+      },
+      { signal },
+    );
+    const leaveIframe = () => {
+      this.iframePointerInside = false;
+      if (this.activeDrag) this.cancelDrag();
+    };
+    this.iframe.addEventListener("pointerleave", leaveIframe, { signal });
+    this.iframe.addEventListener("mouseleave", leaveIframe, { signal });
+    // Pointer events originating in the iframe do not bubble into the host document. When the
+    // pointer returns to the host after crossing the frame boundary, use its viewport geometry
+    // as a fallback for browsers that suppress pointerleave while a drag is active.
+    this.root.ownerDocument.addEventListener(
+      "pointermove",
+      (event) => {
+        if (!this.activeDrag || !this.iframePointerInside) return;
+        const bounds = this.iframe.getBoundingClientRect();
+        if (
+          event.clientX < bounds.left ||
+          event.clientX > bounds.right ||
+          event.clientY < bounds.top ||
+          event.clientY > bounds.bottom
+        ) {
+          leaveIframe();
+        }
+      },
+      { signal, passive: true },
     );
     this.iframe.addEventListener(
       "load",
       () => {
         this.lastSequence = null;
+        this.iframePointerInside = false;
         this.geometry.clear();
         this.dropAxes.clear();
         this.activeDrop = null;
@@ -2352,9 +2398,21 @@ export class FlyBrowserAdapter {
           },
         }),
       );
+      const reloadAfterServerConflict =
+        current &&
+        response.ok &&
+        isObject(result) &&
+        result.reload === true &&
+        this.peerWriteConflict?.source === "server";
       // A response listener can synchronously dispose or replace this mount.
       // Do not let the old continuation rebase its root or trigger navigation.
       if (this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED) return null;
+      if (reloadAfterServerConflict) {
+        // The server conflict invalidated this editor's revision. Reload the
+        // authoritative server snapshot without adopting stale response data.
+        globalThis.location.reload();
+        return result;
+      }
       if (!this.peerWriteConflict && (unconfirmedStrictSuccess ||
           (matchesPendingLookup && !resolvedPendingReceipt && !current))) {
         updateNetworkIndicator(this.root, "error", "OPERATION_OUTCOME_UNKNOWN");
@@ -2480,30 +2538,27 @@ export class FlyBrowserAdapter {
         ? null
         : result;
     } catch (error) {
-      // The adapter was disposed: late rejected/aborted promises must not
-      // repaint a stopped root or emit misleading lifecycle events.
-      if (this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED) return null;
-      const current = !this.peerWriteConflict && (resolvesOperation
+      // Aborts are lifecycle outcomes, not network failures. Report them even after stop()
+      // fences the adapter; only suppress UI/state mutations for a disposed instance.
+      const stopped = this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED;
+      const current = !stopped && !this.peerWriteConflict && (resolvesOperation
         ? this.pendingOperation?.request?.operation_id === request.operation_id
         : authoritative
           ? requestGeneration === this.latestAuthoritativeRequestGeneration
           : !readStartedDuringWrite &&
             requestGeneration === this.latestIntentRequestGeneration &&
             requestGeneration > this.latestAuthoritativeRequestGeneration);
-      if (current) {
-        updateNetworkIndicator(this.root, "error", error);
-      }
-      if (authoritative && this.requiresOperationReceipts && this.pendingOperation) {
-        this.pendingOperationUnresolved = true;
-        shouldResolvePendingAfterRequest = true;
-        showPendingOperationNotice(this, "checking");
-      }
-      if (resolvesOperation &&
-          this.pendingOperation?.request?.operation_id === request.operation_id) {
-        this.pendingOperationUnresolved = true;
-        showPendingOperationNotice(this, "unavailable");
-      }
       if (controller.signal.aborted) {
+        if (!stopped && authoritative && this.requiresOperationReceipts && this.pendingOperation) {
+          this.pendingOperationUnresolved = true;
+          shouldResolvePendingAfterRequest = true;
+          showPendingOperationNotice(this, "checking");
+        }
+        if (!stopped && resolvesOperation &&
+            this.pendingOperation?.request?.operation_id === request.operation_id) {
+          this.pendingOperationUnresolved = true;
+          showPendingOperationNotice(this, "unavailable");
+        }
         this.root.dispatchEvent(
           new CustomEvent("fly:browser-intent-aborted", {
             bubbles: true,
@@ -2519,6 +2574,21 @@ export class FlyBrowserAdapter {
           }),
         );
         return null;
+      }
+      // A late non-abort rejection after disposal must not repaint the stopped root.
+      if (stopped) return null;
+      if (current) {
+        updateNetworkIndicator(this.root, "error", error);
+      }
+      if (authoritative && this.requiresOperationReceipts && this.pendingOperation) {
+        this.pendingOperationUnresolved = true;
+        shouldResolvePendingAfterRequest = true;
+        showPendingOperationNotice(this, "checking");
+      }
+      if (resolvesOperation &&
+          this.pendingOperation?.request?.operation_id === request.operation_id) {
+        this.pendingOperationUnresolved = true;
+        showPendingOperationNotice(this, "unavailable");
       }
       this.root.dispatchEvent(
         new CustomEvent("fly:browser-error", {

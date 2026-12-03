@@ -1,19 +1,12 @@
----
-id: adr://2026-11-24-fly-save-attempt-correlation-and-peer-write-fencing
-title: Fly save-attempt correlation and peer-write fencing
-status: Accepted
-implementation_status: In progress
-date: 2026-11-24
-owners:
-  - fly
-  - rustok-page-builder-admin
-relations:
-  extends:
-    - ./2026-11-23-page-document-save-receipts.md
-    - ./2026-11-11-fly-ssr-control-contract-and-route-view-state.md
----
-
 # Fly save-attempt correlation and peer-write fencing
+
+- Date: 2026-11-24
+- Decision status: Accepted
+- Implementation status: In progress
+- Owners: Fly and Page Builder admin
+- Extends: [Pages document save receipts](./2026-11-23-page-document-save-receipts.md) and [Fly SSR control contract](./2026-11-11-fly-ssr-control-contract-and-route-view-state.md)
+- Supersedes: None
+- Superseded by: None
 
 ## Context
 
@@ -73,6 +66,11 @@ operation and must not be blocked by a release-readiness policy when the actor h
    local work and reload. The server's revision compare-and-swap remains authoritative if
    BroadcastChannel is unavailable or a notification is missed.
 
+## Sources of truth and ownership
+
+Fly owns the in-memory save attempt and presentation state. Page Builder and Pages own durable
+document versions, writes and receipts.
+
 ## Invariants
 
 - A response may mutate save state only when its complete `SaveAttempt` matches the active
@@ -89,6 +87,40 @@ operation and must not be blocked by a release-readiness policy when the actor h
 - Peer-write fencing does not provide presence, locking, OT/CRDT, operation merging or durable
   cross-session reconciliation.
 
+## Non-goals
+
+Peer-write notification is advisory and does not recover unsaved drafts or publish a document.
+
+## Data, transaction, and concurrency boundary
+
+Match the current attempt UUID before applying a completion. Actual persistence stays behind the
+document-owner revision and receipt checks.
+
+## Context dimensions
+
+Bind workspace, document, editor-scoped sender and exact active request identity. Authorization
+remains with the document owner.
+
+## Events and projections
+
+BroadcastChannel peers receive a confirmed-write notice as an advisory projection. Its absence
+does not relax the server revision fence.
+
+## Failure semantics
+
+An obsolete callback cannot clear or fail the active save. A peer write prompts reload or
+conflict handling through the existing workspace state.
+
+## Migration and cutover
+
+Deploy correlated completion handling in each Fly host adapter together with the shared
+controller.
+
+## Alternatives considered
+
+A local sequence can repeat after rehydration. A tab-level sender identity cannot distinguish
+two adapters for one editor root.
+
 ## Consequences
 
 - `UiIntent` save transitions and the public host callback context carry request identity.
@@ -101,7 +133,7 @@ operation and must not be blocked by a release-readiness policy when the actor h
 - Server receipt persistence, unknown-outcome recovery across remounts/independent sessions,
   durable restore/lifecycle operation IDs and mounted browser evidence remain separate work.
 
-## Verification status
+## Verification
 
 The source implementation is integrated in `main`. No Cargo build, Rust test, lint, Playwright
 suite or mounted-host verification has been run for this change. The implementation status therefore

@@ -5,6 +5,13 @@
 - Implementation status: In progress
 - Owners: Auth; server host composition
 - Extends: [OAuth browser authorization CSRF boundary](2026-11-25-oauth-browser-authorization-csrf.md).
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+Repository-owned proof formats had versioned purpose labels and obsolete fingerprint prefixes
+that could leave noncanonical formats available.
 
 ## Decision
 
@@ -40,3 +47,55 @@ is a separate task. No new dependency or database migration is introduced.
 Source regressions exercise malformed signed reset claims, former prefixes,
 canonical MAC tags, alternate expiry encodings and nil identifiers.
 Scoped Auth and server compilation, tests and ADR checks remain pending.
+
+## Sources of truth and ownership
+
+Auth defines purpose-specific proof inputs and validation. The host supplies the process MAC
+root.
+
+## Invariants
+
+Each proof uses its closed purpose and canonical input encoding. Purpose separation survives
+removal of version suffixes.
+
+## Non-goals
+
+This decision does not make the MAC root a JWT signer or replace session and OAuth authority.
+
+## Data, transaction, and concurrency boundary
+
+The proof format is checked before the owning credential transaction, which still validates
+current authority before committing.
+
+## Context dimensions
+
+Bind the proof's declared tenant, actor, session or grant context exactly as specified by its
+owner.
+
+## Events and projections
+
+Proofs are transient authorization inputs. Durable credential events and projections remain with
+their owners.
+
+## Failure semantics
+
+Obsolete or mismatched proof inputs fail validation and require a fresh owner-issued proof.
+
+## Migration and cutover
+
+Deploy matching issuers and verifiers and restart outstanding flows that used the replaced
+encodings.
+
+## Alternatives considered
+
+Accepting parallel versioned labels would retain multiple repository-owned proof formats and
+weaken clear purpose selection.
+
+## Verification
+
+Check the canonical bytes and domain separation for all affected proof issuers. The existing
+verification section records execution status.
+
+## Consequences
+
+Some pre-cutover browser flows and reset requests must obtain fresh proof material.

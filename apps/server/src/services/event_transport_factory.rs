@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::error::{Error, Result};
 use async_trait::async_trait;
+use futures_util::FutureExt;
 use rustok_api::{PortActor, PortContext};
 use rustok_cache::CacheService;
 use rustok_core::events::{
@@ -14,8 +15,13 @@ use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use rustok_iggy::IggyTransport;
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ModuleControlPlane,
+    SeaOrmArtifactEventSubscriptionProjector,
 };
-use rustok_outbox::{OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest, RelayConfig};
+use rustok_outbox::{
+    IggyRelayPublisher, MAX_OUTBOX_RETENTION_BATCH_SIZE, OutboxRelay, OutboxRelayPort,
+    OutboxRelayRunOnceRequest, RelayConfig,
+};
+use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 use tokio::task::JoinHandle;
 
 use crate::common::settings::EventDeliveryProfile;
@@ -23,7 +29,10 @@ use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::server_runtime_context::ServerRuntimeContext;
-use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+use crate::services::stop_handle::{
+    StopHandle, await_worker_startup_or_stop, may_admit_next_worker_operation,
+    wait_for_worker_retry_or_stop,
+};
 use crate::services::tenant_cache_generation::{
     TenantCacheGenerationTransport, start_tenant_cache_generation_listener,
 };
@@ -64,7 +73,6 @@ pub type OutboxRetentionRuntimeConfig =
 /// unbounded table growth, so the bound is rejected at boot instead of silently
 /// keeping every delivered row forever.
 const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;
-const MAX_OUTBOX_RETENTION_BATCH_SIZE: u64 = 100_000;
 const MAX_OUTBOX_RETENTION_INTERVAL_SECONDS: u64 = 86_400;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -150,20 +158,22 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 relay_policy.max_attempts
             };
             let relay_policy_config = RelayConfig {
-                    batch_size: settings.events.relay_batch_size,
-                    max_attempts,
-                    backoff_base: Duration::from_millis(relay_policy.base_backoff_ms),
-                    backoff_max: Duration::from_millis(relay_policy.max_backoff_ms),
-                    max_concurrency: settings.events.relay_max_concurrency,
-                    claim_ttl: Duration::from_millis(settings.events.relay_claim_ttl_ms),
-                    // A dispatch must finish well inside its claim lease:
-                    // half the lease, capped at the relay default of 30s.
-                    publish_timeout: Duration::from_millis(
-                        (settings.events.relay_claim_ttl_ms / 2).clamp(1, 30_000),
-                    ),
-                    ..RelayConfig::default()
-                };
-            relay_policy_config.verify_execution_admission(&ctx.db_clone()).await
+                batch_size: settings.events.relay_batch_size,
+                max_attempts,
+                backoff_base: Duration::from_millis(relay_policy.base_backoff_ms),
+                backoff_max: Duration::from_millis(relay_policy.max_backoff_ms),
+                max_concurrency: settings.events.relay_max_concurrency,
+                claim_ttl: Duration::from_millis(settings.events.relay_claim_ttl_ms),
+                // A dispatch must finish well inside its claim lease:
+                // half the lease, capped at the relay default of 30s.
+                publish_timeout: Duration::from_millis(
+                    (settings.events.relay_claim_ttl_ms / 2).clamp(1, 30_000),
+                ),
+                ..RelayConfig::default()
+            };
+            relay_policy_config
+                .verify_execution_admission(&ctx.db_clone())
+                .await
                 .map_err(|error| Error::BadRequest(error.to_string()))?;
             let artifact_projector = ModuleControlPlane::new(ctx.db_clone())
                 .artifact_event_projector(ArtifactEventDeliveryConfig::default())
@@ -181,7 +191,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     "registered event transport is not a transactional outbox".to_string(),
                 ));
             }
-            let (relay_target, listener_bus, iggy_mode) = match delivery_profile {
+            let (relay_target, listener_bus, iggy_mode, delivery_route) = match delivery_profile {
                 EventDeliveryProfile::Outbox => {
                     let local = MemoryTransport::with_capacity(channel_capacity);
                     let listener_bus = local.event_bus();
@@ -189,6 +199,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                         Arc::new(LocalEventDeliveryTransport { local }) as Arc<dyn EventTransport>,
                         listener_bus,
                         None,
+                        "server-local".to_owned(),
                     )
                 }
                 EventDeliveryProfile::OutboxIggy => {
@@ -211,22 +222,22 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     // process on the same ports and split lifecycle ownership. Register it only
                     // after the rest of event-runtime construction succeeds.
                     iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                    let transport: Arc<dyn EventTransport> = iggy_transport;
+                    let route = format!(
+                        "server-iggy-fanout:{}",
+                        iggy_transport.admitted_route_fingerprint()
+                    );
+                    let primary = FanoutPrimary::Iggy(IggyRelayPublisher::new(iggy_transport));
                     let (transport, listener_bus) =
-                        transport_with_local_delivery(transport, channel_capacity);
-                    (transport, listener_bus, Some(iggy_config.mode))
+                        transport_with_primary_delivery(primary, channel_capacity);
+                    (transport, listener_bus, Some(iggy_config.mode), route)
                 }
             };
-            let relay_target: Arc<dyn EventTransport> = Arc::new(
-                ArtifactEventProjectionTransport::new(artifact_projector, relay_target),
-            );
-            // The relay target performs generation rotation synchronously. OutboxRelay therefore
-            // cannot mark a tenant mutation dispatched until cache invalidation has been published
-            // and the canonical tenant generation listener is ready for the configured transport.
-            let relay_target = tenant_generation_transport(ctx, &cache, relay_target);
+            let relay_target = with_delivery_effects(ctx, &cache, artifact_projector, relay_target);
             let relay_config = RelayRuntimeConfig {
                 interval: Duration::from_millis(settings.events.relay_interval_ms),
-                relay: OutboxRelay::new(ctx.db_clone(), relay_target).with_config(relay_policy_config),
+                relay: OutboxRelay::new(ctx.db_clone(), relay_target)
+                    .with_config(relay_policy_config)
+                    .with_delivery_route(delivery_route),
             };
 
             EventRuntime {
@@ -241,6 +252,17 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             }
         }
     };
+
+    if let Some(config) = runtime.relay_config.as_ref().filter(|_| settings.runtime.runs_background_workers()) {
+        let verification = await_worker_startup_or_stop(&stop, config.relay.verify_startup_route())
+            .await
+            .ok_or_else(event_runtime_shutdown_error)
+            .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
+        if let Err(error) = verification {
+            shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+            return Err(error);
+        }
+    }
 
     // All fallible transport/projector/configuration work has completed. Start the
     // generation listeners before returning the runtime, so no relay can publish into
@@ -360,13 +382,17 @@ fn resolve_outbox_retention(
     }))
 }
 
-fn tenant_generation_transport(
+fn with_delivery_effects(
     ctx: &ServerRuntimeContext,
     cache: &CacheService,
+    projector: SeaOrmArtifactEventSubscriptionProjector,
     downstream: Arc<dyn EventTransport>,
 ) -> Arc<dyn EventTransport> {
+    // Keep cache fencing and artifact projection on the side whose acknowledgement
+    // represents completed local delivery. Root and sealed events use the same chain.
+    let projected = Arc::new(ArtifactEventProjectionTransport::new(projector, downstream));
     let gated: Arc<dyn EventTransport> = Arc::new(TenantGenerationDeliveryGate::new(
-        downstream,
+        projected,
         ctx.clone(),
         cache.clone(),
     ));
@@ -375,113 +401,94 @@ fn tenant_generation_transport(
 
 pub fn spawn_outbox_relay_worker(
     config: RelayRuntimeConfig,
-    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            if *stop_rx.borrow() {
-                tracing::info!("Outbox relay supervisor received shutdown signal, exiting");
-                return;
-            }
-
+    tokio::spawn(supervise_outbox_relay(
+        stop_rx,
+        config.interval,
+        move || {
             let relay = config.relay.clone();
-            let interval = config.interval;
-            tracing::info!(
-                worker = "outbox_relay",
-                interval_ms = interval.as_millis() as u64,
-                "Outbox relay worker loop starting"
-            );
-
-            let mut inner_tasks = tokio::task::JoinSet::new();
-            // The inner poller owns the current durable relay pass. Shutdown
-            // must stop admission of the next batch, not cancel this one
-            // between transport publication and its database acknowledgement.
-            let mut inner_stop_rx = stop_rx.clone();
-            inner_tasks.spawn(async move {
-                loop {
-                    if *inner_stop_rx.borrow() {
-                        break;
-                    }
-                    if let Err(error) = OutboxRelayPort::process_pending_once(
-                        &relay,
-                        outbox_relay_worker_context(),
-                        OutboxRelayRunOnceRequest {
-                            max_batch_hint: None,
-                        },
-                    )
-                    .await
-                    {
-                        tracing::error!(
-                            kind = ?error.kind,
-                            code = %error.code,
-                            retryable = error.retryable,
-                            "Relay processing error"
-                        );
-                    }
-                    if *inner_stop_rx.borrow() {
-                        break;
-                    }
-                    tokio::select! {
-                        _ = tokio::time::sleep(interval) => {}
-                        changed = inner_stop_rx.changed() => {
-                            if changed.is_err() || *inner_stop_rx.borrow() {
-                                break;
-                            }
-                        }
-                    }
-                }
-            });
-
-            tokio::select! {
-                result = inner_tasks.join_next() => {
-                    if *stop_rx.borrow() {
-                        tracing::info!("Outbox relay supervisor received shutdown signal, exiting");
-                        return;
-                    }
-                    OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL.fetch_add(1, Ordering::Relaxed);
-                    match result {
-                        Some(Err(_error)) => tracing::error!(
-                            failure_code = "outbox_relay_worker_join_failed",
-                            "Outbox relay worker failed; restarting in 5s."
-                        ),
-                        Some(Ok(())) => tracing::error!(
-                            "Outbox relay worker exited unexpectedly. Restarting in 5s."
-                        ),
-                        None => tracing::error!(
-                            "Outbox relay worker set became empty unexpectedly. Restarting in 5s."
-                        ),
-                    }
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-                        _ = stop_rx.changed() => {
-                            tracing::info!(
-                                "Outbox relay supervisor received shutdown signal during restart delay, exiting"
-                            );
-                            return;
-                        }
-                    }
-                }
-                _ = stop_rx.changed() => {
-                    tracing::info!(
-                        "Outbox relay supervisor received shutdown signal; draining current relay pass"
+            async move {
+                if let Err(error) = OutboxRelayPort::process_pending_once(
+                    &relay,
+                    outbox_relay_worker_context(),
+                    OutboxRelayRunOnceRequest {
+                        max_batch_hint: None,
+                    },
+                )
+                .await
+                {
+                    tracing::error!(
+                        kind = ?error.kind,
+                        code = %error.code,
+                        retryable = error.retryable,
+                        "Relay processing error"
                     );
-                    // Unlike abort_all(), a cooperative drain lets the owner
-                    // commit its outcome after transport publication. The
-                    // host's bounded shutdown still enforces the outer deadline.
-                    while let Some(result) = inner_tasks.join_next().await {
-                        if let Err(error) = result {
-                            tracing::error!(
-                                ?error,
-                                failure_code = "outbox_relay_shutdown_join_failed",
-                                "Outbox relay failed while draining its current pass"
-                            );
-                        }
-                    }
+                }
+            }
+        },
+    ))
+}
+
+/// Own each admitted pass in the supervisor task itself. Graceful shutdown
+/// never races the pass against the stop watch; forced abort drops the pass
+/// with its owner rather than detaching a second task.
+async fn supervise_outbox_relay<F, Fut>(
+    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    interval: Duration,
+    mut process: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut previous_panic = None;
+    loop {
+        if !may_admit_next_worker_operation(&stop_rx) {
+            if let Some(panic) = previous_panic {
+                tracing::error!(
+                    failure_code = "outbox_relay_shutdown_join_failed",
+                    "Outbox relay pass panicked before shutdown completed"
+                );
+                // Propagate the original unwind, not a new panic.
+                std::panic::resume_unwind(panic);
+            }
+            return;
+        }
+
+        // Only a newly admitted pass supersedes a prior failed pass.
+        drop(previous_panic.take());
+        tracing::debug!(worker = "outbox_relay", "Outbox relay pass starting");
+        // Construct and poll the pass inside the unwind boundary.
+        let outcome = std::panic::AssertUnwindSafe(async { process().await })
+            .catch_unwind()
+            .await;
+        match outcome {
+            Ok(()) => {
+                if wait_for_worker_retry_or_stop(
+                    OutboxRelay::next_poll_delay(interval),
+                    &mut stop_rx,
+                )
+                .await
+                {
                     return;
                 }
             }
+            Err(panic) => {
+                previous_panic = Some(panic);
+                if may_admit_next_worker_operation(&stop_rx) {
+                    OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL.fetch_add(1, Ordering::Relaxed);
+                    tracing::error!(
+                        failure_code = "outbox_relay_worker_panicked",
+                        "Outbox relay pass panicked; restarting in 5s"
+                    );
+                    if wait_for_worker_retry_or_stop(Duration::from_secs(5), &mut stop_rx).await {
+                        // The next loop check propagates the retained unwind.
+                        continue;
+                    }
+                }
+            }
         }
-    })
+    }
 }
 
 #[cfg(test)]
@@ -522,6 +529,49 @@ mod outbox_relay_shutdown_tests {
         fn as_any(&self) -> &dyn Any {
             self
         }
+    }
+
+    #[tokio::test]
+    async fn closed_stop_watch_rejects_relay_pass_before_first_poll() {
+        let (stop, stop_rx) = StopHandle::new();
+        drop(stop);
+        let worker = tokio::spawn(supervise_outbox_relay(
+            stop_rx,
+            Duration::from_millis(5),
+            || async { panic!("closed stop watch admitted a pass") },
+        ));
+        tokio::time::timeout(Duration::from_secs(1), worker)
+            .await
+            .expect("closed watch stops worker")
+            .expect("no pass was admitted");
+    }
+
+    #[tokio::test]
+    async fn relay_pass_panic_during_stop_is_visible_to_joiner() {
+        let (stop, stop_rx) = StopHandle::new();
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let mut pass = Some((started_tx, release_rx));
+        let worker = tokio::spawn(supervise_outbox_relay(
+            stop_rx,
+            Duration::from_millis(5),
+            move || {
+                let (started, release) = pass.take().expect("only one pass");
+                async move {
+                    started.send(()).expect("pass started");
+                    release.await.expect("release admitted pass");
+                    panic!("simulated pass failure");
+                }
+            },
+        ));
+        started_rx.await.expect("pass admitted");
+        stop.stop().await;
+        release_tx.send(()).expect("pass remains owned during stop");
+        let error = tokio::time::timeout(Duration::from_secs(1), worker)
+            .await
+            .expect("worker exits")
+            .expect_err("panicked pass must not report graceful completion");
+        assert!(error.is_panic());
     }
 
     #[tokio::test]
@@ -614,8 +664,31 @@ fn outbox_relay_worker_context() -> PortContext {
     .with_deadline(Duration::from_secs(600))
 }
 
+#[cfg(test)]
 fn transport_with_local_delivery(
     primary: Arc<dyn EventTransport>,
+    channel_capacity: usize,
+) -> (Arc<dyn EventTransport>, EventBus) {
+    transport_with_local_delivery_policy(primary, channel_capacity, false)
+}
+
+#[cfg(test)]
+fn transport_with_local_delivery_policy(
+    primary: Arc<dyn EventTransport>,
+    channel_capacity: usize,
+    checkpoint_enabled: bool,
+) -> (Arc<dyn EventTransport>, EventBus) {
+    transport_with_primary_delivery(
+        FanoutPrimary::Test {
+            transport: primary,
+            checkpoint_enabled,
+        },
+        channel_capacity,
+    )
+}
+
+fn transport_with_primary_delivery(
+    primary: FanoutPrimary,
     channel_capacity: usize,
 ) -> (Arc<dyn EventTransport>, EventBus) {
     let local = MemoryTransport::with_capacity(channel_capacity);
@@ -680,8 +753,70 @@ impl EventTransport for LocalEventDeliveryTransport {
 }
 
 #[derive(Clone)]
+enum FanoutPrimary {
+    Iggy(IggyRelayPublisher),
+    #[cfg(test)]
+    Test {
+        transport: Arc<dyn EventTransport>,
+        checkpoint_enabled: bool,
+    },
+}
+
+impl FanoutPrimary {
+    fn transport(&self) -> &dyn EventTransport {
+        match self {
+            Self::Iggy(publisher) => publisher.broker(),
+            #[cfg(test)]
+            Self::Test { transport, .. } => transport.as_ref(),
+        }
+    }
+
+    async fn publish_root(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
+        match self {
+            Self::Iggy(publisher) => publisher.publish_root(envelope, true).await,
+            #[cfg(test)]
+            Self::Test {
+                transport,
+                checkpoint_enabled,
+            } => {
+                rustok_outbox::publish_primary_with_checkpoint(
+                    envelope.id,
+                    true,
+                    *checkpoint_enabled,
+                    transport.publish(envelope),
+                )
+                .await
+            }
+        }
+    }
+
+    async fn publish_contract(
+        &self,
+        envelope: ContractEventEnvelope,
+        local_required: bool,
+    ) -> rustok_core::Result<()> {
+        match self {
+            Self::Iggy(publisher) => publisher.publish_contract(envelope, local_required).await,
+            #[cfg(test)]
+            Self::Test {
+                transport,
+                checkpoint_enabled,
+            } => {
+                rustok_outbox::publish_primary_with_checkpoint(
+                    envelope.id(),
+                    local_required,
+                    *checkpoint_enabled,
+                    transport.publish_contract(envelope),
+                )
+                .await
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
 struct LocalDeliveryFanoutTransport {
-    primary: Arc<dyn EventTransport>,
+    primary: FanoutPrimary,
     local: MemoryTransport,
 }
 
@@ -689,14 +824,20 @@ struct LocalDeliveryFanoutTransport {
 impl EventTransport for LocalDeliveryFanoutTransport {
     async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
         // Refuse before remote publication if the local listener registry is unavailable.
-        // A projection failure after primary acceptance is still returned so the outbox
-        // retries the same identity; remote consumers must be idempotent.
+        // A committed external-primary checkpoint survives local failure.
+        // Without that evidence the original event identity can redeliver.
         let local_bus = self.local.event_bus();
         local_bus.ensure_local_listeners_running()?;
-        self.primary.publish(envelope.clone()).await?;
+        self.primary.publish_root(envelope.clone()).await?;
         let event_id = envelope.id;
         let event_type = envelope.event.event_type();
-        if let Err(error) = local_bus.publish_root_envelope_and_wait(envelope).await {
+        rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
+        if let Err(error) = measure_outbox_iggy_stage(
+            OutboxIggyStage::LocalDelivery,
+            local_bus.publish_root_envelope_and_wait(envelope),
+        )
+        .await
+        {
             EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
             rustok_telemetry::metrics::record_event_error(event_type, "local_delivery");
             tracing::error!(
@@ -724,14 +865,21 @@ impl EventTransport for LocalDeliveryFanoutTransport {
                 "Required sealed module delivery is unavailable; retain the original outbox identity".to_owned(),
             ));
         }
-        // The configured Iggy connector must accept the unchanged frame first. A required
-        // local projection failure retains this outbox identity for retry, even if that
-        // republishes the same frame remotely. Remote consumers must be idempotent.
-        self.primary.publish_contract(envelope.clone()).await?;
+        // Pin the local delivery obligation and retain confirmed primary
+        // acceptance before attempting the process-local projection.
+        self.primary
+            .publish_contract(envelope.clone(), deliver_locally)
+            .await?;
         if deliver_locally {
             let event_id = envelope.id();
             let event_type = envelope.event_type().to_owned();
-            if let Err(error) = local_bus.publish_contract_envelope(envelope).await {
+            rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
+            if let Err(error) = measure_outbox_iggy_stage(
+                OutboxIggyStage::LocalDelivery,
+                local_bus.publish_contract_envelope(envelope),
+            )
+            .await
+            {
                 EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
                 rustok_telemetry::metrics::record_event_error(
                     &event_type,
@@ -748,13 +896,13 @@ impl EventTransport for LocalDeliveryFanoutTransport {
     }
 
     async fn acknowledge(&self, event_id: uuid::Uuid) -> rustok_core::Result<()> {
-        self.primary.acknowledge(event_id).await
+        self.primary.transport().acknowledge(event_id).await
     }
 
     // Transactional appends go to the primary only; local fanout is a
     // publish-time concern.
     fn supports_transactional_writes(&self) -> bool {
-        self.primary.supports_transactional_writes()
+        self.primary.transport().supports_transactional_writes()
     }
 
     async fn write_root_in_transaction(
@@ -763,6 +911,7 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         envelope: EventEnvelope,
     ) -> rustok_core::Result<()> {
         self.primary
+            .transport()
             .write_root_in_transaction(transaction, envelope)
             .await
     }
@@ -773,12 +922,13 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         envelope: ContractEventEnvelope,
     ) -> rustok_core::Result<()> {
         self.primary
+            .transport()
             .write_contract_in_transaction(transaction, envelope)
             .await
     }
 
     fn reliability_level(&self) -> ReliabilityLevel {
-        self.primary.reliability_level()
+        self.primary.transport().reliability_level()
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -912,6 +1062,28 @@ mod tests {
             !ctx.shared_contains::<crate::services::cache_redis_status_monitor::CacheRedisStatusMonitorHandle>(),
             "Redis status monitor must not start before runtime validation succeeds"
         );
+    }
+
+    #[test]
+    fn outbox_retention_batch_limit_matches_storage_contract() {
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let settings = crate::common::settings::OutboxRetentionSettings {
+            enabled: true,
+            retention_days: 30,
+            batch_size: MAX_OUTBOX_RETENTION_BATCH_SIZE + 1,
+            interval_seconds: 60,
+            ..Default::default()
+        };
+        let error = match resolve_outbox_retention(&ctx, &settings) {
+            Err(error) => error,
+            Ok(_) => panic!("retention batch size must respect the storage bound"),
+        };
+        assert!(error.to_string().contains(&format!(
+            "batch_size must be between 1 and {MAX_OUTBOX_RETENTION_BATCH_SIZE}"
+        )));
     }
 
     #[test]
@@ -1069,6 +1241,78 @@ mod tests {
         transport.publish(envelope.clone()).await.unwrap();
         assert_eq!(primary_receiver.recv().await.unwrap().id, envelope.id);
         running.stop().await.expect("empty root dispatcher stop");
+    }
+
+    #[tokio::test]
+    async fn durable_fanout_retries_local_projection_without_republishing_confirmed_primary() {
+        use rustok_outbox::{OutboxTransport, SysEventsMigration, entity};
+        use sea_orm::{Database, EntityTrait};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let primary = MemoryTransport::with_capacity(8);
+        let mut primary_receiver = primary.subscribe();
+        let primary: Arc<dyn EventTransport> = Arc::new(primary);
+        let (transport, listener_bus) =
+            transport_with_local_delivery_policy(primary.clone(), 8, true);
+        let handled = Arc::new(Mutex::new(vec![]));
+        let fail = Arc::new(AtomicBool::new(true));
+        let running = listen_root(listener_bus, handled.clone(), fail);
+        let tenant_id = Uuid::new_v4();
+        let envelope =
+            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone())
+            .publish(envelope.clone())
+            .await
+            .unwrap();
+        let config = RelayConfig {
+            backoff_base: Duration::from_millis(1),
+            backoff_max: Duration::from_millis(1),
+            ..Default::default()
+        };
+        let relay = OutboxRelay::new(db.clone(), transport)
+            .with_config(config.clone())
+            .with_delivery_route("server-external-test");
+        assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+        assert_eq!(primary_receiver.try_recv().unwrap().id, envelope.id);
+        let pending = entity::Entity::find_by_id(envelope.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pending.status, entity::SysEventStatus::Pending);
+        assert_eq!(pending.retry_count, 1);
+        running.stop().await.unwrap();
+        drop(relay);
+        // Respect the persisted retry deadline instead of bypassing the
+        // guarded event-state graph by rewriting next_attempt_at.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        let (transport, listener_bus) = transport_with_local_delivery_policy(primary, 8, true);
+        let running = listen_root(
+            listener_bus,
+            handled.clone(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let restarted = OutboxRelay::new(db.clone(), transport)
+            .with_config(config)
+            .with_delivery_route("server-external-test");
+        assert_eq!(restarted.process_pending_once(None).await.unwrap(), 1);
+        let delivered = entity::Entity::find_by_id(envelope.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(delivered.status, entity::SysEventStatus::Dispatched);
+        assert!(matches!(
+            primary_receiver.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        assert_root_delivery(&handled.lock().unwrap(), &[&envelope, &envelope]);
+        running.stop().await.unwrap();
     }
 
     #[tokio::test]

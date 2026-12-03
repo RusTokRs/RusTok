@@ -50,6 +50,7 @@ const createApiModule = (mockGraphqlRequest) => {
       listPages,
       listPageStarters,
       listPageLayoutKeys,
+      canManagePageStarters,
       instantiatePageStarter,
       saveStarterFromPage,
       updateStarterMetadata,
@@ -175,15 +176,19 @@ test('GraphQL queries and mutations expose required schema fields', () => {
   );
 });
 
+const expectedSessionId = '11111111-1111-4111-8111-111111111111';
+
 test('listPages clamps pagination bounds and forwards tenant context', async () => {
   let capturedVars = null;
   let capturedToken = null;
   let capturedSlug = null;
+  let capturedOptions = null;
 
-  const api = createApiModule(async (query, vars, token, slug) => {
+  const api = createApiModule(async (query, vars, token, slug, options) => {
     capturedVars = vars;
     capturedToken = token;
     capturedSlug = slug;
+    capturedOptions = options;
     return {
       pages: {
         items: [
@@ -205,7 +210,7 @@ test('listPages clamps pagination bounds and forwards tenant context', async () 
 
   const res = await api.listPages(
     { locale: 'en', page: -2, perPage: 250 },
-    { token: 'jwt-token', tenantSlug: 'demo', tenantId: 'tenant-1' }
+    { expectedSessionId, tenantSlug: 'demo', tenantId: 'tenant-1' }
   );
 
   assert.equal(res.items.length, 1);
@@ -215,7 +220,8 @@ test('listPages clamps pagination bounds and forwards tenant context', async () 
     filter: { locale: 'en', page: 1, perPage: 100 },
     tenantId: 'tenant-1'
   });
-  assert.equal(capturedToken, 'jwt-token');
+  assert.equal(capturedToken, undefined);
+  assert.deepEqual(capturedOptions, { expectedSessionId });
   assert.equal(capturedSlug, 'demo');
 });
 
@@ -315,19 +321,20 @@ test('starter creation uses the selected tenant revision and sends the cloned do
   };
   const document = { flyDocumentKind: 'page', pages: [{ id: 'page-1' }] };
   const calls = [];
-  const api = createApiModule(async (query, vars, token, slug) => {
-    calls.push({ query, vars, token, slug });
+  const api = createApiModule(async (query, vars, token, slug, options) => {
+    calls.push({ query, vars, token, slug, options });
     if (query === api.PAGE_STARTERS_QUERY) return { pageStarters: [starter] };
     if (query === api.INSTANTIATE_PAGE_STARTER_MUTATION) return { instantiatePageStarter: JSON.stringify(document) };
     return { createPage: { id: 'p-1', version: 1, status: 'draft', template: 'default', translation: null } };
   });
-  const opts = { tenantId: 'tenant-1', tenantSlug: 'demo', token: 'token' };
+  const opts = { tenantId: 'tenant-1', tenantSlug: 'demo', expectedSessionId };
   const catalog = await api.listPageStarters(opts);
   const cloned = await api.instantiatePageStarter(catalog[0], 'en', opts);
   await api.createPage({ title: 'Team', locale: 'en', document: cloned, idempotencyKey: 'starter-create-1' }, opts);
   assert.deepEqual(calls[1].vars, { key: 'team', expectedRevision: 'revision-1', locale: 'en', tenantId: 'tenant-1' });
   assert.equal(calls[1].slug, 'demo');
-  assert.equal(calls[1].token, 'token');
+  assert.equal(calls[1].token, undefined);
+  assert.deepEqual(calls[1].options, { expectedSessionId });
   assert.deepEqual(calls[2].vars.input.body, { locale: 'en', document });
   assert.equal(calls[2].vars.input.idempotencyKey, 'starter-create-1');
   assert.equal(calls[2].vars.input.publish, false);
@@ -347,31 +354,33 @@ test('save starter from page forwards exact source locale and tenant and returns
   const snapshot = { sourceLocale: 'ru', sourceState: 'draft', sourceRevision: 'rev' };
   const api = createApiModule(async (...args) => { calls.push(args); return { savePageStarterFromPage: snapshot }; });
   const input = { pageId: 'p', locale: 'ru', key: 'example', name: 'Example', category: 'custom' };
-  const result = await api.saveStarterFromPage(input, { token: 'token', tenantSlug: 'demo', tenantId: 'tenant' });
+  const result = await api.saveStarterFromPage(input, { expectedSessionId, tenantSlug: 'demo', tenantId: 'tenant' });
   assert.deepEqual(result, snapshot);
   assert.equal(calls[0][0], api.SAVE_STARTER_FROM_PAGE_MUTATION);
   assert.deepEqual(calls[0][1], { input, tenantId: 'tenant' });
-  assert.equal(calls[0][2], 'token');
+  assert.equal(calls[0][2], undefined);
+  assert.deepEqual(calls[0][4], { expectedSessionId });
   assert.equal(calls[0][3], 'demo');
 });
 
 
 test('starter metadata and delete send the observed tenant revision and do not send a document', async () => {
   const calls = [];
-  const api = createApiModule(async (query, vars, token, slug) => {
-    calls.push({ query, vars, token, slug });
+  const api = createApiModule(async (query, vars, token, slug, options) => {
+    calls.push({ query, vars, token, slug, options });
     return query === api.UPDATE_STARTER_METADATA_MUTATION
       ? { updatePageStarterMetadata: 'revision-2' }
       : { deletePageStarter: true };
   });
-  const opts = { tenantId: 'tenant', tenantSlug: 'demo', token: 'token' };
+  const opts = { tenantId: 'tenant', tenantSlug: 'demo', expectedSessionId };
   const input = { key: 'team', name: 'Team', category: 'custom', description: null, defaultTemplateKey: 'default', expectedRevision: 'revision-1' };
   assert.equal(await api.updateStarterMetadata(input, opts), 'revision-2');
   assert.equal(await api.deleteStarter('team', 'revision-2', opts), true);
   assert.deepEqual(calls[0].vars, { input, tenantId: 'tenant' });
   assert.ok(!('contentJson' in calls[0].vars.input));
   assert.deepEqual(calls[1].vars, { key: 'team', expectedRevision: 'revision-2', tenantId: 'tenant' });
-  assert.equal(calls[1].token, 'token');
+  assert.equal(calls[1].token, undefined);
+  assert.deepEqual(calls[1].options, { expectedSessionId });
   assert.equal(calls[1].slug, 'demo');
   await assert.rejects(() => api.updateStarterMetadata({ ...input, expectedRevision: '' }, opts), /revision/);
   await assert.rejects(() => api.deleteStarter('team', '', opts), /revision/);
@@ -382,11 +391,12 @@ test('starter metadata and delete send the observed tenant revision and do not s
 test('layout catalog request uses exact locale and tenant and rejects malformed results', async () => {
   const calls = [];
   const api = createApiModule(async (...args) => { calls.push(args); return { pageTemplateKeys: ['default', 'site'] }; });
-  const opts = { token: 'token', tenantId: 'tenant', tenantSlug: 'demo' };
+  const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
   assert.deepEqual(await api.listPageLayoutKeys('ru', opts), ['default', 'site']);
   assert.equal(calls[0][0], api.PAGE_LAYOUT_KEYS_QUERY);
   assert.deepEqual(calls[0][1], { locale: 'ru', tenantId: 'tenant' });
-  assert.equal(calls[0][2], 'token');
+  assert.equal(calls[0][2], undefined);
+  assert.deepEqual(calls[0][4], { expectedSessionId });
   assert.equal(calls[0][3], 'demo');
   const broken = createApiModule(async () => ({ pageTemplateKeys: ['default', null] }));
   await assert.rejects(() => broken.listPageLayoutKeys('ru', opts), /Invalid layout catalog/);
@@ -448,4 +458,23 @@ test('starter flow reports a possibly completed create when context changes duri
   };
   const input = { starter: { key: 'blank', revision: null }, locale: 'en', title: 'Page', layoutKey: 'default', visibleLayoutKeys: ['default'], idempotencyKey: 'create-op-3' };
   await assert.rejects(() => createPageFromStarter(input, ports, { layout: 'layout', context: 'context', contextAfterCreate: 'may be created' }), /may be created/);
+});
+
+test('starter management reads permissions for the bound session', async () => {
+  const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
+  for (const [permissions, allowed] of [
+    [['pages:read'], false],
+    [['pages:manage'], true],
+    [['pages:*'], true]
+  ]) {
+    const api = createApiModule(async (query, variables, bearer, slug, options) => {
+      assert.match(query, /me\s*\{\s*permissions\s*\}/);
+      assert.equal(variables, undefined);
+      assert.equal(bearer, undefined);
+      assert.equal(slug, opts.tenantSlug);
+      assert.deepEqual(options, { tenantId: opts.tenantId, expectedSessionId });
+      return { me: { permissions } };
+    });
+    assert.equal(await api.canManagePageStarters(opts), allowed);
+  }
 });

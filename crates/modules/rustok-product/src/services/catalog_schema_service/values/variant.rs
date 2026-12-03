@@ -31,7 +31,7 @@ impl ProductCatalogSchemaService {
         locale: &str,
     ) -> CommerceResult<Vec<ProductAttributeValueRecord>>
     where
-        C: ConnectionTrait,
+        C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
     {
         let locale = canonical_variant_value_locale(locale)?;
         let owner = load_variant_owner(conn, tenant_id, variant_id).await?;
@@ -48,9 +48,11 @@ impl ProductCatalogSchemaService {
         .map(|row| row.attribute_id)
         .collect::<Vec<_>>();
         let product = load_product_primary_category(conn, tenant_id, owner.product_id).await?;
+        let taxonomy_port = self.taxonomy();
         let detached_attribute_ids = match product.primary_category_id {
             Some(category_id) => Self::load_effective_form_for_category_in(
                 conn,
+                taxonomy_port.as_ref(),
                 tenant_id,
                 category_id,
                 &existing_value_attribute_ids,
@@ -133,12 +135,14 @@ impl ProductCatalogSchemaService {
     /// batches without opening a nested transaction or publishing a second aggregate event.
     pub(crate) async fn apply_variant_attribute_value_batches_in_tx(
         txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
         variant_id: Uuid,
         batches: &[crate::dto::ProductAttributeValueBatch],
     ) -> CommerceResult<bool> {
         super::validate_attribute_value_batches(batches)?;
-        if batches.is_empty() || batches.iter().all(|batch| batch.patches.is_empty()) {
+        let non_empty_batches = super::non_empty_attribute_value_batches(batches);
+        if non_empty_batches.is_empty() {
             return Ok(false);
         }
 
@@ -152,9 +156,14 @@ impl ProductCatalogSchemaService {
                     .into(),
             ));
         };
-        let form =
-            Self::load_effective_form_for_category_in(txn, tenant_id, primary_category_id, &[])
-                .await?;
+        let form = Self::load_effective_form_for_category_in(
+            txn,
+            taxonomy_port,
+            tenant_id,
+            primary_category_id,
+            &[],
+        )
+        .await?;
         let effective_attribute_ids = form
             .attributes
             .iter()
@@ -167,11 +176,11 @@ impl ProductCatalogSchemaService {
             .map(|binding| (binding.attribute_id, binding.validation.clone()))
             .collect::<HashMap<_, _>>();
 
-        let mut locales = Vec::with_capacity(batches.len());
+        let mut locales = Vec::with_capacity(non_empty_batches.len());
         let mut seen_locales = HashSet::new();
         let mut seen_nonlocalized = HashSet::new();
         let mut patch_attribute_ids = Vec::new();
-        for batch in batches {
+        for batch in non_empty_batches.iter().copied() {
             let locale = canonical_variant_value_locale(&batch.locale)?;
             if !seen_locales.insert(locale.clone()) {
                 return Err(CommerceError::Validation(
@@ -185,7 +194,7 @@ impl ProductCatalogSchemaService {
 
         let definitions =
             load_variant_patch_definitions(txn, tenant_id, &patch_attribute_ids).await?;
-        let selected_option_ids = batches
+        let selected_option_ids = non_empty_batches
             .iter()
             .flat_map(|batch| batch.patches.iter())
             .flat_map(|patch| match &patch.value {
@@ -197,7 +206,7 @@ impl ProductCatalogSchemaService {
         let options = load_variant_patch_options(txn, tenant_id, &selected_option_ids).await?;
         let no_rules = Value::Object(Default::default());
 
-        for batch in batches {
+        for batch in non_empty_batches.iter().copied() {
             super::validate_attribute_value_patch_batch(&batch.patches)?;
             let mut seen_in_batch = HashSet::new();
             for patch in &batch.patches {
@@ -240,7 +249,7 @@ impl ProductCatalogSchemaService {
         )
         .await?;
 
-        for (batch, locale) in batches.iter().zip(locales.iter()) {
+        for (batch, locale) in non_empty_batches.into_iter().zip(locales.iter()) {
             for patch in &batch.patches {
                 let definition = definitions.get(&patch.attribute_id).ok_or_else(|| {
                     CommerceError::Validation(
@@ -282,15 +291,29 @@ impl ProductCatalogSchemaService {
         let owner = load_variant_owner_for_update(&txn, tenant_id, variant_id).await?;
         let product =
             super::lock_product_for_update_in_tx(&txn, tenant_id, owner.product_id).await?;
+        if patches.is_empty() {
+            let result = self
+                .load_variant_attribute_values_in(&txn, tenant_id, variant_id, &locale)
+                .await?;
+            record_product_operation_result(&result);
+            txn.commit().await?;
+            return Ok(result);
+        }
         let Some(primary_category_id) = product.primary_category_id else {
             return Err(CommerceError::Validation(
                 "variant product must have a primary structural category before attribute values can be saved"
                     .into(),
             ));
         };
-        let form =
-            Self::load_effective_form_for_category_in(&txn, tenant_id, primary_category_id, &[])
-                .await?;
+        let taxonomy_port = self.taxonomy();
+        let form = Self::load_effective_form_for_category_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            primary_category_id,
+            &[],
+        )
+        .await?;
         let effective_attribute_ids = form
             .attributes
             .iter()
@@ -375,8 +398,13 @@ impl ProductCatalogSchemaService {
             // Variant EAV writes must preserve the same publish invariants as Product EAV writes.
             // Validate the whole Product while its owner row remains locked, so clearing a required
             // value on any SKU cannot leave an Active Product in an invalid state.
-            Self::validate_product_publish_requirements_in(&txn, tenant_id, owner.product_id)
-                .await?;
+            Self::validate_product_publish_requirements_in(
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                owner.product_id,
+            )
+            .await?;
         }
         if !patches.is_empty() {
             touch_variant_owner(&txn, tenant_id, variant_id).await?;

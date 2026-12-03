@@ -1,0 +1,91 @@
+use leptos::prelude::*;
+use leptos_ui_routing::{use_route_locale, use_route_query_value};
+use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, Size, input_classes};
+
+use crate::{
+    core,
+    i18n::t,
+    model::View,
+    transport,
+};
+
+#[component]
+pub fn __MODULE_STEM__View() -> impl IntoView {
+    let context = use_context::<UiRouteContext>().unwrap_or_default();
+    let base = StoredValue::new(context.module_route_base("__ROUTE__"));
+    let locale = use_route_locale();
+    let id = use_route_query_value("id");
+    let after = use_route_query_value("after");
+    let q = use_route_query_value("q");
+    let page = use_route_query_value("page");
+    let route = Memo::new(move |_| core::route(
+        id.get(),
+        q.get(),
+        page.get(),
+        after.get(),
+    ));
+    let data = Resource::new(
+        move || (route.get(), locale.get()),
+        |(route, locale)| transport::load(route, locale),
+    );
+    let copy = move |key, fallback| t(locale.get().as_deref(), key, fallback);
+
+    view! {
+        <section class="mx-auto max-w-3xl space-y-5 py-8">
+            <h1 class="text-3xl font-semibold">__TITLE__</h1>
+            // A GET form and real links keep the storefront usable on SSR without hydration.
+            <form method="get" action=move || base.get_value() class="flex flex-wrap items-end gap-3">
+                <label class="flex flex-col gap-1">
+                    {move || copy("search-label", "Search records")}
+                    // Use the HTML value attribute so the query is visible without hydration.
+                    <input type="search" name="q" value=move || q.get().unwrap_or_default()
+                        class=input_classes(Size::Md, false, None) />
+                </label>
+                <Button r#type="submit">{move || copy("search-submit", "Search")}</Button>
+            </form>
+            <Suspense fallback=move || view! { <p role="status">{copy("loading", "Loading records…")}</p> }>
+                {move || data.get().map(|result| {
+                    let base = base.get_value();
+                    match result {
+                        Err(_) => view! { <p role="alert">{copy("failed", "Records are temporarily unavailable.")}</p> }.into_any(),
+                        Ok(View::Record(record)) => view! {
+                            <a class="underline" href=base>{copy("back", "All records")}</a>
+                            {record.map_or_else(
+                                || view! { <p>{copy("missing", "This record is unavailable.")}</p> }.into_any(),
+                                |row| view! { <article><h2 class="text-xl">{row.title}</h2></article> }.into_any(),
+                            )}
+                        }.into_any(),
+                        Ok(View::List(results)) => {
+                            let (previous, next) = core::pages(&base, &route.get(), &results);
+                            let empty = results.items.is_empty();
+                            let rows = results.items.into_iter().map(|row| {
+                                let href = core::detail(&base, row.id);
+                                view! { <li><a class="underline" href=href>{row.title}</a></li> }
+                            }).collect_view();
+                            view! {
+                                <h2 class="text-xl">{copy("records", "Published records")}</h2>
+                                {empty.then(|| view! { <p>{copy("empty", "No matching records.")}</p> })}
+                                <ul class="space-y-2">{rows}</ul>
+                                <nav class="flex gap-4">
+                                    {previous.map(|href| {
+                                        let label = copy("back", "All records");
+                                        let label = if matches!(route.get(), crate::model::Route::Search { .. }) { copy("previous", "Previous page") } else { label };
+                                        view! { <a class="underline" href=href>{label}</a> }
+                                    })}
+                                    {next.map(|href| view! { <a class="underline" href=href>{copy("next", "Next page")}</a> })}
+                                </nav>
+                            }.into_any()
+                        }
+                    }
+                })}
+            </Suspense>
+        </section>
+    }
+}
+
+#[component]
+pub fn StorefrontLink() -> impl IntoView {
+    let context = use_context::<UiRouteContext>().unwrap_or_default();
+    view! { <a class="underline" href=context.module_route_base("__ROUTE__")>__TITLE__</a> }
+}

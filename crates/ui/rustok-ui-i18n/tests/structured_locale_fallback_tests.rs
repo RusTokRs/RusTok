@@ -29,7 +29,7 @@ fn multi_variant_fallback_drops_variant_set_instead_of_sorted_suffixes() {
 fn structural_fallback_preserves_script_region_order() {
     assert_eq!(
         locale_candidates(Some("zh-Hant-TW"), "en-GB"),
-        vec!["zh-Hant-TW", "zh-Hant", "zh", "en-GB", "en"]
+        vec!["zh-Hant-TW", "zh-Hant", "zh", "en-GB", "en-001", "en"]
     );
     assert_eq!(
         locale_candidates(Some("sr-Latn-RS-revised"), "en"),
@@ -41,6 +41,61 @@ fn structural_fallback_preserves_script_region_order() {
 fn single_variant_fallback_remains_compatible() {
     assert_eq!(
         locale_candidates(Some("de-DE-1901"), "en-GB"),
-        vec!["de-DE-1901", "de-DE", "de", "en-GB", "en"]
+        vec!["de-DE-1901", "de-DE", "de", "en-GB", "en-001", "en"]
     );
+}
+
+#[test]
+fn cldr_regional_parents_precede_generic_language_and_default() {
+    use rustok_ui_i18n::{LazyUiMessages, UiMessages};
+
+    for (requested, parent, generic) in [
+        ("es-MX", "es-419", "es"),
+        ("en-GB", "en-001", "en"),
+        ("pt-AO", "pt-PT", "pt"),
+        ("zh-Hant-MO", "zh-Hant-HK", "zh-Hant"),
+    ] {
+        let candidates = locale_candidates(Some(requested), "en");
+        let parent_index = candidates
+            .iter()
+            .position(|tag| tag == parent)
+            .expect("CLDR regional parent must be present");
+        let generic_index = candidates
+            .iter()
+            .position(|tag| tag == generic)
+            .expect("generic structural parent must be present");
+        assert_eq!(candidates[0], requested);
+        assert!(parent_index < generic_index, "{candidates:?}");
+    }
+
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", "title = English\nother = Other\n"),
+        ("es", "title = Español\n"),
+        ("es-419", "title = Latinoamérica\n"),
+        ("es-MX", "other = México\n"),
+    ];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("catalog must validate");
+    for resolved in [
+        prepared.try_format_with_locale(Some("es-MX"), "title", None),
+        eager.try_format_with_locale(Some("es-MX"), "title", None),
+        lazy.try_format_with_locale(Some("es-MX"), "title", None),
+        eager.for_locale(Some("es-MX")).try_format_with_locale("title", None),
+        lazy.for_locale(Some("es-MX")).try_format_with_locale("title", None),
+    ] {
+        let resolved = resolved.expect("regional fallback must resolve");
+        assert_eq!(resolved.locale(), "es-419");
+        assert_eq!(resolved.value(), "Latinoamérica");
+    }
+}
+
+#[test]
+fn regional_inheritance_does_not_introduce_unrelated_languages() {
+    let candidates = locale_candidates(Some("hi-Latn-IN"), "fr");
+    assert!(!candidates.iter().any(|tag| tag == "en-IN" || tag == "en-001"));
+    assert_eq!(candidates.last().map(String::as_str), Some("en"));
+
+    let unknown = locale_candidates(Some("und-TW"), "en");
+    assert!(!unknown.iter().any(|tag| tag.starts_with("zh")));
 }

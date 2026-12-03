@@ -17,7 +17,7 @@ use crate::providers::{
 use super::provider_operation::{
     PROVIDER_OPERATION_ERROR, PROVIDER_OPERATION_EXECUTING, PROVIDER_OPERATION_PENDING,
     PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
-    validate_operation_identity, validate_provider_operation_tenant,
+    ProviderOperationSnapshot, validate_operation_identity, validate_provider_operation_tenant,
 };
 
 #[derive(Clone)]
@@ -46,6 +46,16 @@ impl FulfillmentProviderOperationRecovery {
             .all(&self.db)
             .await
             .map_err(Into::into)
+    }
+
+    pub async fn list_reconciliation_required_snapshots(
+        &self,
+        tenant_id: Uuid,
+        limit: u64,
+    ) -> FulfillmentResult<Vec<ProviderOperationSnapshot>> {
+        self.list_reconciliation_required(tenant_id, limit)
+            .await
+            .map(|rows| rows.into_iter().map(Into::into).collect())
     }
 
     /// Move stale executions for one tenant into a fail-closed reconciliation state.
@@ -150,6 +160,17 @@ impl FulfillmentProviderOperationRecovery {
             )));
         }
         self.get(tenant_id, operation_id).await
+    }
+
+    pub async fn resolve_unknown_as_failed_snapshot(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        reason: impl Into<String>,
+    ) -> FulfillmentResult<ProviderOperationSnapshot> {
+        self.resolve_unknown_as_failed(tenant_id, operation_id, reason)
+            .await
+            .map(Into::into)
     }
 
     /// Confirm provider success for an unknown execution. A subsequent retry of
@@ -293,6 +314,23 @@ impl FulfillmentProviderOperationRecovery {
             )));
         }
         self.get(tenant_id, operation_id).await
+    }
+
+    pub async fn resolve_unknown_as_succeeded_snapshot(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        provider_reference: Option<String>,
+        provider_result: Value,
+    ) -> FulfillmentResult<ProviderOperationSnapshot> {
+        self.resolve_unknown_as_succeeded(
+            tenant_id,
+            operation_id,
+            provider_reference,
+            provider_result,
+        )
+        .await
+        .map(Into::into)
     }
 
     async fn get(

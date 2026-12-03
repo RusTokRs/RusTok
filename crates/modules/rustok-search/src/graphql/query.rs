@@ -979,6 +979,11 @@ struct ResolvedSearchInput {
     ranking_profile: SearchRankingProfile,
 }
 
+/// Share the public Search quota with module-scoped storefront operations.
+pub async fn enforce_public_search_rate_limit(ctx: &Context<'_>) -> Result<()> {
+    enforce_storefront_rate_limit(ctx, STOREFRONT_SEARCH_SURFACE).await
+}
+
 async fn enforce_storefront_rate_limit(ctx: &Context<'_>, surface: &'static str) -> Result<()> {
     let Some(shared) = ctx.data_opt::<SearchGraphqlRateLimiterHandle>() else {
         return Ok(());

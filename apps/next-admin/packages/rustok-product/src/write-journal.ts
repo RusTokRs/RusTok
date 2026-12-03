@@ -9,7 +9,7 @@ import type {
   ProductWriteOutcome,
   ProductVariantCreateRequest,
   ProductImageWriteOperation
-} from './write-attempt';
+} from './write-attempt.ts';
 
 import {
   isDefinitionId,

@@ -1,0 +1,175 @@
+syntax = "proto3";
+package rustok.__SLUG__.v1;
+
+service Records {
+  rpc Execute (RecordRequest) returns (Record);
+  // @publication
+  rpc FilterPublished (PublicationRequest) returns (PublicationResponse);
+  rpc ReplayIndex (IndexRequest) returns (IndexPage);
+  rpc ReadPublishedRevision (PublishedRevisionRequest) returns (PublishedRevisionResponse);
+  rpc ExecuteAdmin (AdminRequest) returns (AdminResponse);
+  // @end-publication
+}
+
+message RecordRequest {
+  string tenant_id = 1;
+  string locale = 2;
+  string correlation_id = 3;
+  optional string traceparent = 4;
+  optional string idempotency_key = 5;
+  uint64 deadline_ms = 6;
+  oneof operation {
+    Read read = 7;
+    Create create = 8;
+    Edit edit = 9;
+    // @publication
+    Publication publication = 10;
+    string read_published_id = 11;
+    // @end-publication
+  }
+}
+
+message Read {
+  string id = 1;
+  optional string fallback_locale = 2;
+}
+
+message Create {
+  string locale = 1;
+  string title = 2;
+}
+
+message Edit {
+  string id = 1;
+  int64 revision = 2;
+  Create copy = 3;
+}
+
+// @publication
+message AdminRequest {
+  RecordRequest request = 1;
+  string user_id = 2;
+  string permission = 3;
+  AdminList list = 4;
+}
+
+message AdminList {
+  optional string fallback_locale = 1;
+  uint32 page = 2;
+  optional uint32 per_page = 3;
+  optional string search = 4;
+  optional bool published = 5;
+  bool newest_first = 6;
+}
+
+message AdminPage {
+  repeated Record items = 1;
+  uint64 total = 2;
+  uint32 page = 3;
+  uint32 per_page = 4;
+}
+
+message AdminResponse {
+  oneof result {
+    Record record = 1;
+    AdminPage page = 2;
+  }
+}
+
+message Publication {
+  string id = 1;
+  int64 revision = 2;
+  bool published = 3;
+  string locale = 4;
+}
+message PublishedKey {
+  string id = 1;
+  string locale = 2;
+  int64 revision = 3;
+}
+
+message PublicationRequest {
+  string tenant_id = 1;
+  string locale = 2;
+  string correlation_id = 3;
+  optional string traceparent = 4;
+  uint64 deadline_ms = 5;
+  repeated PublishedKey candidates = 6;
+}
+
+message PublicationResponse {
+  repeated PublishedKey matches = 1;
+}
+
+message IndexRequest {
+  string tenant_id = 1;
+  string correlation_id = 2;
+  optional string traceparent = 3;
+  uint64 deadline_ms = 4;
+  oneof operation {
+    string record_id = 5;
+    IndexScan scan = 6;
+    IndexLoad load = 7;
+  }
+}
+
+message IndexKey {
+  string id = 1;
+  string locale = 2;
+}
+
+message PublishedRevisionRequest {
+  string tenant_id = 1;
+  string correlation_id = 2;
+  optional string traceparent = 3;
+  uint64 deadline_ms = 4;
+  IndexKey key = 5;
+}
+
+message PublishedRevisionResponse {
+  string tenant_id = 1;
+  IndexKey key = 2;
+  optional uint64 revision = 3;
+}
+
+message IndexScan {
+  optional string locale = 1;
+  IndexKey after = 2;
+  uint32 limit = 3;
+}
+
+message IndexLoad {
+  repeated IndexKey keys = 1;
+}
+
+message IndexRow {
+  string tenant_id = 1;
+  IndexKey key = 2;
+  uint64 revision = 3;
+  optional string published_title = 4;
+  PublicationTimes publication_times = 5;
+}
+
+message PublicationTimes {
+  int64 published_micros = 1;
+  int64 created_micros = 2;
+  int64 updated_micros = 3;
+}
+
+message IndexPage {
+  repeated IndexRow rows = 1;
+  IndexKey next = 2;
+}
+// @end-publication
+
+message Record {
+  string id = 1;
+  int64 revision = 2;
+  string title = 3;
+  string requested_locale = 4;
+  string effective_locale = 5;
+  repeated string available_locales = 6;
+  // @publication
+  bool published = 7;
+  // @end-publication
+}

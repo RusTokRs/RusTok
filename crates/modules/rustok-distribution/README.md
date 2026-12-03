@@ -78,10 +78,30 @@ registers a listener for the owner's module and entity. A sealed
 minimum committed revision. The listener reads every exact translation in one
 owner snapshot and acknowledges delivery after persisting all copies. Each copy
 uses the same deterministic mutation identity as replay, allowing partial
-delivery to resume safely. Query admission combines the owner's current
+delivery to resume safely. The reader binds to either the embedded owner or a
+remote owner over its read-only gRPC replay port. A remote owner outage leaves
+delivery retryable through the same relay and consumer.
+
+Embedded public query admission combines the owner's current
 publication, exact locale and revision with the control plane's explicit
 enablement and discovery setting in the same PostgreSQL snapshot as the page
-and exact count. Channel availability belongs to the public request adapter.
+and exact count. Generic Index queries deny remote rows. A remote registration
+with a discovery setting can also publish a typed public browse and detail
+reader. It checks tenant discovery and the Channel owner port, then verifies
+exact candidate revisions and current titles through the remote owner. Its
+continuation token protects the identity of inspected but inadmissible rows.
+
+The remote registration also contributes a Search source and audience
+policy. Search and Index consume the same sealed refresh fact and use the
+same read-only gRPC owner. Search keeps its ranked corpus in the host
+database and verifies exact current owner copies before serving them.
+
+The optional storefront Cache binding stores only detail titles in the host's
+bounded Cache runtime. Each request first checks tenant and Channel policy and
+asks the owner for the current published revision of the exact locale. A hit
+matches that revision and request identity. A miss fills only from a matching
+owner copy. The host rechecks tenant and Channel policy before returning data.
+An owner outage remains a public operation error even with a warm cache.
 
 ## Selected Inventory Index bridge
 

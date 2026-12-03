@@ -30,8 +30,9 @@ impl MigrationTrait for Migration {
                 command_context TEXT NOT NULL,
                 reason TEXT NOT NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-             )"
-        ).await?;
+             )",
+        )
+        .await?;
         match backend {
             SupportedBackend::Postgres => {
                 db.execute_unprepared(
@@ -79,6 +80,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("operational maintenance authority cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "operational maintenance authority cannot be downgraded safely".into(),
+        ))
     }
 }

@@ -45,9 +45,12 @@ struct PostgresSearchEvidence {
 impl PostgresSearchEvidence {
     async fn setup(scope: &str) -> TestResult<Option<Self>> {
         let Some(database_url) = postgres_database_url() else {
-            eprintln!(
-                "{SEARCH_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping Forum Search missing-delivery repair proof"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{SEARCH_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping Forum Search missing-delivery repair proof"
+                );
+            }
             return Ok(None);
         };
 
@@ -72,9 +75,13 @@ impl PostgresSearchEvidence {
         }
         .await;
         if let Err(error) = setup_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 

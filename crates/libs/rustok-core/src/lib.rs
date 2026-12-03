@@ -59,6 +59,7 @@ pub mod search_projection;
 pub mod security;
 pub mod security_principal;
 pub mod state_machine;
+pub mod table_search;
 pub mod tenant_validation;
 pub mod tracing;
 pub mod typed_error;

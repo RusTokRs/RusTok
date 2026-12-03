@@ -2,5 +2,7 @@ import type { ReactNode } from 'react';
 import { ModuleGuard } from '@/app/providers/module-guard';
 
 export default function Layout({ children }: { children: ReactNode }) {
+  // Keep the guard above every child route so direct links obey the same
+  // tenant enablement as the sidebar.
   return <ModuleGuard slug='__SLUG__'>{children}</ModuleGuard>;
 }

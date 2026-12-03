@@ -152,8 +152,8 @@ self-references compare structural path segments. JSON-schema export checks the 
 path grammar. Repeater expansion charges complete cloned subtrees against the global
 work budget before nesting and borrows only the bounded input slice rather than
 cloning an entire source array. Three focused regressions authored; tests, build,
-lint and remediation gate not run. Computed dependency scheduling and alias admission
-remain open for follow-up.
+lint and remediation gate not run. The public dependency graph now shares canonical
+computed scheduling; repeater alias admission remains open for follow-up.
 
 Fly computed context follow-up (2026-11-25, source-only): validation and materialization
 share a bounded iterative dependency graph with structural paths and ancestor/descendant
@@ -162,7 +162,7 @@ fallbacks propagate in order, cycles/overlapping writers block, and write failur
 as unresolved and obey strict preflight. Repeater command, validation and expansion share
 distinct single-key alias admission while preserving nested shadowing. Four regressions
 authored; compilation, tests, lint and remediation gate not run. Binding transform
-semantics and unresolved producer input ownership remain open.
+semantics beyond the target/type guards remain open; structural field/computed path overlap is now rejected before materialization.
 
 Fly binding follow-up (2026-11-25, source-only): single-writer component-slot
 ownership is enforced at upsert, validation and materialization; HTML/CSS names compare
@@ -179,13 +179,15 @@ single mutable walk and counted per surviving instance. Global bindings retain
 pre-expansion semantics. Local identity/reference/provider contract writes are
 intentionally rejected pending integration with repeater identity proofs.
 Two pipeline regressions authored; tests, build, lint and remediation gate not run.
-Unresolved computed producer ownership and repeat-materialization protection remain open.
+Broader computed producer ownership and repeat-materialization protection remain open; structural field/computed path overlap is now rejected before materialization.
 
 Fly source-review correction (2026-11-25): computed producers clear stale target
 values before evaluation without shifting indexed siblings; malformed scoped paths
 use the same blocking admission as global bindings; URL attributes and srcset require
 strings in both SSR and runtime validation (before generic scalar/boolean rendering).
 Three regressions authored. Build, tests, lint and remediation gate not run.
+
+Fly runtime contract correction (2026-11-27, source-only): declared context fields and computed producer targets now reject structural ancestor/descendant overlap, including normalized-equivalent paths; the public dependency graph now reuses the canonical computed-order algorithm and resolves descendant reads from computed ancestors instead of labelling them external. Global binding targets share SSR's actual HTML-attribute admission and CSS-property admission, and non-string/non-null tagName values fail without clearing the authored tag. Focused regressions were added. Binding transform semantics beyond these target/type guards remain open. No Cargo build, Rust test, lint, Node gate, WASM compilation or mounted browser test was run in this connector-only pass; maintainer verification remains open.
 
 Reduced-motion follow-up: the shared Fly browser asset now uses instant scrolling for
 `scroll_to` when the target document requests reduced motion, including in the presence of
@@ -1214,7 +1216,7 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
           declares `ssr=SsrMode::Async`, so every page inside it — including every `/modules/<slug>`
           surface — is rendered to completion with no stream left to fill a `Suspense`. A
           `LocalResource` on any of those pages is therefore `pending()` in the response and its
-          `Suspense` fallback is what a reader gets. Module admin surfaces still on `LocalResource`: 5. The product
+          `Suspense` fallback is what a reader gets. Module admin surfaces still on `LocalResource`: 6. The product
           module leads — attributes page, product grid, categories page, catalog filter controls and
           schema editor — and the forum split/merge/rename/fork panels, the auth invites and security
           pages, the blog moderation queue, the forms inbox, the brand directory, the cache diagnostics card,
@@ -1233,9 +1235,10 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
           component and the `apps/admin` `Input` now take `set_value: SignalSetter<String>`, which is
           the type Leptos has for the write face of a value that is not an owned cell, and
           `From<WriteSignal>` keeps every existing caller working.
-          The five that remain all read the browser write journal. The journal serialises — that was
-          never the obstacle — but the record is per-tab state in `session_storage`, keyed by document
-          marker, and the server has no tab: rendering it would serve another tab's recovery record.
+          The six remaining resources are in Product admin. Variant axes, variant updates, variant
+          creation and attribute lifecycle recovery read the per-tab write journal in
+          `session_storage`. The attribute lifecycle directory and workspace depend on that recovery
+          state. The server cannot resolve a tab's document marker.
           The move also has a property the gate now holds for every surface: a `Resource` payload is
           serialised into the response and read back on the client, so it has to be
           `Serialize + DeserializeOwned`. The payload type is declared in the module's model rather
@@ -1552,7 +1555,43 @@ re-publish affected documents before exact rebuild. Source regressions authored,
 Fly iframe/resize identity follow-up (2026-11-27, source-only): Leptos and Dioxus canvas instance IDs now include the active project page as well as the owning page, revision and project hash, so a page switch rotates the iframe identity and stale bridge messages from the previous page are rejected. Leptos resize gestures capture page, active-page, revision, project hash, command sequence, selected component, measured rectangle and zoom at pointer-down; pointer-move/up revalidate the exact context and cancel/release capture on drift. Both Leptos and Dioxus resize handles disable native touch panning and text selection. The custom Page Builder and Dioxus iframe decoders also reject blank identities and zero-valued initial sequences. Both Leptos and Dioxus subscription callbacks compare the captured iframe identity with the live controller/session snapshot before decoding, so queued messages from an old page or revision cannot dispatch while listeners are being replaced. Focused source regressions are authored but unrun; no Cargo, WASM or browser verification is claimed, and the Phase 3 iframe/drag/drop/resize/pointer-capture integration gates remain open.
 
 
-2026-11-27 Fly opaque-structure and preview invalidation follow-up (source-only):
-- Treat object-valued opaque `components` as a structural child consistently across ID repair/remapping, validation depth/node accounting, fragment asset/provider/style collection, symbol expansion guards and symbol resource budgets. Reject opaque children in child-free structural slots; enforce symbol byte limits against the raw definition, including unknown extension fields.
+2026-11-27 Fly opaque-structure, symbol assets and preview invalidation follow-up (source-only):
+- Treat object-valued opaque `components` as a structural child consistently across ID repair/remapping, validation depth/node accounting, fragment asset/provider/style collection, symbol reference discovery, cycle detection, child-free checks, expansion and symbol resource budgets. Opaque symbol instances are validated and expanded rather than silently skipped; malformed markers fail closed, referenced definitions cannot be removed, and direct symbol mutations validate the complete resulting catalog while still allowing missing dependencies to be repaired.
+- Materialize symbol-owned assets into resolved page documents. Preserve page assets and dangling references, remap conflicting asset IDs deterministically across repeated instances and symbol definitions, and validate descriptor asset IDs, sources, duplicates and limits. Pages scans only component-tree `symbolId` markers; site-symbol saves validate the complete tenant/locale catalog and deletion protects nested definition dependencies.
 - Keep the last valid preview when an accepted save request or successful no-op command leaves the authoritative document revision unchanged. Save requests remain fenced by peer-write conflicts.
 - Focused Rust regressions were added. No Cargo check/test, formatter, lint, WASM or browser checks were run in this connector-only session; maintainer verification remains pending.
+
+
+Fly Dioxus/classic JS handoff correction (2026-11-27, source-only): Dioxus now marks only its hydrated palette and layer-tree islands; the raw canvas preview remains outside those boundaries for classic-JS selection/drag. The browser adapter scopes selection ownership to the originating element, preserves native Dioxus palette drag handles, cancels accidental hydrated row drags, and no longer treats the Dioxus-local move button as a browser action. A nested-island Playwright regression and stricter Dioxus action checks were authored. No Playwright run, Dioxus WASM build, Cargo test or lint was run; cross-adapter runtime verification remains open.
+
+
+Fly compile-blocker correction (2026-11-27, source-only): fixed the missing semicolon after a let-else statement in fragment asset remapping, removed invalid escaped-backtick sequences from a symbol error message, and imported GrapesJsCodec/AssetDescriptor in the symbol regression-test module. These were existing blockers in untouched Fly modules surfaced by the first focused workflow run. No new test result is claimed until the workflow reruns.
+
+
+Fly runtime verifier alignment (2026-11-27, source-only): updated SSR-first, multilingual, internal-link, action/form, asset, and landing-readiness guards to assert the current scoped-binding and route-catalog runtime pipeline rather than obsolete pre-refactor call names. Updated the save-failure contract to verify that the copied failure object is persisted and reported after revision-conflict enrichment. No Fly Page Builder workflow rerun has completed yet.
+
+
+2026-11-28 Fly runtime and opaque-identity regression follow-up (source changes committed; verification pending):
+- Enforce JSON depth limits before root-shape decoding; validate scoped binding targets with repeater scope awareness; resolve regional locale tags through the same canonical fallback chain used for localized routes.
+- Keep typed component addressability separate from opaque component identity. Preserve style-rule references into opaque subtrees without making those nodes editable through typed component APIs.
+- Correct regression fixtures that asserted an action reference on the wrong opaque node, treated a whitespace-containing ARIA token as a single ID, expected component IDs in structural diagnostic paths, or acknowledged a save without starting a tracked save attempt.
+- Make iframe drag cancellation resilient to suppressed frame-boundary pointerleave events, and make adapter-stop abort tests wait for an actually started fetch instead of racing queued intent admission.
+- Align source guards with current runtime/locale/capability APIs. No passing Cargo, WASM, formatter, lint or browser result is claimed until the new workflow run completes.
+
+2026-11-28 Fly host-profile integration correction (source-only; verification pending):
+- Gate Leptos iframe subscription and pointer-capture resize code on the explicit `wasm-client` feature as well as `wasm32`. The shared Page Builder admin crate also compiles a Dioxus wasm host; its Dioxus canvas uses `fly-web` directly and must not pull Leptos browser exports into that profile.
+- Add wasm checks for the actual `rustok-page-builder-admin` Leptos `hydrate` and Dioxus `dioxus-web` profiles to `scripts/fly-check.sh` and Fly CI. The previous checks compiled only the standalone adapters, leaving host-module feature drift undetected.
+- Wire the existing Fly Playwright browser contract specs into Chromium CI and expose them as `scripts/fly-check.sh browser`. These specs exercise the classic adapter and synthetic hydration handoff harness; they do not mount a real Leptos or Dioxus host.
+- Real mounted Leptos SSR/hydration and Dioxus browser interactions, including palette drag/drop, resize/pointer capture, CSP and server acknowledgement flows, remain open until maintainer/CI evidence is available. No Cargo, WASM, formatting, lint or browser run is claimed from this connector-only session.
+
+2026-11-28 first CI feedback (run `46125237286`; follow-up pending):
+- The Chromium job initially passed a shell glob to Playwright's regex-based positional filter and reported `No tests found`. Both the CI job and local `browser` mode now enumerate concrete `fly-*.spec.ts` paths before invoking Playwright.
+- The focused formatter reported 65 rustfmt-only hunks across `model.rs`, `symbol.rs`, `validation.rs`, `command_capability.rs`, `machine.rs` and `tests.rs`; the exact formatter output has been applied. Recheck is pending.
+- `Run Fly core tests`: the implementation deliberately checks depth before root shape and iteratively drops rejected owned values; the 50,000-level non-object-root test expected the older `InvalidProjectRoot` precedence. Updated that test to assert `MaximumDepthExceeded`, matching the documented contract.
+- `Run Fly browser contract tests`: two source assertions lagged the refactor. The strict fence is delegated to `refreshPendingOperationFence()` before DOM dispatch, and the explicit retry button calls `adapter.retryPendingOperation()`. Updated the contract tests to assert those actual paths; no JS behavior change was needed.
+- Page Builder admin unit-test compilation exposed an unconstrained `try_update` error type in `AdminEditorRuntime::dispatch`; annotated it as `AdminCanvasError`. The first run was canceled before the new Leptos/Dioxus wasm host checks completed. Recheck remains pending; do not treat the first run as green.
+
+2026-11-28 second CI feedback (run `46126033120`; source follow-up):
+- The focused formatting gate passed after applying the exact rustfmt output from the first run.
+- The Chromium suite executed 102 scenarios: 99 passed and 3 failed. Two abort tests shared one cause: `postIntent` returned on `STOPPED` before emitting the request-scoped abort event. The drag test exposed a missing pointer-inside signal when iframe boundary events are suppressed; the parent fallback was therefore inactive.
+- Fixes: dispatch abort outcomes before suppressing stopped-root UI updates; mark iframe entry from child `pointer_moved` messages; make the child canvas runtime cancel on out-of-viewport pointer movement, invalidate pending drag frames, and ignore a pointer-up after leaving. Added an explicit pointer-capture browser regression. CI recheck pending.

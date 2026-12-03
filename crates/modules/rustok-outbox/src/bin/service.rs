@@ -2,7 +2,7 @@ use std::{env, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_iggy::{IggyConfig, IggyMode, IggyTransport};
-use rustok_outbox::{OutboxRelay, RelayConfig, SysEvents, entity};
+use rustok_outbox::{IggyBrokerDelivery, OutboxRelay, RelayConfig, SysEvents, entity};
 use rustok_telemetry::{LogFormat, TelemetryConfig};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, QuerySelect};
 use url::Url;
@@ -22,7 +22,9 @@ async fn main() -> Result<()> {
 
     let relay_config = relay_config_from_env()?;
     let database = open_database(&env::var(DATABASE_ENV).context(DATABASE_ENV)?).await?;
-    relay_config.verify_execution_admission(&database).await
+    relay_config
+        .verify_execution_admission(&database)
+        .await
         .map_err(|error| anyhow!("Outbox execution policy preflight failed: {error}"))?;
     let config_path = env::var_os(IGGY_CONFIG_ENV).context(IGGY_CONFIG_ENV)?;
     let config = read_broker_config(Path::new(&config_path)).await?;
@@ -37,9 +39,19 @@ async fn main() -> Result<()> {
                 anyhow!("Outbox could not initialize the configured Iggy transport")
             })?,
     );
-    let relay = OutboxRelay::new(database, broker.clone()).with_config(relay_config);
-    tracing::info!("Outbox relay started");
-    let result = run_until_shutdown(&relay).await;
+    let target = Arc::new(IggyBrokerDelivery::new(broker.clone(), "standalone-iggy"));
+    let delivery_route = target.delivery_route().to_owned();
+    let relay = OutboxRelay::new_broker_only(database, target)
+        .with_config(relay_config)
+        .with_delivery_route(delivery_route);
+    let result = async {
+        tokio::time::timeout(CONNECT_TIMEOUT, relay.verify_startup_route())
+            .await
+            .context("Outbox route preflight timed out")??;
+        tracing::info!("Outbox relay started");
+        run_until_shutdown(&relay).await
+    }
+    .await;
     let shutdown = tokio::time::timeout(CONNECT_TIMEOUT, broker.shutdown())
         .await
         .map_err(|_| anyhow!("Outbox Iggy shutdown timed out"))
@@ -109,7 +121,9 @@ fn relay_config_from_env() -> Result<RelayConfig> {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or(defaults.worker_id),
     };
-    config.validate().map_err(|error| anyhow!("Invalid Outbox relay configuration: {error}"))?;
+    config
+        .validate()
+        .map_err(|error| anyhow!("Invalid Outbox relay configuration: {error}"))?;
     Ok(config)
 }
 
@@ -161,7 +175,7 @@ async fn run_until_shutdown(relay: &OutboxRelay) -> Result<()> {
             _ = tokio::time::sleep(delay) => {}
         }
         // Complete the current bounded batch before accepting shutdown.
-        delay = match relay.process_pending_once(None).await {
+        let minimum = match relay.process_pending_once(None).await {
             Ok(0) => Duration::from_millis(100),
             Ok(_) => Duration::ZERO,
             Err(error) => {
@@ -169,6 +183,7 @@ async fn run_until_shutdown(relay: &OutboxRelay) -> Result<()> {
                 Duration::from_secs(1)
             }
         };
+        delay = OutboxRelay::next_poll_delay(minimum);
     }
 }
 

@@ -3,7 +3,6 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import {
@@ -23,18 +22,19 @@ import {
 import en from './fork/locales/en.json';
 import ru from './fork/locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug'>;
+type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
 
 export function ForumTopicFork({
   topics,
-  gqlOpts = {}
+  gqlOpts = {},
+  onChanged
 }: {
   topics: ForumTopicSummary[];
   gqlOpts?: ClientGqlOpts;
+  onChanged: () => void;
 }) {
   const activeLocale = useLocale();
   const copy = activeLocale.toLowerCase().startsWith('ru') ? ru : en;
-  const router = useRouter();
   const [sourceTopicId, setSourceTopicId] = useState('');
   const [replies, setReplies] = useState<ForumTopicForkReplyPage | null>(null);
   const [loadingReplies, setLoadingReplies] = useState(false);
@@ -132,7 +132,7 @@ export function ForumTopicFork({
       setTargetSlug('');
       setReason('');
       setIdentity(newForumTopicForkIdentity());
-      router.refresh();
+      onChanged();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : copy.failure);
     } finally {

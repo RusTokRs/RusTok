@@ -23,6 +23,7 @@ thiserror.workspace = true
 tokio.workspace = true
 futures-util.workspace = true
 uuid.workspace = true
+siphasher.workspace = true
 
 # Serialization
 serde.workspace = true

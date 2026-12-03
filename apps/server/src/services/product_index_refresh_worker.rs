@@ -192,6 +192,8 @@ pub async fn start_product_index_refresh_worker_if_enabled(
         );
     }
 
+    ctx.require_runtime_worker::<ProductIndexRefreshWorkerHandle>();
+
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;
@@ -308,31 +310,39 @@ pub async fn start_product_index_refresh_worker_if_enabled(
     // registration gate excludes shutdown taking the handle between the final
     // stop check and publication. No async setup is performed under the gate.
     let registration = DirectWorkerRegistrationLock::ensure(ctx);
-    let _registration_guard = registration
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if stop.is_stopping() {
-        return Err(Error::Message(
-            "Product Index refresh consumer startup interrupted by server shutdown".to_string(),
-        ));
+    {
+        let _registration_guard = registration
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !stop.is_stopping() {
+            let stop_rx = stop.subscribe();
+            let instance_id =
+                PRODUCT_INDEX_REFRESH_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
+            runtime_consumer_metrics::record_worker_start(METRICS_CONSUMER);
+            tracing::info!(
+                worker = METRICS_CONSUMER,
+                instance_id,
+                consumer_group = PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
+                topic = PRODUCT_INDEX_REFRESH_TOPIC,
+                max_attempts = config.max_attempts,
+                "Starting Product Index refresh consumer worker"
+            );
+            ctx.shared_insert(ProductIndexRefreshWorkerHandle {
+                handle: tokio::spawn(product_index_refresh_worker_loop(runtime, config, stop_rx)),
+            });
+            reservation.commit();
+            return Ok(());
+        }
     }
-    let stop_rx = stop.subscribe();
-    let instance_id = PRODUCT_INDEX_REFRESH_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
-    runtime_consumer_metrics::record_worker_start(METRICS_CONSUMER);
-    tracing::info!(
-        worker = METRICS_CONSUMER,
-        instance_id,
-        consumer_group = PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-        topic = PRODUCT_INDEX_REFRESH_TOPIC,
-        max_attempts = config.max_attempts,
-        "Starting Product Index refresh consumer worker"
-    );
-    ctx.shared_insert(ProductIndexRefreshWorkerHandle {
-        handle: tokio::spawn(product_index_refresh_worker_loop(runtime, config, stop_rx)),
-    });
-    reservation.commit();
-    Ok(())
+    if runtime.group.shutdown().await.is_err() {
+        tracing::warn!(
+            "Product Index refresh consumer group shutdown failed after interrupted startup"
+        );
+    }
+    Err(Error::Message(
+        "Product Index refresh consumer startup interrupted by server shutdown".to_string(),
+    ))
 }
 
 async fn product_index_refresh_worker_loop(
@@ -343,7 +353,7 @@ async fn product_index_refresh_worker_loop(
     loop {
         if !may_admit_next_worker_operation(&stop_rx) {
             record_worker_termination("shutdown");
-            return;
+            break;
         }
         let received = tokio::select! {
             result = runtime.group.receive_delivery() => Some(result),
@@ -357,7 +367,7 @@ async fn product_index_refresh_worker_loop(
         };
         let Some(received) = received else {
             record_worker_termination("shutdown");
-            return;
+            break;
         };
         // The broker receive and shutdown notification may become ready
         // simultaneously. Never admit a new projection/DLQ side effect after
@@ -368,13 +378,13 @@ async fn product_index_refresh_worker_loop(
                 worker = METRICS_CONSUMER,
                 "Broker delivery arrived during shutdown; leaving its source offset uncommitted"
             );
-            return;
+            break;
         }
         match received {
             Ok(Some(PersistentContractDelivery::Event(consumed))) => {
                 let consumed = *consumed;
                 if !process_consumed_delivery(&runtime, &config, &mut stop_rx, consumed).await {
-                    return;
+                    break;
                 }
             }
             Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
@@ -389,12 +399,12 @@ async fn product_index_refresh_worker_loop(
                     error_code = failure.stable_error_code(),
                     "Product Index refresh consumer received undecodable contract bytes; source offset remains uncommitted"
                 );
-                return;
+                break;
             }
             Ok(None) => {
                 if wait_for_worker_retry_or_stop(config.idle_poll, &mut stop_rx).await {
                     record_worker_termination("shutdown");
-                    return;
+                    break;
                 }
             }
             Err(_error) => {
@@ -409,9 +419,12 @@ async fn product_index_refresh_worker_loop(
                     error_code = "product_index.refresh.receive_failed",
                     "Product Index refresh broker receive failed; source offset remains uncommitted"
                 );
-                return;
+                break;
             }
         }
+    }
+    if runtime.group.shutdown().await.is_err() {
+        tracing::warn!("Product Index refresh consumer group shutdown failed");
     }
 }
 

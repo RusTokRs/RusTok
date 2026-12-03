@@ -53,8 +53,9 @@ export async function listBlogModerationComments(
       page: Math.max(1, page),
       perPage: Math.max(1, Math.min(perPage, 100))
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!response.post)
     throw new Error('Blog post is unavailable for moderation');
@@ -79,8 +80,9 @@ export async function moderateBlogComment(
   >(
     MODERATE_COMMENT_MUTATION,
     { id, commandId, status, locale },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
   if (!response.moderateComment) {
     throw new Error('Blog comment moderation was rejected by the owner');

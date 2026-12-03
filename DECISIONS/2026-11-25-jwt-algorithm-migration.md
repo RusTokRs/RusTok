@@ -3,10 +3,15 @@
 - Date: 2026-11-25
 - Decision status: Superseded
 - Implementation status: In progress
-- Superseded by: [Canonical JWT algorithm metadata](2026-11-25-jwt-canonical-algorithm-metadata.md)
 - Owners: Auth; server host composition
 - Extends: [JWT purpose keyrings](2026-11-25-jwt-purpose-keyrings.md), [durable JWT generation fence](2026-11-25-jwt-generation-fence.md), [rolling replica admission](2026-11-25-jwt-rolling-admission.md) and [JWT rollback witness](2026-11-25-jwt-rollback-witness.md)
 - Supersedes: the previous prohibition on active algorithm changes in durable admission.
+- Superseded by: [Canonical JWT algorithm metadata](2026-11-25-jwt-canonical-algorithm-metadata.md)
+
+## Context
+
+This historical decision addressed switching an active JWT algorithm while older verifiers were
+still serving.
 
 ## Decision
 
@@ -32,7 +37,40 @@ identity must match across generations. Once demoted, a previously active
 key cannot sign again; removed IDs and reused material remain prohibited.
 A planned return to HS256 uses a new staged secret, not an old signer.
 
-## Managed migration
+## Sources of truth and ownership
+
+Auth's admitted keyring and durable replica grants were the authorities in the historical
+migration design.
+
+## Invariants
+
+One key signed per purpose, while replicas proved the verification material they could accept.
+
+## Non-goals
+
+This is historical migration rationale. Current JWT algorithm policy follows the replacement
+chain in the metadata.
+
+## Data, transaction, and concurrency boundary
+
+The staged admission proposal reused the existing generation and replica-grant transaction
+boundary.
+
+## Context dimensions
+
+Trusted purpose and exact key ID selected a verifier. Header metadata was compared to configured
+authority.
+
+## Events and projections
+
+Local prepared snapshots were derived from admitted metadata and confirmed by replica grants.
+
+## Failure semantics
+
+An incompatible or stale grant delayed promotion. A refused candidate did not replace the
+admitted snapshot.
+
+## Migration and cutover
 
 Upgrade all server and operator binaries before introducing mixed history.
 Older binaries cannot interpret mixed metadata and must not remain in service.
@@ -68,7 +106,12 @@ required to enforce durable tombstones and distributed overlap. Static
 generation zero is not a migration authority. No new algorithms beyond
 HS256 and RS256 are enabled.
 
-## Verification and limits
+## Alternatives considered
+
+A coordinated outage was available for incompatible changes. The historical migration aimed to
+stage compatible transitions.
+
+## Verification
 
 Source regressions exercise forward and reverse staged migration, waiting
 for older replica grants, cross-algorithm header substitution, exact legacy
@@ -78,3 +121,7 @@ has been obtained. Run scoped Auth and server tests and independent
 PostgreSQL replica/witness rollout tests before production. Keyring deployment
 and token TTL/cutoff budgeting are operator actions. Root MAC rotation and
 session/refresh/OAuth/RBAC database recovery remain separate.
+
+## Consequences
+
+The later ADRs first removed inferred metadata and then superseded mixed-algorithm operation.

@@ -11,6 +11,10 @@ use rustok_core::{Rbac, UserRole};
 pub enum RbacRoleAssignmentError {
     #[error("RBAC role assignment database error: {0}")]
     Database(String),
+    /// A caller-owned statement failure, preserving the original driver code.
+    /// Begin, commit and rollback diagnostics must not enter this variant.
+    #[error("RBAC role assignment statement failed: {0}")]
+    Statement(#[source] sea_orm::DbErr),
     #[error("RBAC role assignment did not persist {0}")]
     MissingPersistedRecord(&'static str),
     #[error("RBAC user {user_id} belongs to tenant {actual_tenant_id}, not {expected_tenant_id}")]
@@ -165,6 +169,7 @@ impl RbacRoleAssignmentDbWriter {
     }
 
     /// Replace memberships after the caller has obtained an owner mutation plan.
+    /// The caller must retain the user/role fences and roll back on error.
     /// Host commit and post-commit invalidation remain outside this operation.
     pub async fn replace_role_on<C>(
         db: &C,
@@ -192,7 +197,23 @@ impl RbacRoleAssignmentDbWriter {
             "Replacing role on db"
         );
         Self::remove_tenant_role_assignments_on(db, tenant_id, user_id).await?;
-        Self::assign_role_on(db, tenant_id, user_id, role).await
+        Self::assign_role_on(db, tenant_id, user_id, role.clone()).await?;
+        // A successful SQL statement is not proof of the requested effect:
+        // a trigger can suppress deletion or insertion without a driver error.
+        let exact = crate::has_exact_tenant_role_assignment_on(db, tenant_id, user_id, &role)
+            .await
+            .map_err(|error| match error {
+                crate::RbacRolePersistenceError::Database(error) => {
+                    RbacRoleAssignmentError::Statement(error)
+                }
+                other => RbacRoleAssignmentError::Database(other.to_string()),
+            })?;
+        if !exact {
+            return Err(RbacRoleAssignmentError::MissingPersistedRecord(
+                "exact tenant role assignment",
+            ));
+        }
+        Ok(())
     }
 
     /// Remove the user's tenant role memberships inside the caller's transaction.
@@ -241,7 +262,7 @@ impl RbacRoleAssignmentDbWriter {
             vec![user_id.into(), tenant_id.into()],
         ))
         .await
-        .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?;
+        .map_err(RbacRoleAssignmentError::Statement)?;
         Ok(())
     }
 }
@@ -273,7 +294,8 @@ where
         let ensured_role = self.ensure_role(tenant_id, &role).await?;
         // The role must precede shared permission keys. A caller may already
         // own a wider ordered role set, so never wait on a late role fence.
-        self.lock_assignment_role(tenant_id, &role, ensured_role.id).await?;
+        self.lock_assignment_role(tenant_id, &role, ensured_role.id)
+            .await?;
 
         if reconcile_existing_role || ensured_role.created {
             self.reconcile_role_permissions(ensured_role.id, tenant_id, &role)
@@ -290,19 +312,42 @@ where
         tenant_id: Uuid,
         role: &UserRole,
     ) -> Result<(), RbacRoleAssignmentError> {
+        if self.db.get_database_backend() == DbBackend::Postgres {
+            // Reserve all modes needed for reconciliation before the first
+            // vocabulary lookup or grant write, including the role revision.
+            self.db.execute_unprepared(
+                "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
+            ).await.map_err(RbacRoleAssignmentError::Statement)?;
+        }
         let mut expected_permission_ids = HashSet::new();
         // The permission vocabulary's unique key is shared across roles.
         // Use the same (resource, action) order as control-plane grant writes.
         let defaults = Rbac::permissions_for_role(role);
         let mut ordered = defaults.iter().collect::<Vec<_>>();
-        ordered.sort_by_cached_key(|permission| (permission.resource.to_string(), permission.action.to_string()));
+        ordered.sort_by_cached_key(|permission| {
+            (
+                permission.resource.to_string(),
+                permission.action.to_string(),
+            )
+        });
         for permission in ordered {
             let permission_id = self.ensure_permission(tenant_id, permission).await?;
             self.ensure_role_permission(role_id, permission_id).await?;
             expected_permission_ids.insert(permission_id);
         }
         self.remove_stale_role_permissions(role_id, &expected_permission_ids)
-            .await
+            .await?;
+        // Conflict-do-nothing is legitimate for an existing link, but a
+        // suppressed insert/delete must not acknowledge an incomplete seed.
+        let persisted = self.load_role_permission_ids(role_id).await?;
+        if persisted.len() != expected_permission_ids.len()
+            || persisted.into_iter().collect::<HashSet<_>>() != expected_permission_ids
+        {
+            return Err(RbacRoleAssignmentError::MissingPersistedRecord(
+                "exact role permission set",
+            ));
+        }
+        Ok(())
     }
 
     async fn ensure_user_tenant(
@@ -338,6 +383,8 @@ where
         role_id: Uuid,
     ) -> Result<(), RbacRoleAssignmentError> {
         if self.db.get_database_backend() == DbBackend::Postgres {
+            self.db.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+                .await.map_err(RbacRoleAssignmentError::Statement)?;
             let slug = role.to_string();
             let locked = self.query_id(
                 "SELECT id FROM roles WHERE tenant_id = $1 AND slug = $2 AND id = $3 AND is_system = TRUE FOR UPDATE NOWAIT",
@@ -355,6 +402,10 @@ where
         tenant_id: Uuid,
         role: &UserRole,
     ) -> Result<EnsuredRole, RbacRoleAssignmentError> {
+        if self.db.get_database_backend() == DbBackend::Postgres {
+            self.db.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+                .await.map_err(RbacRoleAssignmentError::Statement)?;
+        }
         let slug = role.to_string();
         if let Some((id, is_system)) = self.find_role(tenant_id, &slug).await? {
             return Ok(EnsuredRole {
@@ -363,8 +414,13 @@ where
             });
         }
 
+        if self.db.get_database_backend() == DbBackend::Postgres {
+            self.db.execute_unprepared("LOCK TABLE roles IN ROW EXCLUSIVE MODE NOWAIT")
+                .await.map_err(RbacRoleAssignmentError::Statement)?;
+            self.fence_tenant_parent(tenant_id).await?;
+        }
         let proposed_id = rustok_core::generate_id();
-        self.execute(
+        let insert = self.execute(
             "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES ({id}, {tenant}, {name}, {slug}, NULL, TRUE) ON CONFLICT (tenant_id, slug) DO NOTHING",
             vec![
                 proposed_id.into(),
@@ -372,8 +428,19 @@ where
                 slug.clone().into(),
                 slug.clone().into(),
             ],
-        )
-        .await?;
+        ).await;
+        if let Err(error) = insert {
+            // SQLite aborts a conflicting natural-key statement before
+            // REPLACE can delete the current role. Re-read the winner in the
+            // still-usable transaction; unrelated failures remain failures.
+            if let Some((id, is_system)) = self.find_role(tenant_id, &slug).await? {
+                return Ok(EnsuredRole {
+                    id: validate_builtin_role(tenant_id, &slug, id, is_system)?,
+                    created: false,
+                });
+            }
+            return Err(error);
+        }
 
         let (id, is_system) = self
             .find_role(tenant_id, &slug)
@@ -406,17 +473,27 @@ where
                 vec![tenant_id.into(), slug.into()],
             ))
             .await
-            .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?
+            .map_err(RbacRoleAssignmentError::Statement)?
             .map(|row| {
                 let id = row
                     .try_get("", "id")
-                    .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?;
+                    .map_err(RbacRoleAssignmentError::Statement)?;
                 let is_system = row
                     .try_get("", "is_system")
-                    .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?;
+                    .map_err(RbacRoleAssignmentError::Statement)?;
                 Ok((id, is_system))
             })
             .transpose()
+    }
+
+    async fn fence_tenant_parent(&self, tenant_id: Uuid) -> Result<(), RbacRoleAssignmentError> {
+        self.db.execute_unprepared("LOCK TABLE tenants IN ROW SHARE MODE NOWAIT")
+            .await.map_err(RbacRoleAssignmentError::Statement)?;
+        self.query_id(
+            "SELECT id FROM tenants WHERE id = $1 FOR KEY SHARE NOWAIT",
+            vec![tenant_id.into()],
+        ).await?.ok_or(RbacRoleAssignmentError::MissingPersistedRecord("tenant"))?;
+        Ok(())
     }
 
     async fn ensure_permission(
@@ -449,7 +526,10 @@ where
             return Ok(id);
         }
 
-        self.execute(
+        if backend == DbBackend::Postgres {
+            self.fence_tenant_parent(tenant_id).await?;
+        }
+        let insert = self.execute(
             "INSERT INTO permissions (id, tenant_id, resource, action, description) VALUES ({id}, {tenant}, {resource}, {action}, NULL) ON CONFLICT (tenant_id, resource, action) DO NOTHING",
             vec![
                 rustok_core::generate_id().into(),
@@ -457,8 +537,18 @@ where
                 resource.clone().into(),
                 action.clone().into(),
             ],
-        )
-        .await?;
+        ).await;
+        if let Err(error) = insert {
+            // SQLite's ABORT guard prevents hidden parent replacement. A
+            // canonical concurrent winner is still reusable after readback.
+            if let Some(id) = self.query_id(
+                select,
+                vec![tenant_id.into(), resource.clone().into(), action.clone().into()],
+            ).await? {
+                return Ok(id);
+            }
+            return Err(error);
+        }
 
         self.query_id(
             select,
@@ -479,7 +569,19 @@ where
             "INSERT INTO user_roles (id, user_id, role_id) VALUES ({id}, {user}, {role}) ON CONFLICT (user_id, role_id) DO NOTHING",
             vec![rustok_core::generate_id().into(), user_id.into(), role_id.into()],
         )
-        .await
+        .await?;
+        // Accept an existing membership but never an ignored insert that
+        // left the subject without the requested role.
+        let sql = match self.db.get_database_backend() {
+            DbBackend::Sqlite => "SELECT id FROM user_roles WHERE user_id = ?1 AND role_id = ?2",
+            _ => "SELECT id FROM user_roles WHERE user_id = $1 AND role_id = $2",
+        };
+        self.query_id(sql, vec![user_id.into(), role_id.into()])
+            .await?
+            .ok_or(RbacRoleAssignmentError::MissingPersistedRecord(
+                "user role assignment",
+            ))?;
+        Ok(())
     }
 
     async fn ensure_role_permission(
@@ -529,12 +631,12 @@ where
                 vec![role_id.into()],
             ))
             .await
-            .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?;
+            .map_err(RbacRoleAssignmentError::Statement)?;
 
         rows.into_iter()
             .map(|row| {
                 row.try_get("", "permission_id")
-                    .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))
+                    .map_err(RbacRoleAssignmentError::Statement)
             })
             .collect()
     }
@@ -558,7 +660,7 @@ where
                 vec![role_id.into(), permission_id.into()],
             ))
             .await
-            .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?;
+            .map_err(RbacRoleAssignmentError::Statement)?;
         Ok(())
     }
 
@@ -572,7 +674,7 @@ where
         self.db
             .execute_raw(Statement::from_sql_and_values(backend, sql, values))
             .await
-            .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?;
+            .map_err(RbacRoleAssignmentError::Statement)?;
         Ok(())
     }
 
@@ -597,10 +699,10 @@ where
                 values,
             ))
             .await
-            .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))?
+            .map_err(RbacRoleAssignmentError::Statement)?
             .map(|row| {
                 row.try_get("", column)
-                    .map_err(|error| RbacRoleAssignmentError::Database(error.to_string()))
+                    .map_err(RbacRoleAssignmentError::Statement)
             })
             .transpose()
     }
@@ -662,10 +764,11 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{
-        ensure_supported_backend, render_insert_sql, stale_role_permission_ids,
-        validate_builtin_role,
+        ConnectionRoleAssignmentWriter, RbacRoleAssignmentDbWriter, ensure_supported_backend,
+        render_insert_sql, stale_role_permission_ids, validate_builtin_role,
     };
-    use sea_orm::DbBackend;
+    use rustok_core::UserRole;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
     use uuid::Uuid;
 
     const ROLE_PERMISSION_INSERT: &str = "INSERT INTO role_permissions (id, role_id, permission_id) VALUES ({id}, {relation_role}, {permission}) ON CONFLICT (role_id, permission_id) DO NOTHING";
@@ -724,6 +827,253 @@ mod tests {
 
         assert!(validate_builtin_role(tenant_id, "admin", role_id, true).is_ok());
         assert!(validate_builtin_role(tenant_id, "admin", role_id, false).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn late_assignment_role_fence_preserves_driver_conflict() {
+        use super::*;
+        use rustok_core::resilience::retry::{
+            PostgresTransactionConflict, rollback_for_transaction_retry,
+        };
+
+        let db =
+            sea_orm::Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("rbac_assignment_retry_{}", Uuid::new_v4().simple());
+        let tenant = Uuid::new_v4();
+        let role = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL,
+                 slug TEXT NOT NULL, is_system BOOLEAN NOT NULL);
+             INSERT INTO {schema}.roles VALUES ('{role}', '{tenant}', 'admin', TRUE)"
+        ))
+        .await
+        .unwrap();
+
+        let holder = db.begin().await.unwrap();
+        holder
+            .execute_unprepared(&format!("SELECT id FROM {schema}.roles FOR UPDATE"))
+            .await
+            .unwrap();
+        let contender = db.begin().await.unwrap();
+        contender
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        let writer = ConnectionRoleAssignmentWriter { db: &contender };
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            writer.lock_assignment_role(tenant, &UserRole::Admin, role),
+        )
+        .await
+        .expect("late assignment fence must not wait")
+        .unwrap_err();
+        let RbacRoleAssignmentError::Statement(error) = error else {
+            panic!("driver failure must retain its original type");
+        };
+        assert_eq!(
+            PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+            Some(PostgresTransactionConflict::LockUnavailable)
+        );
+        assert!(
+            rollback_for_transaction_retry(contender, &error, 1)
+                .await
+                .unwrap()
+        );
+        holder.rollback().await.unwrap();
+
+        let retry = db.begin().await.unwrap();
+        retry
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        ConnectionRoleAssignmentWriter { db: &retry }
+            .lock_assignment_role(tenant, &UserRole::Admin, role)
+            .await
+            .unwrap();
+        retry.rollback().await.unwrap();
+
+        // FOR UPDATE NOWAIT does not prevent an implicit relation-lock
+        // wait. Reject ACCESS EXCLUSIVE before attempting the row query.
+        let holder = db.begin().await.unwrap();
+        holder.execute_unprepared(&format!("LOCK TABLE {schema}.roles IN ACCESS EXCLUSIVE MODE"))
+            .await.unwrap();
+        let contender = db.begin().await.unwrap();
+        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL lock_timeout = '8s'"))
+            .await.unwrap();
+        let writer = ConnectionRoleAssignmentWriter { db: &contender };
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            writer.lock_assignment_role(tenant, &UserRole::Admin, role),
+        ).await.expect("late assignment table fence must not wait").unwrap_err();
+        let RbacRoleAssignmentError::Statement(error) = error else {
+            panic!("driver failure must retain its original type");
+        };
+        assert_eq!(
+            PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+            Some(PostgresTransactionConflict::LockUnavailable)
+        );
+        contender.rollback().await.unwrap();
+        holder.rollback().await.unwrap();
+
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn bootstrap_rejects_suppressed_membership_and_grant_effects() {
+        use super::*;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT, slug TEXT, description TEXT, is_system BOOLEAN, UNIQUE (tenant_id, slug));
+             CREATE TABLE permissions (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT, action TEXT, description TEXT, UNIQUE (tenant_id, resource, action));
+             CREATE TABLE user_roles (id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL, UNIQUE (user_id, role_id));
+             CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL, UNIQUE (role_id, permission_id));
+             INSERT INTO users VALUES (X'{user}', X'{tenant}');",
+            user = user.simple(), tenant = tenant.simple(),
+        )).await.unwrap();
+        for (table, missing) in [
+            ("user_roles", "user role assignment"),
+            ("role_permissions", "exact role permission set"),
+        ] {
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared(&format!(
+                "CREATE TRIGGER suppress_insert BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;"
+            )).await.unwrap();
+            assert!(matches!(
+                RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant, user, UserRole::Manager).await,
+                Err(RbacRoleAssignmentError::MissingPersistedRecord(record)) if record == missing
+            ));
+            tx.rollback().await.unwrap();
+            assert!(
+                ConnectionRoleAssignmentWriter { db: &db }
+                    .find_role(tenant, "manager")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        let tx = db.begin().await.unwrap();
+        for _ in 0..2 {
+            RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant, user, UserRole::Manager)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let tx = db.begin().await.unwrap();
+        let stale_id = Uuid::new_v4();
+        let link_id = Uuid::new_v4();
+        tx.execute_unprepared(&format!(
+            "INSERT INTO permissions VALUES (X'{stale}', X'{tenant}', 'unknown', 'manage', NULL);
+             INSERT INTO role_permissions SELECT X'{link}', id, X'{stale}' FROM roles WHERE slug = 'manager';
+             CREATE TRIGGER suppress_delete BEFORE DELETE ON role_permissions BEGIN SELECT RAISE(IGNORE); END;",
+            stale = stale_id.simple(), tenant = tenant.simple(), link = link_id.simple(),
+        )).await.unwrap();
+        assert!(matches!(
+            RbacRoleAssignmentDbWriter::assign_role_permissions_on(
+                &tx,
+                tenant,
+                user,
+                UserRole::Manager
+            )
+            .await,
+            Err(RbacRoleAssignmentError::MissingPersistedRecord(
+                "exact role permission set"
+            ))
+        ));
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bootstrap_reuses_role_and_permission_winners_after_sqlite_parent_conflict() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let role_winner = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA recursive_triggers = OFF;
+             CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE roles (
+                 id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT,
+                 slug TEXT, description TEXT, is_system BOOLEAN,
+                 UNIQUE (tenant_id, slug)
+             );
+             CREATE TABLE permissions (
+                 id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT,
+                 action TEXT, description TEXT,
+                 UNIQUE (tenant_id, resource, action)
+             );
+             CREATE TABLE user_roles (
+                 id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL,
+                 UNIQUE (user_id, role_id)
+             );
+             CREATE TABLE role_permissions (
+                 id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL,
+                 UNIQUE (role_id, permission_id)
+             );
+             INSERT INTO users VALUES (X'{user}', X'{tenant}');",
+            user = user.simple(), tenant = tenant.simple(),
+        )).await.unwrap();
+
+        // Simulate a competing writer winning the natural key between the
+        // owner's initial lookup and INSERT. FAIL preserves the winner row
+        // while aborting the losing statement; the owner must read it back.
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER simulate_role_winner
+             BEFORE INSERT ON roles WHEN NEW.slug = 'manager'
+             BEGIN
+                 INSERT INTO roles (id, tenant_id, name, slug, description, is_system)
+                 VALUES (X'{role_winner}', NEW.tenant_id, NEW.name, NEW.slug,
+                         NEW.description, NEW.is_system);
+                 SELECT RAISE(FAIL, 'simulated concurrent role winner');
+             END;
+             CREATE TRIGGER simulate_permission_winner
+             BEFORE INSERT ON permissions
+             BEGIN
+                 INSERT INTO permissions (id, tenant_id, resource, action, description)
+                 VALUES (randomblob(16), NEW.tenant_id, NEW.resource, NEW.action, NEW.description);
+                 SELECT RAISE(FAIL, 'simulated concurrent permission winner');
+             END;"
+        )).await.unwrap();
+
+        RbacRoleAssignmentDbWriter::assign_role_permissions(
+            &db, tenant, user, UserRole::Manager,
+        ).await.unwrap();
+
+        let (persisted_role, is_system) = ConnectionRoleAssignmentWriter { db: &db }
+            .find_role(tenant, "manager").await.unwrap().unwrap();
+        assert_eq!(persisted_role, role_winner);
+        assert!(is_system);
+
+        let memberships: i64 = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM user_roles WHERE user_id = ?1",
+            vec![user.into()],
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+        let permissions: i64 = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM permissions".to_string(),
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+        let grants: i64 = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM role_permissions".to_string(),
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+
+        assert_eq!(memberships, 1);
+        assert!(permissions > 0);
+        assert_eq!(grants, permissions);
     }
 
     #[tokio::test]

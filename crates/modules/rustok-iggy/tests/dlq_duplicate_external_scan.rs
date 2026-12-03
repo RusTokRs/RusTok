@@ -216,6 +216,7 @@ fn external_test_config() -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name("duplicate-scan"),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

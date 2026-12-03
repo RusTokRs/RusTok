@@ -72,7 +72,42 @@ reject the new payload; never downgrade or remove the field. A rollback
 of the witness itself remains outside the trust model. See the
 [clock ADR](2026-11-25-jwt-clock-discontinuity.md).
 
-## Offline initialization and recovery
+## Sources of truth and ownership
+
+The independently administered witness owns the acknowledged authority revision and digest. Auth
+owns the complete ledger and validates both stores.
+
+## Invariants
+
+The exact successor is the only admissible new witness. A generation-only match cannot prove
+continuity after equal-generation writes.
+
+## Non-goals
+
+This contract cannot recover evidence discarded by simultaneous privileged rollback of every
+independent authority store.
+
+## Data, transaction, and concurrency boundary
+
+Use the documented witness/authority write protocol and accept only its exact recoverable
+intermediate state. Two database commits do not imply a distributed ACID transaction.
+
+## Context dimensions
+
+Bind configured database identity, revision, full authenticated ledger payload and the trusted
+operator role for initialization.
+
+## Events and projections
+
+Process state and operational metrics reflect admitted authority. They cannot reconstruct a
+missing witness.
+
+## Failure semantics
+
+Disagreement or missing provenance fences service. Use the explicit offline recovery path under
+operator authority.
+
+## Migration and cutover
 
 Stop every old host and operator writer and wait for the conservative lease
 window and any active drain. Provision an empty witness DB in a third
@@ -115,3 +150,17 @@ restore and TLS verification before deploying. Source regressions cover
 same-generation rollback, same-revision grant corruption, stale CAS,
 recovery preserving revocation and grants, refusal to lower revision and
 TLS policy. Compilation, regressions and promtool remain unrun.
+
+## Alternatives considered
+
+Generation-only records miss same-generation changes. A witness restored with its authority does
+not establish independent history.
+
+## Verification
+
+Exercise missing and stale witness, same-generation authority rollback, concurrent successors
+and interrupted writes using separate PostgreSQL databases.
+
+## Consequences
+
+Operations now depend on two independently recoverable authority stores and their availability.

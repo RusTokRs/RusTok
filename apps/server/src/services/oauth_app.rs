@@ -5,7 +5,7 @@ use crate::error::{Error, Result};
 use crate::models::oauth_apps::{self, ActiveModel as OAuthAppActiveModel, Entity as OAuthApps};
 use crate::models::oauth_authorization_codes::{self, ActiveModel as OAuthCodeActiveModel};
 use crate::models::oauth_consents::{
-    ActiveModel as OAuthConsentActiveModel, Entity as OAuthConsents,
+    self, ActiveModel as OAuthConsentActiveModel, Entity as OAuthConsents,
 };
 use crate::models::oauth_tokens::{self, Entity as OAuthTokens};
 use crate::models::{tenants, users};
@@ -16,7 +16,7 @@ use rustok_api::context::scope_matches;
 use rustok_core::{Rbac, UserRole};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
+    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::Expr,
 };
 use std::str::FromStr;
@@ -270,6 +270,95 @@ impl AuthorizationSession {
     }
 }
 
+/// Exact terminal effects for one app/user/tenant consent transition.
+/// Kept until the last owner write; never log this credential snapshot.
+pub(crate) struct ConsentSettlement {
+    tenant_id: Uuid,
+    app_id: Uuid,
+    user_id: Uuid,
+    tokens: Vec<oauth_tokens::Model>,
+    codes: Vec<oauth_authorization_codes::Model>,
+    consents: Vec<oauth_consents::Model>,
+    replacement: Option<oauth_consents::Model>,
+}
+
+impl ConsentSettlement {
+    /// Only browser approval may add the independently verified new code
+    /// after re-grant. Every other pending credential must remain retired.
+    async fn verify(&self, tx: &DatabaseTransaction, new_code: Option<Uuid>) -> Result<()> {
+        for batch in self.tokens.chunks(256) {
+            let actual = OAuthTokens::find()
+                .filter(oauth_tokens::Column::TenantId.eq(self.tenant_id))
+                .filter(oauth_tokens::Column::AppId.eq(self.app_id))
+                .filter(oauth_tokens::Column::UserId.eq(self.user_id))
+                .filter(oauth_tokens::Column::Id.is_in(batch.iter().map(|row| row.id)))
+                .order_by_asc(oauth_tokens::Column::Id)
+                .all(tx).await?;
+            if actual.as_slice() != batch {
+                return Err(Error::InternalServerError);
+            }
+        }
+        for batch in self.codes.chunks(256) {
+            let actual = oauth_authorization_codes::Entity::find()
+                .filter(oauth_authorization_codes::Column::TenantId.eq(self.tenant_id))
+                .filter(oauth_authorization_codes::Column::AppId.eq(self.app_id))
+                .filter(oauth_authorization_codes::Column::UserId.eq(self.user_id))
+                .filter(oauth_authorization_codes::Column::Id.is_in(batch.iter().map(|row| row.id)))
+                .order_by_asc(oauth_authorization_codes::Column::Id)
+                .all(tx).await?;
+            if actual.as_slice() != batch {
+                return Err(Error::InternalServerError);
+            }
+        }
+        for batch in self.consents.chunks(256) {
+            let actual = OAuthConsents::find()
+                .filter(oauth_consents::Column::TenantId.eq(self.tenant_id))
+                .filter(oauth_consents::Column::AppId.eq(self.app_id))
+                .filter(oauth_consents::Column::UserId.eq(self.user_id))
+                .filter(oauth_consents::Column::Id.is_in(batch.iter().map(|row| row.id)))
+                .order_by_asc(oauth_consents::Column::Id)
+                .all(tx).await?;
+            if actual.as_slice() != batch {
+                return Err(Error::InternalServerError);
+            }
+        }
+        if OAuthTokens::find()
+            .filter(oauth_tokens::Column::TenantId.eq(self.tenant_id))
+            .filter(oauth_tokens::Column::AppId.eq(self.app_id))
+            .filter(oauth_tokens::Column::UserId.eq(self.user_id))
+            .filter(oauth_tokens::Column::RevokedAt.is_null())
+            .select_only().column(oauth_tokens::Column::Id)
+            .into_tuple::<Uuid>().one(tx).await?.is_some()
+        {
+            return Err(Error::InternalServerError);
+        }
+        let mut unused = oauth_authorization_codes::Entity::find()
+            .filter(oauth_authorization_codes::Column::TenantId.eq(self.tenant_id))
+            .filter(oauth_authorization_codes::Column::AppId.eq(self.app_id))
+            .filter(oauth_authorization_codes::Column::UserId.eq(self.user_id))
+            .filter(oauth_authorization_codes::Column::UsedAt.is_null());
+        if let Some(id) = new_code {
+            unused = unused.filter(oauth_authorization_codes::Column::Id.ne(id));
+        }
+        if unused.select_only().column(oauth_authorization_codes::Column::Id)
+            .into_tuple::<Uuid>().one(tx).await?.is_some()
+        {
+            return Err(Error::InternalServerError);
+        }
+        let active = OAuthConsents::find()
+            .filter(oauth_consents::Column::TenantId.eq(self.tenant_id))
+            .filter(oauth_consents::Column::AppId.eq(self.app_id))
+            .filter(oauth_consents::Column::UserId.eq(self.user_id))
+            .filter(oauth_consents::Column::RevokedAt.is_null())
+            .limit(2).all(tx).await?;
+        match &self.replacement {
+            Some(expected) if active.as_slice() == std::slice::from_ref(expected) => Ok(()),
+            None if active.is_empty() => Ok(()),
+            _ => Err(Error::InternalServerError),
+        }
+    }
+}
+
 pub struct OAuthAppService;
 
 impl OAuthAppService {
@@ -284,7 +373,7 @@ impl OAuthAppService {
         let prepared = Self::prepare_app(tenant_id, input).await?;
         let tx = db.begin().await?;
         let result = Self::create_prepared_app_in_transaction(&tx, prepared).await?;
-        tx.commit().await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_app").await?;
         Ok(result)
     }
 
@@ -379,7 +468,7 @@ impl OAuthAppService {
             .map_err(|_| Error::InternalServerError)?
             .ok_or(Error::NotFound)?;
         let updated = Self::update_locked_app(&tx, app, input).await?;
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_app").await?;
         Ok(updated)
     }
 
@@ -536,7 +625,7 @@ impl OAuthAppService {
             .await?
             .ok_or(Error::NotFound)?;
         let result = Self::rotate_locked_secret(&tx, locked, prepared).await?;
-        tx.commit().await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "rotate_secret").await?;
         Ok(result)
     }
 
@@ -615,7 +704,7 @@ impl OAuthAppService {
             .ok_or(Error::NotFound)?;
 
         let updated = Self::revoke_locked_app(&tx, app).await?;
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_app").await?;
         Ok(updated)
     }
 
@@ -714,8 +803,67 @@ impl OAuthAppService {
         Ok(())
     }
 
-    /// Atomically admit and store one authorization code under the same app ->
-    /// user lock order used by exchange, consent grants and revocation.
+    /// Best-effort usage bookkeeping for a successful new token exchange.
+    /// The caller already holds the app row mutation fence. A statement
+    /// failure is isolated by a savepoint; an uncertain savepoint outcome
+    /// or unexpected app mutation must abort the outer credential transaction.
+    pub(crate) async fn record_exchange_usage(
+        tx: &DatabaseTransaction,
+        app: &oauth_apps::Model,
+        used_at: chrono::DateTime<chrono::FixedOffset>,
+    ) -> Result<()> {
+        // Never move the runtime-owned timestamp backwards.
+        if app.last_used_at.is_some_and(|previous| previous >= used_at) {
+            return Ok(());
+        }
+        let usage = tx.begin().await.map_err(|_| Error::InternalServerError)?;
+        let updated = async {
+            if usage.get_database_backend() == DbBackend::Postgres {
+                // The caller already holds owner locks. Do not wait on a
+                // late relation-mode upgrade for nonessential telemetry.
+                usage
+                    .execute_unprepared("LOCK TABLE oauth_apps IN ROW EXCLUSIVE MODE NOWAIT")
+                    .await?;
+            }
+            OAuthApps::update_many()
+                .col_expr(oauth_apps::Column::LastUsedAt, Expr::value(Some(used_at)))
+                .filter(oauth_apps::Column::Id.eq(app.id))
+                .filter(oauth_apps::Column::TenantId.eq(app.tenant_id))
+                .exec(&usage)
+                .await
+        }
+        .await;
+        let updated = match updated {
+            Ok(updated) => updated,
+            Err(_) => {
+                usage
+                    .rollback()
+                    .await
+                    .map_err(|_| Error::InternalServerError)?;
+                tracing::warn!(app_id = %app.id, tenant_id = %app.tenant_id, "OAuth exchange usage update rolled back");
+                return Ok(());
+            }
+        };
+        let mut expected = app.clone();
+        expected.last_used_at = Some(used_at);
+        let stored = OAuthApps::find_by_id(app.id)
+            .filter(oauth_apps::Column::TenantId.eq(app.tenant_id))
+            .one(&usage)
+            .await;
+        if updated.rows_affected != 1 || !matches!(stored, Ok(Some(row)) if row == expected) {
+            usage
+                .rollback()
+                .await
+                .map_err(|_| Error::InternalServerError)?;
+            return Err(Error::InternalServerError);
+        }
+        // Releasing the savepoint does not publish the telemetry; the
+        // parent transaction still owns every credential and usage effect.
+        usage.commit().await.map_err(|_| Error::InternalServerError)
+    }
+
+    /// Atomically admit and store one authorization code under the same
+    /// tenant -> app -> user lock order used by credential issuance.
     ///
     /// HTTP authorization preflight is advisory: app settings, the user's
     /// active status and third-party consent may change before this insert.
@@ -734,12 +882,17 @@ impl OAuthAppService {
         clock()?;
         rustok_auth::application_clock::admit_now(db).await?;
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
+        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+            return Err(Error::Unauthorized(
+                "OAuth tenant is inactive or unavailable".to_string(),
+            ));
+        }
         let app = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
             .await
             .map_err(|_| Error::InternalServerError)?
             .filter(|app| app.is_active())
             .ok_or(Error::NotFound)?;
-        if !app.supports_grant_type("authorization_code") || app.app_type == "service" {
+        if !app.supports_grant_type("authorization_code") {
             return Err(Error::BadRequest(
                 "OAuth application does not allow authorization-code grants".to_string(),
             ));
@@ -796,7 +949,8 @@ impl OAuthAppService {
             rustok_auth::application_clock::decision_time(verified, clock()?)?,
         )?;
 
-        let consent_id = if app.requires_user_consent() {
+        let mut consent_settlement = None;
+        let expected_consent = if app.requires_user_consent() {
             let consent = OAuthConsents::find_active_consent(&tx, app_id, user.id, tenant_id)
                 .await
                 .map_err(|_| Error::InternalServerError)?;
@@ -820,7 +974,7 @@ impl OAuthAppService {
                 let verified = rustok_auth::application_clock::verified_now(&tx).await?;
                 let now = rustok_auth::application_clock::decision_time(verified, clock()?)?;
                 subject.ensure_live(&session, now)?;
-                Self::grant_consent_in_transaction(
+                consent_settlement = Some(Self::grant_consent_in_transaction(
                     &tx,
                     app_id,
                     user.id,
@@ -834,19 +988,25 @@ impl OAuthAppService {
                         "OAuth consent changed concurrently; retry the operation".to_string(),
                     ),
                     GrantConsentAttempt::Fatal(error) => error,
-                })?;
+                })?);
             }
             // Capture the exact active identity after any confirmed re-grant.
             // The existing app and subject locks serialize canonical writers.
             let consent = OAuthConsents::find_active_consent(&tx, app_id, user.id, tenant_id)
                 .await
                 .map_err(|_| Error::InternalServerError)?
-                .ok_or_else(|| Error::Unauthorized("OAuth consent is no longer active".to_string()))?;
-            let granted = consent.scopes_list().map_err(|_| Error::InternalServerError)?;
+                .ok_or_else(|| {
+                    Error::Unauthorized("OAuth consent is no longer active".to_string())
+                })?;
+            let granted = consent
+                .scopes_list()
+                .map_err(|_| Error::InternalServerError)?;
             if !scopes.iter().all(|scope| scope_matches(&granted, scope)) {
-                return Err(Error::Unauthorized("OAuth consent no longer covers requested scopes".to_string()));
+                return Err(Error::Unauthorized(
+                    "OAuth consent no longer covers requested scopes".to_string(),
+                ));
             }
-            Some(consent.id)
+            Some(consent)
         } else {
             None
         };
@@ -866,39 +1026,92 @@ impl OAuthAppService {
         let expires_at = now
             .checked_add_signed(chrono::Duration::minutes(10))
             .ok_or(Error::InternalServerError)?;
-        let stored = OAuthCodeActiveModel {
-            id: Set(Uuid::new_v4()),
-            app_id: Set(app_id),
-            user_id: Set(user.id),
-            tenant_id: Set(tenant_id),
-            code_hash: Set(code_hash),
-            consent_id: Set(consent_id),
-            redirect_uri: Set(redirect_uri),
-            scopes: Set(serde_json::to_value(&scopes).map_err(|_| Error::InternalServerError)?),
-            code_challenge: Set(code_challenge),
-            code_challenge_method: Set("S256".to_string()),
-            expires_at: Set(expires_at.into()),
+        // Construct the exact intended code independently of INSERT RETURNING.
+        let expected = oauth_authorization_codes::Model {
+            id: Uuid::new_v4(),
+            app_id,
+            user_id: user.id,
+            tenant_id,
+            code_hash,
+            consent_id: expected_consent.as_ref().map(|consent| consent.id),
+            redirect_uri,
+            scopes: serde_json::to_value(&scopes).map_err(|_| Error::InternalServerError)?,
+            code_challenge,
+            code_challenge_method: "S256".to_string(),
+            expires_at: super::auth_lifecycle::recovery_persisted_timestamp(&tx, expires_at)
+                .map_err(|_| Error::InternalServerError)?,
+            used_at: None,
+            created_at: super::auth_lifecycle::recovery_persisted_timestamp(&tx, now)
+                .map_err(|_| Error::InternalServerError)?,
+        };
+        OAuthCodeActiveModel {
+            id: Set(expected.id),
+            app_id: Set(expected.app_id),
+            user_id: Set(expected.user_id),
+            tenant_id: Set(expected.tenant_id),
+            code_hash: Set(expected.code_hash.clone()),
+            consent_id: Set(expected.consent_id),
+            redirect_uri: Set(expected.redirect_uri.clone()),
+            scopes: Set(expected.scopes.clone()),
+            code_challenge: Set(expected.code_challenge.clone()),
+            code_challenge_method: Set(expected.code_challenge_method.clone()),
+            expires_at: Set(expected.expires_at),
             used_at: Set(None),
-            created_at: Set(now.into()),
+            created_at: Set(expected.created_at),
         }
         .insert(&tx)
         .await
         .map_err(|_| Error::InternalServerError)?;
+        // Reobserve the exact code and its previously fenced authority after
+        // all writes. An INSERT result cannot attest AFTER-trigger effects.
+        let stored = oauth_authorization_codes::Entity::find_by_id(expected.id)
+            .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
+            .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
+            .filter(oauth_authorization_codes::Column::UserId.eq(user.id))
+            .one(&tx).await?;
+        let settled_app = OAuthApps::find_by_id(app_id)
+            .filter(oauth_apps::Column::TenantId.eq(tenant_id))
+            .one(&tx).await?;
+        let settled_user = users::Entity::find_by_id(user.id)
+            .filter(users::Column::TenantId.eq(tenant_id))
+            .one(&tx).await?;
+        let settled_session = crate::models::sessions::Entity::find_by_id(session.id)
+            .filter(crate::models::sessions::Column::TenantId.eq(tenant_id))
+            .filter(crate::models::sessions::Column::UserId.eq(user.id))
+            .one(&tx).await?;
+        if stored.as_ref() != Some(&expected)
+            || settled_app.as_ref() != Some(&app)
+            || settled_user.as_ref() != Some(&user)
+            || settled_session.as_ref() != Some(&session)
+        {
+            return Err(Error::InternalServerError);
+        }
+        if let Some(consent) = expected_consent.as_ref() {
+            let settled = OAuthConsents::find_active_consent(&tx, app_id, user.id, tenant_id)
+                .await?;
+            if settled.as_ref() != Some(consent) {
+                return Err(Error::InternalServerError);
+            }
+        }
+        if let Some(receipt) = consent_settlement.as_ref() {
+            receipt.verify(&tx, Some(expected.id)).await?;
+        }
         // Recheck immediately before attempting commit; a slow code write
         // must not pass a stale authorization decision. The session stays locked.
         let verified = rustok_auth::application_clock::verified_now(&tx).await?;
         let now = rustok_auth::application_clock::decision_time(verified, clock()?)?;
         subject.ensure_live(&session, now)?;
-        if !stored.is_active_at(now) {
+        if !expected.is_active_at(now) {
             return Err(Error::Unauthorized(
                 "OAuth authorization code expired before commit".to_string(),
             ));
         }
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "generate_authorization_code")
+            .await?;
         // A committed code cannot be rolled back after acknowledgement.
         // Refuse publication if the clock fence closed or the code expired.
         rustok_auth::application_clock::check_local()?;
-        if !stored.is_active_at(clock()?) {
+        if !expected.is_active_at(clock()?) {
             return Err(Error::Unauthorized(
                 "OAuth authorization code expired before response".to_string(),
             ));
@@ -977,6 +1190,11 @@ impl OAuthAppService {
         authenticated_app: Option<&oauth_apps::Model>,
     ) -> Result<()> {
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
+        // A hidden token is not an unknown token. Apply the same deny-filtering
+        // policy as the family writer before the RFC 7009 target lookup.
+        if tx.get_database_backend() == DbBackend::Postgres {
+            tx.execute_unprepared("SET LOCAL row_security = off").await?;
+        }
         // Acquire the same app-row fence as refresh rotation and token issuance
         // BEFORE reading the revocation target. Otherwise a refresh can commit
         // its replacement after this lookup but before the family update.
@@ -1020,19 +1238,18 @@ impl OAuthAppService {
                 Some(user_id) => family_scope.add(oauth_tokens::Column::UserId.eq(user_id)),
                 None => family_scope.add(oauth_tokens::Column::UserId.is_null()),
             };
-            OAuthTokens::update_many()
-                .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
-                .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now))
-                .filter(family_scope)
-                // A repeated RFC 7009 request must not rewrite the original
-                // revocation timestamp of an already-invalid family member.
-                .filter(oauth_tokens::Column::RevokedAt.is_null())
-                .exec(&tx)
-                .await
-                .map_err(|_| Error::InternalServerError)?;
+            // The shared writer preserves terminal timestamps and never
+            // waits for a later token row or relation while holding the app.
+            crate::services::oauth_token_service::revoke_oauth_token_scope_in_tx(
+                &tx,
+                family_scope,
+                now,
+            )
+            .await?;
         }
 
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_token_by_hash_inner")
+            .await?;
         // Per RFC 7009: always succeed even if token not found.
         Ok(())
     }
@@ -1063,16 +1280,8 @@ impl OAuthAppService {
         }
     }
 
-    /// Grant user consent for an application, replacing any previously
-    /// consented scope set with exactly the approved one.
-    ///
-    /// Re-granting after a revoke revives the soft-deleted consent row in
-    /// place instead of inserting a second row: with the historical full
-    /// unique index that insert failed forever (the index is now partial
-    /// over active rows, and revive-in-place keeps a single row per
-    /// (app, user, tenant) regardless). Scope narrowing is possible by
-    /// re-granting a narrower set; the previous merge-only behavior made
-    /// consent monotonically grow.
+    /// Grant consent through the same strict owner path used by direct callers.
+    /// Re-granting retires the old grant and creates a fresh consent UUID.
     pub async fn grant_consent(
         db: &DatabaseConnection,
         app_id: Uuid,
@@ -1080,114 +1289,130 @@ impl OAuthAppService {
         tenant_id: Uuid,
         scopes: Vec<String>,
     ) -> Result<()> {
-        if scopes.is_empty() {
-            return Err(Error::BadRequest(
-                "OAuth consent must include at least one scope".to_string(),
-            ));
-        }
-
-        let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
-        // Keep the same lock order as token issuance and consent revocation.
-        // This serializes concurrent grants and prevents consent from being
-        // created after either the app or subject has become inactive.
-        let app = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
-            .await
-            .map_err(|_| Error::InternalServerError)?
-            .filter(|app| app.is_active())
-            .ok_or(Error::NotFound)?;
-        lock_oauth_user_for_mutation(&tx, user_id, tenant_id)
-            .await
-            .map_err(|_| Error::InternalServerError)?
-            .filter(|user| user.is_active())
-            .ok_or_else(|| {
-                Error::Unauthorized("OAuth consent subject is missing or inactive".to_string())
-            })?;
-
-        let app_scopes = app.scopes_list();
-        if scopes
-            .iter()
-            .any(|scope| !scope_matches(&app_scopes, scope))
-        {
-            return Err(Error::BadRequest(
-                "Requested scopes exceed the application's registered scopes".to_string(),
-            ));
-        }
-
-        let scopes_json = serde_json::to_value(&scopes).map_err(|_| Error::InternalServerError)?;
-        let now = rustok_auth::application_clock::verified_now(&tx).await?;
-        Self::grant_consent_in_transaction(&tx, app_id, user_id, tenant_id, &scopes_json, now)
-            .await
-            .map_err(|attempt| match attempt {
-                GrantConsentAttempt::UniqueRace => Error::Conflict(
-                    "OAuth consent changed concurrently; retry the operation".to_string(),
-                ),
-                GrantConsentAttempt::Fatal(error) => error,
-            })?;
-        rustok_auth::application_clock::verified_now(&tx).await?;
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
-        Ok(())
+        Self::grant_consent_strict(db, app_id, user_id, tenant_id, scopes).await
     }
 
     /// Replace the active grant with a fresh consent identity on a caller-owned
     /// transaction. Strict admin paths first
     /// lock the app and subject rows, then call this helper so a grant cannot
     /// commit against a client/user that became inactive during validation.
-    pub(crate) async fn grant_consent_in_transaction<C>(
-        db: &C,
+    pub(crate) async fn grant_consent_in_transaction(
+        db: &DatabaseTransaction,
         app_id: Uuid,
         user_id: Uuid,
         tenant_id: Uuid,
         scopes_json: &serde_json::Value,
         now: chrono::DateTime<Utc>,
-    ) -> std::result::Result<(), GrantConsentAttempt>
-    where
-        C: ConnectionTrait,
-    {
-        // Every grant is a new identity, including an identical scope
-        // re-grant. Never select or resurrect a terminal consent row.
-        // Invalidate residual credentials even when no active consent exists:
-        // older writers or cleanup may have left historical rows behind.
-        OAuthTokens::update_many()
-            .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
-            .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now))
-            .filter(oauth_tokens::Column::AppId.eq(app_id))
-            .filter(oauth_tokens::Column::UserId.eq(user_id))
-            .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
-            .filter(oauth_tokens::Column::RevokedAt.is_null())
-            .exec(db)
-            .await
-            .map_err(GrantConsentAttempt::classify)?;
-        oauth_authorization_codes::Entity::update_many()
-            .col_expr(oauth_authorization_codes::Column::UsedAt, Expr::value(now))
-            .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
-            .filter(oauth_authorization_codes::Column::UserId.eq(user_id))
-            .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
-            .filter(oauth_authorization_codes::Column::UsedAt.is_null())
-            .exec(db)
-            .await
-            .map_err(GrantConsentAttempt::classify)?;
-        OAuthConsents::update_many()
-            .col_expr(oauth_consents::Column::RevokedAt, Expr::value(now))
-            .filter(oauth_consents::Column::AppId.eq(app_id))
-            .filter(oauth_consents::Column::UserId.eq(user_id))
-            .filter(oauth_consents::Column::TenantId.eq(tenant_id))
-            .filter(oauth_consents::Column::RevokedAt.is_null())
-            .exec(db)
-            .await
-            .map_err(GrantConsentAttempt::classify)?;
+    ) -> std::result::Result<ConsentSettlement, GrantConsentAttempt> {
+        // Every grant is a new identity, including an identical re-grant.
+        // Lock all old credentials before the first write.
+        crate::services::oauth_token_service::lock_bulk_oauth_credentials(
+            db, tenant_id,
+            crate::services::oauth_token_service::BulkOAuthRevocationScope::Consent { app_id, user_id },
+        ).await.map_err(|error| GrantConsentAttempt::Fatal(Error::Database(error)))?;
+        let mut receipt = Self::retire_consent_scope(db, app_id, user_id, tenant_id, now)
+            .await.map_err(GrantConsentAttempt::Fatal)?;
+        let granted_at = super::auth_lifecycle::recovery_persisted_timestamp(db, now)
+            .map_err(|_| GrantConsentAttempt::Fatal(Error::InternalServerError))?;
+        let expected = oauth_consents::Model {
+            id: Uuid::new_v4(),
+            app_id, user_id, tenant_id,
+            scopes: scopes_json.clone(),
+            granted_at,
+            revoked_at: None,
+        };
         OAuthConsentActiveModel {
-            id: Set(Uuid::new_v4()),
+            id: Set(expected.id),
             app_id: Set(app_id),
             user_id: Set(user_id),
             tenant_id: Set(tenant_id),
-            scopes: Set(scopes_json.clone()),
-            granted_at: Set(now.into()),
+            scopes: Set(expected.scopes.clone()),
+            granted_at: Set(expected.granted_at),
             revoked_at: Set(None),
         }
-        .insert(db)
-        .await
-        .map_err(GrantConsentAttempt::classify)?;
-        Ok(())
+        .insert(db).await.map_err(GrantConsentAttempt::classify)?;
+        receipt.replacement = Some(expected);
+        receipt.verify(db, None).await.map_err(GrantConsentAttempt::Fatal)?;
+        Ok(receipt)
+    }
+
+    /// The caller owns the app/user fences and prelocked credential scope.
+    /// Snapshot all three target sets before any mutation, then apply their
+    /// exact terminal markers. Never silently delete or rewrite old evidence.
+    async fn retire_consent_scope(
+        tx: &DatabaseTransaction,
+        app_id: Uuid,
+        user_id: Uuid,
+        tenant_id: Uuid,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<ConsentSettlement> {
+        let at = super::auth_lifecycle::recovery_persisted_timestamp(tx, now)
+            .map_err(|_| Error::InternalServerError)?;
+        let mut tokens = OAuthTokens::find()
+            .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
+            .filter(oauth_tokens::Column::AppId.eq(app_id))
+            .filter(oauth_tokens::Column::UserId.eq(user_id))
+            .filter(oauth_tokens::Column::RevokedAt.is_null())
+            .order_by_asc(oauth_tokens::Column::Id)
+            .all(tx).await?;
+        for row in &mut tokens {
+            row.revoked_at = Some(at);
+            row.updated_at = at;
+        }
+        let mut codes = oauth_authorization_codes::Entity::find()
+            .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
+            .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
+            .filter(oauth_authorization_codes::Column::UserId.eq(user_id))
+            .filter(oauth_authorization_codes::Column::UsedAt.is_null())
+            .order_by_asc(oauth_authorization_codes::Column::Id)
+            .all(tx).await?;
+        for row in &mut codes {
+            row.used_at = Some(at);
+        }
+        let mut consents = OAuthConsents::find()
+            .filter(oauth_consents::Column::TenantId.eq(tenant_id))
+            .filter(oauth_consents::Column::AppId.eq(app_id))
+            .filter(oauth_consents::Column::UserId.eq(user_id))
+            .filter(oauth_consents::Column::RevokedAt.is_null())
+            .order_by_asc(oauth_consents::Column::Id)
+            .all(tx).await?;
+        for row in &mut consents {
+            row.revoked_at = Some(at);
+        }
+        let updated = OAuthTokens::update_many()
+            .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(at))
+            .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(at))
+            .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
+            .filter(oauth_tokens::Column::AppId.eq(app_id))
+            .filter(oauth_tokens::Column::UserId.eq(user_id))
+            .filter(oauth_tokens::Column::RevokedAt.is_null())
+            .exec(tx).await?;
+        if updated.rows_affected != tokens.len() as u64 {
+            return Err(Error::InternalServerError);
+        }
+        let updated = oauth_authorization_codes::Entity::update_many()
+            .col_expr(oauth_authorization_codes::Column::UsedAt, Expr::value(at))
+            .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
+            .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
+            .filter(oauth_authorization_codes::Column::UserId.eq(user_id))
+            .filter(oauth_authorization_codes::Column::UsedAt.is_null())
+            .exec(tx).await?;
+        if updated.rows_affected != codes.len() as u64 {
+            return Err(Error::InternalServerError);
+        }
+        let updated = OAuthConsents::update_many()
+            .col_expr(oauth_consents::Column::RevokedAt, Expr::value(at))
+            .filter(oauth_consents::Column::TenantId.eq(tenant_id))
+            .filter(oauth_consents::Column::AppId.eq(app_id))
+            .filter(oauth_consents::Column::UserId.eq(user_id))
+            .filter(oauth_consents::Column::RevokedAt.is_null())
+            .exec(tx).await?;
+        if updated.rows_affected != consents.len() as u64 {
+            return Err(Error::InternalServerError);
+        }
+        Ok(ConsentSettlement {
+            tenant_id, app_id, user_id, tokens, codes, consents, replacement: None,
+        })
     }
 
     /// Revoke user consent for an application (and optionally tokens)
@@ -1211,7 +1436,7 @@ impl OAuthAppService {
             .map_err(|_| Error::InternalServerError)?
             .ok_or(Error::NotFound)?;
         Self::revoke_locked_user_consent(&tx, app_id, user_id, tenant_id).await?;
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_consent").await?;
         Ok(())
     }
 
@@ -1227,62 +1452,22 @@ impl OAuthAppService {
         crate::services::oauth_token_service::lock_bulk_oauth_credentials(
             tx,
             tenant_id,
-            crate::services::oauth_token_service::BulkOAuthRevocationScope::Consent { app_id, user_id },
+            crate::services::oauth_token_service::BulkOAuthRevocationScope::Consent {
+                app_id,
+                user_id,
+            },
         )
         .await?;
-        let consent = OAuthConsents::find_active_consent(tx, app_id, user_id, tenant_id)
-            .await?;
-
         let now = rustok_auth::application_clock::verified_now(tx).await?;
-
-        if let Some(c) = consent {
-            let mut active: OAuthConsentActiveModel = c.into();
-            active.revoked_at = Set(Some(now.into()));
-            active
-                .update(tx)
-                .await?;
-        }
-
-        // Revoke all access and refresh tokens for this user and app.
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-        let revoked_tokens = oauth_tokens::Entity::update_many()
-            .col_expr(
-                oauth_tokens::Column::RevokedAt,
-                sea_orm::sea_query::Expr::value(now),
-            )
-            .col_expr(
-                oauth_tokens::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::value(now),
-            )
-            .filter(
-                sea_orm::Condition::all()
-                    .add(oauth_tokens::Column::AppId.eq(app_id))
-                    .add(oauth_tokens::Column::UserId.eq(user_id))
-                    .add(oauth_tokens::Column::TenantId.eq(tenant_id))
-                    .add(oauth_tokens::Column::RevokedAt.is_null()),
-            )
-            .exec(tx)
-            .await?;
-
-        crate::models::oauth_authorization_codes::Entity::update_many()
-            .col_expr(
-                crate::models::oauth_authorization_codes::Column::UsedAt,
-                sea_orm::sea_query::Expr::value(now),
-            )
-            .filter(crate::models::oauth_authorization_codes::Column::AppId.eq(app_id))
-            .filter(crate::models::oauth_authorization_codes::Column::UserId.eq(user_id))
-            .filter(crate::models::oauth_authorization_codes::Column::TenantId.eq(tenant_id))
-            .filter(crate::models::oauth_authorization_codes::Column::UsedAt.is_null())
-            .exec(tx)
-            .await?;
+        let receipt = Self::retire_consent_scope(tx, app_id, user_id, tenant_id, now).await?;
+        receipt.verify(tx, None).await?;
         tracing::debug!(
             app_id = %app_id,
             user_id = %user_id,
             tenant_id = %tenant_id,
-            revoked_tokens = revoked_tokens.rows_affected,
+            revoked_tokens = receipt.tokens.len(),
             "Revoked OAuth token family after consent revocation"
         );
-
         Ok(())
     }
 }
@@ -1464,10 +1649,7 @@ pub async fn sync_app_connections(
         revoke_oauth_app_credentials(&tx, current_app.id, tenant_id, now.clone()).await?;
     }
 
-    tx.commit().await.map_err(|error| {
-        tracing::error!(%error, %tenant_id, "Failed to commit OAuth manifest reconciliation");
-        Error::InternalServerError
-    })?;
+    crate::services::auth_lifecycle::commit_auth_transaction(tx, "sync_app_connections").await?;
     Ok(())
 }
 
@@ -1531,72 +1713,188 @@ where
     }
 }
 
-async fn revoke_oauth_app_credentials<C>(
-    db: &C,
+/// Exact retirement receipt for all outstanding credentials owned by one app.
+/// The caller keeps the app mutation fence and credential prelocks until commit.
+struct OAuthAppRevocationSettlement {
+    tenant_id: Uuid,
+    app_id: Uuid,
+    tokens: Vec<oauth_tokens::Model>,
+    codes: Vec<oauth_authorization_codes::Model>,
+    consents: Vec<oauth_consents::Model>,
+}
+
+impl OAuthAppRevocationSettlement {
+    async fn verify(&self, tx: &DatabaseTransaction) -> Result<()> {
+        for batch in self.tokens.chunks(256) {
+            let actual = OAuthTokens::find()
+                .filter(oauth_tokens::Column::TenantId.eq(self.tenant_id))
+                .filter(oauth_tokens::Column::AppId.eq(self.app_id))
+                .filter(oauth_tokens::Column::Id.is_in(batch.iter().map(|row| row.id)))
+                .order_by_asc(oauth_tokens::Column::Id)
+                .all(tx)
+                .await?;
+            if actual.as_slice() != batch {
+                return Err(Error::InternalServerError);
+            }
+        }
+        for batch in self.codes.chunks(256) {
+            let actual = oauth_authorization_codes::Entity::find()
+                .filter(oauth_authorization_codes::Column::TenantId.eq(self.tenant_id))
+                .filter(oauth_authorization_codes::Column::AppId.eq(self.app_id))
+                .filter(oauth_authorization_codes::Column::Id.is_in(batch.iter().map(|row| row.id)))
+                .order_by_asc(oauth_authorization_codes::Column::Id)
+                .all(tx)
+                .await?;
+            if actual.as_slice() != batch {
+                return Err(Error::InternalServerError);
+            }
+        }
+        for batch in self.consents.chunks(256) {
+            let actual = OAuthConsents::find()
+                .filter(oauth_consents::Column::TenantId.eq(self.tenant_id))
+                .filter(oauth_consents::Column::AppId.eq(self.app_id))
+                .filter(oauth_consents::Column::Id.is_in(batch.iter().map(|row| row.id)))
+                .order_by_asc(oauth_consents::Column::Id)
+                .all(tx)
+                .await?;
+            if actual.as_slice() != batch {
+                return Err(Error::InternalServerError);
+            }
+        }
+
+        let live_token = OAuthTokens::find()
+            .filter(oauth_tokens::Column::TenantId.eq(self.tenant_id))
+            .filter(oauth_tokens::Column::AppId.eq(self.app_id))
+            .filter(oauth_tokens::Column::RevokedAt.is_null())
+            .select_only()
+            .column(oauth_tokens::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(tx)
+            .await?
+            .is_some();
+        let unused_code = oauth_authorization_codes::Entity::find()
+            .filter(oauth_authorization_codes::Column::TenantId.eq(self.tenant_id))
+            .filter(oauth_authorization_codes::Column::AppId.eq(self.app_id))
+            .filter(oauth_authorization_codes::Column::UsedAt.is_null())
+            .select_only()
+            .column(oauth_authorization_codes::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(tx)
+            .await?
+            .is_some();
+        let active_consent = OAuthConsents::find()
+            .filter(oauth_consents::Column::TenantId.eq(self.tenant_id))
+            .filter(oauth_consents::Column::AppId.eq(self.app_id))
+            .filter(oauth_consents::Column::RevokedAt.is_null())
+            .select_only()
+            .column(oauth_consents::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(tx)
+            .await?
+            .is_some();
+        if live_token || unused_code || active_consent {
+            return Err(Error::InternalServerError);
+        }
+        Ok(())
+    }
+}
+
+/// Retire every outstanding app credential in the same app-locked transaction
+/// as the policy/lifecycle mutation. A successful UPDATE count is necessary
+/// but not sufficient: triggers may suppress, rewrite or delete the target rows.
+async fn revoke_oauth_app_credentials(
+    db: &DatabaseTransaction,
     app_id: Uuid,
     tenant_id: Uuid,
     now: chrono::DateTime<Utc>,
-) -> Result<()>
-where
-    C: ConnectionTrait,
-{
+) -> Result<()> {
     crate::services::oauth_token_service::lock_bulk_oauth_credentials(
-        db, tenant_id, crate::services::oauth_token_service::BulkOAuthRevocationScope::Application(app_id),
-    ).await.map_err(|error| {
+        db,
+        tenant_id,
+        crate::services::oauth_token_service::BulkOAuthRevocationScope::Application(app_id),
+    )
+    .await
+    .map_err(|error| {
         tracing::error!(%error, %tenant_id, %app_id, "Failed to prelock OAuth app credentials");
         Error::InternalServerError
     })?;
-    OAuthTokens::update_many()
-        .col_expr(
-            oauth_tokens::Column::RevokedAt,
-            Expr::value(Some(now.clone())),
-        )
-        .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now.clone()))
+
+    let at = super::auth_lifecycle::recovery_persisted_timestamp(db, now)
+        .map_err(|_| Error::InternalServerError)?;
+    let mut tokens = OAuthTokens::find()
+        .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
+        .filter(oauth_tokens::Column::AppId.eq(app_id))
+        .filter(oauth_tokens::Column::RevokedAt.is_null())
+        .order_by_asc(oauth_tokens::Column::Id)
+        .all(db)
+        .await?;
+    for row in &mut tokens {
+        row.revoked_at = Some(at.clone());
+        row.updated_at = at.clone();
+    }
+    let mut codes = oauth_authorization_codes::Entity::find()
+        .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
+        .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
+        .filter(oauth_authorization_codes::Column::UsedAt.is_null())
+        .order_by_asc(oauth_authorization_codes::Column::Id)
+        .all(db)
+        .await?;
+    for row in &mut codes {
+        row.used_at = Some(at.clone());
+    }
+    let mut consents = OAuthConsents::find()
+        .filter(oauth_consents::Column::TenantId.eq(tenant_id))
+        .filter(oauth_consents::Column::AppId.eq(app_id))
+        .filter(oauth_consents::Column::RevokedAt.is_null())
+        .order_by_asc(oauth_consents::Column::Id)
+        .all(db)
+        .await?;
+    for row in &mut consents {
+        row.revoked_at = Some(at.clone());
+    }
+
+    let receipt = OAuthAppRevocationSettlement {
+        tenant_id,
+        app_id,
+        tokens,
+        codes,
+        consents,
+    };
+    let updated = OAuthTokens::update_many()
+        .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(Some(at.clone())))
+        .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(at.clone()))
         .filter(oauth_tokens::Column::AppId.eq(app_id))
         .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
         .exec(db)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %tenant_id, %app_id, "Failed to revoke OAuth app tokens");
-            Error::InternalServerError
-        })?;
+        .await?;
+    if updated.rows_affected != receipt.tokens.len() as u64 {
+        return Err(Error::InternalServerError);
+    }
 
-    OAuthConsents::update_many()
-        .col_expr(
-            crate::models::oauth_consents::Column::RevokedAt,
-            Expr::value(Some(now.clone())),
-        )
-        .filter(crate::models::oauth_consents::Column::AppId.eq(app_id))
-        .filter(crate::models::oauth_consents::Column::TenantId.eq(tenant_id))
-        .filter(crate::models::oauth_consents::Column::RevokedAt.is_null())
+    let updated = oauth_authorization_codes::Entity::update_many()
+        .col_expr(oauth_authorization_codes::Column::UsedAt, Expr::value(at.clone()))
+        .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
+        .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
+        .filter(oauth_authorization_codes::Column::UsedAt.is_null())
         .exec(db)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %tenant_id, %app_id, "Failed to revoke OAuth app consents");
-            Error::InternalServerError
-        })?;
+        .await?;
+    if updated.rows_affected != receipt.codes.len() as u64 {
+        return Err(Error::InternalServerError);
+    }
 
-    crate::models::oauth_authorization_codes::Entity::update_many()
-        .col_expr(
-            crate::models::oauth_authorization_codes::Column::UsedAt,
-            Expr::value(now),
-        )
-        .filter(crate::models::oauth_authorization_codes::Column::AppId.eq(app_id))
-        .filter(crate::models::oauth_authorization_codes::Column::TenantId.eq(tenant_id))
-        .filter(crate::models::oauth_authorization_codes::Column::UsedAt.is_null())
+    let updated = OAuthConsents::update_many()
+        .col_expr(oauth_consents::Column::RevokedAt, Expr::value(Some(at)))
+        .filter(oauth_consents::Column::AppId.eq(app_id))
+        .filter(oauth_consents::Column::TenantId.eq(tenant_id))
+        .filter(oauth_consents::Column::RevokedAt.is_null())
         .exec(db)
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                %error,
-                %tenant_id,
-                %app_id,
-                "Failed to invalidate OAuth app authorization codes"
-            );
-            Error::InternalServerError
-        })?;
+        .await?;
+    if updated.rows_affected != receipt.consents.len() as u64 {
+        return Err(Error::InternalServerError);
+    }
 
+    receipt.verify(db).await?;
     Ok(())
 }
 
@@ -1861,8 +2159,8 @@ async fn upsert_first_party_app(
     Ok(())
 }
 
-async fn update_first_party_app_from_manifest<C>(
-    db: &C,
+async fn update_first_party_app_from_manifest(
+    db: &DatabaseTransaction,
     app: &oauth_apps::Model,
     tenant_id: Uuid,
     slug: &str,
@@ -1872,10 +2170,7 @@ async fn update_first_party_app_from_manifest<C>(
     scopes: &[String],
     grant_types: &[String],
     granted_permissions: &[String],
-) -> Result<()>
-where
-    C: ConnectionTrait,
-{
+) -> Result<()> {
     ensure_manifest_app_ownership(app, slug, "first_party")?;
     if oauth_app_policy_changed(app, redirect_uris, scopes, grant_types, granted_permissions) {
         revoke_oauth_app_credentials(db, app.id, tenant_id, Utc::now()).await?;
@@ -3380,7 +3675,9 @@ mod tests {
         assert_eq!(pending.app_id, app.id);
         assert_eq!(pending.user_id, user.id);
         let consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
-            .await.expect("load consent").expect("active grant");
+            .await
+            .expect("load consent")
+            .expect("active grant");
         assert_eq!(pending.consent_id, Some(consent.id));
         assert!(pending.used_at.is_none());
 
@@ -3407,13 +3704,38 @@ mod tests {
             .await
             .expect("renew consent");
         let _another_code = issue().await.expect("admit code after re-consent");
+        let mut inactive_tenant: tenants::ActiveModel = tenant.clone().into();
+        inactive_tenant.is_active = Set(false);
+        inactive_tenant
+            .update(&db)
+            .await
+            .expect("deactivate tenant");
+        assert!(matches!(issue().await, Err(Error::Unauthorized(_))));
+        for result in [
+            OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone())
+                .await,
+            OAuthAppService::grant_consent(&db, app.id, user.id, tenant.id, scopes.clone()).await,
+        ] {
+            assert!(matches!(result, Err(Error::Unauthorized(_))));
+        }
+        let mut active_tenant: tenants::ActiveModel = tenant.clone().into();
+        active_tenant.is_active = Set(true);
+        active_tenant.update(&db).await.expect("reactivate tenant");
         let consent_rows = OAuthConsents::find()
             .filter(oauth_consents::Column::AppId.eq(app.id))
             .filter(oauth_consents::Column::UserId.eq(user.id))
             .filter(oauth_consents::Column::TenantId.eq(tenant.id))
-            .all(&db).await.expect("read consent history");
+            .all(&db)
+            .await
+            .expect("read consent history");
         assert_eq!(consent_rows.len(), 2);
-        assert_eq!(consent_rows.iter().filter(|row| row.revoked_at.is_none()).count(), 1);
+        assert_eq!(
+            consent_rows
+                .iter()
+                .filter(|row| row.revoked_at.is_none())
+                .count(),
+            1
+        );
         OAuthAppService::revoke_app(&db, tenant.id, app.id)
             .await
             .expect("revoke app and pending codes");
@@ -3426,6 +3748,51 @@ mod tests {
             2,
             "app revocation cannot be followed by newly inserted auth codes"
         );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn code_issuance_rolls_back_consent_on_unexpected_settlement() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let app = insert_revocation_app(&db, tenant.id, "code-settlement").await;
+        let user = users::ActiveModel::new(tenant.id, "code-settlement@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let mut subject = authorization_subject(&db, &user).await;
+        subject.confirmation_deadline = Some(subject.access_expires_at);
+        let session = crate::models::sessions::Entity::find_by_id(subject.session_id)
+            .one(&db).await.unwrap().unwrap();
+        let issue = || OAuthAppService::generate_authorization_code(
+            &db, app.id, subject, tenant.id,
+            "https://partner.example.com/callback".to_string(),
+            vec!["openid".to_string()], "challenge".to_string(),
+            &authorization_test_clock,
+        );
+        for trigger in [
+            "CREATE TRIGGER code_settlement_fault AFTER INSERT ON oauth_authorization_codes
+             BEGIN UPDATE sessions SET user_agent = 'unexpected'
+                   WHERE user_id = NEW.user_id; END;",
+            "CREATE TRIGGER code_settlement_fault AFTER INSERT ON oauth_authorization_codes
+             BEGIN UPDATE oauth_authorization_codes SET used_at = NEW.created_at
+                   WHERE id = NEW.id; END;",
+        ] {
+            db.execute_unprepared(trigger).await.unwrap();
+            assert!(matches!(issue().await, Err(Error::InternalServerError)));
+            db.execute_unprepared("DROP TRIGGER code_settlement_fault").await.unwrap();
+            assert_eq!(oauth_authorization_codes::Entity::find().count(&db).await.unwrap(), 0);
+            assert_eq!(OAuthConsents::find().count(&db).await.unwrap(), 0);
+            assert_eq!(
+                crate::models::sessions::Entity::find_by_id(subject.session_id)
+                    .one(&db).await.unwrap(), Some(session.clone()),
+            );
+        }
+        let code = issue().await.expect("issue after fault remediation");
+        let stored = oauth_authorization_codes::Entity::find()
+            .filter(oauth_authorization_codes::Column::CodeHash.eq(auth::hash_refresh_token(&code)))
+            .one(&db).await.unwrap().unwrap();
+        let consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
+            .await.unwrap().unwrap();
+        assert_eq!(stored.consent_id, Some(consent.id));
+        assert!(stored.used_at.is_none());
     }
 
     #[tokio::test]
@@ -3604,6 +3971,82 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn consent_transitions_reject_suppressed_or_changed_settlement() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let app = insert_revocation_app(&db, tenant.id, "consent-settlement").await;
+        let user = users::ActiveModel::new(tenant.id, "consent-settlement@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let scopes = vec!["openid".to_string()];
+        OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone())
+            .await.unwrap();
+        let original = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
+            .await.unwrap().unwrap();
+        let code_id = insert_pending_authorization_code(&db, app.id, user.id, tenant.id).await;
+        let pending = oauth_authorization_codes::Entity::find_by_id(code_id)
+            .one(&db).await.unwrap().unwrap();
+        let now = Utc::now();
+        let token_id = Uuid::new_v4();
+        let token = oauth_tokens::ActiveModel {
+            id: Set(token_id),
+            app_id: Set(app.id),
+            user_id: Set(Some(user.id)),
+            tenant_id: Set(tenant.id),
+            token_hash: Set(format!("consent-settlement-{token_id}")),
+            family_id: Set(token_id),
+            authorization_code_id: Set(None),
+            grant_type: Set("authorization_code".to_string()),
+            token_kind: Set(oauth_tokens::TOKEN_KIND_REFRESH.to_string()),
+            consent_granted_at: Set(Some(now.into())),
+            scopes: Set(serde_json::json!(["openid"])),
+            expires_at: Set((now + chrono::Duration::minutes(15)).into()),
+            revoked_at: Set(None),
+            last_used_at: Set(None),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }.insert(&db).await.unwrap();
+        for (trigger, grant_only) in [
+            ("CREATE TRIGGER consent_fault BEFORE UPDATE OF used_at ON oauth_authorization_codes
+              BEGIN SELECT RAISE(IGNORE); END;", false),
+            ("CREATE TRIGGER consent_fault BEFORE UPDATE OF revoked_at ON oauth_tokens
+              BEGIN SELECT RAISE(IGNORE); END;", false),
+            ("CREATE TRIGGER consent_fault BEFORE UPDATE OF revoked_at ON oauth_consents
+              BEGIN SELECT RAISE(IGNORE); END;", false),
+            ("CREATE TRIGGER consent_fault AFTER INSERT ON oauth_consents
+              BEGIN UPDATE oauth_consents SET revoked_at = NEW.granted_at
+                    WHERE id = NEW.id; END;", true),
+        ] {
+            db.execute_unprepared(trigger).await.unwrap();
+            for grant in [true, false] {
+                if grant_only && !grant { continue; }
+                let result = if grant {
+                    OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone()).await
+                } else {
+                    OAuthAppService::revoke_user_consent(&db, app.id, user.id, tenant.id).await
+                };
+                assert!(result.is_err());
+                assert_eq!(OAuthConsents::find_by_id(original.id).one(&db).await.unwrap(), Some(original.clone()));
+                assert_eq!(oauth_authorization_codes::Entity::find_by_id(code_id).one(&db).await.unwrap(), Some(pending.clone()));
+                assert_eq!(OAuthTokens::find_by_id(token_id).one(&db).await.unwrap(), Some(token.clone()));
+                assert_eq!(OAuthConsents::find().count(&db).await.unwrap(), 1);
+            }
+            db.execute_unprepared("DROP TRIGGER consent_fault").await.unwrap();
+        }
+        OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone())
+            .await.expect("regrant after faults");
+        let replacement = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
+            .await.unwrap().unwrap();
+        assert_ne!(replacement.id, original.id);
+        assert!(OAuthTokens::find_by_id(token_id).one(&db).await.unwrap().unwrap().revoked_at.is_some());
+        assert!(oauth_authorization_codes::Entity::find_by_id(code_id).one(&db).await.unwrap().unwrap().used_at.is_some());
+        OAuthAppService::revoke_user_consent(&db, app.id, user.id, tenant.id).await.unwrap();
+        let retired = OAuthConsents::find_by_id(replacement.id).one(&db).await.unwrap().unwrap();
+        assert!(retired.revoked_at.is_some());
+        OAuthAppService::revoke_user_consent(&db, app.id, user.id, tenant.id).await.unwrap();
+        assert_eq!(OAuthConsents::find_by_id(replacement.id).one(&db).await.unwrap(), Some(retired));
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn consent_regrant_invalidates_only_its_pending_codes() {
         let (db, tenant) = test_db_with_tenant().await;
         let app = insert_revocation_app(&db, tenant.id, "regrant-code-fence").await;
@@ -3620,7 +4063,9 @@ mod tests {
             .await
             .expect("grant consent");
         let original_consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
-            .await.expect("read original grant").expect("active grant");
+            .await
+            .expect("read original grant")
+            .expect("active grant");
         let old_id = insert_pending_authorization_code(&db, app.id, user.id, tenant.id).await;
         let unrelated_id =
             insert_pending_authorization_code(&db, app.id, other.id, tenant.id).await;
@@ -3659,11 +4104,17 @@ mod tests {
         OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone())
             .await
             .expect("regrant consent");
-        let replacement_consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
-            .await.expect("read replacement grant").expect("active grant");
+        let replacement_consent =
+            OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
+                .await
+                .expect("read replacement grant")
+                .expect("active grant");
         assert_ne!(original_consent.id, replacement_consent.id);
         let retired = OAuthConsents::find_by_id(original_consent.id)
-            .one(&db).await.expect("read retired grant").expect("history retained");
+            .one(&db)
+            .await
+            .expect("read retired grant")
+            .expect("history retained");
         assert!(retired.revoked_at.is_some());
         assert_eq!(retired.granted_at, original_consent.granted_at);
         assert_eq!(retired.scopes, original_consent.scopes);
@@ -3949,6 +4400,138 @@ mod tests {
                 .expect("read consent");
             assert_eq!(consent.is_none(), revoked);
         }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn app_policy_change_rolls_back_when_any_credential_retirement_does_not_settle() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let app = insert_revocation_app(&db, tenant.id, "app-policy-settlement").await;
+        let user = users::ActiveModel::new(tenant.id, "app-policy-settlement@example.com", "hash")
+            .insert(&db)
+            .await
+            .expect("insert consent subject");
+        OAuthAppService::grant_consent_strict(
+            &db,
+            app.id,
+            user.id,
+            tenant.id,
+            vec!["openid".to_string()],
+        )
+        .await
+        .expect("grant consent");
+        let consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
+            .await
+            .expect("read consent")
+            .expect("active consent");
+        let code_id = insert_pending_authorization_code(&db, app.id, user.id, tenant.id).await;
+        let code = oauth_authorization_codes::Entity::find_by_id(code_id)
+            .one(&db)
+            .await
+            .expect("read pending code")
+            .expect("pending code");
+        let token = insert_revocation_token(&db, &app, "app-policy-settlement-token", None).await;
+
+        let edit = || UpdateOAuthAppInput {
+            name: "Updated display name".to_string(),
+            description: None,
+            icon_url: None,
+            redirect_uris: vec!["https://partner.example.com/callback".to_string()],
+            scopes: vec!["profile".to_string()],
+            grant_types: vec![
+                "authorization_code".to_string(),
+                "refresh_token".to_string(),
+            ],
+            granted_permissions: vec![],
+        };
+        let faults = [
+            "CREATE TRIGGER app_revocation_fault BEFORE UPDATE OF revoked_at ON oauth_tokens
+             BEGIN SELECT RAISE(IGNORE); END;",
+            "CREATE TRIGGER app_revocation_fault AFTER UPDATE OF used_at ON oauth_authorization_codes
+             WHEN NEW.id = 'CODE_ID'
+             BEGIN UPDATE oauth_authorization_codes SET used_at = NULL WHERE id = NEW.id; END;",
+            "CREATE TRIGGER app_revocation_fault AFTER UPDATE OF revoked_at ON oauth_consents
+             WHEN NEW.id = 'CONSENT_ID'
+             BEGIN UPDATE oauth_consents SET revoked_at = NULL WHERE id = NEW.id; END;",
+        ];
+        for fault in faults {
+            let fault = fault
+                .replace("CODE_ID", &code_id.to_string())
+                .replace("CONSENT_ID", &consent.id.to_string());
+            db.execute_unprepared(&fault).await.expect("install settlement fault");
+            assert!(
+                oauth_apps::scope_runtime_copy_locale(
+                    "en".to_string(),
+                    OAuthAppService::update_app(&db, tenant.id, app.id, edit()),
+                )
+                .await
+                .is_err(),
+                "policy mutation must fail when credential retirement is incomplete"
+            );
+            db.execute_unprepared("DROP TRIGGER app_revocation_fault")
+                .await
+                .expect("remove settlement fault");
+
+            let stored_app = OAuthAppsEntity::find_by_id(app.id)
+                .one(&db)
+                .await
+                .expect("reload app")
+                .expect("app remains");
+            assert_eq!(stored_app.scopes, app.scopes, "policy write must roll back");
+            assert_eq!(
+                OAuthTokens::find_by_id(token.id).one(&db).await.unwrap(),
+                Some(token.clone()),
+                "token history and live state must roll back"
+            );
+            assert_eq!(
+                oauth_authorization_codes::Entity::find_by_id(code_id)
+                    .one(&db).await.unwrap(),
+                Some(code.clone()),
+                "pending code must roll back"
+            );
+            assert_eq!(
+                OAuthConsents::find_by_id(consent.id).one(&db).await.unwrap(),
+                Some(consent.clone()),
+                "consent must roll back"
+            );
+        }
+
+        oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            OAuthAppService::update_app(&db, tenant.id, app.id, edit()),
+        )
+        .await
+        .expect("policy change after fault remediation");
+        let stored_app = OAuthAppsEntity::find_by_id(app.id)
+            .one(&db).await.unwrap().expect("updated app");
+        assert_eq!(stored_app.scopes, serde_json::json!(["profile"]));
+        assert!(
+            OAuthTokens::find_by_id(token.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
+        assert!(
+            oauth_authorization_codes::Entity::find_by_id(code_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .used_at
+                .is_some()
+        );
+        assert!(
+            OAuthConsents::find_by_id(consent.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -5462,11 +6045,20 @@ mod tests {
             .expect("authorization-code history remains present");
         assert!(code_after_reactivation.used_at.is_some());
         let legacy_consent = oauth_consents::Entity::find_by_id(legacy_consent_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let legacy_token = oauth_tokens::Entity::find_by_id(legacy_token_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let legacy_code = oauth_authorization_codes::Entity::find_by_id(legacy_code_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(legacy_consent.revoked_at.is_some());
         assert!(legacy_token.revoked_at.is_some());
         assert!(legacy_code.used_at.is_some());

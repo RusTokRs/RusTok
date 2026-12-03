@@ -2,6 +2,17 @@ use super::options::ScaffoldOptions;
 use std::path::PathBuf;
 
 mod admin;
+mod storefront;
+
+pub(super) const ADMIN_PAGES: &[(&str, &str, &str)] = &[
+    ("records", "Records", "records-heading"),
+    ("settings", "Settings", "settings-heading"),
+    (
+        "settings/records",
+        "Record settings",
+        "settings-records-nav",
+    ),
+];
 
 /// Render Leptos packages for preview and apply. An authenticated persisted
 /// admin profile gets a record workspace. Other surfaces start as drafts.
@@ -16,7 +27,11 @@ pub(crate) fn render_ui_templates(opts: &ScaffoldOptions, pascal: &str) -> Vec<(
         }
     }
     if opts.ui.has_storefront() {
-        files.extend(render_ui_package(opts, pascal, "storefront"));
+        if opts.mounts_record_storefront() {
+            files.extend(storefront::render(opts, pascal));
+        } else {
+            files.extend(render_ui_package(opts, pascal, "storefront"));
+        }
     }
     files
 }
@@ -392,7 +407,10 @@ mod tests {
             category: "collaboration".to_string(),
             with_db: false,
             entity: None,
+            local_records: false,
+            fba_resource: None,
             admin_resource: None,
+            with_public_cache: false,
             ui,
             dry_run: true,
             skip_server_wire: false,
@@ -584,12 +602,16 @@ mod tests {
                 "Dioxus is a future sibling adapter, not a replacement yet"
             );
         }
-        assert!(files
-            .iter()
-            .any(|(p, _)| p.ends_with("src/ui/leptos/mod.rs")));
-        assert!(files
-            .iter()
-            .any(|(p, _)| p.ends_with("src/transport/mod.rs")));
+        assert!(
+            files
+                .iter()
+                .any(|(p, _)| p.ends_with("src/ui/leptos/mod.rs"))
+        );
+        assert!(
+            files
+                .iter()
+                .any(|(p, _)| p.ends_with("src/transport/mod.rs"))
+        );
     }
 
     #[test]

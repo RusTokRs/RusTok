@@ -1,7 +1,11 @@
 use async_trait::async_trait;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
+use sea_orm::{
+    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    IsolationLevel, QueryResult, Statement, TransactionTrait, Value,
+};
 
-use rustok_core::{Error, Result};
+use rustok_api::search_publication::SearchPublicationCopy;
+use rustok_core::{Error, Result, table_search::postgres_web_query};
 
 use crate::TrustedStorefrontChannel;
 use crate::engine::{
@@ -21,11 +25,12 @@ use crate::storefront_product_channel_visibility::storefront_channel_visibility_
 pub struct SearchAudienceDocumentScope {
     gated_source_modules: Vec<String>,
     authorized_documents: Vec<(String, uuid::Uuid)>,
+    exact_copies: Vec<(String, String, SearchPublicationCopy)>,
 }
 
 impl SearchAudienceDocumentScope {
     pub fn is_unrestricted(&self) -> bool {
-        self.gated_source_modules.is_empty() && self.authorized_documents.is_empty()
+        self.gated_source_modules.is_empty()
     }
 
     pub fn gated_source_modules(&self) -> &[String] {
@@ -77,7 +82,28 @@ impl SearchAudienceDocumentScope {
         Ok(Self {
             gated_source_modules,
             authorized_documents,
+            exact_copies: Vec::new(),
         })
+    }
+
+    pub(crate) fn with_exact_copies(
+        mut self,
+        copies: Vec<(String, String, SearchPublicationCopy)>,
+    ) -> Result<Self> {
+        if copies.iter().any(|(source, _, copy)| {
+            !self.gated_source_modules.contains(source)
+                || copy.id.is_nil()
+                || self
+                    .authorized_documents
+                    .iter()
+                    .any(|(module, _)| module == source)
+        }) {
+            return Err(Error::Internal(
+                "Invalid exact Search audience scope".into(),
+            ));
+        }
+        self.exact_copies = copies;
+        Ok(self)
     }
 }
 
@@ -161,7 +187,8 @@ impl PgSearchEngine {
         }
         let locale = query.locale.clone().unwrap_or_default();
         let limit = query.limit.clamp(1, 50) as i64;
-        let offset = query.offset as i64;
+        let offset = i64::try_from(query.offset)
+            .map_err(|_| Error::Validation("search offset exceeds the supported range".into()))?;
         let started_at = std::time::Instant::now();
         let request = RankedSearchRequest {
             tenant_id,
@@ -173,12 +200,23 @@ impl PgSearchEngine {
             offset,
             limit,
         };
-        let mut result = run_fts_search(&self.db, &request).await?;
+        // Count, page membership, facets and the FTS-to-typo decision must
+        // observe the same version of the projection.
+        let tx = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+            .map_err(Error::Database)?;
+        let mut result = run_fts_search(&tx, &request).await?;
 
         if result.total == 0 && should_run_typo_fallback(&trimmed_query) {
-            result = run_typo_tolerant_search(&self.db, &request).await?;
+            result = run_typo_tolerant_search(&tx, &request).await?;
         }
 
+        tx.commit().await.map_err(Error::Database)?;
         result.took_ms = started_at.elapsed().as_millis() as u64;
         Ok(result)
     }
@@ -222,7 +260,7 @@ fn build_filter_clause(
         // other declared module keeps its normal visibility predicates, so public
         // modules are never bounded by the audience scan.
         let gated_params = bind_list(scope.gated_source_modules(), &mut values, &mut next_param);
-        if scope.authorized_documents().is_empty() {
+        if scope.authorized_documents().is_empty() && scope.exact_copies.is_empty() {
             clauses.push(format!("source_module NOT IN ({gated_params})"));
         } else {
             // A UUID approved by Blog must never authorize a Forum document
@@ -244,6 +282,28 @@ fn build_filter_clause(
                 let ids_params = bind_uuid_list(&ids, &mut values, &mut next_param);
                 permitted.push(format!(
                     "(source_module = ${owner_param} AND document_id IN ({ids_params}))"
+                ));
+            }
+            if !scope.exact_copies.is_empty() {
+                let exact = scope
+                    .exact_copies
+                    .iter()
+                    .map(|(source, entity, copy)| {
+                        serde_json::json!({
+                            "owner": source, "entity": entity, "id": copy.id, "lang": copy.locale,
+                            "revision": copy.revision.get(), "expected_title": copy.title,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let param = next_param;
+                values.push(serde_json::Value::Array(exact).into());
+                next_param += 1;
+                permitted.push(format!(
+                    "(ranked.source_module, ranked.entity_type, ranked.document_id, ranked.locale,
+                      ranked.payload #> '{{module_record,revision}}', ranked.title) IN (
+                      SELECT owner, entity, id, lang, to_jsonb(revision), expected_title
+                      FROM jsonb_to_recordset(${param}::jsonb)
+                      AS admitted(owner text, entity text, id uuid, lang text, revision numeric, expected_title text))"
                 ));
             }
             clauses.push(format!("({})", permitted.join(" OR ")));
@@ -392,7 +452,7 @@ struct RankedSearchRequest<'a> {
 }
 
 async fn run_fts_search(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     request: &RankedSearchRequest<'_>,
 ) -> Result<SearchResult> {
     let filters = build_filter_clause(
@@ -424,7 +484,7 @@ async fn run_fts_search(
 }
 
 async fn run_typo_tolerant_search(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     request: &RankedSearchRequest<'_>,
 ) -> Result<SearchResult> {
     let filters = build_filter_clause(
@@ -442,7 +502,7 @@ async fn run_typo_tolerant_search(
             base_values: build_base_values(
                 request.tenant_id,
                 request.locale,
-                &request.trimmed_query.to_ascii_lowercase(),
+                request.trimmed_query,
                 &filters.values,
             ),
             filters: &filters,
@@ -466,7 +526,7 @@ struct RankedSearchPlan<'a> {
 }
 
 async fn finalize_ranked_search(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     plan: RankedSearchPlan<'_>,
 ) -> Result<SearchResult> {
     let RankedSearchPlan {
@@ -589,7 +649,7 @@ async fn finalize_ranked_search(
 }
 
 async fn query_product_attribute_facets(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     cte: &str,
     base_values: Vec<Value>,
     filters: &FilterClause,
@@ -638,11 +698,12 @@ fn build_fts_cte(profile: SearchRankingProfile) -> String {
     let score_sql = profile.fts_score_sql();
     r#"
         WITH q AS (
-            SELECT websearch_to_tsquery('simple', $3) AS ts_query
+            SELECT __TEXT_QUERY__ AS ts_query
         ),
         ranked AS (
             SELECT
                 sd.document_id AS id,
+                sd.document_key AS document_key,
                 sd.document_id AS document_id,
                 sd.entity_type AS entity_type,
                 sd.source_module AS source_module,
@@ -662,6 +723,7 @@ fn build_fts_cte(profile: SearchRankingProfile) -> String {
               AND sd.search_vector @@ q.ts_query
         )
     "#
+    .replace("__TEXT_QUERY__", &postgres_web_query(3))
     .replace("__SCORE_SQL__", score_sql)
 }
 
@@ -673,29 +735,30 @@ fn build_typo_cte(profile: SearchRankingProfile) -> String {
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(title) % $3
+              AND lower(title) % lower($3)
             UNION
             SELECT document_key
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(COALESCE(slug, '')) % $3
+              AND lower(COALESCE(slug, '')) % lower($3)
             UNION
             SELECT document_key
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(COALESCE(handle, '')) % $3
+              AND lower(COALESCE(handle, '')) % lower($3)
             UNION
             SELECT document_key
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(COALESCE(keywords_text, '')) % $3
+              AND lower(COALESCE(keywords_text, '')) % lower($3)
         ),
         ranked AS (
             SELECT
                 sd.document_id AS id,
+                sd.document_key AS document_key,
                 sd.document_id AS document_id,
                 sd.entity_type AS entity_type,
                 sd.source_module AS source_module,
@@ -783,7 +846,7 @@ fn build_order_by_clause(
     sort_channel_param: usize,
 ) -> String {
     if normalized_sort_attribute_code(query).is_none() {
-        return "ORDER BY score DESC, updated_at DESC".to_string();
+        return "ORDER BY score DESC, updated_at DESC, document_key ASC".to_string();
     }
 
     let direction = if query.sort_desc { "DESC" } else { "ASC" };
@@ -809,7 +872,7 @@ fn build_order_by_clause(
               AND iav.is_detached = FALSE
             ORDER BY iav.sort_value {direction}
             LIMIT 1
-        ) {direction} {null_direction}, score DESC, updated_at DESC"
+        ) {direction} {null_direction}, score DESC, updated_at DESC, document_key ASC"
     )
 }
 
@@ -836,7 +899,10 @@ fn build_paged_values_from_base(mut values: Vec<Value>, offset: i64, limit: i64)
 
 fn should_run_typo_fallback(query: &str) -> bool {
     let normalized = query.trim();
-    normalized.len() >= 4 && normalized.split_whitespace().all(|token| token.len() >= 3)
+    normalized.chars().count() >= 4
+        && normalized
+            .split_whitespace()
+            .all(|token| token.chars().count() >= 3)
 }
 
 fn map_row_to_result_item(row: QueryResult) -> Result<SearchResultItem> {
@@ -970,7 +1036,11 @@ fn empty_facets() -> Vec<SearchFacetGroup> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SearchAudienceDocumentScope, build_filter_clause, should_run_typo_fallback};
+    use rustok_api::search_publication::SearchPublicationCopy;
+    use super::{
+        SearchAudienceDocumentScope, build_filter_clause, build_fts_cte, build_order_by_clause,
+        build_typo_cte, should_run_typo_fallback,
+    };
     use crate::{SearchRankingProfile, engine::SearchQuery};
     use uuid::Uuid;
 
@@ -1117,6 +1187,39 @@ mod tests {
     }
 
     #[test]
+    fn exact_publication_scope_fences_the_row_queried_after_owner_admission() {
+        let id = Uuid::from_u128(42);
+        let proof = SearchPublicationCopy {
+            id,
+            locale: "fr".into(),
+            revision: std::num::NonZeroU64::new(7).unwrap(),
+            title: "Titre".into(),
+        };
+        let exact = vec![("records".into(), "note".into(), proof)];
+        let scope = SearchAudienceDocumentScope::new(vec!["records".into()], vec![])
+            .unwrap()
+            .with_exact_copies(exact.clone())
+            .unwrap();
+        let clause = build_filter_clause(&query_with_categories(vec![]), 4, None, Some(&scope));
+        assert!(clause.clause.contains(
+            "ranked.source_module, ranked.entity_type, ranked.document_id, ranked.locale"
+        ));
+        assert!(
+            clause
+                .clause
+                .contains("ranked.payload #> '{module_record,revision}', ranked.title")
+        );
+        assert!(clause.clause.contains("jsonb_to_recordset($5::jsonb)"));
+        assert_eq!(clause.values.len(), 2);
+        assert!(
+            SearchAudienceDocumentScope::new(vec!["records".into()], vec![("records".into(), id)])
+                .unwrap()
+                .with_exact_copies(exact)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn restricted_audience_scope_without_authorized_ids_hides_gated_modules() {
         let scope = SearchAudienceDocumentScope::new(vec!["forum".to_string()], Vec::new())
             .expect("valid scope");
@@ -1155,8 +1258,84 @@ mod tests {
     #[test]
     fn typo_fallback_requires_meaningful_query_length() {
         assert!(!should_run_typo_fallback("tv"));
+        assert!(!should_run_typo_fallback("ёж"));
+        assert!(!should_run_typo_fallback("красный ёж"));
         assert!(!should_run_typo_fallback("red tv"));
         assert!(should_run_typo_fallback("iphnoe"));
+        assert!(should_run_typo_fallback("поикс"));
         assert!(should_run_typo_fallback("samsnug phone"));
+    }
+
+    #[test]
+    fn both_ranked_queries_break_page_ties_with_the_unique_document_key() {
+        let mut query = query_with_categories(Vec::new());
+        assert!(build_order_by_clause(&query, 6, 7).ends_with("updated_at DESC, document_key ASC"));
+        query.sort_attribute_code = Some("price".into());
+        assert!(build_order_by_clause(&query, 6, 7).ends_with("updated_at DESC, document_key ASC"));
+        assert!(build_fts_cte(query.ranking_profile).contains("sd.document_key AS document_key"));
+        let typo = build_typo_cte(query.ranking_profile);
+        assert!(typo.contains("sd.document_key AS document_key"));
+        assert!(typo.contains("lower(title) % lower($3)"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
+    async fn postgres_returns_stable_pages_across_equal_ranks() {
+        use crate::{PgSearchEngine, SearchEngine};
+        use rustok_core::Error;
+        use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend};
+
+        let url = std::env::var("RUSTOK_SEARCH_TEST_DATABASE_URL").unwrap();
+        let mut options = ConnectOptions::new(url);
+        options.min_connections(1).max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        db.execute_unprepared(
+            r#"
+            CREATE TEMP TABLE search_documents AS
+            SELECT key::text AS document_key,
+                '00000000-0000-0000-0000-000000000001'::uuid AS tenant_id,
+                id::uuid AS document_id, 'article'::text AS entity_type,
+                'fixture'::text AS source_module, 'published'::text AS status,
+                'en'::text AS locale, 'quantum'::text AS title, ''::text AS body,
+                NULL::text AS subtitle, NULL::text AS slug, NULL::text AS handle,
+                NULL::text AS keywords_text, '{}'::jsonb AS payload, '{}'::jsonb AS facets,
+                TRUE AS is_public, '2026-01-01'::timestamptz AS updated_at,
+                NULL::timestamptz AS created_at, NULL::timestamptz AS published_at,
+                to_tsvector('simple', 'quantum') AS search_vector
+            FROM (VALUES
+                ('b', '00000000-0000-0000-0000-000000000003'),
+                ('a', '00000000-0000-0000-0000-000000000002')
+            ) AS docs(key, id)
+            "#,
+        )
+        .await
+        .unwrap();
+        let engine = PgSearchEngine::new(db);
+        let mut query = query_with_categories(Vec::new());
+        query.tenant_id = Some(Uuid::from_u128(1));
+        query.query = "quantum".into();
+        query.original_query = query.query.clone();
+        query.limit = 1;
+        let first = engine.search(query.clone()).await.unwrap();
+        assert_eq!(first.total, 2);
+        assert_eq!(first.items[0].id, Uuid::from_u128(2));
+        query.offset = 1;
+        let second = engine.search(query.clone()).await.unwrap();
+        assert_eq!(second.total, 2);
+        assert_eq!(second.items[0].id, Uuid::from_u128(3));
+        assert_eq!(first.facets, second.facets);
+
+        query.query = "QUANTUMM".into();
+        query.original_query = query.query.clone();
+        let typo = engine.search(query.clone()).await.unwrap();
+        assert_eq!(typo.total, 2);
+        if let Ok(offset) = usize::try_from(u64::MAX) {
+            query.offset = offset;
+            assert!(matches!(
+                engine.search(query).await,
+                Err(Error::Validation(_))
+            ));
+        }
     }
 }

@@ -120,11 +120,6 @@ pub async fn run_dispatcher(config: ModuleBuildDispatcherConfig) -> Result<(), S
     let db = Database::connect(options)
         .await
         .map_err(|error| format!("module-build dispatcher database connection failed: {error}"))?;
-    let transport =
-        Arc::new(IggyTransport::new(config.iggy).await.map_err(|error| {
-            format!("module-build dispatcher broker connection failed: {error}")
-        })?);
-    let source = IggyModuleBuildDeliverySource::open(Arc::clone(&transport)).await?;
     let tls = MutualTlsClientConfig::from_env_prefix("RUSTOK_MODULE_BUILD")?;
     let endpoint = Endpoint::from_shared(config.worker_endpoint.clone())
         .map_err(|error| format!("module-build worker endpoint is invalid: {error}"))?;
@@ -134,6 +129,10 @@ pub async fn run_dispatcher(config: ModuleBuildDispatcherConfig) -> Result<(), S
         .await
         .map_err(|error| format!("module-build worker is not ready: {error}"))?;
     let service = ModuleControlPlane::new(db).build();
+    let transport = Arc::new(IggyTransport::new(config.iggy).await.map_err(|error| {
+        format!("module-build dispatcher broker connection failed: {error}")
+    })?);
+    let source = IggyModuleBuildDeliverySource::open(Arc::clone(&transport)).await?;
 
     info!(
         worker_endpoint = %config.worker_endpoint,
@@ -141,14 +140,21 @@ pub async fn run_dispatcher(config: ModuleBuildDispatcherConfig) -> Result<(), S
         "Module build dispatcher started"
     );
 
-    run_dispatcher_event_loop(source, service, worker, transport, config.idle_poll_delay).await
+    let result = run_dispatcher_event_loop(&source, service, worker, config.idle_poll_delay).await;
+    let release = source.shutdown().await.inspect_err(|_| {
+        error!("Module build dispatcher failed to leave its broker group");
+    });
+    let disconnect = transport.shutdown().await.map_err(|error| {
+        error!("Module build dispatcher failed to close its broker transport");
+        error.to_string()
+    });
+    result.and(release).and(disconnect)
 }
 
 async fn run_dispatcher_event_loop(
-    source: IggyModuleBuildDeliverySource,
+    source: &IggyModuleBuildDeliverySource,
     service: rustok_modules::SeaOrmModuleBuildService,
     worker: GrpcModuleBuildWorker,
-    transport: Arc<IggyTransport>,
     idle_poll_delay: Duration,
 ) -> Result<(), String> {
     loop {
@@ -156,14 +162,13 @@ async fn run_dispatcher_event_loop(
             shutdown = tokio::signal::ctrl_c() => {
                 shutdown.map_err(|error| format!("module-build dispatcher shutdown listener failed: {error}"))?;
                 info!("Module build dispatcher stopping after shutdown signal");
-                transport.shutdown().await.map_err(|error| error.to_string())?;
                 return Ok(());
             }
             received = source.receive() => {
                 match received {
                     Ok(Some(delivery)) => {
                         let consumer = ModuleBuildDeliveryConsumer::new(&service, &worker);
-                        if let Err(error) = consumer.process_and_acknowledge(&source, delivery).await {
+                        if let Err(error) = consumer.process_and_acknowledge(source, delivery).await {
                             error!(error = %error, "Module build delivery failed; broker offset remains uncommitted");
                             return Err(format!(
                                 "module-build delivery failed before acknowledgement; restart the dispatcher to redeliver: {error}"

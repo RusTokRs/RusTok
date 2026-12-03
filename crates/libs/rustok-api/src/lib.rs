@@ -32,6 +32,8 @@
 //!   models shared across web, mobile, and API adapters.
 //! - **Locale & I18n**: [`locale`] provides canonical Unicode/CLDR locale tagging and candidate resolution.
 
+#[cfg(feature = "server")]
+pub mod admin_delegation;
 pub mod artifact_permissions;
 pub mod artifact_ui;
 pub mod context;
@@ -41,7 +43,6 @@ pub mod field_schema;
 #[cfg(feature = "server")]
 pub mod graphql;
 pub mod locale;
-#[cfg(feature = "runtime")]
 pub mod localized_index;
 pub mod manifest_hash;
 pub mod module_composition;

@@ -69,7 +69,7 @@ const port = requireMarkers(portPath, [
   'if let Some(descriptor) = self.admissions.get(&query.schema)',
   '.admission()',
   '.apply(compiled)',
-  'verify_persisted_schemas(transaction, query, required_schemas).await',
+  'verify_persisted_schemas(transaction, tenant_id, required_schemas).await',
 ]);
 const availabilityOffset = port.indexOf('.apply_link_target_availability(query, compiled, &self.registry)');
 const entityOffset = port.indexOf('if let Some(descriptor) = self.admissions.get(&query.schema)');

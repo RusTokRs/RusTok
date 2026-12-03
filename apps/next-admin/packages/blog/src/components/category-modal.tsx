@@ -64,7 +64,7 @@ export function CategoryModal(props: CategoryModalProps) {
     props.locale,
     props.gqlOpts?.tenantId,
     props.gqlOpts?.tenantSlug,
-    props.gqlOpts?.token
+    props.gqlOpts?.expectedSessionId
   ]);
   return <CategoryEditorSession key={session} {...props} />;
 }

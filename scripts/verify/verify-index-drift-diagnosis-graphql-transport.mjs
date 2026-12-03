@@ -90,8 +90,11 @@ for (const forbidden of [
 requireMarkers("graphqlMod", ["pub mod index_drift_diagnosis;"]);
 requireMarkers("schema", [
   "use super::index_drift_diagnosis::IndexDriftDiagnosisMutation;",
-  "RootMutation,\n    IndexDriftDiagnosisMutation,",
 ]);
+const mutationRoot = content.schema.match(/pub struct Mutation\(([\s\S]*?)\n\);/)?.[1];
+if (!mutationRoot || !/^\s*IndexDriftDiagnosisMutation,\s*$/m.test(mutationRoot)) {
+  throw new Error("the application GraphQL mutation root must mount exact Index drift diagnosis");
+}
 requireMarkers("operator", [
   "pub async fn diagnose_entity(",
   "authorize_for(&context, key.tenant_id)?;",

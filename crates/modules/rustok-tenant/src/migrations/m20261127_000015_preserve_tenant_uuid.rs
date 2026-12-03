@@ -69,9 +69,12 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match manager.get_database_backend() {
-            DatabaseBackend::Postgres => { db.execute_unprepared(POSTGRES).await?; }
+            DatabaseBackend::Postgres => {
+                db.execute_unprepared(POSTGRES).await?;
+            }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("UPDATE tenants SET id = id WHERE 0").await?;
+                db.execute_unprepared("UPDATE tenants SET id = id WHERE 0")
+                    .await?;
                 db.execute_unprepared(&format!(
                     "CREATE TABLE tenant_uuid_witnesses (
                         id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*')
@@ -90,17 +93,30 @@ impl MigrationTrait for Migration {
                      BEGIN INSERT INTO tenant_uuid_witnesses VALUES ({}); END;
                      CREATE TRIGGER tenant_uuid_immutable BEFORE UPDATE ON tenants
                      WHEN NEW.id IS NOT OLD.id
-                     BEGIN SELECT RAISE(ABORT, 'Tenant UUID is immutable'); END;",
+                     BEGIN SELECT RAISE(ABORT, 'Tenant UUID is immutable'); END;
+                     -- RAISE(IGNORE) preserves idempotent natural-key conflicts
+                     -- while stopping REPLACE before its implicit parent DELETE.
+                     CREATE TRIGGER tenant_natural_identity_insert_guard BEFORE INSERT ON tenants
+                     WHEN EXISTS (SELECT 1 FROM tenants WHERE slug = NEW.slug)
+                       OR (NEW.domain IS NOT NULL AND EXISTS (
+                           SELECT 1 FROM tenants WHERE domain = NEW.domain))
+                     BEGIN SELECT RAISE(IGNORE); END;",
                     sqlite_uuid("id"), sqlite_uuid("NEW.id")
                 )).await?;
             }
-            _ => return Err(DbErr::Migration("unsupported tenant UUID witness backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported tenant UUID witness backend".into(),
+                ));
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Tenant UUID witnesses cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "Tenant UUID witnesses cannot be discarded safely".into(),
+        ))
     }
 }
 
@@ -114,63 +130,123 @@ mod tests {
 
     async fn fixture(db: &impl ConnectionTrait) {
         db.execute_unprepared(&format!(
-            "CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL, slug TEXT NOT NULL UNIQUE);
+            "CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL, slug TEXT NOT NULL UNIQUE, domain TEXT UNIQUE);
              CREATE TABLE tenant_children (id TEXT PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE);
-             INSERT INTO tenants VALUES ('{A}', 'old');
+             INSERT INTO tenants VALUES ('{A}', 'old', 'old.example.test');
              INSERT INTO tenant_children VALUES ('child', '{A}');"
         )).await.unwrap();
     }
 
     async fn count(db: &impl ConnectionTrait, table: &str) -> i64 {
-        db.query_one_raw(Statement::from_string(db.get_database_backend(),
-            format!("SELECT COUNT(*) AS count FROM {table}")))
-            .await.unwrap().unwrap().try_get("", "count").unwrap()
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT COUNT(*) AS count FROM {table}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     #[tokio::test]
     async fn sqlite_tenant_uuid_survives_cascade_and_conflict_noop() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         fixture(&db).await;
         let tx = db.begin().await.unwrap();
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
         tx.commit().await.unwrap();
         db.execute_unprepared(&format!(
-            "INSERT INTO tenants VALUES ('{B}', 'old') ON CONFLICT(slug) DO NOTHING"
+            "INSERT INTO tenants VALUES ('{B}', 'old', 'new.example.test') ON CONFLICT(slug) DO NOTHING"
         )).await.unwrap();
         assert_eq!(count(&db, "tenant_uuid_witnesses").await, 1);
         for sql in [
             format!("UPDATE tenants SET id = '{B}'"),
-            format!("INSERT OR REPLACE INTO tenants VALUES ('{A}', 'replacement')"),
+            format!(
+                "INSERT OR REPLACE INTO tenants VALUES ('{A}', 'replacement', 'replacement.example.test')"
+            ),
         ] {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
         }
+        // A fresh UUID cannot replace a tenant through either natural key.
+        for sql in [
+            format!("INSERT OR REPLACE INTO tenants VALUES ('{B}', 'old', 'new.example.test')"),
+            format!(
+                "INSERT OR REPLACE INTO tenants VALUES ('{B}', 'replacement', 'old.example.test')"
+            ),
+        ] {
+            db.execute_unprepared(&sql).await.unwrap();
+        }
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT id, slug, domain FROM tenants",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<String>("", "id").unwrap(), A);
+        assert_eq!(row.try_get::<String>("", "slug").unwrap(), "old");
+        assert_eq!(
+            row.try_get::<String>("", "domain").unwrap(),
+            "old.example.test"
+        );
         assert_eq!(count(&db, "tenant_children").await, 1);
+        assert_eq!(count(&db, "tenant_uuid_witnesses").await, 1);
         db.execute_unprepared("DELETE FROM tenants").await.unwrap();
         assert_eq!(count(&db, "tenant_children").await, 0);
         assert_eq!(count(&db, "tenant_uuid_witnesses").await, 1);
         for id in [A.to_owned(), A.replace('-', "")] {
-            assert!(db.execute_unprepared(&format!("INSERT OR IGNORE INTO tenants VALUES ('{id}', 'old')")).await.is_err());
+            assert!(
+                db.execute_unprepared(&format!(
+                    "INSERT OR IGNORE INTO tenants VALUES ('{id}', 'old', 'old.example.test')"
+                ))
+                .await
+                .is_err()
+            );
         }
-        assert!(db.execute_unprepared(&format!("INSERT INTO tenants VALUES (X'{}', 'old')", A.replace('-', ""))).await.is_err());
-        for sql in ["DELETE FROM tenant_uuid_witnesses", "UPDATE tenant_uuid_witnesses SET id = id"] {
+        assert!(
+            db.execute_unprepared(&format!(
+                "INSERT INTO tenants VALUES (X'{}', 'old', NULL)",
+                A.replace('-', "")
+            ))
+            .await
+            .is_err()
+        );
+        for sql in [
+            "DELETE FROM tenant_uuid_witnesses",
+            "UPDATE tenant_uuid_witnesses SET id = id",
+        ] {
             assert!(db.execute_unprepared(sql).await.is_err());
         }
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("INSERT INTO tenants VALUES ('{B}', 'old')")).await.unwrap();
+        tx.execute_unprepared(&format!("INSERT INTO tenants VALUES ('{B}', 'old', NULL)"))
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
-        db.execute_unprepared(&format!("INSERT INTO tenants VALUES ('{B}', 'old')")).await.unwrap();
+        db.execute_unprepared(&format!("INSERT INTO tenants VALUES ('{B}', 'old', NULL)"))
+            .await
+            .unwrap();
         assert_eq!(count(&db, "tenant_uuid_witnesses").await, 2);
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_TENANT_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_tenant_uuid_witness_rejects_rebirth_and_truncate() {
-        let db = Database::connect(std::env::var("RUSTOK_TENANT_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_TENANT_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("tenant_uuid_{}", uuid::Uuid::new_v4().simple());
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
         fixture(&tx).await;
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
         tx.execute_unprepared("DELETE FROM tenants").await.unwrap();
@@ -178,14 +254,18 @@ mod tests {
         assert_eq!(count(&tx, "tenant_uuid_witnesses").await, 1);
         tx.commit().await.unwrap();
         for sql in [
-            format!("INSERT INTO tenants VALUES ('{A}', 'old')"),
+            format!("INSERT INTO tenants VALUES ('{A}', 'old', 'old.example.test')"),
             "TRUNCATE tenant_uuid_witnesses".to_owned(),
         ] {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(tx.execute_unprepared(&sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

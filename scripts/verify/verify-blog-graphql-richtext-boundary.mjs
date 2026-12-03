@@ -7,6 +7,7 @@ const ROOT = 'crates/modules/rustok-blog/src/graphql';
 const TYPES = `${ROOT}/types.rs`;
 const MUTATION = `${ROOT}/mutation.rs`;
 const CREATE_TEST = 'crates/modules/rustok-blog/tests/graphql_create_post_input_conversion_test.rs';
+const UPDATE_TEST = `${ROOT}/types/tests.rs`;
 const EVIDENCE = 'crates/modules/rustok-blog/contracts/evidence/blog-graphql-richtext-boundary.json';
 const GUARDRAIL = 'scripts/verify/verify-blog-graphql-richtext-boundary.mjs';
 const GUARDRAIL_TEST = 'scripts/verify/verify-blog-graphql-richtext-boundary.test.mjs';
@@ -29,7 +30,7 @@ const CONVERSION_SCOPES = [
 ];
 const EXPECTED_CONVERSION_TESTS = {
   create: { file: CREATE_TEST, markers: CREATE_MARKERS },
-  update: { file: TYPES, markers: UPDATE_MARKERS },
+  update: { file: UPDATE_TEST, markers: UPDATE_MARKERS },
 };
 
 async function rustFiles(dir) {
@@ -134,6 +135,6 @@ for (const source of [
   assert.ok(!source.includes('input.content'), 'resolver must not map content manually');
 }
 requireMarkers(createTest, CREATE_MARKERS, 'create conversion coverage');
-requireMarkers(types, UPDATE_MARKERS, 'update conversion coverage');
+requireMarkers(sources.get(UPDATE_TEST) ?? '', UPDATE_MARKERS, 'update conversion coverage');
 
 console.log('Blog GraphQL target-only richtext boundary guardrail passed.');

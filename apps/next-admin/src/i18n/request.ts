@@ -4,30 +4,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { acceptedLanguageRanges } from './accept-language';
 import {
   defaultLocale,
   EFFECTIVE_LOCALE_HEADER,
-  locales,
   matchSupportedLocale,
+  resolveEffectiveLocale,
   resolveLocale,
   type Locale
 } from './config';
 
 export { matchSupportedLocale, resolveLocale };
-
-/**
- * Applies the supported-locale allowlist to quality-ordered client
- * preferences. Field syntax and q-value ordering are owned by
- * `./accept-language`, which mirrors `rustok_ui_i18n::try_parse_accept_language`.
- */
-function resolveAcceptLanguage(value: string | null): Locale | undefined {
-  for (const range of acceptedLanguageRanges(value)) {
-    const matched = matchSupportedLocale(range);
-    if (matched) return matched;
-  }
-  return undefined;
-}
 
 /** Directory candidates are resolved once, without relying on CJS `__dirname`. */
 function messageDirectories(): string[] {
@@ -99,10 +85,10 @@ export default setRequestConfig(async (params) => {
   if (!locale) {
     try {
       const headerStore = await headers();
-      locale =
-        matchSupportedLocale(headerStore.get(EFFECTIVE_LOCALE_HEADER)) ??
-        resolveAcceptLanguage(headerStore.get('accept-language')) ??
-        defaultLocale;
+      locale = resolveEffectiveLocale({
+        effectiveHeader: headerStore.get(EFFECTIVE_LOCALE_HEADER),
+        acceptLanguage: headerStore.get('accept-language')
+      });
     } catch {
       locale = defaultLocale;
     }

@@ -7,7 +7,7 @@ use chrono::{Duration, Utc};
 use rustok_api::{AuthContext, Permission, PortContext, RequestContext, TenantContext};
 use rustok_fulfillment::providers::FulfillmentProviderOperationResult;
 use rustok_fulfillment::{
-    FulfillmentError, FulfillmentProviderOperationRecovery, entities::provider_operation,
+    FulfillmentError, FulfillmentProviderOperationRecovery, ProviderOperationSnapshot,
 };
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
@@ -127,8 +127,8 @@ pub struct AdminReconciliationProviderOperationResponse {
     pub committed_at: Option<String>,
 }
 
-impl From<provider_operation::Model> for AdminReconciliationProviderOperationResponse {
-    fn from(operation: provider_operation::Model) -> Self {
+impl From<ProviderOperationSnapshot> for AdminReconciliationProviderOperationResponse {
+    fn from(operation: ProviderOperationSnapshot) -> Self {
         Self {
             id: operation.id,
             fulfillment_id: operation.fulfillment_id,
@@ -195,7 +195,7 @@ pub async fn list_reconciliation_required(
         "listing reconciliation required provider operations"
     );
     let operations = FulfillmentProviderOperationRecovery::new(runtime.db_clone())
-        .list_reconciliation_required(tenant.id, params.limit.unwrap_or(100))
+        .list_reconciliation_required_snapshots(tenant.id, params.limit.unwrap_or(100))
         .await
         .map_err(|error| {
             map_reconciliation_fulfillment_error(
@@ -308,7 +308,7 @@ pub async fn resolve_unknown_as_failed(
         "resolving unknown provider operation as failed"
     );
     let operation = FulfillmentProviderOperationRecovery::new(runtime.db_clone())
-        .resolve_unknown_as_failed(tenant.id, operation_id, input.reason)
+        .resolve_unknown_as_failed_snapshot(tenant.id, operation_id, input.reason)
         .await
         .map_err(|error| {
             map_reconciliation_fulfillment_error(
@@ -377,7 +377,12 @@ pub async fn resolve_unknown_as_succeeded(
     let provider_result = serde_json::to_value(input.provider_result)
         .map_err(|error| map_provider_result_encoding_error(context, error))?;
     let operation = FulfillmentProviderOperationRecovery::new(runtime.db_clone())
-        .resolve_unknown_as_succeeded(tenant.id, operation_id, provider_reference, provider_result)
+        .resolve_unknown_as_succeeded_snapshot(
+            tenant.id,
+            operation_id,
+            provider_reference,
+            provider_result,
+        )
         .await
         .map_err(|error| map_reconciliation_fulfillment_error(context, error))?;
     Ok(Json(operation.into()))
@@ -727,7 +732,7 @@ mod tests {
 
     #[test]
     fn response_projection_excludes_persistence_payloads() {
-        let operation = provider_operation::Model {
+        let operation = ProviderOperationSnapshot {
             id: Uuid::new_v4(),
             tenant_id: Uuid::new_v4(),
             fulfillment_id: Uuid::new_v4(),

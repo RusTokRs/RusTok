@@ -78,8 +78,10 @@ for (const [label, source, assign] of [
 
 for (const marker of [
   "use crate::projector_core;",
-  "const CORE_SCOPE_COUNT_SQL",
-  "entity_type IN ('node', 'product')",
+  "const CORE_NODE_SCOPE_SQL",
+  "const CORE_PRODUCT_SCOPE_SQL",
+  "sd.document_key = CONCAT('node:'",
+  "sd.document_key = CONCAT('product:'",
   "self.core.rebuild_content_scope(tenant_id).await",
   "self.core.rebuild_product_scope(tenant_id).await",
   '"rebuild_tenant"',
@@ -93,29 +95,23 @@ for (const forbidden of [
 ]) {
   rejectMarker(active, forbidden, activePath);
 }
-const coreCountSection = active.split("const CORE_SCOPE_COUNT_SQL")[1] ?? "";
-const coreCountSql = coreCountSection.split('"#;')[0] ?? "";
-for (const forbidden of ["blog_post", "forum_category", "forum_topic", "forum_reply"]) {
-  rejectMarker(coreCountSql, forbidden, activePath);
-}
-
 for (const marker of [
   "pub struct SearchProjector",
   "pub async fn rebuild_tenant",
 ]) {
   requireMarker(core, marker, corePath);
 }
-// Every destructive delete the core projector issues names an `entity_type`, so it can
-// only replace its own `node`/`product` scopes and never the whole tenant row set.
+// Every core deletion must check the stored projector identity as well as tenant.
 for (const marker of [
-  "DELETE FROM search_documents WHERE tenant_id = $1 AND entity_type = 'node'",
-  "DELETE FROM search_documents WHERE tenant_id = $1 AND entity_type = 'product'",
+  "{CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL}",
+  "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL}",
+  "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL}",
 ]) {
   requireMarker(core, marker, corePath);
 }
-for (const statement of core.match(/DELETE FROM search_documents[\s\S]*?"#/g) ?? []) {
-  if (!statement.includes("entity_type")) {
-    failures.push(`${corePath}: tenant-wide delete without an entity_type scope`);
+for (const [, statement] of core.matchAll(/format!\s*\(\s*(?:r#)?"(DELETE FROM search_documents[^"]*)"/g)) {
+  if (!/\{CORE_(NODE|PRODUCT)_SCOPE_SQL\}/.test(statement)) {
+    failures.push(`${corePath}: tenant-wide delete without a core owner scope`);
   }
 }
 for (const marker of [
@@ -131,7 +127,7 @@ rejectMarker(lib, "projector_legacy", libPath);
 const rebuildSection = ingestion.split("async fn rebuild_tenant")[1] ?? "";
 const rebuild = rebuildSection.split("async fn handle_reindex_request")[0] ?? "";
 const coreIndex = rebuild.indexOf("self.projector.rebuild_tenant");
-const ownersIndex = rebuild.indexOf("self.owner_drivers()");
+const ownersIndex = rebuild.indexOf(".owner_drivers()");
 if (!(coreIndex >= 0 && ownersIndex > coreIndex)) {
   failures.push(
     `${ingestionPath}: the core scopes must rebuild before every owner source, because the ` +
@@ -141,18 +137,18 @@ if (!(coreIndex >= 0 && ownersIndex > coreIndex)) {
 // Every owner source (Blog included) is reached through the neutral driver loop, never
 // through a module-named writer in the ingestion path.
 rejectMarker(ingestion, "blog_projector", ingestionPath);
-for (const marker of ["self.owner_drivers()", "driver.rebuild_tenant(tenant_id).await?"]) {
-  requireMarker(ingestion, marker, ingestionPath);
+for (const marker of [".owner_drivers()", ".chain(self.additional_drivers.values())", "driver.rebuild_tenant(tenant_id).await?"]) {
+  requireMarker(rebuild, marker, ingestionPath);
 }
 // The Blog scope replacement is the neutral driver's transaction (pinned below with the
 // Forum markers); the Blog owner only decides which documents exist.
 requireMarker(blogOwner, "load_post_tags_map(", blogOwnerPath);
 for (const marker of [
-  "let tx = self.db.begin().await.map_err(Error::Database)?",
+  "let tx = self.begin_scope_transaction(tenant_id).await?",
   "self.create_stage(&tx).await?",
   "self.delete_scope(&tx, tenant_id).await?",
   "tx.commit().await.map_err(Error::Database)",
-  "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2",
+  "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2",
   "if self.source.refresh_scope(entity_type) == SearchProjectionRefreshScope::Tenant",
   "return self.rebuild_tenant(tenant_id).await",
 ]) {
@@ -162,7 +158,7 @@ for (const marker of [
   "active_tenant_rebuild_preserves_external_scopes_and_eliminates_destructive_deletes",
   "full_ingestion_rebuild_keeps_source_order_and_atomic_external_replacements",
   "bootstrap_presence_check_ignores_external_only_documents",
-  'self.owner_drivers()',
+  '.owner_drivers()',
 ]) {
   requireMarker(rustTest, marker, rustTestPath);
 }

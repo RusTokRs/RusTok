@@ -28,6 +28,8 @@ pub fn Input(
     #[prop(optional, into)] placeholder: String,
     #[prop(optional)] value: Option<ReadSignal<String>>,
     #[prop(optional, into)] default_value: Option<String>,
+    /// Serialize the starting value for forms that work without hydration.
+    #[prop(optional)] render_value: bool,
     /// A value derived from other signals, for a field whose text is the resolved response with the
     /// operator's edits laid over it. `value` stays `ReadSignal` because that is what an owned cell
     /// is; a derived value has no cell to hand over, and a `ReadSignal` cannot be built from a
@@ -98,6 +100,7 @@ pub fn Input(
                 inputmode=input_mode
                 placeholder=placeholder
                 name=name
+                value=move || (render_value && r#type != "password").then(current_value)
                 prop:value=move || current_value()
                 on:input=move |ev| {
                     let next = event_target_value(&ev);
@@ -156,6 +159,7 @@ pub fn Input(
                     inputmode=input_mode
                     placeholder=placeholder
                     name=name
+                    value=move || (render_value && r#type != "password").then(current_value)
                     prop:value=move || current_value()
                     on:input=move |ev| {
                         let next = event_target_value(&ev);

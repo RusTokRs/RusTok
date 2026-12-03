@@ -1044,7 +1044,8 @@ impl ArtifactAdmissionCommand {
 /// Admission and permission projection are separate side effects owned by
 /// different boundaries. `Pending` therefore remains explicit in the
 /// admission result until the shared RBAC port has admitted the release
-/// definitions and projected them into the installation scope.
+/// definitions and projected them into the installation scope. `NotRequired`
+/// is the empty/no-grants baseline, not a durable release admission witness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactPermissionRegistrationStatus {
@@ -1126,8 +1127,9 @@ pub trait ArtifactAdmissionStore: Send + Sync {
         request_digest: &str,
     ) -> Result<Option<ArtifactAdmissionReplay>, ModuleInstallationError>;
 
-    /// Marks the scoped RBAC permission projection complete for an admitted
-    /// installation. Implementations must make an already-complete call a
+    /// Marks complete RBAC release admission and scoped projection for an
+    /// admitted installation, including an explicit empty vocabulary.
+    /// Implementations must make an already-complete call a
     /// no-op so an admission retry can safely heal a lost acknowledgement.
     async fn mark_permission_registration_complete(
         &self,
@@ -1875,10 +1877,18 @@ impl SeaOrmArtifactInstallationStore {
             vec![backend.uuid_value(request.installation_id), scope_kind.into(), backend.optional_uuid_value(tenant_id)],
         )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?
             .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict("migration checkpoint installation is absent or outside its scope".into()))?;
-        let slug: String = locator.try_get("", "slug").map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        acquire_artifact_activation_lock(&transaction, &ModuleInstallationScope::Platform, &slug).await?;
+        let slug: String = locator
+            .try_get("", "slug")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        acquire_artifact_activation_lock(&transaction, &ModuleInstallationScope::Platform, &slug)
+            .await?;
         if let Some(tenant_id) = tenant_id {
-            acquire_artifact_activation_lock(&transaction, &ModuleInstallationScope::Tenant { tenant_id }, &slug).await?;
+            acquire_artifact_activation_lock(
+                &transaction,
+                &ModuleInstallationScope::Tenant { tenant_id },
+                &slug,
+            )
+            .await?;
         }
         // Check the locator again without following a changed identity while
         // holding the old fence. Do not use the serving journal guard here:
@@ -1889,8 +1899,14 @@ impl SeaOrmArtifactInstallationStore {
             vec![backend.uuid_value(request.installation_id), scope_kind.into(), backend.optional_uuid_value(tenant_id)],
         )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?
             .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict("migration checkpoint installation disappeared".into()))?;
-        if current.try_get::<String>("", "slug").map_err(|error| ModuleInstallationError::Store(error.to_string()))? != slug {
-            return Err(ModuleInstallationError::AdmissionRevisionConflict("migration checkpoint installation identity changed".into()));
+        if current
+            .try_get::<String>("", "slug")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            != slug
+        {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "migration checkpoint installation identity changed".into(),
+            ));
         }
         let existing = transaction
             .query_one_raw(Statement::from_sql_and_values(
@@ -2321,12 +2337,22 @@ impl SeaOrmArtifactInstallationStore {
             )
         })?;
         acquire_artifact_serving_locks(&transaction, &request.scope, &slug).await?;
+        let candidate_permission_registration = require_activation_permission_registration(
+            &transaction,
+            backend,
+            request.installation_id,
+            &request.scope,
+            &candidate_descriptor,
+        )
+        .await?;
         // A governed activation retains the epoch from before the first
         // serving-domain write through the selection/checkpoint commit.
         let governed_security_registry = if governed.is_some() {
-            Some(SeaOrmSecurityEpochStore::load_registry_for_commit(&transaction)
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?)
+            Some(
+                SeaOrmSecurityEpochStore::load_registry_for_commit(&transaction)
+                    .await
+                    .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
+            )
         } else {
             None
         };
@@ -2552,7 +2578,9 @@ impl SeaOrmArtifactInstallationStore {
                     )));
                 }
                 let security_registry = governed_security_registry.as_ref().ok_or_else(|| {
-                    ModuleInstallationError::Store("governed activation has no retained security epoch".into())
+                    ModuleInstallationError::Store(
+                        "governed activation has no retained security epoch".into(),
+                    )
                 })?;
                 let mut coordinator = ModuleTransitionCoordinator::new(checkpoint);
                 if let (Some(payload_digest), Some(manifest_digest)) =
@@ -2705,11 +2733,14 @@ impl SeaOrmArtifactInstallationStore {
                 format!(
                     "UPDATE module_artifact_admissions SET status = 'active', revision = revision + 1 \
                      WHERE installation_id = {} AND revision = {} \
-                       AND status IN ('admitted', 'installed', 'inactive')",
+                       AND status IN ('admitted', 'installed', 'inactive') \
+                       AND permission_registration_status = {}",
                     if backend == SupportedBackend::Postgres { "$1" } else { "?1" },
                     if backend == SupportedBackend::Postgres { "$2" } else { "?2" },
+                    backend.placeholder(3),
                 ),
-                vec![backend.uuid_value(request.installation_id), candidate_revision.into()],
+                vec![backend.uuid_value(request.installation_id), candidate_revision.into(),
+                     candidate_permission_registration.as_str().into()],
             ))
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
@@ -3914,6 +3945,14 @@ impl SeaOrmArtifactInstallationStore {
                 "rollback predecessor descriptor is invalid".into(),
             )
         })?;
+        let target_permission_registration = require_activation_permission_registration(
+            &transaction,
+            backend,
+            target_installation_id,
+            &request.scope,
+            &target_descriptor,
+        )
+        .await?;
         assert_artifact_ui_contributions_available(
             &transaction,
             &request.scope,
@@ -4031,8 +4070,8 @@ impl SeaOrmArtifactInstallationStore {
         }
         let target = transaction.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("UPDATE module_artifact_admissions SET status = 'active', revision = revision + 1 WHERE installation_id = {} AND revision = {} AND status IN ('admitted', 'installed', 'inactive', 'rolled_back')", placeholders.0, placeholders.1),
-            vec![backend.uuid_value(target_installation_id), target_expected_revision.into()],
+            format!("UPDATE module_artifact_admissions SET status = 'active', revision = revision + 1 WHERE installation_id = {} AND revision = {} AND status IN ('admitted', 'installed', 'inactive', 'rolled_back') AND permission_registration_status = {}", placeholders.0, placeholders.1, backend.placeholder(3)),
+            vec![backend.uuid_value(target_installation_id), target_expected_revision.into(), target_permission_registration.as_str().into()],
         )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if target.rows_affected() != 1 {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
@@ -5671,6 +5710,36 @@ async fn stored_admission_permission_facts<C: ConnectionTrait>(
     }))
 }
 
+// Serving selection must not bypass the separately committed RBAC projection.
+// A legacy empty descriptor may still serve without grants; NotRequired is
+// never accepted as a continuity witness.
+async fn require_activation_permission_registration(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    installation_id: Uuid,
+    scope: &ModuleInstallationScope,
+    descriptor: &ModuleArtifactDescriptor,
+) -> Result<ArtifactPermissionRegistrationStatus, ModuleInstallationError> {
+    let facts = stored_admission_permission_facts(transaction, backend, installation_id, scope)
+        .await?
+        .ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "permission registration evidence is absent for the serving target".into(),
+            )
+        })?;
+    if &facts.descriptor != descriptor
+        || !(facts.permission_registration == ArtifactPermissionRegistrationStatus::Registered
+            || (descriptor.permissions.is_empty()
+                && facts.permission_registration
+                    == ArtifactPermissionRegistrationStatus::NotRequired))
+    {
+        return Err(ModuleInstallationError::AdmissionRevisionConflict(
+            "serving target requires completed artifact permission registration".into(),
+        ));
+    }
+    Ok(facts.permission_registration)
+}
+
 #[async_trait]
 impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
     async fn find_admission_replay(
@@ -5788,17 +5857,14 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 })?;
         match facts.permission_registration {
             ArtifactPermissionRegistrationStatus::Registered => {}
-            ArtifactPermissionRegistrationStatus::NotRequired => {
-                return Err(ModuleInstallationError::Store(
-                    "permission registration completion was requested for an artifact without permissions"
-                        .into(),
-                ));
-            }
-            ArtifactPermissionRegistrationStatus::Pending => {
-                if facts.descriptor.permissions.is_empty() {
+            ArtifactPermissionRegistrationStatus::Pending
+            | ArtifactPermissionRegistrationStatus::NotRequired => {
+                if facts.permission_registration
+                    == ArtifactPermissionRegistrationStatus::NotRequired
+                    && !facts.descriptor.permissions.is_empty()
+                {
                     return Err(ModuleInstallationError::Store(
-                        "stored artifact permission registration is pending without declared permissions"
-                            .into(),
+                        "permission-bearing artifact has an invalid not_required registration state".into(),
                     ));
                 }
                 let updated = transaction
@@ -5818,17 +5884,34 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                                 .as_str()
                                 .into(),
                             backend.uuid_value(installation_id),
-                            ArtifactPermissionRegistrationStatus::Pending
-                                .as_str()
-                                .into(),
+                            facts.permission_registration.as_str().into(),
                         ],
                     ))
                     .await
                     .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
                 if updated.rows_affected() != 1 {
-                    return Err(ModuleInstallationError::Store(
-                        "artifact permission registration state changed before completion".into(),
-                    ));
+                    // A concurrent exact replay may have committed the same
+                    // acknowledgement. Accept only the same scoped descriptor.
+                    let current = stored_admission_permission_facts(
+                        &transaction,
+                        backend,
+                        installation_id,
+                        scope,
+                    )
+                    .await?;
+                    if !current.is_some_and(|current| {
+                        current.permission_registration
+                            == ArtifactPermissionRegistrationStatus::Registered
+                            && current.descriptor == facts.descriptor
+                            && current.registry == facts.registry
+                            && current.repository == facts.repository
+                            && current.manifest_digest == facts.manifest_digest
+                    }) {
+                        return Err(ModuleInstallationError::Store(
+                            "artifact permission registration state changed before completion"
+                                .into(),
+                        ));
+                    }
                 }
             }
         }
@@ -7340,11 +7423,11 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
         ModuleInstallationScope::Platform => ("platform", "platform".to_string()),
         ModuleInstallationScope::Tenant { tenant_id } => ("tenant", tenant_id.to_string()),
     };
-    // PostgreSQL registry row triggers must never wait for a platform
-    // fence after taking a release row lock. Take the matching transaction
-    // advisory gate before even the first insertion of the permanent row.
-    // Keep the key expression in sync with migration 000098.
-    if backend == SupportedBackend::Postgres && scope_kind == "platform" {
+    // Both platform and tenant rows share the slug's advisory gate. The
+    // canonical platform-first caller already owns it for tenant admission;
+    // reacquisition is transaction-local. Raw fence births use the same
+    // nonblocking gate, including tenant rows.
+    if backend == SupportedBackend::Postgres {
         connection
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -7353,24 +7436,258 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
             ))
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        // Reserve the eventual UPSERT relation mode without waiting. A
+        // maintenance transaction may hold the table and be waiting for
+        // our slug gate. Also avoid waiting on an explicit tuple lock
+        // acquired outside the canonical slug-first protocol.
+        connection
+            .execute_unprepared(
+                "LOCK TABLE module_artifact_activation_locks IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let visibility = connection
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT row_security_active('module_artifact_activation_locks'::regclass) AS restricted",
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            .ok_or_else(|| ModuleInstallationError::Store("artifact activation fence visibility unavailable".into()))?;
+        if visibility
+            .try_get::<bool>("", "restricted")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        {
+            return Err(ModuleInstallationError::Store(
+                "artifact activation fence visibility incomplete".into(),
+            ));
+        }
+        connection
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT 1 AS present FROM module_artifact_activation_locks WHERE scope_kind = $1 AND scope_tenant_key = $2 AND slug = $3 FOR UPDATE NOWAIT",
+                vec![scope_kind.into(), scope_tenant_key.clone().into(), slug.into()],
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     }
-    let values = match backend {
-        SupportedBackend::Postgres => "$1,$2,$3",
-        SupportedBackend::Sqlite => "?1,?2,?3",
+    let sql = match backend {
+        SupportedBackend::Postgres => {
+            "INSERT INTO module_artifact_activation_locks \
+            (scope_kind, scope_tenant_key, slug) VALUES ($1,$2,$3) \
+            ON CONFLICT (scope_kind, scope_tenant_key, slug) DO UPDATE SET slug = EXCLUDED.slug"
+        }
+        // The INSERT statement reserves the SQLite writer even when the
+        // permanent row already exists. Avoid a conflicting INSERT so the
+        // database can distinguish new identity from REPLACE/reset attempts.
+        SupportedBackend::Sqlite => {
+            "INSERT INTO module_artifact_activation_locks \
+            (scope_kind, scope_tenant_key, slug) SELECT ?1,?2,?3 WHERE NOT EXISTS \
+            (SELECT 1 FROM module_artifact_activation_locks \
+             WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3)"
+        }
     };
-    connection
+    let result = connection
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!(
-                "INSERT INTO module_artifact_activation_locks \
-                 (scope_kind, scope_tenant_key, slug) VALUES ({values}) \
-                 ON CONFLICT (scope_kind, scope_tenant_key, slug) \
-                 DO UPDATE SET slug = EXCLUDED.slug"
-            ),
-            vec![scope_kind.into(), scope_tenant_key.into(), slug.into()],
+            sql,
+            vec![
+                scope_kind.into(),
+                scope_tenant_key.clone().into(),
+                slug.into(),
+            ],
         ))
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    match (backend, result.rows_affected()) {
+        (_, 1) => Ok(()),
+        (SupportedBackend::Sqlite, 0) => {
+            // Zero is legitimate only when the exact fence already exists.
+            // A suppressed first insert must never authorize a missing fence.
+            let existing = connection
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    "SELECT 1 AS present FROM module_artifact_activation_locks \
+                 WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3",
+                    vec![scope_kind.into(), scope_tenant_key.into(), slug.into()],
+                ))
+                .await
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            if existing.is_some() {
+                Ok(())
+            } else {
+                Err(ModuleInstallationError::Store(
+                    "artifact activation fence was not created".into(),
+                ))
+            }
+        }
+        // PostgreSQL's UPSERT must insert or update exactly one row. A
+        // suppressed UPDATE is not equivalent to successful reservation.
+        _ => Err(ModuleInstallationError::Store(
+            "artifact activation fence was not acquired".into(),
+        )),
+    }
+}
+
+/// Reserve the registry release continuity witness before any request or
+/// release row is locked. The platform slug advisory/activation fence must
+/// already be held by `acquire_artifact_activation_lock`.
+///
+/// PostgreSQL's release triggers verify that both this relation mode and the
+/// platform fence are already held; they never acquire an earlier-ranked lock
+/// after PostgreSQL has locked the release tuple.
+pub(crate) async fn acquire_registry_release_authority_fence<C: ConnectionTrait>(
+    connection: &C,
+    slug: &str,
+    version: &str,
+) -> Result<(), ModuleInstallationError> {
+    if slug.trim().is_empty() || version.trim().is_empty() {
+        return Err(ModuleInstallationError::Store(
+            "registry release authority fence requires a slug and version".into(),
+        ));
+    }
+    let backend = SupportedBackend::new(connection.get_database_backend())
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+
+    if backend == SupportedBackend::Postgres {
+        let platform_fence = connection
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT
+                    EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+                          AND granted AND mode = 'ExclusiveLock' AND objsubid = 1
+                          AND classid::bigint = ((hashtextextended('rustok:module-artifact-platform:' || $1, 0) >> 32) & 4294967295)
+                          AND objid::bigint = (hashtextextended('rustok:module-artifact-platform:' || $1, 0) & 4294967295)
+                    ) AS advisory_held,
+                    EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE locktype = 'relation' AND pid = pg_backend_pid()
+                          AND relation = 'module_artifact_activation_locks'::regclass
+                          AND mode = 'RowExclusiveLock' AND granted
+                    ) AS activation_table_held,
+                    EXISTS (
+                        SELECT 1 FROM module_artifact_activation_locks
+                        WHERE scope_kind = 'platform' AND scope_tenant_key = 'platform'
+                          AND slug = $1
+                    ) AS activation_row_exists,
+                    NOT row_security_active('module_artifact_activation_locks'::regclass) AS visible",
+                vec![slug.to_owned().into()],
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            .ok_or_else(|| {
+                ModuleInstallationError::Store(
+                    "platform slug fence visibility unavailable".into(),
+                )
+            })?;
+        let advisory_held: bool = platform_fence
+            .try_get("", "advisory_held")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let activation_table_held: bool = platform_fence
+            .try_get("", "activation_table_held")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let activation_row_exists: bool = platform_fence
+            .try_get("", "activation_row_exists")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let visible: bool = platform_fence
+            .try_get("", "visible")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if !advisory_held || !activation_table_held || !activation_row_exists || !visible {
+            return Err(ModuleInstallationError::Store(
+                "platform slug advisory and activation fences must be acquired before the release authority fence".into(),
+            ));
+        }
+
+        connection
+            .execute_unprepared(
+                "LOCK TABLE registry_release_authority_revisions IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let visibility = connection
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT row_security_active('registry_release_authority_revisions'::regclass) AS restricted",
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            .ok_or_else(|| {
+                ModuleInstallationError::Store(
+                    "registry release authority witness visibility unavailable".into(),
+                )
+            })?;
+        if visibility
+            .try_get::<bool>("", "restricted")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        {
+            return Err(ModuleInstallationError::Store(
+                "registry release authority witness visibility incomplete".into(),
+            ));
+        }
+    } else {
+        let platform_fence = connection
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT 1 AS held FROM module_artifact_activation_locks
+                 WHERE scope_kind = 'platform' AND scope_tenant_key = 'platform' AND slug = ?1",
+                vec![slug.to_owned().into()],
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if platform_fence.is_none() {
+            return Err(ModuleInstallationError::Store(
+                "platform activation fence must exist before the release authority fence".into(),
+            ));
+        }
+    }
+
+    let (sql, values) = match backend {
+        SupportedBackend::Postgres => (
+            "SELECT revision FROM registry_release_authority_revisions \
+             WHERE slug = $1 AND version = $2 FOR UPDATE NOWAIT",
+            vec![slug.to_owned().into(), version.to_owned().into()],
+        ),
+        SupportedBackend::Sqlite => (
+            "SELECT revision, typeof(revision) AS revision_storage \
+             FROM registry_release_authority_revisions WHERE slug = ?1 AND version = ?2",
+            vec![slug.to_owned().into(), version.to_owned().into()],
+        ),
+    };
+    let row = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            sql,
+            values,
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    if let Some(row) = row {
+        if backend == SupportedBackend::Sqlite {
+            let storage: String = row
+                .try_get("", "revision_storage")
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            if storage != "integer" {
+                return Err(ModuleInstallationError::Store(
+                    "registry release authority witness revision storage is invalid".into(),
+                ));
+            }
+        }
+        let revision: i64 = row
+            .try_get("", "revision")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if revision <= 0 {
+            return Err(ModuleInstallationError::Store(
+                "registry release authority witness revision is invalid".into(),
+            ));
+        }
+        if revision == i64::MAX {
+            return Err(ModuleInstallationError::Store(
+                "registry release authority witness revision is exhausted".into(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -8183,9 +8500,12 @@ where
         scope: &ModuleInstallationScope,
         descriptor: &ModuleArtifactDescriptor,
     ) -> ArtifactAdmissionResult {
-        if result.permission_registration != ArtifactPermissionRegistrationStatus::Pending {
+        if result.permission_registration == ArtifactPermissionRegistrationStatus::Registered {
             return result;
         }
+        // An empty descriptor has no grants to project, but still needs a
+        // release completeness witness before it can participate in continuity.
+        // Legacy NotRequired is not evidence that this witness exists.
         if self
             .register_admitted_permissions(result.installation_id, scope, descriptor)
             .await
@@ -8207,9 +8527,6 @@ where
         scope: &ModuleInstallationScope,
         descriptor: &ModuleArtifactDescriptor,
     ) -> Result<(), ModuleInstallationError> {
-        if descriptor.permissions.is_empty() {
-            return Ok(());
-        }
         let scope = match scope {
             ModuleInstallationScope::Platform => ArtifactPermissionScope::Platform,
             ModuleInstallationScope::Tenant { tenant_id } => ArtifactPermissionScope::Tenant {
@@ -10288,6 +10605,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn empty_descriptor_still_registers_complete_release_vocabulary() {
+        let package = package(ArtifactPayloadKind::Rhai);
+        assert!(package.descriptor.permissions.is_empty());
+        let reference = package.reference.clone();
+        let registrar = RecordingArtifactPermissionRegistrar::default();
+        let installer = ModuleInstaller::new(
+            FixtureRegistry(package),
+            CapturingStore::default(),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            registrar.clone(),
+        );
+        let result = installer
+            .admit(admission_command(
+                reference,
+                ModuleInstallationScope::Platform,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            result.permission_registration,
+            ArtifactPermissionRegistrationStatus::Registered
+        );
+        let admissions = registrar.admissions.lock().unwrap();
+        assert_eq!(admissions.len(), 1);
+        assert!(admissions[0].permissions.is_empty());
+        let projections = registrar.projections.lock().unwrap();
+        assert_eq!(projections.len(), 1);
+        assert_eq!(projections[0].installation_id, result.installation_id);
+    }
+
+    #[tokio::test]
     async fn static_promotion_is_not_a_runtime_install_path() {
         let package = package(ArtifactPayloadKind::StaticPromoted);
         let reference = package.reference.clone();
@@ -10487,6 +10837,18 @@ mod tests {
             ArtifactPermissionRegistrationStatus::Pending
         );
 
+        let activation = ArtifactActivationRequest {
+            installation_id: first.installation_id,
+            scope: ModuleInstallationScope::Tenant { tenant_id },
+            expected_revision: 1,
+            context: lifecycle_context(Some(tenant_id)),
+            reason: "activate only after permission registration".into(),
+        };
+        assert!(matches!(
+            store.activate_artifact(activation.clone()).await,
+            Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+                if reason == "serving target requires completed artifact permission registration"
+        ));
         let registrar = RecordingArtifactPermissionRegistrar::default();
         let replayed = ModuleInstaller::new(
             UnavailableRegistry,
@@ -10514,6 +10876,10 @@ mod tests {
             1
         );
 
+        store
+            .activate_artifact(activation)
+            .await
+            .expect("registered artifact activates");
         let replayed_again = ModuleInstaller::new(
             UnavailableRegistry,
             store,
@@ -12153,6 +12519,26 @@ mod tests {
             .await
             .expect("clear irreversible migration flag");
 
+        // A previously completed projection acknowledgement can be reset by
+        // the seal cutover. Rollback must not select that pending target.
+        database.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_admissions SET permission_registration_status = 'pending' WHERE installation_id = ?1",
+            vec![predecessor.installation_id.to_string().into()],
+        )).await.unwrap();
+        assert!(matches!(
+            store.rollback_artifact(request.clone()).await,
+            Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+                if reason == "serving target requires completed artifact permission registration"
+        ));
+        store
+            .mark_permission_registration_complete(
+                predecessor.installation_id,
+                &ModuleInstallationScope::Platform,
+            )
+            .await
+            .unwrap();
+
         let result = store
             .rollback_artifact(request.clone())
             .await
@@ -12450,6 +12836,11 @@ mod tests {
             package.reference.repository = format!("modules/{slug}");
             package.reference.digest = format!("sha256:{}", marker.to_string().repeat(64));
             package.descriptor.slug = slug.to_string();
+            let release = ArtifactReleaseRef {
+                slug: package.descriptor.slug.clone(),
+                version: package.descriptor.version.clone(),
+                digest: package.reference.digest.clone(),
+            };
             let mut command =
                 admission_command(package.reference.clone(), ModuleInstallationScope::Platform);
             command.sandbox_policy.grants = vec![CapabilityGrant {
@@ -12472,13 +12863,9 @@ mod tests {
                 "UPDATE module_artifact_admissions SET status = 'active' WHERE installation_id = ?1",
                 vec![installation.installation_id.to_string().into()],
             )).await.unwrap();
-            let item = crate::ArtifactInstallationResolver::resolve(
-                &store,
-                &installation.release,
-                tenant_id,
-            )
-            .await
-            .unwrap();
+            let item = crate::ArtifactInstallationResolver::resolve(&store, &release, tenant_id)
+                .await
+                .unwrap();
             catalog
                 .insert(crate::ModuleDefinition::from_artifact_descriptor(
                     &item.descriptor,

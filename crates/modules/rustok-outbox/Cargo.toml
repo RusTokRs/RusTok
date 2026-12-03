@@ -17,7 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-service = ["dep:anyhow", "dep:rustok-iggy", "dep:url"]
+iggy = ["dep:rustok-iggy"]
+service = ["dep:anyhow", "iggy", "dep:url"]
 # Enables the in-memory EventTransport fallback exclusively for test utility
 # crates. Production builds must use OutboxTransport for transactional writes.
 test-transport-fallback = ["rustok-outbox-storage/test-transport-fallback"]
@@ -45,3 +46,6 @@ rustok-telemetry.workspace = true
 [dev-dependencies]
 sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
 sea-orm-migration = { workspace = true, features = ["sqlx-sqlite"] }
+
+[lints]
+workspace = true

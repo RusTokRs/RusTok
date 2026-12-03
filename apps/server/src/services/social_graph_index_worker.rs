@@ -164,6 +164,8 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         );
     }
 
+    ctx.require_runtime_worker::<SocialGraphIndexWorkerHandle>();
+
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;
@@ -230,39 +232,47 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     // registration gate excludes shutdown taking the handle between the final
     // stop check and publication. No async setup is performed under the gate.
     let registration = DirectWorkerRegistrationLock::ensure(ctx);
-    let _registration_guard = registration
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if stop.is_stopping() {
-        return Err(Error::Message(
-            "Social Graph Index startup interrupted by server shutdown".to_string(),
-        ));
+    {
+        let _registration_guard = registration
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !stop.is_stopping() {
+            let stop_rx = stop.subscribe();
+            let instance_id =
+                SOCIAL_GRAPH_INDEX_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
+            runtime_consumer_metrics::record_worker_start(METRICS_CONSUMER);
+            tracing::info!(
+                worker = METRICS_CONSUMER,
+                instance_id,
+                consumer_group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                dlq_enabled = config.dlq_enabled,
+                max_attempts = config.max_attempts,
+                "Starting Social Graph Index consumer worker"
+            );
+            ctx.shared_insert(SocialGraphIndexWorkerHandle {
+                instance_id,
+                _handle: tokio::spawn(social_graph_index_worker_loop(
+                    consumer,
+                    transport,
+                    poison_receipts,
+                    poison_publisher_id,
+                    config,
+                    stop_rx,
+                )),
+            });
+            reservation.commit();
+            return Ok(());
+        }
     }
-    let stop_rx = stop.subscribe();
-    let instance_id = SOCIAL_GRAPH_INDEX_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
-    runtime_consumer_metrics::record_worker_start(METRICS_CONSUMER);
-    tracing::info!(
-        worker = METRICS_CONSUMER,
-        instance_id,
-        consumer_group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-        dlq_enabled = config.dlq_enabled,
-        max_attempts = config.max_attempts,
-        "Starting Social Graph Index consumer worker"
-    );
-    ctx.shared_insert(SocialGraphIndexWorkerHandle {
-        instance_id,
-        _handle: tokio::spawn(social_graph_index_worker_loop(
-            consumer,
-            transport,
-            poison_receipts,
-            poison_publisher_id,
-            config,
-            stop_rx,
-        )),
-    });
-    reservation.commit();
-    Ok(())
+    if consumer.shutdown().await.is_err() {
+        tracing::warn!(
+            "Social Graph Index consumer group shutdown failed after interrupted startup"
+        );
+    }
+    Err(Error::Message(
+        "Social Graph Index startup interrupted by server shutdown".to_string(),
+    ))
 }
 
 async fn social_graph_index_worker_loop(
@@ -277,7 +287,7 @@ async fn social_graph_index_worker_loop(
         if !may_admit_next_worker_operation(&stop_rx) {
             record_worker_termination("shutdown");
             tracing::info!(worker = METRICS_CONSUMER, "Worker received shutdown signal");
-            return;
+            break;
         }
 
         let received = tokio::select! {
@@ -296,7 +306,7 @@ async fn social_graph_index_worker_loop(
                 worker = METRICS_CONSUMER,
                 "Worker stopped before next receive"
             );
-            return;
+            break;
         };
         // The broker receive and shutdown notification may become ready
         // simultaneously. Never admit a new projection/DLQ side effect after
@@ -307,14 +317,14 @@ async fn social_graph_index_worker_loop(
                 worker = METRICS_CONSUMER,
                 "Broker delivery arrived during shutdown; leaving its source offset uncommitted"
             );
-            return;
+            break;
         }
 
         match received {
             Ok(Some(PersistentContractDelivery::Event(consumed))) => {
                 let consumed = *consumed;
                 if !handle_event_delivery(&consumer, &config, &mut stop_rx, consumed).await {
-                    return;
+                    break;
                 }
             }
             Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
@@ -329,13 +339,13 @@ async fn social_graph_index_worker_loop(
                 )
                 .await
                 {
-                    return;
+                    break;
                 }
             }
             Ok(None) => {
                 if wait_for_worker_retry_or_stop(config.idle_poll, &mut stop_rx).await {
                     record_worker_termination("shutdown");
-                    return;
+                    break;
                 }
             }
             Err(error) => {
@@ -351,9 +361,12 @@ async fn social_graph_index_worker_loop(
                     retryable = error.is_retryable(),
                     "Social Graph Index broker receive failed; persistent cursor remains uncommitted"
                 );
-                return;
+                break;
             }
         }
+    }
+    if consumer.shutdown().await.is_err() {
+        tracing::warn!("Social Graph Index consumer group shutdown failed");
     }
 }
 

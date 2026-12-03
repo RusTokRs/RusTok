@@ -1,13 +1,16 @@
 use rustok_api::Action;
-use rustok_core::SecurityContext;
+use rustok_core::{SecurityContext, table_search::TableSearch};
 use uuid::Uuid;
 
 use crate::{__ENTITY__Page, List__ENTITY__Records, RecordError, domain};
 
-use super::{__ENTITY__Service, repository::ListPageQuery, settings::MAX_PAGE_SIZE};
+use super::{__ENTITY__Service, repository::ListPageQuery};
+
+pub(super) const DEFAULT_PAGE_SIZE: u16 = __DEFAULT_PAGE_SIZE__;
+pub(super) const MAX_PAGE_SIZE: u16 = __MAX_PAGE_SIZE__;
 
 impl __ENTITY__Service {
-    /// Searches literal text in the owner's stored titles in any locale.
+    /// Searches the owner's current titles in any locale, including drafts.
     /// Each result resolves its title using the requested locale and fallback.
     pub async fn list(
         &self,
@@ -24,20 +27,12 @@ impl __ENTITY__Service {
         let previous_pages = input.page.checked_sub(1).ok_or(RecordError::InvalidPage)?;
         let requested = domain::locale(requested_locale)?;
         let fallback = tenant_default_locale.map(domain::locale).transpose()?;
-        let search = input
-            .search
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        if search.is_some_and(|text| {
-            text.contains('\0') || text.chars().count() > domain::MAX_TITLE_CHARS as usize
-        }) {
-            return Err(RecordError::InvalidSearch);
-        }
+        let search = TableSearch::from_input(input.search.as_deref(), domain::MAX_TITLE_CHARS as usize)
+            .map_err(|_| RecordError::InvalidSearch)?;
         let per_page = match input.per_page {
             Some(size) if (1..=MAX_PAGE_SIZE).contains(&size) => size,
             Some(_) => return Err(RecordError::InvalidPage),
-            None => self.default_page_size(tenant_id).await?,
+            None => __LIST_DEFAULT_PAGE_SIZE__,
         };
         let offset = u64::from(previous_pages) * u64::from(per_page);
 

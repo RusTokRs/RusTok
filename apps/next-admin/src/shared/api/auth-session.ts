@@ -122,6 +122,13 @@ export function isCanonicalSessionId(value: unknown): value is string {
     && value !== '00000000-0000-0000-0000-000000000000';
 }
 
+/** An explicitly bound browser intent must still belong to the current session.
+ * Omitted headers preserve the existing BFF contract for unrelated callers.
+ */
+export function matchesExpectedRustokSession(expected: string | null, actual: unknown): boolean {
+  return expected === null || (isCanonicalSessionId(expected) && expected === actual);
+}
+
 /** Compare trusted response projections, not authenticate a JWT. The backend
  * remains the only authority for its signature, expiry and live session.
  */

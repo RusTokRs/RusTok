@@ -76,7 +76,7 @@ default = [
     "ai-translation",
 ]
 redis-cache = []
-embed-admin = ["dep:rustok-admin", "embed-admin-assets"]
+embed-admin = ["dep:rustok-admin", "embed-admin-assets", "richtext-assets"]
 embed-admin-assets = ["dep:rust-embed"]
 embed-storefront = ["dep:rustok-storefront"]
 richtext-assets = ["mod-content", "rustok-content/richtext-assets"]
@@ -243,7 +243,7 @@ rustok-runtime.workspace = true
 rustok-telemetry.workspace = true
 rustok-iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
-rustok-outbox.workspace = true
+rustok-outbox = { workspace = true, features = ["iggy"] }
 rustok-installer = { path = "../../crates/utils/rustok-installer" }
 rustok-installer-persistence.workspace = true
 rustok-starter.workspace = true
@@ -254,6 +254,9 @@ tokio.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }
 tokio-stream = { version = "0.1", features = ["sync", "net"] }
 axum.workspace = true
+http-body.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 tower = { workspace = true, features = ["limit"] }
 leptos.workspace = true
 leptos_axum.workspace = true
@@ -262,7 +265,7 @@ sea-orm.workspace = true
 async-graphql = { workspace = true, features = ["dataloader"] }
 async-graphql-value.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 serde_yaml.workspace = true
 tera.workspace = true
 toml.workspace = true
@@ -308,6 +311,7 @@ rustok-migrations = { path = "../../crates/utils/rustok-migrations" }
 sea-orm-migration.workspace = true
 
 [dev-dependencies]
+hyper = { workspace = true, features = ["client"] }
 # Raw owner-store fixture methods are available only to tests.
 rustok-modules = { workspace = true, features = ["test-support"] }
 jsonwebtoken.workspace = true

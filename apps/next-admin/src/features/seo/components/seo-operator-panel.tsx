@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 
 import {
   fetchSeoIndexDeliveryStatus,
@@ -8,11 +9,6 @@ import {
   runSeoIndexRepairReplay,
   type SeoIndexDeliveryStatusRecord
 } from '@/shared/api/seo';
-
-type SeoOperatorPanelProps = {
-  token: string | null;
-  tenantSlug: string | null;
-};
 
 type SeoActionKind = 'repair_only' | 'repair_replay';
 
@@ -33,7 +29,18 @@ function emitSeoTelemetry(
   }
 }
 
-export function SeoOperatorPanel({ token, tenantSlug }: SeoOperatorPanelProps) {
+export function SeoOperatorPanel() {
+  const { graphqlScope, scope, loading } = useDashboardSessionScope();
+  if (loading) return <p role='status'>Loading SEO controls…</p>;
+  if (!graphqlScope) return <p role='alert'>Sign in to manage SEO.</p>;
+  return <SeoWorkspace key={scope?.key} session={graphqlScope} />;
+}
+
+function SeoWorkspace({ session }: { session: {
+  tenantId: string;
+  tenantSlug: string;
+  expectedSessionId: string;
+} }) {
   const [targetType, setTargetType] = useState<string>('');
   const [limit, setLimit] = useState<number>(100);
   const [confirmRepair, setConfirmRepair] = useState(false);
@@ -49,9 +56,7 @@ export function SeoOperatorPanel({ token, tenantSlug }: SeoOperatorPanelProps) {
     setLoading(true);
     try {
       const nextStatus = await fetchSeoIndexDeliveryStatus({
-        token,
-        tenantSlug,
-        preferRest: true,
+        ...session,
         targetType: targetType || null
       });
       setStatus(nextStatus);
@@ -61,7 +66,7 @@ export function SeoOperatorPanel({ token, tenantSlug }: SeoOperatorPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, [targetType, token, tenantSlug]);
+  }, [targetType, session]);
 
   useEffect(() => {
     void loadStatus();
@@ -89,11 +94,7 @@ export function SeoOperatorPanel({ token, tenantSlug }: SeoOperatorPanelProps) {
             limit,
             replayHistorical
           },
-          {
-            token,
-            tenantSlug,
-            preferRest: true
-          }
+          session
         );
         emitSeoTelemetry(kind, 'success');
         setMessage(
@@ -113,8 +114,7 @@ export function SeoOperatorPanel({ token, tenantSlug }: SeoOperatorPanelProps) {
       limit,
       loadStatus,
       targetType,
-      token,
-      tenantSlug
+      session
     ]
   );
 

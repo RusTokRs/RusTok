@@ -4,10 +4,10 @@ use leptos_router::hooks::use_navigate;
 use rustok_auth_ui::ui::leptos::hooks::use_auth;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
+use rustok_ui_leptos::{Button, Input};
 
 use crate::core::{AuthFormInputError, prepare_login_request};
 use crate::i18n::t;
-use crate::ui::components::{Button, Input};
 
 #[component]
 pub fn Login<F, IV>(language_toggle: F) -> impl IntoView
@@ -60,6 +60,12 @@ where
             }
         });
     });
+    #[cfg(feature = "ssr")]
+    let action = (use_context::<rustok_ui_transport::UiTransportPath>()
+        == Some(rustok_ui_transport::UiTransportPath::Graphql))
+    .then_some(crate::transport::SIGN_IN_FORM);
+    #[cfg(not(feature = "ssr"))]
+    let action: Option<&str> = None;
 
     view! {
         <section class="relative h-screen flex-col items-center justify-center bg-background md:grid lg:max-w-none lg:grid-cols-2 lg:px-0">
@@ -104,35 +110,37 @@ where
                         {language_toggle()}
                     </div>
 
-                    <div class="w-full space-y-4">
+                    <form method="post" action=action class="w-full space-y-4" on:submit=move |event| {
+                        event.prevent_default();
+                        on_submit.run(());
+                    }>
                         <Show when=move || form_state.get().form_error.is_some()>
                             <div class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                                 {move || form_state.get().form_error.unwrap_or_default()}
                             </div>
                         </Show>
-                        <Input
+                        <label for="signin-tenant">{t_local("auth.tenantLabel", "Tenant Slug")}</label>
+                        <Input id="signin-tenant" name="tenant" required=true render_value=true
                             value=tenant
                             set_value=set_tenant
                             placeholder="demo"
-                            label=t_local("auth.tenantLabel", "Tenant Slug")
                         />
-                        <Input
+                        <label for="signin-email">{t_local("auth.emailLabel", "Email")}</label>
+                        <Input id="signin-email" name="email" required=true r#type="email"
                             value=email
                             set_value=set_email
                             placeholder="admin@rustok.io"
-                            label=t_local("auth.emailLabel", "Email")
                         />
-                        <Input
+                        <label for="signin-password">{t_local("auth.passwordLabel", "Password")}</label>
+                        <Input id="signin-password" name="password" required=true r#type="password"
                             value=password
                             set_value=set_password
                             placeholder="********"
-                            type_="password"
-                            label=t_local("auth.passwordLabel", "Password")
                         />
-                        <Button on_click=on_submit class="w-full">
+                        <Button r#type="submit" disabled=move || form_state.get().is_submitting class="w-full">
                             {t_local("auth.submit", "Continue")}
                         </Button>
-                    </div>
+                    </form>
 
                     <p class="px-8 text-center text-sm text-muted-foreground">
                         <a class="hover:text-primary underline underline-offset-4" href="/register">

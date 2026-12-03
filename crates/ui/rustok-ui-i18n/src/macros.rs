@@ -8,7 +8,14 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-/// Helper macro for constructing `FluentArgs`.
+/// Infallible-shape macro for constructing checked `FluentArgs`.
+///
+/// Values use the same checked conversion as [`try_fluent_args!`](crate::try_fluent_args).
+/// On failure the entire set is replaced by a private invalid argument sentinel,
+/// which high-level strict resolution rejects and lenient resolution maps to
+/// its literal fallback. Use `try_fluent_args!` when the caller must handle
+/// the typed construction error or use the arguments with raw Fluent APIs.
+/// Custom argument types implement [`TryFluentValue`](crate::TryFluentValue).
 /// Supports both:
 /// - `fluent_args!(name = val, count = count)`
 /// - `fluent_args!("name" => val, "count" => count)`
@@ -29,26 +36,96 @@
 /// ```
 #[macro_export]
 macro_rules! fluent_args {
-    ($($key:ident = $val:expr),* $(,)?) => {{
-        let mut args = $crate::FluentArgs::new();
-        $(
-            args.set(stringify!($key), $crate::FluentValue::from($val));
-        )*
-        args
+    // A failed set must never contain a usable partial set or a rounded
+    // original value. The empty key cannot name a Fluent variable, and the
+    // high-level resolver validates every argument before evaluating a pattern.
+    (@checked $result:expr) => {{
+        match $result {
+            ::core::result::Result::Ok(args) => args,
+            ::core::result::Result::Err(error) => {
+                let mut args = $crate::FluentArgs::new();
+                let invalid = match error {
+                    $crate::FluentArgumentError::InvalidNumber =>
+                        $crate::FluentValue::from(::core::f64::NAN),
+                    _ => $crate::FluentValue::Error,
+                };
+                args.set("", invalid);
+                args
+            }
+        }
     }};
-    ($($key:expr => $val:expr),* $(,)?) => {{
-        let mut args = $crate::FluentArgs::new();
-        $(
-            args.set($key, $crate::FluentValue::from($val));
-        )*
-        args
+    () => {
+        $crate::FluentArgs::new()
+    };
+    ($($key:ident = $val:expr),+ $(,)?) => {
+        $crate::fluent_args!(@checked $crate::try_fluent_args!($($key = $val),+))
+    };
+    ($($key:expr => $val:expr),+ $(,)?) => {
+        $crate::fluent_args!(@checked $crate::try_fluent_args!($($key => $val),+))
+    };
+}
+
+/// Constructs checked Fluent arguments without losing original integer precision.
+///
+/// Supports identifier and expression keys, the same as [`fluent_args!`](crate::fluent_args).
+/// Returns `Result<FluentArgs, FluentArgumentError>`. Every value is evaluated once;
+/// invalid input aborts argument construction rather than producing a partial set.
+///
+/// ```
+/// use rustok_ui_i18n::prelude::*;
+/// let args = try_fluent_args!(count = 42_u64, name = "Ada").unwrap();
+/// assert!(args.get("count").is_some());
+/// assert!(try_fluent_args!(count = 9_007_199_254_740_993_u64).is_err());
+/// ```
+#[macro_export]
+macro_rules! try_fluent_args {
+    () => {
+        ::core::result::Result::Ok::<_, $crate::FluentArgumentError>($crate::FluentArgs::new())
+    };
+    ($($key:ident = $val:expr),+ $(,)?) => {{
+        (|| {
+            let mut args = $crate::FluentArgs::new();
+            $(
+                args.set(stringify!($key), $crate::TryFluentValue::try_into_fluent_value($val)?);
+            )+
+            ::core::result::Result::Ok::<_, $crate::FluentArgumentError>(args)
+        })()
+    }};
+    ($($key:expr => $val:expr),+ $(,)?) => {{
+        (|| {
+            let mut args = $crate::FluentArgs::new();
+            $(
+                args.set($key, $crate::TryFluentValue::try_into_fluent_value($val)?);
+            )+
+            ::core::result::Result::Ok::<_, $crate::FluentArgumentError>(args)
+        })()
     }};
 }
 
-/// Global macro for resolving messages against a specified `UiMessages` reference.
+/// Resolves messages through an unbound catalog/translator or a locale-bound translator.
+/// Pass the locale explicitly for unbound facades; omit it for bound translators.
+/// Argument-bearing forms use checked construction; invalid arguments return the
+/// literal fallback through the normal high-level resolution path.
 #[macro_export]
 macro_rules! t {
-    ($messages:expr, $locale:expr, $key:expr, $fallback:expr) => {
+    ($messages:expr, $key:expr, $fallback:expr $(,)?) => {
+        $messages.t($key, $fallback)
+    };
+    ($messages:expr, $key:expr, $fallback:expr, $($arg_name:ident = $arg_val:expr),+ $(,)?) => {
+        $messages.format(
+            $key,
+            Some(&$crate::fluent_args!($($arg_name = $arg_val),+)),
+            $fallback,
+        )
+    };
+    ($messages:expr, $key:expr, $fallback:expr, $($arg_name:expr => $arg_val:expr),+ $(,)?) => {
+        $messages.format(
+            $key,
+            Some(&$crate::fluent_args!($($arg_name => $arg_val),+)),
+            $fallback,
+        )
+    };
+    ($messages:expr, $locale:expr, $key:expr, $fallback:expr $(,)?) => {
         $messages.t_for_locale($locale, $key, $fallback)
     };
     ($messages:expr, $locale:expr, $key:expr, $fallback:expr, $($arg_name:ident = $arg_val:expr),+ $(,)?) => {
@@ -128,6 +205,9 @@ macro_rules! module_t {
 /// ```
 /// This avoids eagerly constructing every Fluent bundle, but `include_str!` bytes
 /// remain embedded in the binary. `validate()` still checks the complete catalog.
+/// Generated `known_diagnostics()` observes declaration and attempted-load errors
+/// without loading unused locales; `initialization_diagnostics()` remains declaration-only
+/// in lazy mode and retains its eager behavior otherwise.
 ///
 /// Custom invocation from an external consumer, including a renamed crate import:
 /// ```
@@ -248,10 +328,17 @@ macro_rules! declare_module_i18n {
             MESSAGES.validate()
         }
 
-        /// Returns typed diagnostics from catalog initialization.
+        /// Returns typed initialization diagnostics (declaration-only in lazy mode).
         #[inline]
         pub fn initialization_diagnostics() -> &'static [$crate::BundleBuildError] {
             MESSAGES.initialization_diagnostics()
+        }
+
+        /// Iterates known declaration, resource and default-configuration errors.
+        /// Does not trigger additional locale loads in lazy mode.
+        #[inline]
+        pub fn known_diagnostics() -> impl Iterator<Item = &'static $crate::BundleBuildError> {
+            MESSAGES.known_diagnostics()
         }
 
         /// Fail-closed catalog contract for the declaring package.
@@ -282,6 +369,8 @@ macro_rules! declare_module_i18n {
                     diagnostics.is_empty(),
                     "module i18n catalog reported initialization diagnostics: {diagnostics:?}"
                 );
+                let known = super::known_diagnostics().collect::<Vec<_>>();
+                assert!(known.is_empty(), "module i18n catalog reported known diagnostics: {known:?}");
             }
         }
     };

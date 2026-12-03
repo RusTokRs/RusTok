@@ -499,8 +499,10 @@ impl CatalogService {
         let txn = self.db.begin().await?;
         lock_schema_for_product_write(&txn, tenant_id).await?;
         let product = find_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
+        let taxonomy_port = self.taxonomy();
         validate_variant_axis_configuration_in(
             &txn,
+            taxonomy_port.as_ref(),
             tenant_id,
             product.primary_category_id,
             &input.axes,
@@ -530,8 +532,10 @@ impl CatalogService {
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         lock_schema_for_product_write(&txn, tenant_id).await?;
         let product = find_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
+        let taxonomy_port = self.taxonomy();
         validate_variant_axis_configuration_in(
             &txn,
+            taxonomy_port.as_ref(),
             tenant_id,
             product.primary_category_id,
             &input.axes,

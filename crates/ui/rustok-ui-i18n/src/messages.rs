@@ -12,16 +12,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Once, OnceLock};
 
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource};
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_syntax::ast;
-use unic_langid::LanguageIdentifier;
 
 use crate::bundle::{
     FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
-    parse_language_identifier, try_build_fluent_catalog,
+    check_catalog_limits, check_resource_size, try_build_fluent_catalog_with_schemas,
 };
+use crate::decimal::is_safe_fluent_number;
+use crate::formatting::{FormattingFailure, validate_pattern_formatting, with_format_failure};
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
-use crate::locale::{MAX_LOCALE_TAG_LEN, canonicalize_language_identifier, locale_candidates};
+use crate::locale::{locale_candidates, parse_language_identifier};
 
 /// A successfully formatted Fluent value together with the catalog locale that supplied it.
 ///
@@ -174,6 +175,17 @@ impl<'a> UiTranslator<'a> {
             args,
         )
         .unwrap_or_else(|| fallback.to_string())
+    }
+
+    /// Formats a message through the same facade contract used by `t!`.
+    pub fn format<'args>(
+        &self,
+        locale: Option<&str>,
+        key: &str,
+        args: Option<&FluentArgs<'args>>,
+        fallback: &str,
+    ) -> String {
+        self.format_message(locale, key, args, fallback)
     }
 
     pub fn format_message<'args>(
@@ -485,10 +497,9 @@ impl SchemaNodeId {
 #[derive(Debug, Clone)]
 struct PatternReference {
     target: SchemaNodeId,
-    supplied_variables: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 struct PatternContract {
     direct_variables: BTreeSet<String>,
     references: Vec<PatternReference>,
@@ -517,17 +528,14 @@ fn collect_expression_contract(expr: &ast::Expression<&str>, out: &mut PatternCo
 fn collect_call_arguments_contract(
     arguments: &ast::CallArguments<&str>,
     out: &mut PatternContract,
-) -> BTreeSet<String> {
+) {
     for positional in &arguments.positional {
         collect_inline_contract(positional, out);
     }
 
-    let mut supplied = BTreeSet::new();
     for named in &arguments.named {
-        supplied.insert(named.name.name.to_string());
         collect_inline_contract(&named.value, out);
     }
-    supplied
 }
 
 fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut PatternContract) {
@@ -548,30 +556,23 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
                 }
                 None => SchemaNodeId::MessageValue(id.name.to_string()),
             };
-            out.references.push(PatternReference {
-                target,
-                supplied_variables: BTreeSet::new(),
-            });
+            out.references.push(PatternReference { target });
         }
         ast::InlineExpression::TermReference {
             id,
             attribute,
             arguments,
         } => {
-            let supplied_variables = arguments
-                .as_ref()
-                .map(|arguments| collect_call_arguments_contract(arguments, out))
-                .unwrap_or_default();
+            if let Some(arguments) = arguments {
+                collect_call_arguments_contract(arguments, out);
+            }
             let target = match attribute {
                 Some(attribute) => {
                     SchemaNodeId::TermAttribute(id.name.to_string(), attribute.name.to_string())
                 }
                 None => SchemaNodeId::TermValue(id.name.to_string()),
             };
-            out.references.push(PatternReference {
-                target,
-                supplied_variables,
-            });
+            out.references.push(PatternReference { target });
         }
         _ => {}
     }
@@ -583,6 +584,7 @@ fn insert_schema_node(
     id: SchemaNodeId,
     pattern: &ast::Pattern<&str>,
 ) -> Result<(), BundleBuildError> {
+    validate_pattern_formatting(locale, &id.display_name(), pattern)?;
     let mut contract = PatternContract::default();
     collect_pattern_contract(pattern, &mut contract);
     if nodes.insert(id.clone(), contract).is_some() {
@@ -594,57 +596,138 @@ fn insert_schema_node(
     Ok(())
 }
 
+/// Per-resource budget for materializing transitive variable schemas.
+/// Each attempted variable insertion costs 64 units plus its UTF-8 byte length.
+/// This bounds both retained names and repeated union work; units are not
+/// measured heap bytes. The budget is independent of reference-chain depth.
+pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
+
+fn charge_schema_variable(
+    locale: &str,
+    remaining: &mut usize,
+    variable: &str,
+) -> Result<(), BundleBuildError> {
+    let cost = 64usize.saturating_add(variable.len());
+    *remaining = remaining.checked_sub(cost).ok_or_else(|| {
+        BundleBuildError::SchemaExpansionLimit {
+            locale: locale.to_string(),
+            max_units: MAX_SCHEMA_EXPANSION_UNITS,
+        }
+    })?;
+    Ok(())
+}
+
 fn resolve_node_variables(
     locale: &str,
-    node: &SchemaNodeId,
+    root: &SchemaNodeId,
     nodes: &BTreeMap<SchemaNodeId, PatternContract>,
     memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
-    visiting: &mut BTreeSet<SchemaNodeId>,
-) -> Result<BTreeSet<String>, BundleBuildError> {
-    if let Some(variables) = memo.get(node) {
-        return Ok(variables.clone());
-    }
-    if !visiting.insert(node.clone()) {
-        return Err(BundleBuildError::CyclicReference {
-            locale: locale.to_string(),
-            reference: node.display_name(),
-        });
-    }
+    remaining: &mut usize,
+) -> Result<(), BundleBuildError> {
+    // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
+    // frames so validation does not consume one native stack frame per node.
+    let mut work = vec![(root, false)];
+    let mut visiting = BTreeSet::new();
 
-    let Some(contract) = nodes.get(node) else {
-        return Err(BundleBuildError::UnresolvedReference {
-            locale: locale.to_string(),
-            message: node.display_name(),
-            reference: node.display_name(),
-        });
-    };
-    let mut variables = contract.direct_variables.clone();
-
-    for reference in &contract.references {
-        if !nodes.contains_key(&reference.target) {
+    while let Some((node, exiting)) = work.pop() {
+        if memo.contains_key(node) {
+            continue;
+        }
+        let Some(contract) = nodes.get(node) else {
             return Err(BundleBuildError::UnresolvedReference {
                 locale: locale.to_string(),
                 message: node.display_name(),
-                reference: reference.target.display_name(),
+                reference: node.display_name(),
+            });
+        };
+
+        if exiting {
+            let mut variables = BTreeSet::new();
+            for variable in &contract.direct_variables {
+                charge_schema_variable(locale, remaining, variable)?;
+                variables.insert(variable.clone());
+            }
+            // Repeated references in a pattern have the same schema. Preserve
+            // graph validation order but merge each referenced set only once.
+            let mut merged = BTreeSet::new();
+            for reference in &contract.references {
+                // Fluent terms resolve variables against their own call arguments,
+                // not the caller's external arguments. Still traverse term edges
+                // to validate missing references and cycles.
+                if matches!(
+                    &reference.target,
+                    SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
+                ) {
+                    continue;
+                }
+                if !merged.insert(&reference.target) {
+                    continue;
+                }
+                let Some(referenced) = memo.get(&reference.target) else {
+                    return Err(BundleBuildError::UnresolvedReference {
+                        locale: locale.to_string(),
+                        message: node.display_name(),
+                        reference: reference.target.display_name(),
+                    });
+                };
+                for variable in referenced {
+                    charge_schema_variable(locale, remaining, variable)?;
+                    if !variables.contains(variable) {
+                        variables.insert(variable.clone());
+                    }
+                }
+            }
+            visiting.remove(node);
+            memo.insert(node.clone(), variables);
+            continue;
+        }
+
+        if !visiting.insert(node) {
+            return Err(BundleBuildError::CyclicReference {
+                locale: locale.to_string(),
+                reference: node.display_name(),
             });
         }
-        let referenced = resolve_node_variables(locale, &reference.target, nodes, memo, visiting)?;
-        variables.extend(
-            referenced
-                .into_iter()
-                .filter(|name| !reference.supplied_variables.contains(name)),
-        );
+
+        work.push((node, true));
+        for reference in contract.references.iter().rev() {
+            if !nodes.contains_key(&reference.target) {
+                return Err(BundleBuildError::UnresolvedReference {
+                    locale: locale.to_string(),
+                    message: node.display_name(),
+                    reference: reference.target.display_name(),
+                });
+            }
+            work.push((&reference.target, false));
+        }
     }
 
-    visiting.remove(node);
-    memo.insert(node.clone(), variables.clone());
-    Ok(variables)
+    Ok(())
 }
+
+// The graph has already been completely resolved. Move the public variable
+// sets out of the memo instead of cloning them during validation and export.
+fn take_schema_variables(
+    locale: &str,
+    node: SchemaNodeId,
+    memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
+) -> Result<BTreeSet<String>, BundleBuildError> {
+    memo.remove(&node)
+        .ok_or_else(|| BundleBuildError::UnresolvedReference {
+            locale: locale.to_string(),
+            message: node.display_name(),
+            reference: node.display_name(),
+        })
+}
+
+pub(crate) type LocaleSchema = BTreeMap<String, MessageEntrySchema>;
+pub(crate) type CatalogSchemas = BTreeMap<String, LocaleSchema>;
 
 fn parse_locale_entry_schemas_for_normalized_locale(
     locale: &str,
     ftl_source: &str,
-) -> Result<BTreeMap<String, MessageEntrySchema>, BundleBuildError> {
+) -> Result<LocaleSchema, BundleBuildError> {
+    check_resource_size(locale, ftl_source)?;
     let resource = fluent_syntax::parser::parse(ftl_source).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: locale.to_string(),
@@ -652,15 +735,36 @@ fn parse_locale_entry_schemas_for_normalized_locale(
         }
     })?;
 
+    extract_entry_schemas(locale, &resource.body)
+}
+
+/// Validate the per-resource graph from the runtime AST or standalone parser.
+pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
+    locale: &str,
+    entries: impl IntoIterator<Item = &'a ast::Entry<&'s str>>,
+) -> Result<LocaleSchema, BundleBuildError> {
     let mut nodes = BTreeMap::new();
     let mut messages = BTreeMap::<String, (bool, Vec<String>)>::new();
-    let mut seen_entries = BTreeSet::new();
+    // The Rust Fluent runtime shares the identifier namespace between
+    // messages, terms and registered functions.
+    let mut seen_entries = BTreeSet::from([
+        crate::bundle::NUMBER_FUNCTION.to_string(),
+        crate::bundle::DATETIME_FUNCTION.to_string(),
+    ]);
 
-    for entry in &resource.body {
+    for entry in entries {
         match entry {
             ast::Entry::Message(message) => {
+                validate_identifier(message.id.name, false).map_err(|reason| {
+                    BundleBuildError::InvalidEntryIdentifier {
+                        locale: locale.to_string(),
+                        message: diagnostic_identifier(message.id.name),
+                        attribute: None,
+                        reason,
+                    }
+                })?;
                 let message_id = message.id.name.to_string();
-                if !seen_entries.insert(format!("message:{message_id}")) {
+                if !seen_entries.insert(message_id.clone()) {
                     return Err(BundleBuildError::DuplicateEntry {
                         locale: locale.to_string(),
                         entry: message_id,
@@ -676,6 +780,14 @@ fn parse_locale_entry_schemas_for_normalized_locale(
                 }
                 let mut attributes = Vec::new();
                 for attribute in &message.attributes {
+                    validate_identifier(attribute.id.name, false).map_err(|reason| {
+                        BundleBuildError::InvalidEntryIdentifier {
+                            locale: locale.to_string(),
+                            message: diagnostic_identifier(&message_id),
+                            attribute: Some(diagnostic_identifier(attribute.id.name)),
+                            reason,
+                        }
+                    })?;
                     let attribute_id = attribute.id.name.to_string();
                     insert_schema_node(
                         locale,
@@ -689,7 +801,7 @@ fn parse_locale_entry_schemas_for_normalized_locale(
             }
             ast::Entry::Term(term) => {
                 let term_id = term.id.name.to_string();
-                if !seen_entries.insert(format!("term:{term_id}")) {
+                if !seen_entries.insert(term_id.clone()) {
                     return Err(BundleBuildError::DuplicateEntry {
                         locale: locale.to_string(),
                         entry: format!("-{term_id}"),
@@ -715,20 +827,19 @@ fn parse_locale_entry_schemas_for_normalized_locale(
     }
 
     let mut memo = BTreeMap::new();
+    let mut remaining = MAX_SCHEMA_EXPANSION_UNITS;
     for node in nodes.keys() {
-        resolve_node_variables(locale, node, &nodes, &mut memo, &mut BTreeSet::new())?;
+        resolve_node_variables(locale, node, &nodes, &mut memo, &mut remaining)?;
     }
 
     let mut result = BTreeMap::new();
     for (message, (has_value, attributes)) in messages {
         let value = if has_value {
             Some(MessageSchema {
-                variables: resolve_node_variables(
+                variables: take_schema_variables(
                     locale,
-                    &SchemaNodeId::MessageValue(message.clone()),
-                    &nodes,
+                    SchemaNodeId::MessageValue(message.clone()),
                     &mut memo,
-                    &mut BTreeSet::new(),
                 )?,
             })
         } else {
@@ -736,12 +847,10 @@ fn parse_locale_entry_schemas_for_normalized_locale(
         };
         let mut attribute_schemas = BTreeMap::new();
         for attribute in attributes {
-            let variables = resolve_node_variables(
+            let variables = take_schema_variables(
                 locale,
-                &SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
-                &nodes,
+                SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
                 &mut memo,
-                &mut BTreeSet::new(),
             )?;
             attribute_schemas.insert(attribute, MessageSchema { variables });
         }
@@ -802,8 +911,8 @@ pub fn validate_catalog_schemas(
     default_locale: &str,
 ) -> Result<(), BundleBuildError> {
     let normalized_default = normalize_default_locale(default_locale)?;
-    let mut locale_schemas: BTreeMap<String, BTreeMap<String, MessageEntrySchema>> =
-        BTreeMap::new();
+    check_catalog_limits(bundles)?;
+    let mut locale_schemas = CatalogSchemas::new();
 
     for (locale_tag, ftl_source) in bundles {
         let langid = parse_language_identifier(locale_tag)?;
@@ -815,17 +924,24 @@ pub fn validate_catalog_schemas(
         locale_schemas.insert(normalized, schemas);
     }
 
-    let default_schemas = match locale_schemas.get(&normalized_default) {
+    validate_schema_parity(&locale_schemas, &normalized_default)
+}
+
+fn validate_schema_parity(
+    locale_schemas: &CatalogSchemas,
+    normalized_default: &str,
+) -> Result<(), BundleBuildError> {
+    let default_schemas = match locale_schemas.get(normalized_default) {
         Some(schemas) => schemas,
         None => {
             return Err(BundleBuildError::MissingDefaultLocale {
-                locale: normalized_default.clone(),
+                locale: normalized_default.to_string(),
             });
         }
     };
 
-    for (locale, schemas) in &locale_schemas {
-        if locale == &normalized_default {
+    for (locale, schemas) in locale_schemas {
+        if locale == normalized_default {
             continue;
         }
 
@@ -929,9 +1045,9 @@ impl UiMessages {
     /// validate once and reuse the exact validated catalog should call [`Self::prepare`].
     pub fn validate(&self) -> Result<(), BundleBuildError> {
         let default_locale = normalize_default_locale(self.default_locale)?;
-        let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
+        let (fluent_catalog, schemas) = try_build_fluent_catalog_with_schemas(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, &default_locale)
+        validate_schema_parity(&schemas, &default_locale)
     }
 
     /// Builds a fail-closed catalog once and returns an owned prepared runtime.
@@ -942,9 +1058,9 @@ impl UiMessages {
     /// must match across all locales.
     pub fn prepare(&self) -> Result<PreparedUiMessages, BundleBuildError> {
         let default_locale = normalize_default_locale(self.default_locale)?;
-        let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
+        let (fluent_catalog, schemas) = try_build_fluent_catalog_with_schemas(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, &default_locale)?;
+        validate_schema_parity(&schemas, &default_locale)?;
         Ok(PreparedUiMessages {
             default_locale,
             fluent_catalog,
@@ -957,14 +1073,8 @@ impl UiMessages {
 
             match normalize_default_locale(self.default_locale) {
                 Ok(default_locale) => {
-                    // Cross-locale schema validation deliberately does NOT run here.
-                    // It re-parses every FTL resource with `fluent_syntax::parser`
-                    // on top of the `FluentResource`s this report already built and
-                    // then walks a reference graph, so the first lenient lookup in a
-                    // process paid for a second full parse of the whole catalog.
-                    // `declare_module_i18n!` now generates a fail-closed
-                    // `validate()` test for every declaring package, which is a
-                    // strictly stronger gate than a lazily cached diagnostic.
+                    // Per-resource graph validation has already run during bundle
+                    // admission. Cross-locale parity is a separate strict policy.
                     if let Err(error) =
                         ensure_default_locale_present(report.catalog(), &default_locale)
                     {
@@ -1025,8 +1135,8 @@ impl UiMessages {
     /// Returns typed diagnostics retained by the lazy lenient initialization.
     ///
     /// Diagnostics include skipped catalog entries and invalid/missing default
-    /// locale configuration. Cross-locale schema parity is intentionally not
-    /// evaluated here: it would re-parse the whole catalog on the first lookup.
+    /// locale configuration, including per-resource reference graph failures.
+    /// Cross-locale schema parity is intentionally a separate strict policy.
     /// Use [`Self::validate`] (generated as a test by `declare_module_i18n!`)
     /// for the fail-closed schema contract. Calling this before the first lookup triggers the same
     /// one-time `OnceLock` initialization used by [`Self::fluent_catalog`]; it never
@@ -1034,6 +1144,14 @@ impl UiMessages {
     /// stable for the lifetime of this `UiMessages` value.
     pub fn initialization_diagnostics(&self) -> &[BundleBuildError] {
         self.fluent_catalog_report().diagnostics()
+    }
+
+    /// Iterates cached lenient construction diagnostics. The first call
+    /// initializes the eager catalog; subsequent calls reuse its report.
+    /// Cross-locale schema parity remains a separate strict validation policy.
+    /// This is the eager counterpart of [`crate::LazyUiMessages::known_diagnostics`].
+    pub fn known_diagnostics(&self) -> impl Iterator<Item = &BundleBuildError> {
+        self.initialization_diagnostics().iter()
     }
 
     /// Prepares one effective locale for repeated lookups through the lazy catalog.
@@ -1148,22 +1266,13 @@ impl UiMessages {
 }
 
 pub(crate) fn normalize_default_locale(default_locale: &str) -> Result<String, BundleBuildError> {
-    if default_locale.len() > MAX_LOCALE_TAG_LEN {
-        return Err(BundleBuildError::LocaleTooLong {
-            length: default_locale.len(),
-            max_len: MAX_LOCALE_TAG_LEN,
-        });
-    }
-
-    let trimmed = default_locale.trim();
-    let normalized = trimmed.replace('_', "-");
-    normalized
-        .parse::<LanguageIdentifier>()
-        .map(canonicalize_language_identifier)
+    parse_language_identifier(default_locale)
         .map(|langid| langid.to_string())
-        .map_err(|source| BundleBuildError::InvalidDefaultLocale {
-            locale: default_locale.to_string(),
-            source,
+        .map_err(|error| match error {
+            BundleBuildError::InvalidLocale { locale, source } => {
+                BundleBuildError::InvalidDefaultLocale { locale, source }
+            }
+            other => other,
         })
 }
 
@@ -1268,27 +1377,22 @@ fn validate_identifier(value: &str, allow_dots: bool) -> Result<(), MessageKeyEr
 }
 
 fn diagnostic_identifier(value: &str) -> String {
-    if value.is_empty() {
-        String::new()
-    } else {
-        truncate_for_diagnostic(value, 128)
+    // Inspect only a bounded prefix, including on the rejection path. Public
+    // identifiers are ASCII; never reflect control characters or Unicode bidi
+    // overrides from invalid input into Display or tracing diagnostics.
+    const MAX_DIAGNOSTIC_BYTES: usize = 128;
+    let mut diagnostic = String::with_capacity(value.len().min(MAX_DIAGNOSTIC_BYTES) + 3);
+    for byte in value.bytes().take(MAX_DIAGNOSTIC_BYTES) {
+        diagnostic.push(if byte.is_ascii_graphic() || byte == b' ' {
+            char::from(byte)
+        } else {
+            '?'
+        });
     }
-}
-
-fn truncate_for_diagnostic(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        s.to_string()
-    } else {
-        let mut truncated = String::with_capacity(max_bytes + 3);
-        for c in s.chars() {
-            if truncated.len() + c.len_utf8() > max_bytes {
-                break;
-            }
-            truncated.push(c);
-        }
-        truncated.push_str("...");
-        truncated
+    if value.len() > MAX_DIAGNOSTIC_BYTES {
+        diagnostic.push_str("...");
     }
+    diagnostic
 }
 
 pub(crate) type ConcurrentFluentBundle = FluentBundle<FluentResource>;
@@ -1365,13 +1469,46 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 continue;
             };
 
+            if args.is_some_and(|args| args.iter().any(|(_, value)| {
+                matches!(value, FluentValue::Error)
+            })) {
+                return LookupResult::Failed(I18nError::InvalidArgument {
+                    locale: candidate.clone(),
+                    key: part.diagnostic_key(key),
+                });
+            }
+            if args.is_some_and(|args| args.iter().any(|(_, value)| {
+                matches!(value, FluentValue::Number(number) if !is_safe_fluent_number(number))
+            })) {
+                return LookupResult::Failed(I18nError::InvalidNumericArgument {
+                    locale: candidate.clone(),
+                    key: part.diagnostic_key(key),
+                });
+            }
             let mut errors = vec![];
-            let formatted = bundle.format_pattern(pattern, args, &mut errors);
-            if !errors.is_empty() {
+            let (formatted, formatting_failure) =
+                with_format_failure(|| bundle.format_pattern(pattern, args, &mut errors));
+            if !errors.is_empty()
+                && (formatting_failure.is_none()
+                    || errors.iter().any(|error| !matches!(
+                        error,
+                        fluent_bundle::FluentError::ResolverError(
+                            fluent_bundle::resolver::ResolverError::FunctionFailed { .. }
+                        )
+                    )))
+            {
                 return LookupResult::Failed(I18nError::FormattingFailed {
                     locale: candidate.clone(),
                     key: part.diagnostic_key(key),
                     errors,
+                });
+            }
+            if let Some(failure) = formatting_failure {
+                let locale = candidate.clone();
+                let key = part.diagnostic_key(key);
+                return LookupResult::Failed(match failure {
+                    FormattingFailure::Number => I18nError::NumericFormattingFailed { locale, key },
+                    FormattingFailure::DateTime => I18nError::DateTimeFormattingFailed { locale, key },
                 });
             }
             return LookupResult::Found {
@@ -1605,11 +1742,9 @@ pub(crate) fn resolve_candidates_with_provider<'bundle, 'args>(
         }),
         LookupResult::Missing => None,
         LookupResult::Failed(error) => {
-            tracing::warn!(
-                %error,
-                key = %truncate_for_diagnostic(&part.diagnostic_key(key), 128),
-                "Fluent message resolution failed"
-            );
+            // The typed error already includes the bounded diagnostic identity.
+            // Do not concatenate the original key/attribute on the error path.
+            tracing::warn!(%error, "Fluent message resolution failed");
             None
         }
     }

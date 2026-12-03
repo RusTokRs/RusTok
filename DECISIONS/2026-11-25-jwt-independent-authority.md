@@ -37,7 +37,37 @@ CLI always requires the independent authority, never local fallback.
 Emergency revocation remains possible during a clock incident; no grant
 expiry is inferred. No request-path DB queries or new network API.
 
-## Offline cutover
+## Sources of truth and ownership
+
+The independent PostgreSQL Auth ledger owns generation, lease, grant and revocation authority.
+The original application database is an offline import input.
+
+## Invariants
+
+Normal serving never initializes or trusts a replacement authority from application data or a
+wrong store identity.
+
+## Non-goals
+
+The authority does not own application session state. Independent authority rollback requires
+the separate witness contract.
+
+## Data, transaction, and concurrency boundary
+
+Retain the atomic Auth ledger CAS in the new database and perform initialization with old grants
+drained.
+
+## Context dimensions
+
+Pin the authority database identity and trusted root. Tenant and actor admission continue
+against their application owners.
+
+## Events and projections
+
+Local keyring snapshots and health state derive from the admitted authority and cannot
+repopulate it automatically.
+
+## Migration and cutover
 
 Apply existing Auth migrations to the trusted source. Stop all old hosts,
 CLI writers and unmanaged writers. Wait at least the conservative lease
@@ -60,7 +90,7 @@ runtime credentials and verified TLS after provisioning. All hosts and
 incident operators must use the same pinned target. Physical/administrative
 independence is an operator requirement, not proven by different URI strings.
 
-## Recovery and limits
+## Failure semantics
 
 Restore application data without restoring the independent authority.
 Keep the latest keyring generation and stable root. A stale keyring fails
@@ -75,6 +105,11 @@ generation for key revocation. Session, refresh, OAuth and RBAC application
 data rollback is outside this JWT-key contract. No application migration
 history change.
 
+## Alternatives considered
+
+Keeping the fence in the application restore domain would permit replay of valid older
+authenticated evidence.
+
 ## Verification
 
 Source regressions cover independent-store persistence across application
@@ -87,3 +122,8 @@ production. Real external database provisioning is an operator action.
 The later [JWT rollback witness](2026-11-25-jwt-rollback-witness.md) extends this
 contract with mandatory verified TLS, a third independent checkpoint store and
 explicit witnessed recovery. Its cutover requirements apply to production.
+
+## Consequences
+
+Restoring tenant data no longer rewinds the independent Auth authority, but production hosts
+require its availability.

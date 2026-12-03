@@ -157,7 +157,7 @@ for (const marker of [
   "ON COMMIT DROP",
   "if self.source.refresh_scope(entity_type) == SearchProjectionRefreshScope::Tenant",
   "return self.rebuild_tenant(tenant_id).await",
-  "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2",
+  "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2",
   "SearchProjectionDriver requires PostgreSQL backend",
 ]) {
   requireMarker(projector, marker, projectorPath);

@@ -2,17 +2,50 @@ use chrono::{DateTime, Duration, Utc};
 use rustok_events::DomainEvent;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
-    QuerySelect, Set, TransactionTrait, sea_query::Expr,
+    QuerySelect, Set, Statement, TransactionTrait, sea_query::Expr,
 };
 use sha2::{Digest, Sha256};
 
 use crate::auth::{AuthConfig, decode_invite_token, normalize_email};
 use crate::error::Error;
-use crate::models::{auth_invite_consumptions, auth_invites, users};
+use crate::models::{auth_invite_consumptions, auth_invites, tenants, users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
+
+/// Shared active-tenant fence for authenticated administration and invite
+/// acceptance. Acquire before app/user/ledger locks; KEY SHARE would not
+/// prevent an is_active update. SQLite must acquire its writer first.
+pub(crate) async fn lock_active_auth_tenant(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: uuid::Uuid,
+) -> Result<bool, sea_orm::DbErr> {
+    match tx.get_database_backend() {
+        DbBackend::Postgres => Ok(tx
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
+                [tenant_id.into()],
+            ))
+            .await?
+            .is_some()),
+        DbBackend::Sqlite => Ok(tenants::Entity::update_many()
+            .col_expr(
+                tenants::Column::UpdatedAt,
+                Expr::col(tenants::Column::UpdatedAt),
+            )
+            .filter(tenants::Column::Id.eq(tenant_id))
+            .filter(tenants::Column::IsActive.eq(true))
+            .exec(tx)
+            .await?
+            .rows_affected
+            == 1),
+        _ => Err(sea_orm::DbErr::Custom(
+            "unsupported auth tenant fence backend".into(),
+        )),
+    }
+}
 
 /// Identifies an issuance-ledger row whose lifecycle is being changed.
 #[derive(Clone, Copy)]
@@ -83,6 +116,9 @@ async fn lock_invite_for_acceptance(
     tenant_id: uuid::Uuid,
     observed: &auth_invites::Model,
 ) -> Result<Option<auth_invites::Model>, sea_orm::DbErr> {
+    if !lock_active_auth_tenant(tx, tenant_id).await? {
+        return Ok(None);
+    }
     let Some(issuer_id) = observed.issued_by else {
         return Ok(None);
     };
@@ -148,6 +184,32 @@ fn invite_ledger_matches_claims(
         && issued.created_at.with_timezone(&Utc) <= now
         && ledger_expires_at > now
         && ledger_expires_at <= token_expires_at
+}
+
+/// Nonwaiting late receipt admission; token_hash is globally unique.
+pub(crate) async fn fence_invite_receipt(
+    tx: &sea_orm::DatabaseTransaction,
+    token_hash: &str,
+) -> Result<(), sea_orm::DbErr> {
+    match tx.get_database_backend() {
+        DbBackend::Postgres => {
+            tx.execute_unprepared(
+                "LOCK TABLE auth_invite_consumptions IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
+            tx.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT auth_fence_invite_consumption_digest($1)",
+                [token_hash.to_owned().into()],
+            ))
+            .await?;
+            Ok(())
+        }
+        DbBackend::Sqlite => Ok(()), // caller already reserved the writer
+        _ => Err(sea_orm::DbErr::Custom(
+            "unsupported invite receipt backend".into(),
+        )),
+    }
 }
 
 async fn invite_already_consumed(
@@ -250,283 +312,381 @@ impl AuthLifecycleService {
             &email,
             password,
             name,
-            config.min_password_length,
+            config.min_password_length(),
         )
         .await
         .map_err(map_lifecycle_error)?;
         let consumption_id = uuid::Uuid::new_v4();
 
         let registry = ctx.shared_get::<rustok_core::ModuleRegistry>();
-        crate::services::rbac_module_availability::prepare_invite_module_policy(
-            ctx.db(),
-            registry.as_ref(),
-        )
-        .await
-        .map_err(InviteAcceptanceError::Internal)?;
-
-        let tx = ctx
-            .db()
-            .begin()
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-
-        // Issuer -> invite -> module policy -> ordered role grants.
-        // Revocation still uses the same invite-row fence.
-        let issued = lock_invite_for_acceptance(&tx, tenant_id, &observed)
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
-            .ok_or(InviteAcceptanceError::InvalidToken)?;
-        // Argon2 preparation and lock acquisition may take time. Recheck
-        // expiration after the invite row is locked; it is checked once more
-        // immediately before the unique consumption reservation below.
-        let now = rustok_auth::application_clock::verified_now(&tx)
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-        if expires_at <= now
-            || issued.role != ledger_role
-            || !invite_ledger_matches_claims(&issued, &email, expires_at.clone(), now)
-        {
-            return Err(InviteAcceptanceError::InvalidToken);
-        }
-        let invite_id = issued.id;
-
-        // Under the ledger fence a committed receipt is terminal. Avoid
-        // taking module/RBAC locks for a replay. Keep the unique insert as
-        // the final authority even if another writer bypasses this fence.
-        if invite_already_consumed(&tx, tenant_id, &token_hash)
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
-        {
-            return Err(InviteAcceptanceError::InvalidToken);
-        }
-
-        // Role grants, module availability, and the issuer's authority can
-        // change while an invite is outstanding. Re-check the issuer's active
-        // invite permission, hierarchy, and current grant ceiling before
-        // accepting it, so a later role edit cannot widen the invitation.
-        // This happens before reservation, leaving policy-rejected invites
-        // unconsumed.
-        let issuer_id = issued
-            .issued_by
-            .ok_or(InviteAcceptanceError::InvalidToken)?;
-        // The issuer mutation fence and account epoch were validated by
-        // lock_invite_for_acceptance and remain held through commit.
-        let (module_policy_binding, availability) =
-            crate::services::rbac_module_availability::lock_invite_module_policy(
+        let mut attempt = 1;
+        loop {
+            // Re-admit the same signed token and pinned ledger identity;
+            // never extend expiry or reuse transaction-local authority.
+            let admitted = rustok_auth::application_clock::admit_now(ctx.db())
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            if expires_at <= admitted || decode_invite_token(config, token).is_err() {
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
+            crate::services::rbac_module_availability::prepare_invite_module_policy(
                 ctx.db(),
-                &tx,
                 registry.as_ref(),
-                tenant_id,
             )
             .await
             .map_err(InviteAcceptanceError::Internal)?;
-        if issued.module_policy_binding.as_deref() != Some(module_policy_binding.as_str()) {
-            return Err(InviteAcceptanceError::InvalidToken);
-        }
-        let membership_revision =
-            rustok_rbac::read_user_membership_revision_on(&tx, tenant_id, issuer_id)
+
+            let tx = ctx
+                .db()
+                .begin()
                 .await
                 .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-        if issued.issuer_membership_revision != Some(membership_revision) {
-            return Err(InviteAcceptanceError::InvalidToken);
-        }
-        let role_binding =
-            rustok_rbac::lock_invite_role_grant_binding_on(&tx, tenant_id, issuer_id, &ledger_role)
+
+            // Tenant -> issuer -> invite -> module policy -> ordered role grants.
+            // Revocation still uses the same invite-row fence.
+            let issued = lock_invite_for_acceptance(&tx, tenant_id, &observed)
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+                .ok_or(InviteAcceptanceError::InvalidToken)?;
+            // Argon2 preparation and lock acquisition may take time. Recheck
+            // expiration after the invite row is locked; it is checked once more
+            // immediately before the unique consumption reservation below.
+            let now = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-        if role_binding.is_none() || issued.role_grant_binding != role_binding {
-            return Err(InviteAcceptanceError::InvalidToken);
-        }
-        let mut issuer_permissions =
-            RbacService::get_user_permissions_authoritative(&tx, &tenant_id, &issuer_id)
+            if expires_at <= now
+                || issued.role != ledger_role
+                || !invite_ledger_matches_claims(&issued, &email, expires_at.clone(), now)
+            {
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
+            let invite_id = issued.id;
+
+            // Under the ledger fence a committed receipt is terminal. Avoid
+            // taking module/RBAC locks for a replay. Keep the unique insert as
+            // the final authority even if another writer bypasses this fence.
+            if tx.get_database_backend() == DbBackend::Postgres {
+                // Only a relation probe here; the digest gate follows RBAC.
+                if let Err(error) = tx
+                    .execute_unprepared(
+                        "LOCK TABLE auth_invite_consumptions IN ACCESS SHARE MODE NOWAIT",
+                    )
+                    .await
+                {
+                    if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                        tx, &error, attempt,
+                    )
+                    .await
+                    .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+                    {
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(InviteAcceptanceError::Internal(error.into()));
+                }
+            }
+            if invite_already_consumed(&tx, tenant_id, &token_hash)
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+            {
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
+
+            // Role grants, module availability, and the issuer's authority can
+            // change while an invite is outstanding. Re-check the issuer's active
+            // invite permission, hierarchy, and current grant ceiling before
+            // accepting it, so a later role edit cannot widen the invitation.
+            // This happens before reservation, leaving policy-rejected invites
+            // unconsumed.
+            let issuer_id = issued
+                .issued_by
+                .ok_or(InviteAcceptanceError::InvalidToken)?;
+            // The issuer mutation fence and account epoch were validated by
+            // lock_invite_for_acceptance and remain held through commit.
+            let (module_policy_binding, availability) =
+                crate::services::rbac_module_availability::lock_invite_module_policy(
+                    ctx.db(),
+                    &tx,
+                    registry.as_ref(),
+                    tenant_id,
+                )
                 .await
                 .map_err(InviteAcceptanceError::Internal)?;
-        // Permission grants owned by disabled modules are persisted but are
-        // not current request authority. Apply the same effective-permission
-        // boundary used at invite issuance and regular authentication before
-        // checking whether the issuer may delegate this role.
-        if let Some(availability) = availability {
-            issuer_permissions = availability.active_permissions(&issuer_permissions);
-        }
-        let issuer_role = RbacService::get_user_role_authoritative(&tx, &tenant_id, &issuer_id)
-            .await
-            .map_err(InviteAcceptanceError::Internal)?;
-        let may_issue_invite =
-            issuer_may_issue_invite(&issuer_permissions, &role, custom_role_slug.is_some());
-        if !may_issue_invite {
-            tracing::warn!(
-                tenant_id = %tenant_id,
-                issuer_id = %issuer_id,
-                role_slug = %ledger_role,
-                "invite issuer no longer has authority to issue this invite"
-            );
-            return Err(InviteAcceptanceError::InvalidToken);
-        }
-        let authority_check = validate_invite_role_grant_on(
-            &tx,
-            tenant_id,
-            &issuer_role,
-            &issuer_permissions,
-            &role,
-            custom_role_slug.as_deref(),
-        )
-        .await;
-        if let Err(error) = authority_check {
-            tracing::warn!(
-                %error,
-                tenant_id = %tenant_id,
-                issuer_id = %issuer_id,
-                role_slug = %ledger_role,
-                "invite role no longer satisfies issuer authority"
-            );
-            return Err(map_invite_role_authority_error(error));
-        }
-
-        // Recheck at the actual consumption boundary after issuer/RBAC reads.
-        // The signed JWT and issuance ledger must both still be live when the
-        // single-use reservation is written.
-        let consumed_at = rustok_auth::application_clock::verified_now(&tx)
+            if issued.module_policy_binding.as_deref() != Some(module_policy_binding.as_str()) {
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
+            let membership_revision =
+                rustok_rbac::read_user_membership_revision_on(&tx, tenant_id, issuer_id)
+                    .await
+                    .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            if issued.issuer_membership_revision != Some(membership_revision) {
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
+            let role_binding = rustok_rbac::lock_invite_role_grant_binding_on(
+                &tx,
+                tenant_id,
+                issuer_id,
+                &ledger_role,
+            )
             .await
             .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-        if expires_at <= consumed_at
-            || decode_invite_token(config, token).is_err()
-            || !invite_ledger_matches_claims(&issued, &email, expires_at.clone(), consumed_at)
-        {
-            return Err(InviteAcceptanceError::InvalidToken);
-        }
+            if role_binding.is_none() || issued.role_grant_binding != role_binding {
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
+            let mut issuer_permissions =
+                RbacService::get_user_permissions_authoritative(&tx, &tenant_id, &issuer_id)
+                    .await
+                    .map_err(InviteAcceptanceError::Internal)?;
+            // Permission grants owned by disabled modules are persisted but are
+            // not current request authority. Apply the same effective-permission
+            // boundary used at invite issuance and regular authentication before
+            // checking whether the issuer may delegate this role.
+            if let Some(availability) = availability {
+                issuer_permissions = availability.active_permissions(&issuer_permissions);
+            }
+            let issuer_role = RbacService::get_user_role_authoritative(&tx, &tenant_id, &issuer_id)
+                .await
+                .map_err(InviteAcceptanceError::Internal)?;
+            let may_issue_invite =
+                issuer_may_issue_invite(&issuer_permissions, &role, custom_role_slug.is_some());
+            if !may_issue_invite {
+                tracing::warn!(
+                    tenant_id = %tenant_id,
+                    issuer_id = %issuer_id,
+                    role_slug = %ledger_role,
+                    "invite issuer no longer has authority to issue this invite"
+                );
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
+            let authority_check = validate_invite_role_grant_on(
+                &tx,
+                tenant_id,
+                &issuer_role,
+                &issuer_permissions,
+                &role,
+                custom_role_slug.as_deref(),
+            )
+            .await;
+            if let Err(error) = authority_check {
+                tracing::warn!(
+                    %error,
+                    tenant_id = %tenant_id,
+                    issuer_id = %issuer_id,
+                    role_slug = %ledger_role,
+                    "invite role no longer satisfies issuer authority"
+                );
+                return Err(map_invite_role_authority_error(error));
+            }
 
-        // Reserve the digest first. The unique token_hash constraint is the
-        // serialization point, so every concurrent replay is rejected before
-        // user creation regardless of email uniqueness or transaction timing.
-        let reservation = auth_invite_consumptions::ActiveModel {
-            id: Set(consumption_id),
-            tenant_id: Set(tenant_id),
-            token_hash: Set(token_hash.clone()),
-            email: Set(email.clone()),
-            role: Set(ledger_role),
-            user_id: Set(None),
-            expires_at: Set(expires_at.into()),
-            consumed_at: Set(consumed_at.into()),
-        };
-        if let Err(insert_error) = reservation.insert(&tx).await {
-            tx.rollback()
+            // Recheck at the actual consumption boundary after issuer/RBAC reads.
+            // The signed JWT and issuance ledger must both still be live when the
+            // single-use reservation is written.
+            let consumed_at = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            if expires_at <= consumed_at
+                || decode_invite_token(config, token).is_err()
+                || !invite_ledger_matches_claims(&issued, &email, expires_at.clone(), consumed_at)
+            {
+                return Err(InviteAcceptanceError::InvalidToken);
+            }
 
-            let already_consumed = invite_already_consumed(ctx.db(), tenant_id, &token_hash)
-                .await
-                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-            return if already_consumed {
-                Err(InviteAcceptanceError::InvalidToken)
-            } else {
-                Err(InviteAcceptanceError::Internal(insert_error.into()))
+            // Reserve the digest first. The unique token_hash constraint is the
+            // serialization point, so every concurrent replay is rejected before
+            // user creation regardless of email uniqueness or transaction timing.
+            let mut expected_receipt = auth_invite_consumptions::Model {
+                id: consumption_id,
+                tenant_id,
+                token_hash: token_hash.clone(),
+                email: email.clone(),
+                role: ledger_role.clone(),
+                user_id: None,
+                expires_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, expires_at)
+                    .map_err(map_lifecycle_error)?,
+                consumed_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, consumed_at)
+                    .map_err(map_lifecycle_error)?,
             };
-        }
+            let reservation = auth_invite_consumptions::ActiveModel {
+                id: Set(expected_receipt.id),
+                tenant_id: Set(expected_receipt.tenant_id),
+                token_hash: Set(expected_receipt.token_hash.clone()),
+                email: Set(expected_receipt.email.clone()),
+                role: Set(expected_receipt.role.clone()),
+                user_id: Set(None),
+                expires_at: Set(expected_receipt.expires_at),
+                consumed_at: Set(expected_receipt.consumed_at),
+            };
+            let reservation_result = match fence_invite_receipt(&tx, &token_hash).await {
+                Ok(()) => reservation.insert(&tx).await.map(|_| ()),
+                Err(error) => Err(error),
+            };
+            if let Err(insert_error) = reservation_result {
+                if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                    tx,
+                    &insert_error,
+                    attempt,
+                )
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+                {
+                    attempt += 1;
+                    continue;
+                }
 
-        // The target grant is already authorized and locked. Do not
-        // temporarily assign Customer: that unrelated role may require an
-        // additional lock or bootstrap write and creates spurious membership
-        // history. Both branches share validated account insertion.
-        let created = if let Some(slug) = custom_role_slug.as_deref() {
-            AuthLifecycleService::create_user_with_custom_role_in_tx(
-                &tx,
-                tenant_id,
-                prepared,
-                slug,
-                Some(rustok_core::UserStatus::Active),
-            )
-            .await
-        } else {
-            AuthLifecycleService::create_user_in_tx(
-                &tx,
-                tenant_id,
-                prepared,
-                role.clone(),
-                Some(rustok_core::UserStatus::Active),
-            )
-            .await
-        };
-        let user = match created {
-            Ok(user) => user,
-            Err(error) => {
+                let already_consumed = invite_already_consumed(ctx.db(), tenant_id, &token_hash)
+                    .await
+                    .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+                return if already_consumed {
+                    Err(InviteAcceptanceError::InvalidToken)
+                } else {
+                    Err(InviteAcceptanceError::Internal(insert_error.into()))
+                };
+            }
+
+            // The target grant is already authorized and locked. Do not
+            // temporarily assign Customer: that unrelated role may require an
+            // additional lock or bootstrap write and creates spurious membership
+            // history. Both branches share validated account insertion.
+            let created = if let Some(slug) = custom_role_slug.as_deref() {
+                AuthLifecycleService::create_user_with_custom_role_in_tx(
+                    &tx,
+                    tenant_id,
+                    prepared.clone(),
+                    slug,
+                    Some(rustok_core::UserStatus::Active),
+                )
+                .await
+            } else {
+                AuthLifecycleService::create_user_in_tx(
+                    &tx,
+                    tenant_id,
+                    prepared.clone(),
+                    role.clone(),
+                    Some(rustok_core::UserStatus::Active),
+                )
+                .await
+            };
+            let user = match created {
+                Ok(user) => user,
+                Err(AuthLifecycleError::Internal(Error::Database(error))) => {
+                    if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                        tx, &error, attempt,
+                    )
+                    .await
+                    .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+                    {
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(InviteAcceptanceError::Internal(error.into()));
+                }
+                Err(error) => {
+                    tx.rollback()
+                        .await
+                        .map_err(|rollback| InviteAcceptanceError::Internal(rollback.into()))?;
+                    return Err(map_lifecycle_error(error));
+                }
+            };
+
+            // Project the final custom-role membership, never the JWT's
+            // built-in placeholder, before committing the acceptance.
+            let role = if custom_role_slug.is_some() {
+                RbacService::get_user_role_authoritative(&tx, &tenant_id, &user.id)
+                    .await
+                    .map_err(InviteAcceptanceError::Internal)?
+            } else {
+                role.clone()
+            };
+
+            let reservation = verify_invite_receipt(&tx, &expected_receipt).await?;
+            expected_receipt.user_id = Some(user.id);
+            let mut active: auth_invite_consumptions::ActiveModel = reservation.into();
+            active.user_id = Set(Some(user.id));
+            active
+                .update(&tx)
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+
+            let event_bus = transactional_event_bus_from_context(ctx);
+            event_bus
+                .publish_in_tx(
+                    &tx,
+                    tenant_id,
+                    Some(user.id),
+                    DomainEvent::UserAccountRegistered { user_id: user.id },
+                )
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+
+            event_bus
+                .publish_in_tx(
+                    &tx,
+                    tenant_id,
+                    Some(user.id),
+                    DomainEvent::UserInviteAccepted {
+                        user_id: user.id,
+                        invite_id,
+                    },
+                )
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+
+            // Verify after both outbox writes, not from INSERT/UPDATE
+            // RETURNING. A lost receipt would reopen one-shot acceptance.
+            verify_invite_receipt(&tx, &expected_receipt).await?;
+            let current_ledger = auth_invites::Entity::find_by_id(invite_id)
+                .filter(auth_invites::Column::TenantId.eq(tenant_id))
+                .one(&tx)
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            if current_ledger.as_ref() != Some(&issued) {
+                return Err(InviteAcceptanceError::Internal(Error::Message(
+                    "Invite issuance ledger changed during acceptance".into(),
+                )));
+            }
+            let user = prepared.verify_creation_settlement(
+                &tx, tenant_id, user.id, &rustok_core::UserStatus::Active, &ledger_role,
+            ).await.map_err(map_lifecycle_error)?;
+
+            // User creation, role assignment and outbox inserts can wait on
+            // other transactions. A late invite must not leave a user or receipt.
+            let final_now = rustok_auth::application_clock::verified_now(&tx)
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            if expires_at <= final_now
+                || decode_invite_token(config, token).is_err()
+                || !invite_ledger_matches_claims(&issued, &email, expires_at, final_now)
+            {
                 tx.rollback()
                     .await
-                    .map_err(|rollback| InviteAcceptanceError::Internal(rollback.into()))?;
-                return Err(map_lifecycle_error(error));
+                    .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+                return Err(InviteAcceptanceError::InvalidToken);
             }
-        };
-
-        // Project the final custom-role membership, never the JWT's
-        // built-in placeholder, before committing the acceptance.
-        let role = if custom_role_slug.is_some() {
-            RbacService::get_user_role_authoritative(&tx, &tenant_id, &user.id)
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "accept_invite")
                 .await
-                .map_err(InviteAcceptanceError::Internal)?
-        } else {
-            role
-        };
+                .map_err(InviteAcceptanceError::Internal)?;
 
-        let reservation = auth_invite_consumptions::Entity::find_by_id(consumption_id)
-            .filter(auth_invite_consumptions::Column::TenantId.eq(tenant_id))
-            .one(&tx)
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
-            .ok_or_else(|| {
-                InviteAcceptanceError::Internal(Error::Message(
-                    "invite consumption reservation disappeared".to_string(),
-                ))
-            })?;
-        let mut active: auth_invite_consumptions::ActiveModel = reservation.into();
-        active.user_id = Set(Some(user.id));
-        active
-            .update(&tx)
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-
-        let event_bus = transactional_event_bus_from_context(ctx);
-        event_bus
-            .publish_in_tx(
-                &tx,
-                tenant_id,
-                Some(user.id),
-                DomainEvent::UserAccountRegistered { user_id: user.id },
-            )
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-
-        event_bus
-            .publish_in_tx(
-                &tx,
-                tenant_id,
-                Some(user.id),
-                DomainEvent::UserInviteAccepted {
-                    user_id: user.id,
-                    invite_id,
-                },
-            )
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-
-        // User creation, role assignment and outbox inserts can wait on
-        // other transactions. A late invite must not leave a user or receipt.
-        let final_now = rustok_auth::application_clock::verified_now(&tx)
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-        if expires_at <= final_now
-            || decode_invite_token(config, token).is_err()
-            || !invite_ledger_matches_claims(&issued, &email, expires_at, final_now)
-        {
-            tx.rollback()
-                .await
-                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-            return Err(InviteAcceptanceError::InvalidToken);
+            return Ok(AcceptedInvite { user, email, role });
         }
-        tx.commit()
-            .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-
-        Ok(AcceptedInvite { user, email, role })
     }
+}
+
+/// Re-observe the exact receipt; a successful statement count is not
+/// sufficient evidence of a retained single-use reservation.
+async fn verify_invite_receipt(
+    tx: &sea_orm::DatabaseTransaction,
+    expected: &auth_invite_consumptions::Model,
+) -> Result<auth_invite_consumptions::Model, InviteAcceptanceError> {
+    let stored = auth_invite_consumptions::Entity::find_by_id(expected.id)
+        .filter(auth_invite_consumptions::Column::TenantId.eq(expected.tenant_id))
+        .one(tx)
+        .await
+        .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+    stored.filter(|receipt| receipt == expected).ok_or_else(|| {
+        InviteAcceptanceError::Internal(Error::Message(
+            "Invite consumption receipt did not retain expected settlement".into(),
+        ))
+    })
 }
 
 /// Issuance binds the durable account epoch, not merely the current active
@@ -566,7 +726,7 @@ pub(crate) async fn validate_invite_role_grant_on(
     role: &rustok_core::UserRole,
     custom_role_slug: Option<&str>,
 ) -> Result<String, rustok_rbac::RbacRolePersistenceError> {
-    if let Some(slug) = custom_role_slug {
+    let validated_slug = if let Some(slug) = custom_role_slug {
         rustok_rbac::validate_custom_role_grant_on(
             tx,
             tenant_id,
@@ -586,7 +746,13 @@ pub(crate) async fn validate_invite_role_grant_on(
             &role.to_string(),
         )
         .await
-    }
+    }?;
+    // The invite ledger binds static grant revisions, not dynamic artifact
+    // authority. Never delegate a dynamic grant through this bearer workflow,
+    // including one attached after issuance but before acceptance.
+    rustok_rbac::ensure_role_artifact_delegation_on(tx, tenant_id, &validated_slug, None, &[], &[])
+        .await?;
+    Ok(validated_slug)
 }
 
 fn map_invite_role_authority_error(
@@ -755,6 +921,78 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_invite_tenant_fence_serializes_deactivation() {
+        use sea_orm::{Database, Statement};
+        use std::time::Duration;
+
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("auth_invite_tenant_{}", uuid::Uuid::new_v4().simple());
+        let tenant_id = uuid::Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL);
+             INSERT INTO {schema}.tenants VALUES ('{tenant_id}', TRUE)"
+        ))
+        .await
+        .unwrap();
+
+        let admission = db.begin().await.unwrap();
+        admission
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert!(
+            lock_active_auth_tenant(&admission, tenant_id)
+                .await
+                .unwrap()
+        );
+
+        let deactivation = db.begin().await.unwrap();
+        deactivation
+            .execute_unprepared("SET LOCAL lock_timeout = '100ms'")
+            .await
+            .unwrap();
+        let error = tokio::time::timeout(
+            Duration::from_secs(3),
+            deactivation.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!("UPDATE {schema}.tenants SET is_active = FALSE WHERE id = $1"),
+                [tenant_id.into()],
+            )),
+        )
+        .await
+        .expect("bounded lock timeout")
+        .unwrap_err();
+        assert_eq!(
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DbBackend::Postgres,
+                &error,
+            ),
+            Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+        );
+        deactivation.rollback().await.unwrap();
+        admission.rollback().await.unwrap();
+
+        db.execute_unprepared(&format!("UPDATE {schema}.tenants SET is_active = FALSE"))
+            .await
+            .unwrap();
+        let retry = db.begin().await.unwrap();
+        retry
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert!(!lock_active_auth_tenant(&retry, tenant_id).await.unwrap());
+        retry.rollback().await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn acceptance_rereads_invite_after_locking_observed_issuer() {
         use crate::models::tenants;
         use rustok_migrations::SqliteTestMigrator;
@@ -802,10 +1040,10 @@ mod tests {
         );
         tx.rollback().await.unwrap();
 
-        // The unlocked locator must not authorize a different issuer.
-        auth_invites::ActiveModel {
-            id: Set(observed.id),
-            issued_by: Set(Some(other.id)),
+        // A disabled tenant must reject even a previously valid locator.
+        tenants::ActiveModel {
+            id: Set(tenant.id),
+            is_active: Set(false),
             ..Default::default()
         }
         .update(&db)
@@ -819,11 +1057,41 @@ mod tests {
                 .is_none()
         );
         tx.rollback().await.unwrap();
+        tenants::ActiveModel {
+            id: Set(tenant.id),
+            is_active: Set(true),
+            ..Default::default()
+        }
+        .update(&db)
+        .await
+        .unwrap();
+
+        // The durable ledger must reject issuer replacement. A stale
+        // locator still cannot authorize a different issuer.
+        assert!(
+            auth_invites::ActiveModel {
+                id: Set(observed.id),
+                issued_by: Set(Some(other.id)),
+                ..Default::default()
+            }
+            .update(&db)
+            .await
+            .is_err()
+        );
+        let mut stale_locator = observed.clone();
+        stale_locator.issued_by = Some(other.id);
+        let tx = db.begin().await.unwrap();
+        assert!(
+            lock_invite_for_acceptance(&tx, tenant.id, &stale_locator)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx.rollback().await.unwrap();
 
         // A revocation committed after the preflight remains terminal.
         auth_invites::ActiveModel {
             id: Set(observed.id),
-            issued_by: Set(Some(issuer.id)),
             revoked_at: Set(Some(now.into())),
             ..Default::default()
         }
@@ -1094,6 +1362,50 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn invite_receipt_settlement_detects_changed_link_and_missing_row() {
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "invite-receipt-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "receipt@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let now = Utc::now();
+        let tx = db.begin().await.unwrap();
+        let mut expected = auth_invite_consumptions::Model {
+            id: uuid::Uuid::new_v4(),
+            tenant_id: tenant.id,
+            token_hash: "a".repeat(64),
+            email: user.email.clone(),
+            role: "customer".into(),
+            user_id: None,
+            expires_at: (now + Duration::hours(1)).into(),
+            consumed_at: now.into(),
+        };
+        let row: auth_invite_consumptions::ActiveModel = expected.clone().into();
+        row.insert(&tx).await.unwrap();
+        verify_invite_receipt(&tx, &expected).await.unwrap();
+        expected.user_id = Some(user.id);
+        assert!(matches!(
+            verify_invite_receipt(&tx, &expected).await,
+            Err(InviteAcceptanceError::Internal(_))
+        ));
+        auth_invite_consumptions::ActiveModel {
+            id: Set(expected.id),
+            user_id: Set(Some(user.id)),
+            ..Default::default()
+        }.update(&tx).await.unwrap();
+        verify_invite_receipt(&tx, &expected).await.unwrap();
+        auth_invite_consumptions::Entity::delete_by_id(expected.id).exec(&tx).await.unwrap();
+        assert!(matches!(
+            verify_invite_receipt(&tx, &expected).await,
+            Err(InviteAcceptanceError::Internal(_))
+        ));
+        tx.rollback().await.unwrap();
     }
 
     #[test]

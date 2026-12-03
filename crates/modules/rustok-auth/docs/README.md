@@ -18,6 +18,82 @@ invite/reset, email verification, profile/password, sessions, user list/detail, 
 authorize/consent, browser-session and revocation flows live in `rustok-auth::rest`; the server
 controller modules re-export or import those owner DTOs only for OpenAPI/route compatibility.
 
+## Identity email admission
+
+New or changed identity email addresses use `normalize_email`, which trims
+surrounding whitespace, lowercases the address and delegates basic syntax to
+`rustok_core::utils::is_valid_email`. Empty dot-separated mailbox atoms or
+DNS labels, leading/trailing label hyphens and overlong ASCII DNS labels
+are rejected before persistence. The existing address and local-part byte
+limits still apply. Syntax admission does not prove mailbox ownership;
+email verification remains a separate lifecycle operation. Existing stored
+identities are not rewritten by this validation change.
+
+## Argon2 verification resource admission
+
+Stored PHC parameters are inputs to Argon2 verification, not trusted
+issuance configuration. Before invoking Argon2, the shared credential
+owner rejects PHC strings longer than 512 bytes, unsupported algorithms or
+versions, absent salt/digest, invalid parameters, and costs outside these
+per-verification limits:
+
+- memory: 65,536 KiB (64 MiB);
+- iterations: 6;
+- lanes: 4;
+- memory × iterations: 262,144 KiB-passes (256 MiB-passes), computed in u64.
+
+These are fixed admission ceilings, not recommended issuance settings or a
+measured CPU-time guarantee. The current Argon2id defaults remain unchanged;
+a compile-time assertion keeps their cost inside the verifier budget.
+Supported legacy Argon2 variants and versions remain verifiable within the
+budget, with existing successful-login rehash behavior. The same parser
+feeds the login rehash/timing-mask decision: rejected hashes fail verification
+without Argon2 work and are eligible for the existing fixed-cost dummy check.
+This does not make all accepted legacy costs constant-time.
+
+Both account passwords and stored OAuth client-secret hashes use this
+boundary. Imported or manually provisioned hashes outside the budget must
+be replaced through the password-reset or client-secret rotation flow, not
+edited in place; no database or wire-format migration is needed. Source
+regressions cover individual/combined limits, malformed/incomplete hashes,
+legacy verification and host timing-mask classification; unrun.
+
+### Process-wide credential work admission
+
+The Auth owner shares one four-slot budget across sync and async password
+hashing, verification, login rehash, dummy work, OAuth secrets and bootstrap.
+At the per-job memory ceiling this admits up to 256 MiB of Argon2 working
+memory, excluding runtime/allocator overhead. Synchronous helpers fail fast;
+async helpers admit at most 32 additional waiters for up to two seconds,
+then submit work to the blocking pool only after acquiring a running slot.
+A ready acquisition observed at or after the original monotonic queue
+deadline is rejected even if the semaphore future wins over the timeout.
+Both permits are released in this case, and no blocking work is submitted.
+The waiting permit is dropped on timeout or cancellation. The running
+permit is moved into the blocking closure and survives cancellation of
+the awaiting request until the closure exits, including unwind. Admission
+timeout does not impose a deadline on an already admitted computation or
+the runtime blocking pool's scheduling. Malformed verifier inputs are
+rejected before acquiring a slot.
+
+Saturation is `AuthError::CredentialWorkUnavailable`, not a password
+mismatch or failed-login counter increment. The direct REST lifecycle
+maps it to HTTP 503 with Retry-After; OAuth client authentication at both
+the token and RFC 7009 revocation endpoints returns 503 temporarily_unavailable
+rather than invalid_client. A completed negative verification still returns
+401 invalid_client; other execution failures remain server failures and neither
+execution failure advertises a Basic authentication challenge. GraphQL/admin adapters retain their
+existing internal-error envelopes. Cold dummy initialization publishes a
+completed hash only, avoiding blocking on Argon2 under the OnceCell
+initialization lock; the host prewarms it at startup. Bootstrap also
+uses the async owner path rather than blocking its runtime thread.
+
+This is a fixed per-process cap, not a per-tenant or cluster scheduler,
+and it does not certify constant-time behavior, wall-clock CPU time or
+aggregate deployment memory. Synchronous callers must handle overload
+(including highly parallel test fixtures). Source regressions cover
+queue saturation, timeout, cancellation and worker failure; unrun.
+
 ## Purpose
 
 - keep auth domain logic outside `apps/server`;
@@ -672,7 +748,14 @@ registration ID. Delegated and service JWTs require non-nil client and durable
 registration IDs, a nil session and an admitted OAuth access grant. The
 `refresh_token` exchange still issues an `authorization_code` access grant.
 Signature admission does not replace the host's live session or OAuth row
-checks. Invite issuance and verification share the same custom-role predicate:
+checks. User-admin provisioning of an artifact-bearing role additionally
+requires direct-session module administration in both request and live
+ceilings. The same rule protects all current memberships of an existing
+artifact-bearing user during administrative update/deactivation, including
+password, email and status changes; self-service is unchanged.
+Invite issuance and acceptance deny such roles because the ledger
+binds only static role grants; a grant attached after issuance cannot be
+inherited through the invitation. Invite issuance and verification share the same custom-role predicate:
 custom roles require the Customer baseline and a nonblank slug of at most 64
 bytes. New invitation JWTs carry a random non-nil `jti` so independent issuances
 with identical claims and timestamps cannot collide in the unique token-digest
@@ -700,12 +783,39 @@ Source regressions unrun.
 
 ## OAuth issuance fences
 
+Runtime grant admission checks both the registered grant array and the client
+application type through the same model predicate used by authorization-code
+issuance, token exchange and access-token admission. Embedded and unsupported
+application types cannot issue or use OAuth credentials even if their persisted
+grant array is inconsistent. Service clients admit only client credentials;
+mobile and third-party clients admit only delegated grants; first-party clients
+may admit both. Refresh additionally requires explicit authorization-code and
+refresh grants. Security-only RFC 7009 revocation remains available independently
+of issuance eligibility. Source regression definitions are unrun.
+
 Browser approval and authorization-code issuance share one transaction. The host
 locks app, user and direct session in order, rechecks ownership, session liveness,
 email policy and access credential expiry, then grants missing consent only for
 explicit approval. The same locked session and access deadlines are rechecked
 before code insertion and before commit; expiry or code insertion failure rolls
-back the consent change. Code exchange admits only the interval
+back the consent change. Code issuance builds the expected exact row independently
+of INSERT RETURNING and re-observes the scoped code, locked app/user/session
+and captured active consent after insertion. A mismatch aborts the transaction
+including consent approval; final expiry is measured from the expected code
+at database precision. No additional write locks or deferred-trigger guarantee
+is introduced. Consent grant and revocation share one retirement primitive:
+snapshot all previously unrevoked token/consent and unused code rows in the
+exact app/user/tenant intersection before writes, require the expected affected
+counts and complete terminal rows, and reject any surviving outstanding
+credential. A grant must retain exactly the intended new consent (identity,
+scopes, timestamp and unrevoked state); a revoke must leave none. Browser
+approval retains the receipt through code insertion and permits only its
+independently verified new pending code. Standalone grants also re-observe
+the locked app and user. Repeated revocation leaves old terminal evidence
+unchanged. Reads are batched; snapshot memory is proportional to outstanding
+credentials. Already-terminal or unrelated rows and deferred commit effects
+are not certified. SQLite fault regressions are authored, unrun.
+Code exchange admits only the interval
 `created_at <= now < expires_at`, using one timestamp for the conditional
 consumption and its recorded use time. Prepared access/refresh deadlines are
 rechecked after insertion before commit. Service-token responses likewise
@@ -713,23 +823,123 @@ compute remaining durable access lifetime after commit instead of advertising
 the original TTL. The Auth signer returns the precise issuance sample and
 exact signed whole-second expiry; both service and delegated access rows store
 that expiry, with the original refresh-family deadline applied before signing.
-Responses derive remaining whole seconds after usage telemetry, and prepared
-credentials dated after the current clock fail closed. Existing access rows
+New exchanges record monotone app usage inside the credential transaction,
+not in an awaited post-commit write. The app owner isolates ordinary usage
+statement failures in a savepoint; a confirmed rollback preserves issuance,
+but an uncertain savepoint result or changed app snapshot aborts settlement.
+Recovery does not record another exchange. Responses derive remaining whole
+seconds after commit, and prepared credentials dated after the current clock
+fail closed. Usage rollback/monotonicity regression sources are unrun. Existing access rows
 retain their stored expiry; validation still takes the earlier signed/durable
 deadline. The live Auth runtime serializes credential wall-clock observations and
 latches any observed backward step, even inside the JWT lease's divergence
-tolerance. OAuth token admission, refresh replay classification, locked rotation,
+tolerance. Managed signing and verification themselves sample the same
+high-water mark before and after crypto, including failed verification.
+All four JWT decoders use the checked post-verification UTC observation for
+the exclusive claim expiry and historical verifier retirement checks, rather
+than an independent unchecked wall-clock reading. Source regressions are unrun. OAuth token admission, refresh replay classification, locked rotation,
 recovery and pre-commit/response checks use that clock; access extraction samples
 before signature validation and after asynchronous policy reads. The gate also
 rechecks the managed lease and emergency/shutdown fences. Fixed embedders retain
 their existing behavior. Explicit revocation is not disabled by this gate.
-Browser confirmation issuance and verification use the same clock; the
+OAuth code issuance, standalone consent grants and token issuance/rotation/recovery
+also reserve the active tenant before app and subject locks, retaining that fence
+through commit. Both standalone consent entrypoints use the same strict grant
+path. Protective replay revocation can still invalidate an inactive tenant's
+credentials. Browser confirmation issuance and verification use the same clock; the
 verified MAC expiry is retained as an exclusive deadline through locked
 session/consent checks and code persistence. New consent uses the sampled
 admission time. The code's own expiry is checked before commit and after its
 acknowledgement; no code is published if the gate closes after commit (the
 committed grant cannot be rolled back at that point). Non-browser bearer
 authorization also uses this gate without gaining consent-grant authority.
+Self-service profile updates require the original admitted direct-session
+evidence (session ID, access deadline and account recovery revision). REST
+binds it from the common extractor; the GraphQL lifecycle provider binds it
+from the exact authenticated request scope. The profile transaction fences
+active tenant, user and current session in that order, rejects stale or
+expired evidence, and rechecks the deadline after the transactional event.
+Omitted and unchanged names cause no profile update or event; a supplied
+blank name clears the name. Password changes share that same direct-session binding and deadline check.
+Password verification/hashing occurs before the independently persisted clock
+admission and tenant -> user -> session locks. The locked hash and original
+recovery revision must both still match. The original access ceiling is
+checked after password replacement, revocation of other sessions and delegated
+OAuth credentials/codes, mailbox challenge deletion and outbox persistence;
+the password write itself advances the revision and preserves the proving
+session. PostgreSQL proving-session admission reserves ROW EXCLUSIVE NOWAIT
+before locking the proving row for password replacement, authenticated email
+confirmation and bearer-authorized revocation. Profile updates and email
+challenge issuance need only ROW SHARE NOWAIT: they do not upgrade the
+session relation for bulk revocation. This is a self-service effect fence,
+not global cancellation of admitted requests. Source regressions for relation
+admission and contention are authored, unrun.
+
+Bearer-authorized single-session and all-other-session revocation now share
+the exact admitted direct-session evidence, recovery revision and original
+access deadline. The owner transaction locks the user before the proving
+session and target sessions, reserves PostgreSQL UPDATE relation mode
+without waiting, and rechecks the deadline before commit. Unknown, foreign
+or already-revoked targets still return false; a known live target must
+settle as exactly one revoked row with expected persisted timestamps and
+unchanged remaining fields. Suppressed or changed settlement is an internal
+transaction failure. SQLite BEFORE/AFTER-trigger fault regressions cover
+rollback and retry; unrun. Explicit self-revocation uses
+the locked pre-write proving session. The tenant need not remain active
+after admission. This applies to bearer-authorized commands, not logout,
+refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent
+protective semantics. Source regressions authored, unrun.
+
+Bulk session revocation retains an in-transaction receipt of exact previously
+unrevoked targets and the optional excluded row. It requires the expected
+affected count, checks complete expected rows in bounded ID batches, checks
+the excluded row unchanged, and rejects remaining unrevoked targets.
+Password change, reset, email change and administrative credential changes/
+deactivation recheck the same receipt after later transactional writes and
+outbox persistence. Self-service password/email changes compare the preserved
+row against the original locked proving session. Final reads take no additional
+row locks. Already-revoked historical rows, unrelated users and deferred
+commit effects are outside this receipt. SQLite fault regressions and
+PostgreSQL fixture changes are unrun.
+
+Token-only logout observes current/previous digests in a single routing
+snapshot. A later rotation cannot erase that admission: under the original
+user and session fences it must revalidate the digest against current,
+previous or retained history of that exact session. Fresh token-only
+requests with an already older digest remain invalid. Regression source
+covers a committed rotation between routing and locking; unrun.
+
+Direct refresh and both logout paths reserve PostgreSQL session UPDATE
+relation mode with NOWAIT before acquiring the exact session row. History
+reads under that row lock use ACCESS SHARE NOWAIT; only an actual rotation
+requires ROW EXCLUSIVE NOWAIT for history insertion, before a fresh checked
+transition timestamp. Contention aborts the transaction; recovery and replay
+cleanup are not required to acquire history write mode. Rotation and replay
+revocation explicitly record the checked timestamp in updated_at. Recovery
+leaves the persisted session unchanged. PostgreSQL contention and SQLite
+source regressions are authored, unrun.
+
+GraphQL logout now binds the direct session to the exact admitted host
+scope and passes the admitted actor to the lifecycle owner. ID logout never
+selects a different user from the supplied session ID; a foreign owner is
+rejected before mutation. After admission the exact session may be revoked
+despite expiry, account revision changes or inactive tenant/user. Both ID and
+refresh-token logout share the same transactional event and revocation
+timestamp write. ID logout, token logout, historical refresh replay and
+single-session revocation share an exact scoped revocation write and full-row
+settlement check; logout re-reads after transactional event persistence.
+Replay alone clears the predecessor digest. Suppressed updates or unexpected
+persisted rows abort, including the event write on logout. The existing
+protective admission and clock policies are unchanged; this does not extend
+the check to bulk revocation or deferred trigger effects at commit.
+SQLite fault-injection regressions authored, unrun. Unknown/revoked no-op and
+expected-ID digest/history contracts are unchanged.
+
+Direct registration, login and refresh preserve final tenant-admission denial
+across transports: REST returns not found; the lifecycle port returns
+`TenantUnavailable`, which GraphQL maps to a generic `NOT_FOUND` without
+revealing whether the tenant is absent or inactive. Source mapping regressions
+are authored, unrun.
 Application DB clock corroboration now lives in `rustok_auth::application_clock`.
 OAuth code/refresh admission and time-based replay classification sample it
 before deciding expiry; code issuance, standalone consent grants and all token
@@ -747,7 +957,25 @@ credential deadline decisions; it does not perform durable DB corroboration.
 The application clock latch is shared with retention within one process,
 assuming a single trusted application primary; it is independent of the
 JWT authority latch. Slow/inconclusive DB observations deny the operation
-without asserting a discontinuity; observed faults remain sticky. Committed application admission now persists host and database high-water
+without asserting a discontinuity; observed faults remain sticky. Application
+timestamp SQL reads and checked JWT authority loads enforce the remaining
+one-second observation deadline while awaiting IO, including pool acquisition.
+The full application clock admission and late observation also share one
+original one-second budget across source-floor reads, pool acquisition,
+singleton locking, validation, floor writes and independent commit. The
+budget is not restarted after locking or between source and writer samples.
+Unmanaged read-only observations use the same outer budget. A timed-out or
+late-polled future cannot provide admission evidence. The local clock is
+still checked after the wait; cancellation during an uncertain application
+or witnessed commit retains its sticky fault behavior. This is a caller-side
+deadline, not proof that a database statement was cancelled on the server.
+Time-sensitive JWT authority CAS mutations have their own original
+one-second budget across pool acquisition, locks, fresh clock observation,
+CAS, checkpoint write and both commits. Other domain transaction phases
+and emergency raw revocation are not covered by this deadline. Focused deadline cancellation
+and exhausted application-pool regressions are authored, unrun.
+
+Committed application admission now persists host and database high-water
 marks in the trusted application primary before selected operations. The
 independent transaction survives domain rollback; in-domain observations
 check but do not advance the durable floor. This is partial cross-restart
@@ -757,11 +985,39 @@ Direct registration/login/session creation and refresh/recovery now use the
 same application DB observer and live credential clock at the mutation and
 pre-commit boundaries. Login lockout admission uses checked time; failed
 attempt bookkeeping corroborates DB time without requiring a signing lease.
+Every failed-attempt transition reads back the exact account recovery state
+before commit, including the failure count and lockout deadline; expired
+lockout markers are cleared. A trigger-suppressed or rewritten update aborts
+rather than silently weakening lockout.
 Future session creation or rotation evidence cannot authorize refresh or
 trigger a time-based replay revoke. New session timestamps share the checked
 host timeline. Direct access signing returns its exact NumericDate deadline,
-bounded by the persisted session expiry and absolute cap. Both response
-lifetimes are measured after commit, and a closed local gate or elapsed
+bounded by the persisted session expiry and absolute cap. New direct sessions
+also persist the earlier of the configured sliding TTL and the absolute cap,
+rather than storing a deadline that cannot be used. Login and registration
+construct the expected complete session birth from intended identity, digest,
+metadata and database-precision timestamps, independently of INSERT RETURNING.
+Re-read before signing and again after event persistence. Login binds the
+locked account to the originally verified user ID, hash and recovery revision;
+verify the expected credential state, login timestamp and lockout reset before
+issuance and after outbox writes, including the database-owned revision bump
+for rehash. Registration verifies validated new-account input and exactly one
+physical Customer membership at the same boundaries. A mismatch aborts the
+owner transaction; no new lock or deferred-trigger guarantee is introduced.
+SQLite fault regression source is unrun. REST session lists and
+login history, and the GraphQL/native lifecycle session projection, report
+that same effective expiry, including for existing rows with a longer stored
+sliding deadline. The shared session read path orders by creation instant
+then ID before applying the bounded limit; SQLite compares normalized
+instants rather than offset-bearing text, and active lists conservatively
+recheck exact model liveness after SQLite's millisecond-resolution filter.
+REST login history uses the same scoped ordering without excluding expired
+or revoked sessions. Unparseable creation instants are excluded on SQLite;
+near-boundary rounding can conservatively shorten the active page. Existing
+history and retention rules are unchanged; no
+legacy data rewrite is required for credential admission or presentation.
+Source regressions for the persisted cap and effective expiry are authored,
+not executed. Both response lifetimes are measured after commit, and a closed local gate or elapsed
 deadline suppresses publication. Other recovery mutations still require coverage.
 
 Auth retention is now owned by `rustok_auth::retention`. Both the daily sweep
@@ -772,7 +1028,18 @@ sample aborts, a detected clock fault is sticky for the process, and any
 pre-commit failure rolls back the full sweep. The CLI observes the same 30-day
 session horizon as the worker, including cascading refresh evidence, and
 rejects dry-run. The worker preserves its existing 120-day OAuth family/code
-windows and complete-lineage predicate. The shared application clock guard
+windows and complete-lineage predicate.
+SQLite compares normalized expiry instants for all retained Auth artifacts.
+Unparseable expiry values retain the row and, for OAuth, the entire family;
+linked authorization-code and invite receipt evidence remains protected.
+The existing strict retention cutoffs and inclusive email-change expiry are
+unchanged. Mixed-offset and invalid-expiry source regressions are unrun.
+PostgreSQL also retains nonfinite expiry values and entire OAuth families
+containing such values. The global sweep uses transaction-local
+`row_security = off` to reject policy-filtered reads or writes, not to bypass
+RLS. Incomplete evidence visibility rolls back the sweep. PostgreSQL source
+regressions are unrun; the RLS denial case requires a non-BYPASSRLS,
+non-superuser schema-owning test role. The shared application clock guard
 is independent of JWT signing lease availability: the CLI does not need signing
 material.
 The same bounded-clock assumptions apply; a fresh process with coherently
@@ -794,15 +1061,36 @@ valid creation/expiry ordering and nonnegative elapsed duration less than 30
 seconds. Ordinary revocation is not rotation evidence. Source regression
 definitions are unrun. Refresh descendants also require committed root
 rotation evidence, matching consent/code identities and root-bounded scopes.
-A forked family with multiple live refresh branches fails closed under the
-mutation lock. Proof-bound OAuth refresh recovery is source-wired at the token endpoint.
+A family with multiple unrevoked refresh branches, including expired ones,
+fails closed under the mutation lock, matching the database uniqueness rule.
+A live predecessor or recovered successor must be the exact sole unrevoked
+head; a foreign or inconsistent head cannot authorize issuance. Recovery
+rechecks that persisted head after registering the access token and before
+commit, rolling back if the refresh head changed. These checks are admission
+and transaction-settlement fences, not atomic revocation of a delivered bearer.
+Expired-fork and recovery-write fault regression sources are unrun.
+OAuth issuance reads back the complete prepared access and refresh rows
+after both inserts and before the final clock check and commit. Code exchange
+also verifies the exact consumed code; rotation verifies the predecessor's
+consumption and revocation markers, and recovery verifies its unchanged
+predecessor and newly registered access row. Expected newly written times
+are compared at PostgreSQL microsecond precision or exact SQLite precision;
+existing persisted facts are compared exactly. Missing or changed rows abort
+the transaction, including successful statements with inconsistent effects.
+This is transaction-local evidence, not protection against later revocation
+or privileged changes after commit. Settlement fault and precision regression
+sources are unrun.
+Proof-bound OAuth refresh recovery is source-wired at the token endpoint.
 Clients may retain the original refresh bearer and an independently generated
 secret singleton `x-rustok-refresh-retry-key` (64 lowercase nonzero hex).
 Retry the same request with the same scope and proof within 30 seconds.
 Only a matching live successor is returned; a fresh access row is registered,
 without another refresh row or expiry extension. Wrong proof, changed scope,
 revoked successor or elapsed grace fail closed. An admitted recovery that
-outlasts grace fails without revoking the lineage. The existing CORS
+outlasts grace fails without revoking the lineage, including loss of tenant
+or client admission and a failed consumption CAS. A newly presented stale
+bearer outside grace still triggers replay revocation even with a retry
+proof. Source regressions unrun. The existing CORS
 allowlist covers the header and the HTTP edge marks it sensitive before
 tracing for both direct and OAuth refresh. SDK adoption, generated reference
 verification, compilation and PostgreSQL
@@ -835,8 +1123,100 @@ the same lockout-clearing behavior. Administrative credential mutations and
 password reset reuse the lifecycle's tenant/user-scoped bulk session
 revocation; the shared writer updates both revocation and modification
 timestamps and does not rewrite previously revoked rows.
+The bulk session writer takes the caller's checked transition timestamp.
+Password replacement/reset, email change, administrative credential changes
+and bearer-authorized session revocation no longer sample an independent
+wall clock for session invalidation. Password epochs, session revocation and
+OAuth invalidation share the same transition instant where applicable.
+Independent logout and replay protection contracts are unchanged. Source
+regressions for timestamp equality are unrun.
+Compound OAuth revocation, consent replacement, first-party manifest policy
+updates and user deactivation require a concrete caller-owned
+`DatabaseTransaction`, not a generic connection. Owner fences, transaction-local
+RLS admission and dependent writes therefore cannot accidentally run in
+separate autocommit statements. A SQLite regression injects a failure during
+code invalidation after token revocation and verifies explicit rollback,
+then successful retry and idempotence. Source regression unrun.
+Email-change issuance and authenticated confirmation bind the exact
+GraphQL host-admitted direct-session credential, including the original
+access deadline and recovery revision. UUID-only or non-direct authority
+is insufficient. The revision is compared under the user fence and the
+original access deadline must fit within the locked session's effective
+lifetime. Recheck that proof before challenge replacement, mailbox mutation,
+and transaction settlement (including challenge-consuming error branches).
+The mailbox write itself advances the revision; the pre-write proof is
+retained for the final deadline check. Token-only confirmation keeps its
+separate one-time challenge authority and revokes all sessions. The
+GraphQL schema is unchanged; there is no separate REST email-change route.
+Source regressions for stale revision, expired access and excessive access
+ceiling are authored, unrun.
+Email-change confirmation now locks the user and optional proving session
+before the exact challenge. Issuance, confirmation and reclamation reject
+policy-filtered PostgreSQL reads/writes; challenge writers reserve the DELETE
+relation mode and lock exact rows NOWAIT. Password replacement/reset and
+administrative account changes use the same tenant/user-scoped invalidation
+helper. A busy challenge aborts the owner transaction; unrelated reservations
+are not locked. The PostgreSQL source regression covers relation/row contention,
+rollback, isolation and idempotence; unrun.
+Auth outer transaction settlement uses one commit attempt and maps an
+unconfirmed commit to a terminal internal failure, not a pre-commit database
+conflict or a confirmed rollback. Static operation labels identify the
+boundary without logging driver details or credentials. No automatic replay,
+compensation, success response, or post-commit action follows an unconfirmed
+commit. Existing proof-bound refresh recovery remains a separate fresh
+request; this does not add general idempotency or resolve a lost COMMIT
+acknowledgement. Source regression for error classification is unrun.
+
+## Cookie session transport admission
+
+All four cookie-session POST operations (login, register, refresh and logout)
+require exactly one `x-rustok-session-request: 1` marker. This extends the
+existing refresh/logout CSRF barrier to session establishment and replacement;
+the browser must still respect same-origin/CORS policy. Explicit JSON bearer
+REST and GraphQL are unchanged. The Leptos cookie adapter and Next admin
+server-side session creation send the marker. Upgrade cookie clients together
+with the server; older clients without the marker receive a bad request.
+Native cookie transport disables redirects before any redirected request is
+sent; invite acceptance shares that transport, including the browser
+SameOrigin/NoStore/redirect-error policy. Source redirect regression covers
+302, 307 and 308, unrun.
 
 ## Account recovery revision
+
+Password reset, email verification and successful email change re-read the
+expected account authority after mutation and outbox writes, before the final
+clock/credential checks and commit. Exact recovery revision, mailbox, status,
+password hash/epoch, verification state and lockout state must match; newly
+written timestamps use the database's supported precision. Reset clears
+lockout in its conditional password write. Verification idempotence preserves
+the locked original timestamp and revision. Email-change deletion checks
+the digest is absent, including after successful confirmation's outbox write.
+A settlement mismatch is a terminal internal failure of the transaction,
+not a new grant or a confirmed commit; no automatic replay is introduced.
+SQLite AFTER-trigger rollback regressions for reset, verification and
+email-change challenge reinsertion are authored, unrun. Invite acceptance verifies the exact consumption receipt
+before linking and after outbox writes, retains the original issuance
+ledger, and checks the new account against validated input and exactly one
+tenant-scoped target role. Administrative account creation shares the
+account/role settlement check. Administrative password/email/status
+replacement verifies the expected credential authority after outbox writes,
+using the locked predecessor and one revision advance per compound write.
+The final check re-reads only the already locked target after any durable
+generation reservation. Lost-membership rollback and missing/changed receipt
+regressions are authored, unrun. Administrative update verifies an explicitly
+requested role (including a no-op) against exactly one physical tenant role
+membership after outbox writes, not a hierarchy fallback. Account deactivation
+verifies the expected inactive account and exact revision (no bump on an
+already-inactive account). Both paths recheck revoked direct sessions,
+delegated OAuth tokens, unused authorization codes and pending email changes
+after outbox writes, using the existing owner fences and ordinary reads of
+previously accessed relations. No fresh row locks after durable generation
+reservation. The last-active-SuperAdmin admission guard remains unchanged;
+this slice does not certify every possible cross-user or deferred trigger
+side effect. An SQLite outbox-trigger regression for restored session state
+checks rollback of account deactivation, durable generation and event, then
+successful retry after removing the injected fault; authored, unrun.
+
 
 Before dispatching a recovery email, the tracked host task independently
 admits application time after account/challenge reads, then revalidates
@@ -924,6 +1304,17 @@ refresh. Proof reuse cannot resurrect a historical digest. Unrecoverable
 duplicates return REST 409 / GraphQL CONFLICT. No proof or plaintext token is
 stored, and the key must not be logged.
 
+Rotation constructs the expected full session from the locked predecessor
+and the exact intended digest, timestamps and deadlines at database precision.
+After RBAC resolution and signing, re-read that exact tenant/user/session and
+its outgoing history row before the final clock and commit checks. Recovery
+uses the unchanged locked session and admitted predecessor evidence, including
+the matching rotation projection. A mismatch is an internal failure and
+rolls back the rotation and digest/history effects. This is a pre-commit
+postcondition, not verification of arbitrary deferred triggers or all
+historical witnesses. SQLite AFTER-trigger rollback and same-proof retry
+regression source is unrun.
+
 Clients must generate and retain an independent secret before the request,
 reuse its proof only for that attempt, and discard it on resolution. A BFF
 may retain an independent CSPRNG login seed in an HttpOnly envelope and
@@ -937,6 +1328,24 @@ Standalone Storefront SSR composition, Next Storefront and mobile integration,
 stale client projections and all mounted runtime verification remain pending.
 See [the ADR](../../../../DECISIONS/2026-11-26-session-refresh-retry-proof.md).
 
+## Credential diagnostic confidentiality
+
+GraphQL credential inputs (including password-reset requests) and bootstrap
+identity requests use explicit redacted `Debug` implementations, including
+identity fields on those inputs. OAuth browser authorization, consent and
+token-exchange request diagnostics omit raw redirect URIs, state, PKCE
+evidence and the CSRF confirmation proof where applicable. This applies to
+both normal and pretty Debug formatting; wire fields and credential validation
+are unchanged. Auth GraphQL rate-limit rejection and backend-failure diagnostics
+record only whether a client-selected operation name is present, not its text.
+Source DTO regressions remain unrun pending maintainer verification. This does
+not certify unrelated raw request-body logging or downstream transport
+diagnostics.
+
+## Auth lifecycle transport error parity
+
+The typed lifecycle port preserves credential failures instead of downgrading them to input validation. Invalid or expired verification, invitation, reset, email-change and refresh credentials map to `UNAUTHENTICATED` in GraphQL, matching REST authentication failures. Duplicate email and policy validation map to `BAD_USER_INPUT`; tenant admission remains generic not-found. Regression coverage locks the verification/invite/duplicate-email GraphQL error codes.
+
 ## GraphQL credential throttling
 
 The Auth-owned rate-limit extension charges each distinct root credential mutation
@@ -944,9 +1353,10 @@ response key in the selected operation. Different aliases are separate charges;
 merged selections of the same field are not. Root fragment traversal is iterative
 and each named fragment is visited once per operation, even before schema validation.
 The normal GraphQL validator still rejects invalid documents. REST and GraphQL
-share an IP-only Auth namespace budget; authenticated password change and logout
-also consume it. Tenant, actor and mutation names do not partition the budget.
-Backend-failure semantics remain unchanged.
+share an IP-only Auth namespace budget; authenticated password change, logout,
+`revokeSession` and `revokeAllSessions` also consume it. Tenant, actor and mutation
+names do not partition the budget. Backend-failure semantics remain unchanged.
+The session-revocation alias and fragment regression is authored, unrun.
 
 ## Responsibility Zone
 
@@ -1076,8 +1486,16 @@ nonnegative authority DB millisecond floor. Checked authority reads
 commit its advance before returning; time-sensitive mutations recheck
 under both locks. Checked zero-row CAS operations retain the clock evidence
 without incrementing the ledger revision, while emergency key revocation preserves the floor
-without relying on clock health. The independent clock latch still
-fences installed leases. Stop old binaries and drain leases before
+without relying on clock health. A checked CAS starts its deadline before
+either pool or singleton lock, reuses that sample for the locked clock
+check, and rechecks the budget before a state-changing witness commit.
+Timeout before commit does not itself fence a healthy witness; interruption
+during an uncertain commit retains the existing shared witness fault
+latch and closes installed leases. Confirmed but late results are refused,
+and durable state is not rolled back merely because the caller timed out.
+The unwitnessed development CAS is also bounded but has no independent
+commit witness. The independent clock latch still fences installed leases.
+The exhausted-pool regression covers both pools and is authored, unrun. Stop old binaries and drain leases before
 first use of the extended checkpoint format. See the clock and witness
 ADRs for legacy enrollment, recovery and remaining limits. This does
 not persist every application or request-path observation. Source-only
@@ -1089,7 +1507,16 @@ The host and session cleanup CLI configure a dedicated clock writer pool on
 the same PostgreSQL primary; late verified observations commit separately
 from domain transactions. PostgreSQL pins the startup routing identity and
 checks the source floor before sampling; routing mismatch or observed DB
-rollback fences locally. SQLite optionally uses an offline-bound distinct
+rollback fences locally. Migration `m20261201_000001_preserve_auth_application_clock` preserves
+the application singleton and both independent millisecond floors across
+ordinary DML: no deletion, reinsertion, PostgreSQL TRUNCATE, SQLite REPLACE,
+or decrease of either value. Equal values remain valid for writer reservation
+and millisecond-resolution samples. Migration validates existing state without
+resetting it. Forward-only manual changes can still deny availability; they
+are not supported time observations. The separately provisioned SQLite
+sidecar is not migrated by this application migration. Privileged DDL and
+backup rollback remain outside the guarantee; source regressions unrun.
+SQLite optionally uses an offline-bound distinct
 persistent file, never another writer to the application file. The actual
 sidecar transaction requires FULL/EXTRA sync and persistent journal or WAL;
 MEMORY/OFF journaling is refused. Unbound
@@ -1101,7 +1528,7 @@ rollback, throughput and runtime evidence remain open.
 
 ## Final credential publication fences (source only)
 
-Direct session responses retain original signed and persisted deadlines and refresh-recovery grace through REST, cookie and lifecycle provider adapters. Revalidate the exact access JWT against current key eligibility and recompute remaining TTL before publication; never extend a previously computed TTL. OAuth publication also checks prepared refresh lifetime. Common access admission revalidates the original JWT after asynchronous policy resolution. GraphQL WebSocket uses the earlier wall/monotonic deadline, latches observed expiration, and checks local key eligibility before publishing connection authority or sending data. These are observed checks, not atomic cancellation of in-flight socket writes or already committed mutations. Compilation and runtime evidence remain pending.
+Direct session responses retain original signed and persisted deadlines and refresh-recovery grace through REST, cookie and lifecycle provider adapters. Revalidate the exact access JWT against current key eligibility and recompute remaining TTL before publication; never extend a previously computed TTL. A single joined committed-state read at those adapters also checks active tenant and user, original recovery revision, retained email verification (when originally verified), exact session ownership, live session deadline and current refresh digest. A superseded response is refused as already rotated without running replay detection or revoking the successor. This check is read-only and does not retry or undo the issuance commit; a read failure can withhold an already committed result. Registration with an unverified email remains supported. Login lockout is not a general revocation of existing sessions. OAuth publication now also observes a fresh coherent committed-state snapshot (PostgreSQL repeatable-read/read-only, SQLite read transaction): active tenant/client and unchanged authenticated identity, current grant/scopes, subject/password epoch and required email verification, exact consent generation, exact access and refresh rows and sole unrevoked refresh head. Proof-bearing recovery rechecks the actual committed successor rather than its uninserted prepared model, preserving the original grace/deadline. This read-only check can withhold an already committed result; it never retries issuance or invokes replay revocation. No locks are held across response delivery; revocation after the snapshot remains possible. OAuth regressions for recovery publication, superseded successor rejection without family revocation, and password epoch changes are authored, unrun. Common access admission revalidates the original JWT after asynchronous policy resolution. GraphQL WebSocket uses the earlier wall/monotonic deadline, latches observed expiration, and checks local key eligibility before publishing connection authority or sending data. These are observed checks, not atomic cancellation of in-flight socket writes or already committed mutations. Revocation can still race after the final snapshot; request admission remains authoritative. Source regressions for rotation, logout and inactive tenant/user are authored, unrun. Compilation and runtime evidence remain pending.
 
 ## Cross-replica access admission (source only)
 
@@ -1204,8 +1631,41 @@ changes) and app credential revocation prelock exact token and pending-code
 rows in UUID order with PostgreSQL NOWAIT; app revocation also prelocks
 consents. No new app lock is acquired after a user lock. Existing mutation
 scope and transaction rollback semantics remain; SQLite serializes writers.
-The new PostgreSQL regression covers token/code contention and unrelated
-user isolation; compile/runtime verification remains pending.
+Session bulk revocation now uses the same late-lock discipline: reserve the
+relation in ROW EXCLUSIVE NOWAIT mode and lock live tenant/user sessions in
+UUID order with FOR UPDATE NOWAIT, excluding the proving session if requested.
+OAuth bulk revocation also reserves the required relation mode before each
+row probe. Contention aborts the owner transaction instead of waiting under
+earlier locks. PostgreSQL regressions cover row and relation contention,
+scope isolation and repeat revocation. RFC 7009 family revocation, refresh
+replay and authorization-code replay also share an exact-scope token writer:
+its live-row predicate is identical for ordered PostgreSQL NOWAIT admission
+and UPDATE. The writer retains the admitted IDs, verifies the affected
+count, reads back their exact revocation/update markers in bounded batches,
+and rejects any remaining unrevoked row in the same scope before commit.
+A suppressed write, changed marker or missing admitted row is an error,
+not successful revocation; unrelated token families are not locked.
+RFC 7009 also denies RLS-filtered reads before resolving the presented token,
+so a hidden registration cannot be mistaken for an unknown token.
+SQLite settlement fault regressions are authored, unrun. Both authorization-code
+replay entry paths use the corroborated application/credential clock under the
+app fence before the token write and again before commit, matching refresh replay.
+An unavailable clock aborts the transaction instead of recording an unchecked
+revocation timestamp; explicit operator/client revocation retains its separate
+contract. Inactive tenants can still receive protective replay revocation.
+Clock-failure rollback and scoped replay regression sources are unrun.
+PostgreSQL session revocation and exact/bulk OAuth credential revocation
+set transaction-local `row_security = off` before their scope probes. This
+rejects RLS-filtered statements instead of silently leaving hidden credentials
+live; it does not bypass RLS. Owner transactions must roll back on denial.
+Source regressions are unrun; FORCE RLS cases require a non-superuser role
+without BYPASSRLS.
+ Consent grant/re-grant (including
+browser approval) also reserves the exact tenant/app/user intersection in
+token, code, consent order before any invalidation. Late row or relation
+contention preserves the typed database error and rejects the transaction;
+no automatic grant retry is introduced. PostgreSQL writer regressions are
+authored, unrun. Compile/runtime verification remains pending.
 
 ### Permanent credential identity evidence
 
@@ -1241,8 +1701,47 @@ An explicit session absolute deadline may be shortened but not cleared or
 extended; NULL legacy deadlines can be materialized, and the runtime still
 applies the original creation-time cap. SQLite rejects ambiguous changes
 within its date comparison precision. Pre-cutover removed identities, reuse
-of a consent timestamp under a fresh UUID, sliding expiry manipulation, and
-privileged DDL/restore remain outside this protection. Source regressions unrun.
+of a consent timestamp under a fresh UUID, and privileged DDL/restore
+remain outside that protection. Source regressions unrun.
+
+Migration `m20261201_000002_guard_session_rotation_effect` adds update-side
+session rotation integrity. A changed digest requires a live predecessor,
+matching outgoing history for the same session and exact rotation timestamp,
+a transition within the predecessor's recorded lifetime, and a successor
+deadline bounded by the original absolute cap. The existing session expiry
+cannot increase without changing the digest; a terminal session cannot
+rotate or change its sliding expiry. The predecessor projection cannot be
+rewritten independently (replay revocation may clear its digest). Recovery
+and no-op lock reservations remain valid. PostgreSQL history visibility
+uses a nonwaiting relation fence; SQLite compares normalized dates and
+rejects ambiguous changed same-digest expiries. The guard does not validate
+arbitrary new history inserts or retroactively repair legacy projections,
+and a fabricated/backdated SQL rotation timestamp is not trusted admission.
+The checked application clock and authorized owner transaction remain
+mandatory. Migration preserves existing rows; SQLite and PostgreSQL source
+regressions are authored, unrun.
+
+Migration `m20261201_000003_own_session_history_birth` makes the outgoing history
+birth a mandatory effect of the exact digest UPDATE, rather than a separate
+application INSERT. Existing structural checks remain; new session births
+cannot carry a predecessor projection, and a history INSERT must match
+the newly installed predecessor and must not already exist. Cutover
+rejects current/history digest overlap or an unmatched retained predecessor
+projection, without silently creating evidence. The owner performs one
+session UPDATE; failure or rollback of history creation rolls back the
+rotation and its digest witness. PostgreSQL uses nonwaiting relation/parent
+checks; SQLite verifies the required effect even under outer conflict
+policies. Stop older refresh writers before applying this migration and
+deploy the matching application before resuming refresh. Historical
+non-projected evidence cannot be authenticated retroactively; structural
+checks do not prove wall-clock freshness or authorization. Migration
+`m20261201_000004_validate_session_history_witnesses` additionally rejects retained history
+without a session parent or a permanent session-digest witness, and
+current digests without a witness. The new rotation guard and existing
+permanent witness mechanism then preserve that structural invariant.
+Neither migration manufactures missing witnesses or establishes historical
+ownership of a digest from its unscoped witness. Finish both migrations
+before restarting refresh traffic. Source tests unrun.
 
 ## OAuth consent revocation retry admission
 
@@ -1273,3 +1772,44 @@ WebSocket revalidation, locked admin admission and refresh preflight/commit
 reject missing or mismatched evidence even at equal timestamps. Legacy
 unbound token families require fresh authorization. Existing retention
 preserves codes while their families remain. Source regressions unrun.
+
+### Invite receipt lock admission
+
+PostgreSQL migration `m20261128_000001_fence_invite_consumption_keys` fences invitation receipt digest and UUID unique keys using nonwaiting advisory locks. Acceptance and administrative revocation reserve the global digest after role authority; ordinary receipt DML uses the same gate. Receipt ID, tenant and digest are immutable on PostgreSQL. User FK SET NULL and retention DELETE remain supported. SQLite retains writer serialization. Retention reserves explicit relation modes with NOWAIT. This slice does not certify implicit cascade locks or direct SQL deletion authority; runtime verification is pending.
+
+Session retention now uses the earliest of sliding expiry, explicit absolute
+expiry and the original creation-time cap, with the same conservative
+30-day cutoff. Recent revocation, predecessor timestamps or retained
+rotation evidence postpone deletion even for an expired lineage. SQLite
+compares normalized instants and retains malformed evidence; PostgreSQL
+requires complete history visibility and rechecks the same cutoff after
+locking the exact parent/history rows. Permanent digest witnesses remain
+untouched. This deliberately changes cleanup eligibility for legacy
+long-sliding sessions and recently revoked expired sessions, not credential
+admission or authorized tenant/user cascades. Source regressions unrun.
+
+PostgreSQL session retention now reserves the history table's write mode and
+locks the exact history of pinned expired session IDs in a fresh READ COMMITTED
+statement before parent deletion. This prevents the FK cascade from waiting
+on a busy history row and preserves unrelated live history. Source regression
+covers rollback and isolation; compilation/runtime verification is pending.
+
+### Invite terminal authority
+
+Migration `m20261128_000002_preserve_invite_terminal_authority` retains permanent, globally scoped issuance and consumption SHA-256 digest witnesses, without account, tenant, email or plaintext token fields. Backfill retains existing evidence; new births and their witnesses commit or roll back together. The issuance binding, identity, expiry and receipt claims are immutable; revocation is terminal, issuer nulling requires actual parent deletion, and receipt user linkage keeps its existing FK audit semantics. SQLite rejects implicit replacement (including hidden rowid). PostgreSQL uses the existing nonwaiting digest fence and guards TRUNCATE. Prune the ledger first and only then its receipt, after the existing 30-day horizon. Tenant deletion can cascade metadata but not witnesses. A DB-time lower bound on direct DELETE is defense in depth, not a replacement for the corroborated owner retention clock. Privileged DDL, restore and pre-cutover pruned evidence remain outside this guarantee. Source regressions unrun.
+
+### Auth parent deletion fences
+
+Migration `m20261128_000003_fence_auth_parent_cascades` reserves child relation write modes and locks exact
+referencing rows in stable identity order before PostgreSQL user, OAuth
+application and session DELETE. The existing child-to-parent fences prevent
+new references while the parent DELETE owns its row. A nested session cascade
+also fences refresh history; invitation links still use SET NULL and OAuth
+lineages retain their existing deferred family FK. An active child RLS policy
+fails closed rather than assuming the visible subset covers the FK action.
+Contention aborts the transaction with 55P03; retry at the owning transaction
+boundary only. SQLite keeps its serialized writer. The trigger is a locking
+guard, not a new lifecycle writer: it does not emit events or alter deletion
+semantics. Tenant-wide cascades, RBAC and other owners' children, parent row
+acquisition, privileged TRUNCATE and full cross-owner lock order are not
+certified. PostgreSQL concurrency regression source added, unrun.

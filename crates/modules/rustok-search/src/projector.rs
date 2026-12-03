@@ -8,20 +8,24 @@ use rustok_telemetry::metrics;
 
 use crate::projector_core;
 
-pub(crate) const CORE_SCOPE_COUNT_SQL: &str = r#"
-SELECT COUNT(*) AS total
-FROM search_documents
-WHERE tenant_id = $1
-  AND entity_type IN ('node', 'product')
-"#;
+// Core rows predate module-namespaced keys. The legacy document key, together
+// with its type, identifies the writer even when an external type has the same name.
+pub(crate) const CORE_NODE_SCOPE_SQL: &str = "(sd.entity_type = 'node' AND \
+    sd.document_key = CONCAT('node:', sd.document_id::text, ':', sd.locale))";
+pub(crate) const CORE_PRODUCT_SCOPE_SQL: &str = "(sd.source_module = 'commerce' AND \
+    sd.entity_type = 'product' AND \
+    sd.document_key = CONCAT('product:', sd.document_id::text, ':', sd.locale))";
 
-pub(crate) const PRODUCT_CHANNEL_VISIBILITY_LEGACY_COUNT_SQL: &str = r#"
-SELECT COUNT(*) AS total
-FROM search_documents
-WHERE tenant_id = $1
-  AND entity_type = 'product'
-  AND payload #> '{channel_visibility,allowed_channel_slugs}' IS NULL
-"#;
+pub(crate) const LEGACY_CHANNEL_VISIBILITY_SQL: &str =
+    "sd.payload #> '{channel_visibility,allowed_channel_slugs}' IS NULL";
+
+pub(crate) fn is_reserved_core_document_key(key: &str) -> bool {
+    let mut parts = key.split(':');
+    matches!(parts.next(), Some("node" | "product"))
+        && parts.next().is_some_and(|id| Uuid::parse_str(id).is_ok())
+        && parts.next().is_some_and(|locale| !locale.is_empty())
+        && parts.next().is_none()
+}
 
 /// Search-owned projector facade.
 ///
@@ -133,21 +137,18 @@ fn record_scope_preserving_rebuild(tenant_id: Uuid, result: &Result<()>, started
 
 #[cfg(test)]
 mod tests {
-    use super::{CORE_SCOPE_COUNT_SQL, PRODUCT_CHANNEL_VISIBILITY_LEGACY_COUNT_SQL};
+    use super::is_reserved_core_document_key;
 
     #[test]
-    fn bootstrap_count_is_limited_to_direct_search_scopes() {
-        assert!(CORE_SCOPE_COUNT_SQL.contains("entity_type IN ('node', 'product')"));
-        assert!(!CORE_SCOPE_COUNT_SQL.contains("blog_post"));
-        assert!(!CORE_SCOPE_COUNT_SQL.contains("forum_category"));
-        assert!(!CORE_SCOPE_COUNT_SQL.contains("forum_topic"));
-    }
-
-    #[test]
-    fn product_channel_visibility_legacy_projection_is_detected() {
-        assert!(PRODUCT_CHANNEL_VISIBILITY_LEGACY_COUNT_SQL.contains("entity_type = 'product'"));
-        assert!(PRODUCT_CHANNEL_VISIBILITY_LEGACY_COUNT_SQL.contains("allowed_channel_slugs"));
-        assert!(PRODUCT_CHANNEL_VISIBILITY_LEGACY_COUNT_SQL.contains("IS NULL"));
-        assert!(!PRODUCT_CHANNEL_VISIBILITY_LEGACY_COUNT_SQL.contains("IS DISTINCT FROM"));
+    fn reserves_legacy_keys_without_reserving_module_or_entity_names() {
+        let id = "1b94c7a4-d6e0-495a-8bb9-123d5fced7ee";
+        assert!(is_reserved_core_document_key(&format!("node:{id}:en")));
+        assert!(is_reserved_core_document_key(&format!("product:{id}:en")));
+        assert!(!is_reserved_core_document_key(&format!(
+            "blog_post:{id}:en"
+        )));
+        assert!(!is_reserved_core_document_key(&format!(
+            "node:node:{id}:{id}:en"
+        )));
     }
 }

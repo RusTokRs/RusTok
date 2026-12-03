@@ -10,6 +10,7 @@ mod drift_orphan_link_repair;
 mod drift_repair;
 mod drift_repair_recovery;
 mod drift_snapshot_reader;
+mod localized_browse;
 mod mutation_store;
 mod partition_admission;
 mod query_admission;
@@ -95,6 +96,7 @@ pub use drift_missing_entity_repair::{
     PostgresIndexDriftMissingEntityEvidenceReader, PostgresIndexDriftMissingEntityRepairOwner,
     materialize_postgres_index_drift_missing_entity_repair_service,
 };
+pub use localized_browse::{LocalizedBrowseCandidate, scan_localized_browse_candidates};
 pub use drift_orphan_link_repair::{
     PostgresIndexDriftOrphanLinkEvidenceReader, PostgresIndexDriftOrphanLinkRepairOwner,
     PostgresIndexOrphanLinkAuthorityFence,

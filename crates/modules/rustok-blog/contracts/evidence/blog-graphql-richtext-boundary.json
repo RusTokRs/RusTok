@@ -31,7 +31,7 @@
       ]
     },
     "update": {
-      "file": "crates/modules/rustok-blog/src/graphql/types.rs",
+      "file": "crates/modules/rustok-blog/src/graphql/types/tests.rs",
       "markers": [
         "update_post_input_conversion_preserves_canonical_content",
         "RichTextDocument::single_paragraph",

@@ -355,8 +355,7 @@ fn select_cancel_unsafe_method(tokens: &proc_macro2::TokenStream) -> Option<&'st
     let mut cursor = 0;
 
     while cursor + 1 < tokens.len() {
-        let Some(arrow) =
-            (cursor..tokens.len() - 1).find(|index| is_fat_arrow(&tokens, *index))
+        let Some(arrow) = (cursor..tokens.len() - 1).find(|index| is_fat_arrow(&tokens, *index))
         else {
             break;
         };
@@ -366,8 +365,7 @@ fn select_cancel_unsafe_method(tokens: &proc_macro2::TokenStream) -> Option<&'st
         }
 
         cursor = arrow + 2;
-        let Some(separator) =
-            (cursor..tokens.len()).find(|index| is_punct(&tokens[*index], ','))
+        let Some(separator) = (cursor..tokens.len()).find(|index| is_punct(&tokens[*index], ','))
         else {
             break;
         };
@@ -379,9 +377,7 @@ fn select_cancel_unsafe_method(tokens: &proc_macro2::TokenStream) -> Option<&'st
 }
 
 fn unsafe_method_in_branch(branch: &[TokenTree]) -> Option<&'static str> {
-    let assignment = branch
-        .iter()
-        .position(|token| is_punct(token, '='))?;
+    let assignment = branch.iter().position(|token| is_punct(token, '='))?;
     let mut expression_end = branch.len();
 
     for index in assignment + 1..branch.len() {
@@ -508,10 +504,17 @@ fn lock_target(expression: &Expr) -> Option<String> {
         Expr::Try(tried) => lock_target(&tried.expr),
         Expr::Paren(paren) => lock_target(&paren.expr),
         Expr::Group(group) => lock_target(&group.expr),
-        Expr::Block(block) => block.block.stmts.iter().rev().find_map(|statement| match statement {
-            Stmt::Expr(expression, None) => lock_target(expression),
-            _ => None,
-        }),
+        Expr::Block(block) => {
+            block
+                .block
+                .stmts
+                .iter()
+                .rev()
+                .find_map(|statement| match statement {
+                    Stmt::Expr(expression, None) => lock_target(expression),
+                    _ => None,
+                })
+        }
         Expr::MethodCall(call) => {
             let method = call.method.to_string();
             if is_lock_method(&method) {

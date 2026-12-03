@@ -13,6 +13,7 @@ const base = "crates/modules/rustok-product/";
 const list = read(`${base}storefront/src/transport/catalog_list_native.rs`);
 const facets = read(`${base}storefront/src/transport/catalog_facets_native.rs`);
 const native = read(`${base}storefront/src/transport/native_server_adapter.rs`);
+const transport = read(`${base}storefront/src/transport/mod.rs`);
 const ui = read(`${base}storefront/src/ui/leptos.rs`);
 const cargo = read(`${base}storefront/Cargo.toml`);
 const evidence = JSON.parse(
@@ -187,10 +188,11 @@ for (const marker of [
 ])
   requireText(list, marker, "catalog input/query contract");
 requireText(
-  list,
+  transport,
   "native_server_adapter::fetch_product_detail(",
   "detail transport composition",
 );
+forbidText(list, "native_server_adapter::fetch_product_detail(", "catalog read independence");
 requireText(
   facets,
   'map_product_service_error(error, "storefront_catalog_facets_input")',

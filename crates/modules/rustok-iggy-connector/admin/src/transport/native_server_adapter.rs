@@ -53,6 +53,7 @@ pub async fn iggy_connector_configuration_native()
         Ok(IggyConnectorConfiguration {
             active_mode: snapshot.active_mode,
             desired_mode: snapshot.desired_mode,
+            bundled_supported: snapshot.bundled_supported,
             bundled_available: snapshot.bundled_available,
             external_addresses: snapshot.external_addresses,
             external_username: snapshot.external_username,

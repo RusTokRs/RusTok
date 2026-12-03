@@ -112,6 +112,8 @@ pub fn start_forum_search_inbox_worker_if_ready(ctx: &ServerRuntimeContext) -> R
         return Ok(());
     }
 
+    ctx.require_runtime_worker::<ForumSearchInboxWorkerHandle>();
+
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {
         return Err(Error::Message(

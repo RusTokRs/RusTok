@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 
 mod backend;
 pub(crate) mod cli;
+mod fba;
 pub(crate) mod matrix;
 mod next_admin;
+mod next_storefront;
 mod options;
 mod persistence;
 mod preview;
@@ -30,8 +32,8 @@ use transaction::ScaffoldWorkspace;
     reason = "scaffold options re-exported for cli and test consumers"
 )]
 pub use options::{
-    default_title_from_slug, is_valid_slug, parse_options, print_scaffold_usage, ScaffoldOptions,
-    ScaffoldProfile, ScaffoldUi,
+    ScaffoldOptions, ScaffoldProfile, ScaffoldUi, default_title_from_slug, is_valid_slug,
+    parse_options, print_scaffold_usage,
 };
 
 pub(crate) fn scaffold_command(args: &[String]) -> Result<()> {
@@ -142,7 +144,11 @@ fn build_scaffold_plan(
     options: &ScaffoldOptions,
     pascal_name: &str,
 ) -> Result<Vec<PlannedFile>> {
-    if let Some(resource) = &options.admin_resource {
+    if let Some(resource) = options
+        .admin_resource
+        .as_ref()
+        .or(options.fba_resource.as_ref())
+    {
         let permissions = crate::permission_policy::load_core_permission_contract(
             &root.join("crates/libs/rustok-core"),
         )?;
@@ -151,22 +157,19 @@ fn build_scaffold_plan(
             "Unknown platform Resource variant '{resource}'"
         );
     }
-    match fs::symlink_metadata(module_dir) {
-        Ok(_) => anyhow::bail!(
-            "Module crate directory already exists at {}",
-            module_dir.display()
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Failed to inspect {}", module_dir.display()));
-        }
-    }
+    transaction::require_vacant_directory(module_dir)?;
 
+    let migration_prefix = options
+        .entity
+        .as_ref()
+        .map(|_| persistence::migration_prefix(root))
+        .transpose()?;
     let mut plan = Vec::new();
-    for (relative, content) in backend::render_backend(options, pascal_name)
-        .into_iter()
-        .chain(ui::render_ui_templates(options, pascal_name))
+    for (relative, content) in
+        backend::render_backend(options, pascal_name, migration_prefix.as_deref())
+            .into_iter()
+            .chain(ui::render_ui_templates(options, pascal_name))
+            .chain(fba::render(options, pascal_name))
     {
         plan.push(PlannedFile {
             path: module_dir.join(relative),
@@ -177,6 +180,15 @@ fn build_scaffold_plan(
 
     if options.has_record_admin() {
         plan.extend(next_admin::render(
+            root,
+            module_dir,
+            options,
+            pascal_name,
+            &plan,
+        )?);
+    }
+    if options.mounts_record_storefront() {
+        plan.extend(next_storefront::render(
             root,
             module_dir,
             options,
@@ -273,17 +285,43 @@ fn scaffold_in_workspace(
             "--with-db requires an actual owner schema and migration contract. Supply --entity for the localized record contract"
         );
     }
+    anyhow::ensure!(
+        !options.with_public_cache || options.mounts_record_storefront(),
+        "--with-public-cache requires a mounted record storefront"
+    );
+    options::validate_local_records(
+        options.local_records,
+        options.with_db && options.entity.is_some(),
+        options.ui,
+        options.admin_resource.is_some(),
+    )?;
+    options::validate_fba(
+        options.with_db && options.entity.is_some(),
+        options.ui,
+        options.admin_resource.as_deref(),
+        options.fba_resource.as_deref(),
+        options.skip_server_wire,
+    )?;
     // Cargo package generation is independent of host registration.
     if options.ui != ScaffoldUi::None {
         if options.has_record_admin() {
             if options.mounts_record_admin() {
-                println!("  [FFA] Registering the record administration workspace in Leptos and Next Admin");
+                println!(
+                    "  [FFA] Registering the record administration workspace in Leptos and Next Admin"
+                );
             } else {
                 println!("  [FFA] Creating record administration packages for preview");
             }
         }
-        if options.ui.has_storefront() || options.admin_resource.is_none() {
-            println!("  [DRAFT FFA] Creating unmounted development skeletons for UI without an owner contract");
+        if options.mounts_record_storefront() {
+            println!("  [FFA] Registering the public record workspace in Leptos and Next.js");
+        }
+        if (options.ui.has_storefront() && !options.mounts_record_storefront())
+            || (options.ui.has_admin() && !options.has_record_admin())
+        {
+            println!(
+                "  [DRAFT FFA] Creating unmounted development skeletons for UI without an owner contract"
+            );
         }
     }
 
@@ -324,7 +362,12 @@ fn scaffold_in_workspace(
     print_scaffold_plan(root, &plan);
     println!("  Registration plan applied across workspace manifests and docs.");
 
-    let validation = match validate(slug, options.skip_validate) {
+    let validation = match validate(slug, options.skip_validate).and_then(|state| {
+        if options.fba_resource.is_some() && state == ScaffoldValidation::Verified {
+            crate::fba_layout::lint(root, slug)?;
+        }
+        Ok(state)
+    }) {
         Ok(state) => state,
         Err(error) => {
             return match transaction.rollback() {
@@ -345,7 +388,7 @@ fn scaffold_in_workspace(
             );
             println!("  Next steps:");
             if options.entity.is_some() {
-                let graphql = if options.admin_resource.is_some() {
+                let graphql = if options.has_graphql() {
                     " --features graphql"
                 } else {
                     ""
@@ -378,8 +421,8 @@ fn scaffold_in_workspace(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_scaffold_plan, scaffold, PlannedFile, ScaffoldOptions, ScaffoldProfile,
-        ScaffoldTransaction, ScaffoldUi,
+        PlannedFile, ScaffoldOptions, ScaffoldProfile, ScaffoldTransaction, ScaffoldUi,
+        build_scaffold_plan, scaffold,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -407,7 +450,10 @@ mod tests {
             category: "collaboration".into(),
             with_db: false,
             entity: None,
+            local_records: false,
+            fba_resource: None,
             admin_resource: None,
+            with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,
             skip_server_wire: false,
@@ -427,12 +473,49 @@ mod tests {
             "apps/server/Cargo.toml",
             "crates/modules/rustok-distribution/Cargo.toml",
             "crates/modules/rustok-distribution/src/lib.rs",
+            "crates/utils/rustok-migrations/Cargo.toml",
+            "crates/utils/rustok-migrations/src/lib.rs",
         ] {
             let source = workspace.join(relative);
             let destination = root.join(relative);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
             fs::copy(&source, &destination)
                 .unwrap_or_else(|error| panic!("failed to stage {relative}: {error}"));
+        }
+    }
+
+    fn copy_record_admin_inputs(root: &Path) {
+        use super::{next_admin, registration_toml::ADMIN_HOST};
+
+        copy_scaffold_inputs(root);
+        let workspace = crate::manifest_io::workspace_root();
+        for relative in [
+            "crates/libs/rustok-api/src/permissions.rs",
+            ADMIN_HOST,
+            next_admin::HOST_CONFIG,
+            next_admin::HOST_REGISTRY,
+        ]
+        .into_iter()
+        .chain(next_admin::CATALOGS)
+        {
+            let destination = root.join(relative);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(workspace.join(relative), &destination)
+                .unwrap_or_else(|error| panic!("failed to stage {relative}: {error}"));
+        }
+        for path in [next_admin::PACKAGES, next_admin::DASHBOARD] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+    }
+
+    fn record_admin_options(ui: ScaffoldUi) -> ScaffoldOptions {
+        ScaffoldOptions {
+            ui,
+            with_db: true,
+            entity: Some("article".into()),
+            admin_resource: Some("Posts".into()),
+            skip_validate: true,
+            ..options()
         }
     }
 
@@ -470,10 +553,12 @@ mod tests {
         let index_change = plan.iter().find(|file| file.path == index).unwrap();
         assert!(!index_change.content.ends_with('\n'));
         assert!(index_change.content.contains("\r\n"));
-        assert!(index_change
-            .content
-            .split_inclusive('\n')
-            .all(|line| !line.ends_with('\n') || line.ends_with("\r\n")));
+        assert!(
+            index_change
+                .content
+                .split_inclusive('\n')
+                .all(|line| !line.ends_with('\n') || line.ends_with("\r\n"))
+        );
         let render = || {
             let mut output = Vec::new();
             super::scaffold_in_workspace(&root, &options, &mut output, |_, _| {
@@ -667,6 +752,46 @@ mod tests {
     }
 
     #[test]
+    fn persisted_registration_appends_the_owner_migration_only_for_wired_modules() {
+        let root = temp_root();
+        copy_scaffold_inputs(&root);
+        let latest = root.join("crates/modules/owner/src/migrations/m20990101_000006_existing.rs");
+        fs::create_dir_all(latest.parent().unwrap()).unwrap();
+        fs::write(latest, "").unwrap();
+        let owner = root.join("crates/modules/rustok-example");
+        let mut opts = options();
+        opts.with_db = true;
+        opts.entity = Some("article".into());
+        let source = root.join(super::registration_rust::MIGRATION_SOURCE);
+        let manifest = root.join(super::registration_toml::MIGRATIONS);
+
+        let plan = build_scaffold_plan(&root, &owner, &opts, "Example").unwrap();
+        assert!(plan.iter().any(|file| {
+            file.path
+                .ends_with("m20990101_000007_create_example_records.rs")
+        }));
+        assert!(plan.iter().any(|file| {
+            file.path == source
+                && file
+                    .content
+                    .contains("ModuleMigrationSource::new(&rustok_example::ExampleModule)")
+        }));
+        assert!(
+            plan.iter().any(
+                |file| file.path == manifest && file.content.contains("\"dep:rustok-example\"")
+            )
+        );
+
+        opts.skip_server_wire = true;
+        let plan = build_scaffold_plan(&root, &owner, &opts, "Example").unwrap();
+        assert!(
+            plan.iter()
+                .all(|file| file.path != source && file.path != manifest)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn persisted_admin_plan_binds_both_hosts_to_the_owner_route() {
         let root = crate::manifest_io::workspace_root();
         let mut opts = options();
@@ -696,84 +821,171 @@ mod tests {
         );
         let ui = &manifest["provides"]["admin_ui"];
         assert_eq!(ui["route_segment"].as_str(), Some(route.as_str()));
-        assert_eq!(
-            ui["child_pages"][2]["nav_label_key"].as_str(),
-            Some("settings-records-nav")
-        );
 
         let host_registry = planned(&root.join(super::next_admin::HOST_REGISTRY));
         assert!(host_registry.contains(&format!("import '@rustok/{route}-admin/register';")));
         let next_root = root.join("apps/next-admin/src/app/dashboard").join(&route);
+        let next_package = root.join("apps/next-admin/packages").join(&route);
+        let register = planned(&next_package.join("src/register.ts"));
+        assert!(register.contains(&format!("id: '{}'", opts.slug)));
+        assert!(register.contains("group: 'modulePlugins'"));
+        assert!(!register.contains("access:"));
+        let leptos = module_dir.join("admin/src/ui/leptos");
+        let leptos_root = planned(&leptos.join("mod.rs"));
+        let children = ui["child_pages"].as_array().unwrap();
+        assert_eq!(children.len(), 3);
+        for (page, (subpath, key)) in children.iter().zip([
+            ("records", "records-heading"),
+            ("settings", "settings-heading"),
+            ("settings/records", "settings-records-nav"),
+        ]) {
+            assert_eq!(page["subpath"].as_str(), Some(subpath));
+            assert_eq!(page["nav_label_key"].as_str(), Some(key));
+            assert!(leptos_root.contains(&format!("{subpath:?}")));
+            assert!(register.contains(&format!("url: '/dashboard/{route}/{subpath}'")));
+            assert!(register.contains(&format!("i18nKey: '{route}-{key}'")));
+            assert!(!planned(&next_root.join(subpath).join("page.tsx")).is_empty());
+            for catalog in super::next_admin::CATALOGS {
+                assert!(
+                    planned(&root.join(catalog))
+                        .contains(&format!("app-nav-{route}-{key} = {{ {route}-{key} }}"))
+                );
+            }
+        }
         assert!(planned(&next_root.join("layout.tsx")).contains(&format!("slug='{}'", opts.slug)));
         assert!(planned(&next_root.join("settings/page.tsx")).contains("showRecords={false}"));
         assert!(
             planned(&next_root.join("settings/records/page.tsx")).contains("showRecords={true}")
         );
-        let next_table = root.join("apps/next-admin/packages").join(&route);
-        assert!(planned(&next_table.join("src/components/record-table.tsx"))
-            .contains("serverPagination={{ pageIndex: page.page - 1, pageSize: page.perPage }}"));
-        assert!(planned(&root.join(super::registration_toml::ADMIN_HOST))
-            .contains(&format!("{package}-admin/ssr")));
+        assert!(leptos_root.contains("mod records;") && leptos_root.contains("mod table;"));
+        assert!(planned(&leptos.join("records.rs")).contains("<RecordTable"));
+        assert!(planned(&leptos.join("table.rs")).contains("<DataGrid"));
+        assert!(planned(&leptos.join("settings.rs")).contains("client.save_settings("));
+        let next_table = planned(&next_package.join("src/components/record-table.tsx"));
+        assert!(
+            next_table.contains(
+                "serverPagination={{ pageIndex: page.page - 1, pageSize: page.perPage }}"
+            )
+        );
+        assert!(next_table.contains("totalItems={page.total}"));
+        assert!(
+            planned(&next_package.join("src/components/settings-form.tsx"))
+                .contains("mergeSettingsJson(snapshot.settings, {")
+        );
+        assert!(planned(&module_dir.join("rustok-module.toml")).contains("# show_record_id = "));
+        assert!(
+            planned(&root.join(super::registration_toml::ADMIN_HOST))
+                .contains(&format!("{package}-admin/ssr"))
+        );
         assert!(!module_dir.exists());
+    }
+
+    #[test]
+    fn mounted_admin_plan_edits_only_the_compiler_paths_object() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let config = root.join(super::next_admin::HOST_CONFIG);
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Admin);
+        for (original, expected) in [
+            (
+                r#"{"paths": {"other": ["./other.ts"]}, "compilerOptions": {"paths" : {}}}"#,
+                r#"{"paths": {"other": ["./other.ts"]}, "compilerOptions": {"paths" : {"@rustok/example-admin": ["./packages/example/src/index.ts"], "@rustok/example-admin/register": ["./packages/example/src/register.ts"]}}}"#.to_owned(),
+            ),
+            (
+                "{\r\n  \"compilerOptions\": {\r\n    \"paths\": {\r\n      \"@/*\": [\"./src/*\"]\r\n    }\r\n  }\r\n}\r\n",
+                concat!(
+                    "{\r\n  \"compilerOptions\": {\r\n    \"paths\": {\r\n",
+                    "      \"@rustok/example-admin\": [\"./packages/example/src/index.ts\"],\r\n",
+                    "      \"@rustok/example-admin/register\": [\"./packages/example/src/register.ts\"],\r\n",
+                    "      \"@/*\": [\"./src/*\"]\r\n    }\r\n  }\r\n}\r\n",
+                ).to_owned(),
+            ),
+        ] {
+            fs::write(&config, original).unwrap();
+            let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
+            let edit = plan.iter().find(|file| file.path == config).unwrap();
+            assert_eq!(edit.content, expected);
+            assert_eq!(fs::read_to_string(&config).unwrap(), original);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mounted_admin_plan_rejects_conflicting_or_malformed_compiler_paths() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let config = root.join(super::next_admin::HOST_CONFIG);
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Admin);
+        for (original, reason) in [
+            (
+                r#"{"compilerOptions":{"paths": {"@rustok/example-admin":["./existing.ts"]}}}"#,
+                "aliases already exist",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {"@rustok/example-admin/register":["./existing.ts"]}}}"#,
+                "aliases already exist",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {"\u0040rustok/example-admin":["./existing.ts"]}}}"#,
+                "aliases already exist",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {}}, "compilerOptions":{"paths": {}}}"#,
+                "duplicate field",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {}, "paths": {}}}"#,
+                "duplicate field",
+            ),
+            (
+                r#"{"compilerOptions":[{}]}"#,
+                "compilerOptions must be a JSON object",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": false}}"#,
+                "compilerOptions.paths",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {"@/*":"./src/*"}}}"#,
+                "compilerOptions.paths",
+            ),
+        ] {
+            fs::write(&config, original).unwrap();
+            let error = build_scaffold_plan(&root, &module, &request, "Example").unwrap_err();
+            assert!(format!("{error:#}").contains(reason), "{error:#}");
+            assert_eq!(fs::read_to_string(&config).unwrap(), original);
+            assert!(!module.exists());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn scaffold_transaction_recovers_module_packages_route_and_host_registrations() {
         let root = temp_root();
+        copy_record_admin_inputs(&root);
         let module_dir = root.join("crates/modules/rustok-example");
         let next_dir = root.join("apps/next-admin/packages/example");
-        let catalog = root.join("apps/next-admin/messages/en.ftl");
         let route = root.join("apps/next-admin/src/app/dashboard/example");
-        let host_config = root.join(super::next_admin::HOST_CONFIG);
-        for parent in [
-            module_dir.parent(),
-            next_dir.parent(),
-            catalog.parent(),
-            route.parent(),
-        ] {
-            fs::create_dir_all(parent.unwrap()).unwrap();
-        }
-        fs::write(&catalog, "original = Original\n").unwrap();
-        fs::write(&host_config, "{}\n").unwrap();
-        let plan = vec![
-            PlannedFile {
-                path: module_dir.join("src/lib.rs"),
-                content: "pub struct Example;".into(),
-                original: None,
-            },
-            PlannedFile {
-                path: next_dir.join("src/index.ts"),
-                content: "export const slug = 'example';".into(),
-                original: None,
-            },
-            PlannedFile {
-                path: catalog.clone(),
-                content: "original = Original\nexample-title = Example\n".into(),
-                original: Some(b"original = Original\n".to_vec()),
-            },
-            PlannedFile {
-                path: route.join("settings/page.tsx"),
-                original: None,
-                content: "export default function Page() { return null; }\n".into(),
-            },
-            PlannedFile {
-                path: host_config.clone(),
-                content: "{\"compilerOptions\":{\"paths\":{}}}\n".into(),
-                original: Some(b"{}\n".to_vec()),
-            },
-        ];
+        let request = record_admin_options(ScaffoldUi::Admin);
+        let plan = build_scaffold_plan(&root, &module_dir, &request, "Example").unwrap();
         let transaction = ScaffoldTransaction::apply(&root, &plan, &module_dir).unwrap();
+        assert!(module_dir.join("admin/src/lib.rs").is_file());
         assert!(next_dir.join("src/index.ts").is_file());
         assert!(route.join("settings/page.tsx").is_file());
+        for file in &plan {
+            assert_eq!(fs::read(&file.path).unwrap(), file.content.as_bytes());
+        }
         transaction.rollback().unwrap();
         assert!(!next_dir.exists());
         assert!(!module_dir.exists());
         assert!(!route.exists());
-        assert_eq!(fs::read_to_string(host_config).unwrap(), "{}\n");
-        assert_eq!(
-            fs::read_to_string(catalog).unwrap(),
-            "original = Original\n"
-        );
+        for file in &plan {
+            if let Some(original) = &file.original {
+                assert_eq!(&fs::read(&file.path).unwrap(), original);
+            }
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -912,9 +1124,11 @@ mod tests {
         let parsed: toml::Value = toml::from_str(planned).unwrap();
         assert!(parsed["modules"].get("example").is_some());
         assert!(parsed["modules"].get("some_example").is_some());
-        assert!(!fs::read_to_string(manifest)
-            .unwrap()
-            .contains("crate = \"rustok-example\""));
+        assert!(
+            !fs::read_to_string(manifest)
+                .unwrap()
+                .contains("crate = \"rustok-example\"")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1036,9 +1250,12 @@ mod tests {
         copy_scaffold_inputs(&root);
         let mut request = options();
         request.skip_server_wire = true;
-        let mut targets = super::registration::registration_target_paths(&root, &options());
-        for host in targets.split_off(5) {
-            fs::remove_file(host).unwrap();
+        for relative in [
+            super::registration_toml::SERVER,
+            super::registration_toml::DISTRIBUTION,
+            super::registration_rust::DISTRIBUTION_SOURCE,
+        ] {
+            fs::remove_file(root.join(relative)).unwrap();
         }
         fs::write(
             root.join("Cargo.toml"),
@@ -1051,13 +1268,31 @@ mod tests {
         )
         .unwrap();
         let module = root.join("crates/modules/rustok-example");
-        let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
-        let updates: Vec<_> = plan
-            .iter()
-            .filter(|file| file.original.is_some())
-            .map(|file| &file.path)
-            .collect();
-        assert_eq!(updates, targets.iter().collect::<Vec<_>>());
+        for ui in [
+            ScaffoldUi::None,
+            ScaffoldUi::Admin,
+            ScaffoldUi::Storefront,
+            ScaffoldUi::Dual,
+        ] {
+            request.ui = ui;
+            let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
+            let updates: Vec<_> = plan
+                .iter()
+                .filter(|file| file.original.is_some())
+                .map(|file| file.path.clone())
+                .collect();
+            assert_eq!(
+                updates,
+                super::registration::registration_target_paths(&root, &request)
+            );
+            for (package, requested) in [
+                ("admin", ui.has_admin()),
+                ("storefront", ui.has_storefront()),
+            ] {
+                let manifest = module.join(package).join("Cargo.toml");
+                assert_eq!(plan.iter().any(|file| file.path == manifest), requested);
+            }
+        }
         assert!(!module.exists());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1201,13 +1436,30 @@ mod tests {
     }
 
     #[test]
-    fn default_composition_requires_both_distribution_files() {
+    fn mounted_admin_plan_requires_every_registration_input_even_when_validation_is_skipped() {
         let root = temp_root();
-        copy_scaffold_inputs(&root);
-        fs::remove_file(root.join("crates/modules/rustok-distribution/Cargo.toml")).unwrap();
+        copy_record_admin_inputs(&root);
         let module_dir = root.join("crates/modules/rustok-example");
-        assert!(build_scaffold_plan(&root, &module_dir, &options(), "Example").is_err());
-        assert!(!module_dir.exists());
+        let request = record_admin_options(ScaffoldUi::Admin);
+        let mut inputs = super::registration::registration_target_paths(&root, &request);
+        inputs.extend(
+            [
+                super::next_admin::HOST_CONFIG,
+                super::next_admin::HOST_REGISTRY,
+            ]
+            .into_iter()
+            .chain(super::next_admin::CATALOGS)
+            .map(|relative| root.join(relative)),
+        );
+        let saved = root.join("saved-registration-input");
+        for path in &inputs {
+            fs::rename(path, &saved).unwrap();
+            let outcome = build_scaffold_plan(&root, &module_dir, &request, "Example");
+            fs::rename(&saved, path).unwrap();
+            let error = format!("{:#}", outcome.unwrap_err());
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(!module_dir.exists());
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1220,6 +1472,145 @@ mod tests {
         let error = build_scaffold_plan(&root, &module_dir, &options(), "Example").unwrap_err();
         assert!(error.to_string().contains("already exists"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn occupied_next_admin_directories_fail_before_preview_or_apply() {
+        for (ui, relative) in [
+            (ScaffoldUi::Admin, "apps/next-admin/packages/example"),
+            (ScaffoldUi::Dual, "apps/next-admin/packages/example"),
+            (
+                ScaffoldUi::Admin,
+                "apps/next-admin/src/app/dashboard/example",
+            ),
+        ] {
+            let root = temp_root();
+            copy_record_admin_inputs(&root);
+            let occupied = root.join(relative);
+            fs::create_dir_all(&occupied).unwrap();
+            let foreign_file = occupied.join("foreign.txt");
+            fs::write(&foreign_file, "existing owner content").unwrap();
+            let manifest = root.join("modules.toml");
+            let original = fs::read(&manifest).unwrap();
+            let mut request = record_admin_options(ui);
+            for dry_run in [true, false] {
+                request.dry_run = dry_run;
+                let mut preview = Vec::new();
+                let outcome =
+                    super::scaffold_in_workspace(&root, &request, &mut preview, |_, _| {
+                        panic!("an occupied directory must fail before validation")
+                    });
+                assert!(
+                    outcome.is_err(),
+                    "accepted {relative} with dry_run={dry_run}"
+                );
+                let error = outcome.unwrap_err().to_string();
+                assert!(error.contains("already exists"), "{error}");
+                assert!(error.contains(&occupied.display().to_string()), "{error}");
+                assert!(preview.is_empty());
+                assert!(!root.join("crates/modules/rustok-example").exists());
+                assert!(!root.join(".rustok/scaffold/active").exists());
+                if dry_run {
+                    assert!(!root.join(".rustok").exists());
+                }
+                assert_eq!(fs::read(&manifest).unwrap(), original);
+                assert_eq!(
+                    fs::read_to_string(&foreign_file).unwrap(),
+                    "existing owner content"
+                );
+            }
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn dual_record_plan_rejects_an_occupied_admin_route() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let route = root.join("apps/next-admin/src/app/dashboard/example");
+        fs::create_dir_all(&route).unwrap();
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Dual);
+        let error = build_scaffold_plan(&root, &module, &request, "Example").unwrap_err();
+        assert!(error.to_string().contains(&route.display().to_string()));
+        assert!(!module.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn persisted_dual_workspace_mounts_each_storefront_with_the_shared_owner_documents() {
+        use super::{next_storefront, registration_toml::STOREFRONT_HOST};
+
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let workspace = crate::manifest_io::workspace_root();
+        for path in [next_storefront::PACKAGES, next_storefront::ROUTES] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+        for file in [
+            STOREFRONT_HOST,
+            next_storefront::HOST_CONFIG,
+            next_storefront::HOST_REGISTRY,
+        ]
+        .into_iter()
+        .chain(next_storefront::CATALOGS)
+        {
+            let destination = root.join(file);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(workspace.join(file), destination).unwrap();
+        }
+
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Dual);
+        let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
+        let source = |path: &Path| {
+            plan.iter()
+                .find(|file| file.path == path)
+                .unwrap()
+                .content
+                .as_str()
+        };
+        let manifest = source(&module.join("rustok-module.toml"));
+        assert!(manifest.contains("ui_classification = \"dual_surface\""));
+        assert!(manifest.contains("[provides.admin_ui]"));
+        assert!(manifest.contains("[provides.storefront_ui]"));
+        assert!(source(&root.join(STOREFRONT_HOST)).contains("rustok-example-storefront/ssr"));
+        let operations = source(
+            &root
+                .join(next_storefront::PACKAGES)
+                .join("example/src/operations.ts"),
+        );
+        for contract in ["storefront_records", "storefront_record"] {
+            let document = source(&module.join(format!("contracts/graphql/{contract}.graphql")));
+            assert!(operations.contains(&serde_json::to_string(document).unwrap()));
+        }
+        assert!(
+            source(&root.join(next_storefront::ROUTES).join("example/page.tsx"))
+                .contains("@rustok/example-frontend")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn next_admin_plan_requires_the_parents_it_will_use_to_claim_directories() {
+        for relative in [super::next_admin::PACKAGES, super::next_admin::DASHBOARD] {
+            let root = temp_root();
+            copy_record_admin_inputs(&root);
+            let parent = root.join(relative);
+            fs::remove_dir(&parent).unwrap();
+            let module = root.join("crates/modules/rustok-example");
+            let request = record_admin_options(ScaffoldUi::Admin);
+            let error = build_scaffold_plan(&root, &module, &request, "Example").unwrap_err();
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("Cannot inspect scaffold parent directory"),
+                "{message}"
+            );
+            assert!(message.contains(&parent.display().to_string()), "{message}");
+            assert!(!parent.exists());
+            assert!(!module.exists());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
@@ -1242,10 +1633,12 @@ mod tests {
     fn database_requests_fail_even_in_preview_mode() {
         let mut request = options();
         request.with_db = true;
-        assert!(scaffold(&request, std::io::sink())
-            .unwrap_err()
-            .to_string()
-            .contains("--with-db"));
+        assert!(
+            scaffold(&request, std::io::sink())
+                .unwrap_err()
+                .to_string()
+                .contains("--with-db")
+        );
     }
 
     #[test]
@@ -1255,9 +1648,11 @@ mod tests {
             request.ui = mode;
             let planned = super::ui::render_ui_templates(&request, "Example");
             assert!(!planned.is_empty());
-            assert!(planned
-                .iter()
-                .any(|(path, _)| path.ends_with("src/ui/leptos/mod.rs")));
+            assert!(
+                planned
+                    .iter()
+                    .any(|(path, _)| path.ends_with("src/ui/leptos/mod.rs"))
+            );
             assert!(
                 scaffold(&request, std::io::sink()).is_ok(),
                 "dry-run must preview every UI mode"

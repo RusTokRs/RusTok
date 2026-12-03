@@ -39,9 +39,12 @@ struct PostgresHarness {
 impl PostgresHarness {
     async fn setup() -> TestResult<Option<Self>> {
         let Some(database_url) = postgres_url() else {
-            eprintln!(
-                "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Moderation application-operation PostgreSQL migration contract"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Moderation application-operation PostgreSQL migration contract"
+                );
+            }
             return Ok(None);
         };
         Ok(Some(Self {

@@ -163,7 +163,7 @@ fn committed_role_replacement_delegates_authority_before_generation_bump() {
     let committed = source("apps/server/src/services/rbac_committed_mutations.rs");
     let owner = source("crates/modules/rustok-rbac/src/role_mutation.rs");
     for required in [
-        "replace_persisted_user_role_on(&tx",
+        "rustok_rbac::replace_persisted_user_role_on(",
         "if !changed",
         "exact_single_role_replacement_is_a_generation_noop",
         "matching_role_among_multiple_assignments_is_not_treated_as_noop",
@@ -187,7 +187,7 @@ fn committed_role_replacement_delegates_authority_before_generation_bump() {
         .unwrap();
     let noop = committed.find("if !changed").unwrap();
     let reserve = committed
-        .find("reserve_rbac_invalidation_generation(&tx)")
+        .find("flush_rbac_static_relation_generation(&tx)")
         .unwrap();
     assert!(delegate < noop && noop < reserve);
     for required in [
@@ -232,7 +232,7 @@ fn operational_cli_applies_repair_and_generation_in_one_transaction() {
     for required in [
         "apply_system_role_repair_in_transaction",
         "plan_system_role_repair",
-        "reserve_permission_invalidation_generation",
+        "flush_static_relation_invalidation_generation",
         "let tx = db.begin().await",
         "tx.commit().await",
         "rollback_command_failure",
@@ -246,8 +246,9 @@ fn operational_cli_applies_repair_and_generation_in_one_transaction() {
         .find("apply_system_role_repair_in_transaction(&tx, tenant_id)")
         .expect("CLI apply must repair inside the transaction");
     let reserve = cli
-        .find("reserve_permission_invalidation_generation(&tx)")
-        .expect("CLI apply must reserve durable generation");
+        .find("flush_static_relation_invalidation_generation(&tx)")
+        .expect("CLI apply must flush trigger-owned durable generation");
+    assert!(!cli.contains("reserve_permission_invalidation_generation(&tx)"));
     let commit = cli
         .find("tx.commit().await")
         .expect("CLI apply must commit after repair and generation");

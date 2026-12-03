@@ -159,6 +159,12 @@ pub(crate) async fn reserve_rbac_invalidation_generation(db: &DatabaseTransactio
         .map_err(reservation_error)
 }
 
+pub(crate) async fn flush_rbac_static_relation_generation(db: &DatabaseTransaction) -> Result<u64> {
+    rustok_rbac::flush_static_relation_invalidation_generation(db)
+        .await
+        .map_err(reservation_error)
+}
+
 // Preserve the driver error until the transaction owner decides whether a
 // complete rollback and fresh attempt are safe. Recovery reads retain their
 // existing cache diagnostic contract and never enter the write retry path.
@@ -377,7 +383,20 @@ pub(crate) async fn take_watchdog_task_for_shutdown(
 ) -> Option<JoinHandle<()>> {
     let start_lock =
         ctx.shared_get_or_insert_with(RbacInvalidationGenerationWatchdogStartLock::default);
-    let _start_guard = start_lock.0.lock().await;
+    let _start_guard =
+        match tokio::time::timeout(std::time::Duration::from_secs(5), start_lock.0.lock()).await {
+            Ok(guard) => guard,
+            Err(_) => {
+                crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                    ctx,
+                    "RBAC generation startup barrier",
+                );
+                tracing::warn!(
+                    "Timed out waiting for RBAC generation watchdog startup during shutdown"
+                );
+                return None;
+            }
+        };
     ctx.shared_take::<RbacInvalidationGenerationWatchdogHandle>()
         .and_then(|watchdog| watchdog.take_task())
 }
@@ -431,22 +450,24 @@ mod tests {
 
     #[test]
     fn reservation_preserves_database_error_without_classifying_text() {
-        let error = super::reservation_error(
-            rustok_rbac::RbacInvalidationGenerationError::Database(
+        let error =
+            super::reservation_error(rustok_rbac::RbacInvalidationGenerationError::Database(
                 sea_orm::DbErr::Custom("55P03".into()),
-            ),
-        );
+            ));
         let Error::Database(error) = error else {
             panic!("reservation must preserve the database error");
         };
         assert_eq!(
             rustok_core::resilience::retry::PostgresTransactionConflict::classify(
-                sea_orm::DbBackend::Postgres, &error,
+                sea_orm::DbBackend::Postgres,
+                &error,
             ),
             None
         );
         assert!(matches!(
-            super::reservation_error(rustok_rbac::RbacInvalidationGenerationError::MissingOrExhausted),
+            super::reservation_error(
+                rustok_rbac::RbacInvalidationGenerationError::MissingOrExhausted
+            ),
             Error::Cache(_)
         ));
     }
@@ -551,27 +572,33 @@ mod tests {
     #[tokio::test]
     async fn durable_generation_commits_and_rolls_back_with_the_owner_transaction() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        let baseline = read_rbac_invalidation_generation(&db).await.unwrap();
 
         let rolled_back = db.begin().await.unwrap();
         assert_eq!(
             reserve_rbac_invalidation_generation(&rolled_back)
                 .await
                 .unwrap(),
-            1
+            baseline + 1
         );
         rolled_back.rollback().await.unwrap();
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline
+        );
 
         let committed = db.begin().await.unwrap();
         assert_eq!(
             reserve_rbac_invalidation_generation(&committed)
                 .await
                 .unwrap(),
-            1
+            baseline + 1
         );
         committed.commit().await.unwrap();
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 1);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline + 1
+        );
     }
 
     #[tokio::test]

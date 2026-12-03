@@ -10,7 +10,6 @@ import {
 } from './sort-select';
 import { createColumns } from './columns';
 import type { GqlOpts, PostSummary } from '../../api/posts';
-import type { BlogMessageArgs, BlogMessageKey } from '../../i18n';
 import { useMemo } from 'react';
 
 export interface PostTablePager {
@@ -22,14 +21,14 @@ interface PostTableParams {
   data: PostSummary[];
   pager: PostTablePager;
   gqlOpts: GqlOpts;
+  onChanged: () => void;
 }
 
-export function PostTable({ data, pager, gqlOpts }: PostTableParams) {
-  const t = useTranslations<BlogMessageKey, BlogMessageArgs>('blog');
-  const { tenantId, tenantSlug, token } = gqlOpts;
+export function PostTable({ data, pager, gqlOpts, onChanged }: PostTableParams) {
+  const t = useTranslations('blog');
   const columns = useMemo(
-    () => createColumns({ tenantId, tenantSlug, token }, t),
-    [tenantId, tenantSlug, token, t]
+    () => createColumns(gqlOpts, t, onChanged),
+    [gqlOpts, t, onChanged]
   );
   return (
     <DataTableShell

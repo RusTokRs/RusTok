@@ -3,6 +3,8 @@
 //! Leptos storefront UI package for the `rustok-forum` module.
 //! Provides forum discussion feeds, topic and reply views, and canonical route resolution.
 
+#![recursion_limit = "512"]
+
 pub mod core;
 mod i18n;
 mod model;

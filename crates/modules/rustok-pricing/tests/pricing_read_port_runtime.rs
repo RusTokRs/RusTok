@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortErrorKind};
-use rustok_commerce_foundation::entities::product::ProductStatus;
-use rustok_commerce_foundation::entities::{product, product_variant};
+use rustok_product::ProductStatus;
+use rustok_product::entities::{product, product_variant};
 use rustok_core::events::MemoryTransport;
 use rustok_pricing::entities::{price, price_list, price_list_translation};
 use rustok_pricing::{
@@ -70,7 +70,7 @@ async fn setup_pricing_port_service() -> (DatabaseConnection, PricingService, Uu
     product::ActiveModel {
         id: Set(product_id),
         tenant_id: Set(tenant_id),
-        status: Set(ProductStatus::Draft),
+        status: Set(ProductStatus::Draft.into()),
         seller_id: Set(None),
         vendor: Set(None),
         product_type: Set(None),
@@ -80,6 +80,7 @@ async fn setup_pricing_port_service() -> (DatabaseConnection, PricingService, Uu
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
         published_at: Set(None),
+        revision: Set(1),
     }
     .insert(&db)
     .await
@@ -100,6 +101,7 @@ async fn setup_pricing_port_service() -> (DatabaseConnection, PricingService, Uu
         weight_unit: Set(None),
         combination_identity: Set(None),
         position: Set(0),
+        revision: Set(1),
         index_revision: Set(1),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),

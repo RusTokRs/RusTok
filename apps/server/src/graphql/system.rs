@@ -192,39 +192,17 @@ impl SystemQuery {
 
         #[cfg(feature = "mod-media")]
         {
-            use rustok_storage::StorageRuntime;
-            match ctx.data_opt::<StorageRuntime>() {
-                Some(storage) => {
-                    let runtime_ctx = ctx.data::<ServerRuntimeContext>()?;
-                    let health = crate::services::storage_health_probe::probe_storage_backend(
-                        runtime_ctx,
-                        storage,
-                    )
-                    .await;
-                    rustok_telemetry::metrics::update_storage_health(
-                        storage.kind.as_str(),
-                        health.is_ok(),
-                    );
-                    components.push(ComponentHealth {
-                        name: "storage".into(),
-                        status: if health.is_ok() { "ok" } else { "degraded" }.into(),
-                        message: health.err().map(|error| error.to_string()),
-                    });
-                    if overall == "ok"
-                        && components.last().map(|component| component.status.as_str())
-                            == Some("degraded")
-                    {
-                        overall = "degraded";
-                    }
-                }
-                None => {
-                    components.push(ComponentHealth {
-                        name: "storage".into(),
-                        status: "ok".into(),
-                        message: Some("not configured".into()),
-                    });
-                }
+            let runtime_ctx = ctx.data::<ServerRuntimeContext>()?;
+            let health =
+                crate::services::storage_health_probe::check_storage_backend(runtime_ctx).await;
+            if health.is_err() && overall == "ok" {
+                overall = "degraded";
             }
+            components.push(ComponentHealth {
+                name: "storage".into(),
+                status: if health.is_ok() { "ok" } else { "degraded" }.into(),
+                message: health.err(),
+            });
         }
 
         Ok(SystemHealthSummary {
@@ -284,7 +262,9 @@ impl SystemQuery {
             crate::common::settings::EventDeliveryProfile::OutboxIggy => "outbox_iggy".to_string(),
         };
         let iggy_mode = resolved_iggy_mode(
-            event_runtime.as_ref().map(|runtime| runtime.iggy_mode.as_ref()),
+            event_runtime
+                .as_ref()
+                .map(|runtime| runtime.iggy_mode.as_ref()),
             &ev.iggy.mode,
         );
 
@@ -372,6 +352,73 @@ mod tests {
                 Some(&Value::String("PERMISSION_DENIED".into())),
             );
         }
+    }
+
+    #[cfg(feature = "mod-media")]
+    #[tokio::test]
+    async fn system_health_reports_missing_storage_and_observes_live_runtime_registration() {
+        use crate::common::settings::RustokSettings;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_api::HostAuthorityContext;
+        use rustok_storage::{LocalStorageConfig, StorageRuntime};
+
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("test database");
+        let runtime = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let schema = Schema::build(super::SystemQuery, EmptyMutation, EmptySubscription)
+            .data(db)
+            .data(runtime.clone())
+            .finish();
+        let authority = HostAuthorityContext::read(Uuid::new_v4()).expect("host actor");
+        let query = "{ systemHealth { overall components { name status message } } }";
+
+        let response = crate::host_authority::with_host_authority_scope(
+            Some(authority),
+            schema.execute(query),
+        )
+        .await;
+        assert!(response.errors.is_empty(), "{response:?}");
+        let data = response.data.into_json().expect("health response");
+        let health = &data["systemHealth"];
+        assert_eq!(health["overall"], "degraded");
+        let storage = health["components"]
+            .as_array()
+            .expect("components")
+            .iter()
+            .find(|component| component["name"] == "storage")
+            .expect("storage component");
+        assert_eq!(storage["status"], "degraded");
+        assert_eq!(storage["message"], "storage runtime is not configured");
+
+        let directory = tempfile::tempdir().expect("storage directory");
+        let storage = StorageRuntime::local(&LocalStorageConfig {
+            base_dir: directory.path().display().to_string(),
+            base_url: String::new(),
+            fsync: false,
+        })
+        .expect("local storage");
+        runtime.shared_insert(storage);
+
+        // The same schema must use the live runtime, not an earlier schema
+        // snapshot that did not contain a storage capability.
+        let response = crate::host_authority::with_host_authority_scope(
+            Some(authority),
+            schema.execute(query),
+        )
+        .await;
+        assert!(response.errors.is_empty(), "{response:?}");
+        let data = response.data.into_json().expect("health response");
+        let health = &data["systemHealth"];
+        assert_eq!(health["overall"], "ok");
+        let storage = health["components"]
+            .as_array()
+            .expect("components")
+            .iter()
+            .find(|component| component["name"] == "storage")
+            .expect("storage component");
+        assert_eq!(storage["status"], "ok");
+        assert!(storage["message"].is_null());
     }
 
     #[test]

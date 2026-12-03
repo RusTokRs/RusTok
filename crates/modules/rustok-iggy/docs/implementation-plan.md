@@ -17,8 +17,20 @@ server on loopback and `External` connects to an independently managed broker.
 metadata before decoding and returns either a validated `ConsumedContractEvent` or an
 exact-byte `ConsumedContractDecodeFailure`. Deserialization and registered-schema
 failures retain partition, offset, opaque acknowledgement token, and exact payload but
-do not invent a tenant or domain event id. The decode-failure path does not invent a tenant or domain event id. The compatibility `receive` API maps that
+do not invent a tenant or domain event id. The compatibility `receive` API maps that
 typed result to a bounded validation error and leaves the offset uncommitted.
+
+`PersistentConsumerGroup::receive_delivery` provides the corresponding
+root-only poison path: it returns a validated root event or an exact-byte
+`ConsumedEventDecodeFailure` with the same source coordinates and cursor token.
+Its UUIDv8 shares the established raw-delivery identity domain with contract
+decode failures, so one physical source delivery keeps one identity across
+root and contract reader APIs.
+Valid sealed contracts are rejected by the root-only API rather than
+misclassified as poison; use `PersistentContractConsumerGroup` for mixed
+root/sealed topics. The compatibility root `receive` method also returns a
+bounded error and leaves the source offset uncommitted; poison-aware callers
+must use `receive_delivery` from the first read.
 
 A decode failure derives one versioned RFC 9562 UUIDv8 from length-framed stream,
 topic, partition, offset, and exact payload. Error kind, retry count, time, process
@@ -264,3 +276,77 @@ this slice.
 - [Module documentation](./README.md)
 - [Connector plan](../../rustok-iggy-connector/docs/implementation-plan.md)
 - [Iggy integration reference](../../../../docs/references/iggy/README.md)
+
+## Observed broker topic incarnation (source only)
+
+Connector startup admits the actual topic ID, creation time and sorted
+partition ID/creation-time set, checks the configured partition count against
+broker metadata and rejects duplicate partition IDs. Publication requires an
+admitted topic, verifies its observed incarnation before and after producer
+initialization, and disables implicit stream/topic creation on the send path.
+Explicit startup topology provisioning remains supported; it cannot rebind an
+already admitted topic in the same connector. Bundled delegates to external.
+IggyTransport binds its route fingerprint to the configuration and observed
+incarnations; embedded and standalone Outbox use distinct canonical route
+keys. Embedded fanout verifies the admitted topology even when primary
+publication is skipped on a committed checkpoint. An incompatible bound
+route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
+Broker credentials, message counts and offsets are not part of the fingerprint.
+
+Metadata is an observed incarnation, not a cryptographic cluster identity,
+broker-issued fencing token or evidence of retained deduplication state.
+Metadata-preserving restore, history eviction, broker changes after the
+last check, routing-algorithm changes and SDK reconnect races remain outside
+this guarantee. The dedicated deterministic DLQ publisher has its separate
+existing routing contract and is not covered by the new send checks. Source
+regressions authored; compile and live Iggy tests pending.
+
+## Broker topic retention, replication and durability policy (source only)
+
+Topology setup now maps the configured retention values onto the actual
+`domain`, `system`, `module-build`, and `dlq` topics. It sets and verifies
+the configured replication factor, persisted message durability and
+persisted consumer-offset durability. Existing expiry and size caps are
+updated through the broker API; create-only replication/durability mismatches
+fail startup rather than silently accepting weaker broker guarantees.
+The observed topic incarnation and Outbox route fingerprint include the
+effective policy. Zero age/size values mean unbounded retention/size.
+
+Existing broker topics created by the previous default-only path may have
+replicated durability and therefore require a deliberate topic migration or
+an explicit compatibility setting before this default-persisted policy can
+start. Retention changes can make old segments eligible for deletion and
+must be coordinated with route-binding reconciliation. Source changes and
+regressions are authored; compilation and live-broker verification remain
+pending.
+
+## Stable partition routing authority (source only)
+
+Ordinary tenant-keyed publications use the single connector-owned
+`tenant_partition_index` function, with algorithm
+`siphash13-zero-utf8-ff-mod`: SipHash-1-3 with keys (0, 0), over the exact
+UTF-8 partition-key bytes followed by byte 0xff, then unsigned 64-bit digest
+modulo the nonzero configured partition count. The result is a zero-based SDK
+partition index; one-based connector receipt/log numbering is a separate
+projection. Tenant UUID keys retain the existing canonical string encoding.
+The pinned siphasher dependency is already present in the lockfile. No
+standard-library Hash/DefaultHasher behavior is part of the new wire contract.
+The algorithm is defined by its exact byte contract and fixed vectors,
+not by Rust's standard-library implementation.
+Fixed regression vectors cover UUIDs, UTF-8, multiple counts and zero count.
+Zero partition count is rejected by the canonical function; callers must
+handle absence explicitly. No compatibility helper remains.
+
+The canonical Outbox route fingerprint includes actual configuration,
+observed topology and the routing algorithm, without revision tags.
+Reconcile incompatible persisted route bindings before delivery; do not rewrite
+checkpoints or infer equality from an unknown historical hash. Unbound rows
+use the current route without rewriting their UUID. A partition count change
+still requires coordinated reconciliation. This is not a migration of broker
+messages or consumer offsets, nor a proof of historical ordering/deduplication.
+
+The deterministic poison-DLQ path intentionally retains its separate
+numeric UUID modulo mapping (one-based connector number), with explicit
+zero-count rejection and fixed vectors. It is not changed to tenant routing.
+Source tests added; compilation, live Iggy tests and old/new deployment
+equivalence verification remain pending.

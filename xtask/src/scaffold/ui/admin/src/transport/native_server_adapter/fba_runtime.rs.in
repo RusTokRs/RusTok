@@ -1,0 +1,103 @@
+use leptos::prelude::{ServerFnError, use_context};
+use rustok_api::{
+    AuthContext, HostRuntimeContext, PortError, PortErrorKind, RequestContext, TenantContext,
+};
+use uuid::Uuid;
+
+use crate::model::{Order, Publication, Record, RecordFilter, RecordPage};
+use __OWNER__::{
+    __ENTITY__View, List__ENTITY__Records, RecordOrder, RecordPublication,
+    admin::{AdminGateway, AdminOperation, AdminResult},
+};
+
+pub(super) async fn execute(
+    locale: Option<String>,
+    key: Option<Uuid>,
+    operation: impl FnOnce(String) -> Result<AdminOperation, ServerFnError>,
+) -> Result<AdminResult, ServerFnError> {
+    let auth = leptos_axum::extract::<AuthContext>()
+        .await
+        .map_err(|_| ServerFnError::new("UNAUTHENTICATED: Authentication required"))?;
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(|_| unavailable())?;
+    if auth.tenant_id != tenant.id {
+        return Err(ServerFnError::new(
+            "PERMISSION_DENIED: Invalid admin request authority",
+        ));
+    }
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(|_| unavailable())?;
+    let host = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
+    let locale = locale
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&request.locale);
+    let operation = operation(tenant.default_locale.clone())?;
+    AdminGateway::new(host)
+        .execute(&tenant, &auth, &request, locale, key, operation)
+        .await
+        .map_err(port_error)
+}
+
+fn unavailable() -> ServerFnError {
+    ServerFnError::new("INTERNAL_SERVER_ERROR: Record operation outcome unavailable")
+}
+
+pub(super) fn port_error(error: PortError) -> ServerFnError {
+    let code = match error.kind {
+        PortErrorKind::Forbidden if error.code == "admin_delegation.module_disabled" => {
+            "MODULE_NOT_ENABLED"
+        }
+        PortErrorKind::Forbidden => "PERMISSION_DENIED",
+        PortErrorKind::Validation => "BAD_USER_INPUT",
+        PortErrorKind::NotFound => "NOT_FOUND",
+        PortErrorKind::Conflict => "CONFLICT",
+        _ => return unavailable(),
+    };
+    ServerFnError::new(format!("{code}: {}", error.message))
+}
+
+pub(super) fn list_input(filter: RecordFilter) -> List__ENTITY__Records {
+    List__ENTITY__Records {
+        page: filter.page,
+        per_page: filter.per_page,
+        search: filter.search,
+        publication: filter.publication.map(|value| match value {
+            Publication::Draft => RecordPublication::Draft,
+            Publication::Published => RecordPublication::Published,
+        }),
+        order: match filter.order {
+            Order::NewestFirst => RecordOrder::NewestFirst,
+            Order::OldestFirst => RecordOrder::OldestFirst,
+        },
+    }
+}
+
+pub(super) fn record(result: AdminResult) -> Result<Record, ServerFnError> {
+    result.into_record().map(view).map_err(port_error)
+}
+
+pub(super) fn page(result: AdminResult) -> Result<RecordPage, ServerFnError> {
+    let page = result.into_page().map_err(port_error)?;
+    Ok(RecordPage {
+        items: page.items.into_iter().map(view).collect(),
+        total: page.total,
+        page: page.page,
+        per_page: page.per_page,
+    })
+}
+
+fn view(record: __ENTITY__View) -> Record {
+    Record {
+        id: record.id,
+        revision: record.revision.to_string(),
+        published: record.published,
+        title: record.title,
+        requested_locale: record.requested_locale,
+        effective_locale: record.effective_locale,
+        available_locales: record.available_locales,
+    }
+}

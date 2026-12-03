@@ -10,9 +10,11 @@
 
 use icu_locale::{
     Direction as IcuDirection, Locale as IcuLocale, LocaleCanonicalizer, LocaleDirectionality,
-    LocaleExpander,
+    LocaleExpander, LocaleFallbacker,
 };
 use unic_langid::LanguageIdentifier;
+
+use crate::error::BundleBuildError;
 
 /// Maximum accepted raw locale-tag length in bytes, enforced before trimming
 /// or underscore normalization.
@@ -46,6 +48,26 @@ fn parse_unicode_locale(locale: &str) -> Option<IcuLocale> {
     // compatibility policy of this crate by normalizing legacy underscore input
     // before parsing the complete Unicode locale, including extensions.
     let normalized = trimmed.replace('_', "-");
+    let locale = parse_canonical_locale(&normalized)?;
+    // An alias can add subtags. Never return a canonical identity that our
+    // own bounded parsers would reject on the next lookup.
+    (locale.to_string().len() <= MAX_LOCALE_TAG_LEN).then_some(locale)
+}
+
+// Both request and catalog identities must reject repeated authored variants
+// before a language-identifier parser can silently sort/deduplicate them.
+// The base identity ends at the first extension singleton: extension payload
+// subtags are not base variants, even when they have the same spelling.
+fn parse_canonical_locale(normalized: &str) -> Option<IcuLocale> {
+    let mut variants: Vec<&str> = Vec::new();
+    for subtag in normalized.split('-').skip(1).take_while(|subtag| subtag.len() != 1) {
+        if unic_langid::subtags::Variant::from_bytes(subtag.as_bytes()).is_ok() {
+            if variants.iter().any(|previous| previous.eq_ignore_ascii_case(subtag)) {
+                return None;
+            }
+            variants.push(subtag);
+        }
+    }
     let mut locale = normalized.parse::<IcuLocale>().ok()?;
     LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
     Some(locale)
@@ -63,12 +85,40 @@ fn parse_locale_tag(locale: &str) -> Option<LanguageIdentifier> {
         .and_then(icu_to_fluent_langid)
 }
 
-pub(crate) fn canonicalize_language_identifier(langid: LanguageIdentifier) -> LanguageIdentifier {
-    let Ok(mut locale) = langid.to_string().parse::<IcuLocale>() else {
-        return langid;
+pub(crate) fn parse_language_identifier(
+    locale: &str,
+) -> Result<LanguageIdentifier, BundleBuildError> {
+    if locale.len() > MAX_LOCALE_TAG_LEN {
+        return Err(BundleBuildError::LocaleTooLong {
+            length: locale.len(),
+            max_len: MAX_LOCALE_TAG_LEN,
+        });
+    }
+
+    let trimmed = locale.trim();
+    let normalized = trimmed.replace('_', "-");
+    let invalid = |source| BundleBuildError::InvalidLocale {
+        locale: locale.to_string(),
+        source,
     };
-    LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
-    icu_to_fluent_langid(&locale).unwrap_or(langid)
+    // Keep the extension-free declaration contract and its existing error
+    // type, but canonicalize the original input through the same ICU path
+    // as requests. Do not fall back to an identity ICU rejected.
+    normalized.parse::<LanguageIdentifier>().map_err(invalid)?;
+    let canonical = parse_canonical_locale(&normalized).ok_or_else(|| {
+        invalid(unic_langid::parser::ParserError::InvalidSubtag.into())
+    })?;
+    let langid = icu_to_fluent_langid(&canonical).ok_or_else(|| {
+        invalid(unic_langid::parser::ParserError::InvalidSubtag.into())
+    })?;
+    let length = langid.to_string().len();
+    if length > MAX_LOCALE_TAG_LEN {
+        return Err(BundleBuildError::LocaleTooLong {
+            length,
+            max_len: MAX_LOCALE_TAG_LEN,
+        });
+    }
+    Ok(langid)
 }
 
 /// Normalizes the admin UI effective locale to either "ru" or "en".
@@ -144,7 +194,8 @@ pub fn locale_text_direction(locale: &str) -> Option<TextDirection> {
 /// 1. Requested catalog locale from most-specific to least-specific.
 /// 2. If a request has a region but no script, CLDR likely-subtag data adds the
 ///    inferred script branch before the base language (`zh-TW` -> `zh-Hant`).
-/// 3. Default locale from most-specific to least-specific.
+///    Same-language CLDR regional parents precede generic language/script parents.
+/// 3. Valid extension-free default locale from most-specific to least-specific.
 /// 4. Canonical platform fallback (`"en"`).
 ///
 /// Variant subtags are treated as one unordered specificity layer. `unic_langid`
@@ -157,7 +208,11 @@ pub fn locale_candidates(locale: Option<&str>, default_locale: &str) -> Vec<Stri
     let mut candidates = Vec::new();
 
     push_locale_candidate_internal(&mut candidates, locale);
-    push_locale_candidate_internal(&mut candidates, Some(default_locale));
+    // A configured default is a catalog declaration, not a request locale.
+    // Invalid declarations must not become usable via extension projection.
+    if let Ok(langid) = parse_language_identifier(default_locale) {
+        push_langid_candidates(&mut candidates, langid);
+    }
     push_locale_candidate_internal(&mut candidates, Some("en"));
 
     candidates
@@ -178,10 +233,13 @@ pub fn locale_fallback_chain(locale: &str) -> Vec<String> {
 }
 
 fn push_locale_candidate_internal(candidates: &mut Vec<String>, locale: Option<&str>) {
-    let Some(mut langid) = locale.and_then(parse_locale_tag) else {
+    let Some(langid) = locale.and_then(parse_locale_tag) else {
         return;
     };
+    push_langid_candidates(candidates, langid);
+}
 
+fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIdentifier) {
     push_langid_candidate(candidates, &langid);
 
     if langid.variants().next().is_some() {
@@ -192,12 +250,18 @@ fn push_locale_candidate_internal(candidates: &mut Vec<String>, locale: Option<&
     // A region often determines the writing system (for example zh-TW and
     // sr-RS). Add that CLDR-backed branch without inventing a region for a plain
     // language request such as `en`.
-    if langid.script.is_none()
-        && langid.region.is_some()
-        && let Some(inferred) = infer_script(&langid)
-    {
-        push_langid_candidate(candidates, &inferred);
-        let mut script_parent = inferred;
+    let inferred = if langid.script.is_none() && langid.region.is_some() {
+        infer_script(&langid)
+    } else {
+        None
+    };
+    if let Some(inferred) = &inferred {
+        push_langid_candidate(candidates, inferred);
+    }
+    if langid.region.is_some() {
+        push_cldr_regional_parents(candidates, &langid);
+    }
+    if let Some(mut script_parent) = inferred {
         script_parent.region = None;
         push_langid_candidate(candidates, &script_parent);
     }
@@ -213,12 +277,46 @@ fn push_locale_candidate_internal(candidates: &mut Vec<String>, locale: Option<&
     }
 }
 
+/// Use compiled CLDR regional inheritance without allowing ICU data fallback
+/// to introduce another message language (e.g. hi-Latn to en-IN).
+fn push_cldr_regional_parents(candidates: &mut Vec<String>, langid: &LanguageIdentifier) {
+    let Ok(locale) = langid.to_string().parse::<IcuLocale>() else {
+        return;
+    };
+    let fallbacker = LocaleFallbacker::new().for_config(Default::default());
+    let mut fallback = fallbacker.fallback_for(locale.into());
+
+    // The normalized initial data locale is not a parent.
+    while !fallback.get().is_unknown() {
+        fallback.step();
+        if fallback.get().is_unknown() {
+            break;
+        }
+        let Ok(parent) = fallback.get().to_string().parse::<LanguageIdentifier>() else {
+            break;
+        };
+        if parent.language != langid.language || parent.region.is_none() {
+            break;
+        }
+        if parent.region == langid.region {
+            continue;
+        }
+        if parent.script.is_none()
+            && let Some(inferred) = infer_script(&parent)
+        {
+            push_langid_candidate(candidates, &inferred);
+        }
+        push_langid_candidate(candidates, &parent);
+    }
+}
+
 fn infer_script(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
     let expander = LocaleExpander::new_extended();
     let mut regional = langid
         .to_string()
         .parse::<icu_locale::LanguageIdentifier>()
         .ok()?;
+    let original_language = regional.language;
     let mut language = regional.clone();
     language.region = None;
 
@@ -228,7 +326,10 @@ fn infer_script(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
     // Add an inferred branch only when the region changes the language's usual
     // script. This keeps common chains compact (`ru-RU` -> `ru`) while fixing
     // genuinely ambiguous cases such as `zh-TW` (Hant vs the default Hans).
-    if regional.script.is_none() || regional.script == language.script {
+    if regional.language != original_language
+        || regional.script.is_none()
+        || regional.script == language.script
+    {
         return None;
     }
     regional.to_string().parse().ok()
@@ -246,7 +347,9 @@ pub fn push_locale_candidate(candidates: &mut Vec<String>, locale: Option<&str>)
 
 fn push_langid_candidate(candidates: &mut Vec<String>, langid: &LanguageIdentifier) {
     let locale = langid.to_string();
-    push_unique_internal(candidates, &locale);
+    if locale.len() <= MAX_LOCALE_TAG_LEN {
+        push_unique_internal(candidates, &locale);
+    }
 }
 
 fn push_unique_internal(candidates: &mut Vec<String>, locale: &str) {

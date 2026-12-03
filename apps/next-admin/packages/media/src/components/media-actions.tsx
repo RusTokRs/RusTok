@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 
 import type { GqlOpts } from '../api/media';
@@ -8,12 +7,13 @@ import { deleteMedia } from '../api/media';
 
 export function MediaActions({
   opts,
-  mediaId
+  mediaId,
+  onChanged
 }: {
   opts: GqlOpts;
   mediaId: string;
+  onChanged: () => void;
 }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -27,8 +27,10 @@ export function MediaActions({
           setError(null);
           startTransition(async () => {
             try {
-              await deleteMedia(mediaId, opts);
-              router.refresh();
+              if (!(await deleteMedia(mediaId, opts))) {
+                throw new Error('Media deletion was not confirmed');
+              }
+              onChanged();
             } catch (cause) {
               setError(
                 cause instanceof Error ? cause.message : 'Delete failed'

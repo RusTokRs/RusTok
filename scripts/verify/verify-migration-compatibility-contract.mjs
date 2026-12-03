@@ -85,6 +85,8 @@ requireMarkers(smokeTest, [
   "assert_schema_contract(current.database()).await?;",
   "Migrator::get_pending_migrations(db)",
   'assert_trigger_exists(db, "trg_products_normalize_channel_visibility")',
+  'assert_trigger_exists(db, "trg_products_enforce_channel_visibility")',
+  'assert_trigger_does_not_exist(db, "trg_products_normalize_channel_visibility")',
   'parse_binary_flag("RUSTOK_MIGRATION_SMOKE_ROLLBACK_LATEST", Some("1"))',
 ]);
 forbidMarkers(smokeTest, [

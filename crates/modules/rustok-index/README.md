@@ -47,6 +47,12 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 
 - Source modules register generic schemas, mutations, links, and bounded replay
   sources without exposing their tables to Index.
+- `PostgresMutationStore::apply_in_transaction` lets an owner compose an Index
+  projection with its own durable receipt/Outbox acknowledgement transaction; the
+  caller retains commit and rollback ownership.
+- `has_terminal_delivery` verifies an exact applied inbox receipt by tenant, source,
+  delivery ID, and mutation payload hash. `terminal_delivery_identities_after` exposes
+  bounded keyset pages for trusted startup Outbox receipt backfill.
 - `rustok-distribution` assembles the selected source registrations into the
   immutable schema and replay-source catalogs.
 - `apps/server` composes the guarded query, replay, and drift-diagnosis runtimes
@@ -250,6 +256,11 @@ Index-owned `materialize_postgres_index_query_runtime`, which binds that exact i
 registry to the host database and publishes `SharedIndexQueryRuntime` through
 `ModuleRuntimeExtensions`. Composition performs no SQL and does not claim tenant schema
 readiness; execution still fails closed through the query-port preflight.
+
+The PostgreSQL localized browse candidate reader uses the same schema
+preflight and snapshot. It exposes only candidate identities and revisions
+for one tenant, schema and exact locale. Cross-database consumers must ask
+the owner to admit every candidate before returning public data or a count.
 
 `IndexSourceCatalog` separately fixes one replay source for each exact schema and the
 complete schema identity across versions. Materialization requires the corresponding

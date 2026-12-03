@@ -15,6 +15,8 @@ or host-specific UI wiring.
 - `search_documents` and related search-owned dictionaries/analytics storage;
 - search query parsing, ranking, filter presets, typo tolerance and merchandising rules;
 - admin/storefront query surfaces and module-owned UI packages;
+- embedded table text matching for owner-authorized live reads. The owner
+  applies its tenant and record filters and counts before pagination.
 - observability, rebuild and diagnostics for search state;
 - optional connector model for external search engines.
 
@@ -39,7 +41,16 @@ removing query-time SQL access to those projections is an isolation prerequisite
 
 - The public `SearchProjector` facade is backed by the canonical `projector_core.rs` implementation; repository filenames must not preserve retired `legacy` naming for current code.
 - Search projector operations are tenant-scoped: ingestion always takes `tenant_id` from `EventEnvelope`, and `PgSearchEngine` requires `SearchQuery.tenant_id`.
+- Registered native publication sources require a current Channel binding as
+  well as tenant discovery and current publication. Mounted generated records
+  project a locale-qualified module route. Search validates the route against
+  the owner slug and record UUID before exposing it as a result link.
 - Re-delivery of events must not corrupt the read model: the projector performs a scoped delete + rebuild/upsert in a transaction, and materialized rows are written via stable `document_key`.
+- The direct Content and Commerce projectors identify their rows by canonical
+  `node:<uuid>:<locale>` and `product:<uuid>:<locale>` keys. Registered sources
+  can reuse `node` and `product` as entity types with their own document keys.
+  Bootstrap, diagnostics, deletions and Product channel repair use the direct
+  projector predicates.
 - Blog tag projection resolves only canonical Taxonomy attachments from `blog_post_tags`, accepting `global` and `module:blog` term scopes; legacy `blog_posts.metadata.tags` is never a search source.
 - Shared global Taxonomy Tag mutations invalidate the tenant Search projection through the existing `index.reindex_requested` event; Search stays the consumer, without a direct runtime dependency on Taxonomy or Blog mutation services.
 - Embedded owners registered through `SearchProjectionSourceFactory` can opt in to `index.reindex_requested` with the target `source:<module-slug>`. An entity request replaces all its locale documents in the tenant/source scope. A source request rebuilds that scope. Embedded PostgreSQL reads use the locked transaction for the same scope as index replacement. Storefront visibility still follows the host's declared Search audience.
@@ -55,7 +66,8 @@ removing query-time SQL access to those projections is an isolation prerequisite
 - Category filtering works through `index_product_categories`, so materialized virtual categories participate in listing/search just like structural/collection assignments.
 - Attribute facets are built only from effective `is_filterable = TRUE` and `is_detached = FALSE` rows. The bucket `value` remains a stable `facet_bucket_key`, and optional `label` returns a localized caption from the projection for clients that need display text.
 - Exact-query pinned rules do not load additional raw `search_documents` items with catalog filters; a pinned result can only rise if it is already in the filtered result set.
-- Restart recovery is performed via `SearchProjector::ensure_bootstrap`: if there are no `search_documents` for the tenant, a tenant-wide rebuild is triggered.
+- `SearchProjector::ensure_bootstrap` rebuilds the two direct scopes when the
+  tenant has no rows belonging to either direct projector.
 - Migration `m20260324_000002_create_search_documents` creates `search_vector`, the `tsvector` update trigger, GIN index `idx_search_documents_fts` and tenant-aware btree indexes `idx_search_documents_lookup` / `idx_search_documents_entity`.
 - Migration `m20260325_000006_add_search_typo_tolerance_indexes` includes `pg_trgm` and creates GIN trigram indexes for `title`, `slug`, `handle` and `keywords_text`.
 - GiST index is not used for the current PostgreSQL baseline: FTS and typo-tolerant paths are designed for GIN indexes. If a GiST-specific search strategy appears, it must be a separate migration with query-plan evidence.
@@ -64,6 +76,7 @@ removing query-time SQL access to those projections is an isolation prerequisite
 - Product-owned Leptos admin transport publishes neutral `fetch_catalog_search_options`: the current-tenant native `#[server]` endpoint is the monolith/hydrate selected path, GraphQL remains the headless/CSR selected path. `apps/admin::SearchAdminComposition` already passes host effective locale/auth/tenant, checks that `product` is enabled, and maps options to a public search DTO without importing product internals inside the search UI.
 - Product-owned Leptos storefront transport separately publishes public-safe category/attribute options via native `#[server]` first and GraphQL `storefrontCatalogSearchOptions(locale: String!)`. `apps/storefront::SearchStorefrontComposition` passes the host locale, checks that `product` is enabled, and maps owner DTOs to `SearchCatalogFilterOption`; the search storefront package does not import product internals.
 - The Next storefront repeats the same boundary via `apps/next-frontend/src/features/search`: the host passes route locale/tenant slug, product-owned `apps/next-frontend/packages/rustok-product` reads `storefrontCatalogSearchOptions(locale: String!)`, and the search package receives only category/attribute option props.
+- Both storefront transports use the Product schema projection for filter suggestions. It supplies structural category IDs and filterable Product or Both attribute codes. The suggestions leave Search query admission and ranking unchanged.
 
 ## Audience security
 
@@ -88,6 +101,7 @@ removing query-time SQL access to those projections is an isolation prerequisite
 
 ## Verification
 
+- The PostgreSQL Blog projection fixture uses the embedded Blog-to-Taxonomy adapter and applies Taxonomy's migrations. It checks category labels and exact tag keys alongside publication, removal, and rebuild behavior.
 - `npm run verify:search:audience`
 - `cargo xtask module validate search`
 - `cargo xtask module test search`

@@ -25,11 +25,15 @@ impl OAuthAppService {
             ));
         }
 
-        // Token issuance takes these same locks in app-then-user order before
-        // checking consent. Sharing that order makes grant/revoke linearizable
-        // with token exchange and with concurrent app/user deactivation.
+        // Reserve the active tenant before the app and subject, matching token
+        // issuance. The fence remains held until the consent transaction ends.
         rustok_auth::application_clock::admit_now(db).await?;
         let tx = db.begin().await?;
+        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+            return Err(Error::Unauthorized(
+                "OAuth tenant is inactive or unavailable".to_string(),
+            ));
+        }
         let app = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
             .await?
             .filter(|app| app.is_active())
@@ -42,7 +46,8 @@ impl OAuthAppService {
             })?;
 
         Self::grant_locked_user_consent(&tx, &app, &user, scopes).await?;
-        tx.commit().await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "grant_consent_strict")
+            .await?;
         Ok(())
     }
 
@@ -101,6 +106,17 @@ impl OAuthAppService {
             ),
             GrantConsentAttempt::Fatal(error) => error,
         })?;
+        // Grant writes must not silently alter the locked client or subject.
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        let stored_app = crate::models::oauth_apps::Entity::find_by_id(app.id)
+            .filter(crate::models::oauth_apps::Column::TenantId.eq(app.tenant_id))
+            .one(tx).await?;
+        let stored_user = crate::models::users::Entity::find_by_id(user.id)
+            .filter(crate::models::users::Column::TenantId.eq(app.tenant_id))
+            .one(tx).await?;
+        if stored_app.as_ref() != Some(app) || stored_user.as_ref() != Some(user) {
+            return Err(Error::InternalServerError);
+        }
         rustok_auth::application_clock::verified_now(tx).await?;
         Ok(())
     }

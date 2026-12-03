@@ -1,7 +1,9 @@
 use super::options::ScaffoldOptions;
 use super::registration_docs::{self, INDEX, PLANS, REGISTRY, UI_INDEX};
-use super::registration_rust::{self, DISTRIBUTION_SOURCE};
-use super::registration_toml::{self, ADMIN_HOST, DISTRIBUTION, SERVER, UDEPS_NORMAL};
+use super::registration_rust::{self, DISTRIBUTION_SOURCE, MIGRATION_SOURCE};
+use super::registration_toml::{
+    self, ADMIN_HOST, DISTRIBUTION, MIGRATIONS, SERVER, STOREFRONT_HOST, UDEPS_NORMAL,
+};
 use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,8 +29,9 @@ const REGISTRATION_TARGETS: &[&str] = &[
 ];
 
 pub(super) fn is_registration_target(path: &Path) -> bool {
-    REGISTRATION_TARGETS
+    [MIGRATIONS, MIGRATION_SOURCE]
         .iter()
+        .chain(REGISTRATION_TARGETS)
         .any(|allowed| path == Path::new(allowed))
 }
 
@@ -46,9 +49,15 @@ pub(crate) fn registration_target_paths(root: &Path, opts: &ScaffoldOptions) -> 
                 .iter()
                 .map(|relative| root.join(relative)),
         );
+        if opts.entity.is_some() {
+            paths.extend([MIGRATIONS, MIGRATION_SOURCE].map(|relative| root.join(relative)));
+        }
     }
     if opts.mounts_record_admin() {
         paths.push(root.join(ADMIN_HOST));
+    }
+    if opts.mounts_record_storefront() {
+        paths.push(root.join(STOREFRONT_HOST));
     }
     paths
 }
@@ -135,6 +144,9 @@ pub(crate) fn plan_module_registration(
     registration_docs::register(&temporary.root, opts)?;
     if !opts.skip_server_wire {
         registration_rust::register(&temporary.root, opts, pascal)?;
+        if opts.entity.is_some() {
+            registration_rust::register_migration(&temporary.root, opts, pascal)?;
+        }
     }
     validate_registration(&temporary.root, root, opts, pascal)?;
 
@@ -265,6 +277,33 @@ fn validate_registration(
             )?;
         }
     }
+    if opts.mounts_record_storefront() {
+        let host = read_toml(root, STOREFRONT_HOST)?;
+        let package = format!("{name}-storefront");
+        let dependency = host.get("dependencies").and_then(|deps| deps.get(&package));
+        require(
+            dependency.is_some_and(|dep| {
+                dep.get("path").and_then(toml::Value::as_str)
+                    == Some(format!("../../crates/modules/{name}/storefront").as_str())
+                    && dep.get("optional").and_then(toml::Value::as_bool) == Some(true)
+                    && dep.get("default-features").and_then(toml::Value::as_bool) == Some(false)
+            }),
+            "Leptos storefront dependency",
+        )?;
+        let edges = host["features"]["ssr"]
+            .as_array()
+            .context("Missing storefront SSR feature")?;
+        for edge in [format!("dep:{package}"), format!("{package}/ssr")] {
+            require(
+                edges
+                    .iter()
+                    .filter(|value| value.as_str() == Some(&edge))
+                    .count()
+                    == 1,
+                &edge,
+            )?;
+        }
+    }
     if !opts.skip_server_wire {
         let feature = format!("mod-{slug}");
         for relative in [SERVER, DISTRIBUTION] {
@@ -293,13 +332,17 @@ fn validate_registration(
             let direct = format!("dep:{name}");
             let distribution = format!("rustok-distribution/{feature}");
             let graphql = format!("{name}/graphql");
-            let expected = if relative == SERVER && opts.admin_resource.is_some() {
-                &[direct.as_str(), distribution.as_str(), graphql.as_str()][..]
-            } else if relative == SERVER {
-                &[direct.as_str(), distribution.as_str()][..]
-            } else {
-                &[direct.as_str()][..]
-            };
+            let grpc_client = format!("{name}/grpc-client");
+            let mut expected = vec![direct.as_str()];
+            if relative == SERVER {
+                expected.push(distribution.as_str());
+                if opts.has_graphql() {
+                    expected.push(graphql.as_str());
+                }
+                if opts.has_publication() && opts.fba_resource.is_some() {
+                    expected.push(grpc_client.as_str());
+                }
+            }
             require(
                 features
                     .iter()
@@ -326,6 +369,26 @@ fn validate_registration(
             }
         }
         registration_rust::validate(root, opts, pascal)?;
+        if opts.entity.is_some() {
+            let manifest = read_toml(root, MIGRATIONS)?;
+            let dependency = &manifest["dependencies"][&name];
+            let edge = format!("dep:{name}");
+            require(
+                dependency.get("workspace").and_then(toml::Value::as_bool) == Some(true)
+                    && dependency.get("optional").and_then(toml::Value::as_bool) == Some(true)
+                    && manifest["features"]["composition"]
+                        .as_array()
+                        .is_some_and(|edges| {
+                            edges
+                                .iter()
+                                .filter(|value| value.as_str() == Some(&edge))
+                                .count()
+                                == 1
+                        }),
+                "composed migration dependency",
+            )?;
+            registration_rust::validate_migration(root, opts, pascal)?;
+        }
     }
     registration_docs::validate(root, opts)
 }
@@ -361,7 +424,10 @@ mod scaffold_registration_tests {
             category: "collaboration".into(),
             with_db: false,
             entity: None,
+            local_records: false,
+            fba_resource: None,
             admin_resource: None,
+            with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,
             skip_server_wire: true,

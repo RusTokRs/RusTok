@@ -1,0 +1,124 @@
+# fluent-bundle (vendored)
+
+A minimal local patch of the crates.io release **0.16.0**, pinned to upstream
+[f22da4ea48328b4c617b7666c482634c49fbe0a7](https://github.com/projectfluent/fluent-rs/commit/f22da4ea48328b4c617b7666c482634c49fbe0a7)
+(the release's .cargo_vcs_info.json). The source is distributed under its original
+MIT OR Apache-2.0 licenses, retained alongside this file.
+
+The local functional corrections are:
+
+- `src/types/mod.rs`: exact numeric select variant matching compares numerical
+  values, not formatting options. Public `PartialEq`, selector order and plural
+  category selection are unchanged. For example, `minimumFractionDigits: 2`
+  no longer prevents matching `[1]`.
+- `src/types/number.rs`: plural operand conversion is fallible, validates the
+  finite numeric range and visible fraction scale, and uses checked arithmetic
+  when restoring minimum fraction digits. Invalid operands become typed resolver
+  errors instead of panics or silently selecting a default variant.
+- `src/types/number.rs`: plain number stringification bounds minimum-fraction
+  padding to the resolver's 1 MiB output limit, avoids allocation amplification,
+  and treats zero minimum fraction digits as no additional decimal point.
+- `src/types/plural.rs`: locale negotiation handles empty results and invalid
+  built-in fallback parsing without indexing or unwrapping.
+- `src/resolver/inline_expression.rs`: interpolating a missing term-local
+  variable records a resolver error instead of returning an unreported
+  placeholder. Missing term-local selector variables still choose the default
+  variant; external arguments do not populate term-local parameters.
+- `src/resolver/inline_expression.rs`: term calls save and restore the caller's
+  local argument frame, including on failed nested references. Nested terms
+  never inherit arguments implicitly, and returning from a term cannot expose
+  external message arguments in place of the enclosing term's parameters.
+- `src/resolver/{inline_expression,scope,pattern}.rs`: nested inline placeables
+  consume the same 100-placeable budget as pattern placeables. Budget exhaustion
+  reports `TooManyPlaceables` once; nested and literal error placeholders are
+  non-recursive and cannot panic.
+- `src/resolver/scope.rs`: cycle tracking compares active pattern identities,
+  not structural AST equality. Identically authored distinct terms no longer
+  produce false runtime cycle errors; revisiting the same node still fails.
+- `src/resolver/{inline_expression,scope,errors}.rs`: interpolation and selector
+  functions share one error-aware resolution path. Unknown functions and failed
+  callbacks produce diagnostics; enclosing callbacks are not invoked with
+  unresolved arguments or partially rendered references.
+- `src/resolver/{scope,pattern,inline_expression,errors}.rs` and `src/bundle.rs`:
+  bound each formatted buffer and cumulative materialized string arguments to
+  1 MiB of UTF-8 bytes. Limit failures report `OutputLimitExceeded` once;
+  `format_pattern` discards the result, and `write_pattern` returns a write error
+  (already streamed bytes cannot be retracted). User callbacks/transforms can
+  allocate their own results before the resolver checks their lengths.
+
+The workspace patch selects this source for all consumers of fluent-bundle
+0.16.0; it is excluded from workspace membership like other third-party
+vendored dependencies. Regressions live in rustok-ui-i18n's decimal formatting and compound-message
+integration tests. No new runtime dependencies. Retire each correction once
+a compatible upstream release includes it and passes the corresponding regressions.
+
+## Upstream README
+
+# Fluent Bundle
+
+[![crates.io](https://img.shields.io/crates/v/fluent-bundle.svg)](https://crates.io/crates/fluent-bundle)
+[![docs.rs](https://img.shields.io/docsrs/fluent-bundle)](https://docs.rs/fluent-bundle)
+[![Build](https://github.com/projectfluent/fluent-rs/actions/workflows/test.yaml/badge.svg)](https://github.com/projectfluent/fluent-rs/actions/workflows/test.yaml)
+[![Coverage Status](https://coveralls.io/repos/github/projectfluent/fluent-rs/badge.svg?branch=main)](https://coveralls.io/github/projectfluent/fluent-rs?branch=main)
+
+The `fluent-rs` workspace is a collection of Rust crates implementing [Project Fluent][],
+a localization system designed to unleash the entire expressive power of natural language translations.
+
+This crate is a low-level implementation of a collection of localization messages for a single locale.
+
+[Project Fluent]: https://projectfluent.org
+
+Usage
+-----
+
+```rust
+use fluent_bundle::{FluentBundle, FluentResource};
+use unic_langid::langid;
+
+fn main() {
+    let ftl_string = "hello-world = Hello, world!".to_owned();
+    let res = FluentResource::try_new(ftl_string)
+        .expect("Could not parse an FTL string.");
+
+    let langid_en = langid!("en");
+    let mut bundle = FluentBundle::new(vec![langid_en]);
+
+    bundle.add_resource(&res)
+        .expect("Failed to add FTL resources to the bundle.");
+
+    let msg = bundle.get_message("hello-world")
+        .expect("Failed to retrieve a message.");
+    let val = msg.value.expect("Message has no value.");
+
+    let mut errors = vec![];
+    let value = bundle.format_pattern(val, None, &mut errors);
+
+    assert_eq!(&value, "Hello, world!");
+}
+```
+
+Get Involved
+------------
+
+`fluent-rs` is open-source, licensed under both the Apache 2.0 and MIT licenses.  We
+encourage everyone to take a look at our code and we'll listen to your
+feedback.
+
+
+Discuss
+-------
+
+We'd love to hear your thoughts on Project Fluent! Whether you're a localizer
+looking for a better way to express yourself in your language, or a developer
+trying to make your app localizable and multilingual, or a hacker looking for
+a project to contribute to, please do get in touch on the mailing list and the
+IRC channel.
+
+ - Discourse: https://discourse.mozilla.org/c/fluent
+ - Matrix channel: <a href="https://chat.mozilla.org/#/room/#fluent:mozilla.org">#fluent:mozilla.org</a>
+
+The resolver also counts pattern elements, calls, call arguments, variant
+comparisons/default scans and attribute comparisons against a shared 4096-step
+budget. Exhaustion reports `ResolutionLimitExceeded` once and stops further
+resolution; raw formatting discards the result and streaming returns an error.
+This is a counted-work proxy, not a bound on arbitrary callback runtime.

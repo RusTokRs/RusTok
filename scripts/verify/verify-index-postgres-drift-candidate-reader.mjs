@@ -56,12 +56,14 @@ requireMarkers('source', [
   'CursorPhaseWire::Orphan',
   'validate_snapshot_token(',
   'URL_SAFE_NO_PAD.encode',
-  'URL_SAFE_NO_PAD.decode',
   'materialize_postgres_index_drift_candidate_reader(',
   'snapshot_token_validation_is_bounded_and_canonical',
 ]);
 
 const production = content.source.split('\n#[cfg(test)]')[0];
+if (!/\bURL_SAFE_NO_PAD\s*\.decode\(value\)/.test(production)) {
+  throw new Error('PostgreSQL drift cursor must use URL-safe unpadded decoding');
+}
 for (const forbidden of [
   'INSERT INTO',
   'UPDATE index_',
@@ -118,7 +120,7 @@ requireMarkers('doc', [
 ]);
 requireMarkers('plan', [
   'M6 - add prepared repair recovery policy',
-  'M6 PostgreSQL drift candidate reader: `source_complete`',
+  'M6 PostgreSQL drift candidate reader: complete',
   'source_complete_recovery_policy_pending',
 ]);
 requireMarkers('aggregate', [

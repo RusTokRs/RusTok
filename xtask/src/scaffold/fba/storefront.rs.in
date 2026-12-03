@@ -1,0 +1,150 @@
+use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
+use rustok_api::{
+    PortError, PortErrorKind, RequestContext, TenantContext,
+    graphql::{GraphQLError, GraphqlRuntimeInputs, PublicSearchGuard, resolve_graphql_locale},
+    localized_index::{LocalizedPublicSearch, LocalizedSearchTransport},
+};
+use uuid::Uuid;
+
+use crate::{PublicRecord, PublicRecordReader};
+
+__FBA_ADMIN_GRAPHQL__
+
+pub struct __MODULE_STEM__GraphqlData {
+    public: PublicRecordReader,
+    __FBA_ADMIN_DATA__
+}
+
+pub fn attach_schema_data(
+    inputs: &GraphqlRuntimeInputs,
+) -> std::result::Result<__MODULE_STEM__GraphqlData, String> {
+    Ok(__MODULE_STEM__GraphqlData {
+        public: PublicRecordReader::from_runtime(inputs.host()),
+        __FBA_ADMIN_DATA_INIT__
+    })
+}
+
+#[derive(Default)]
+pub struct __FBA_STOREFRONT_QUERY__;
+
+#[Object]
+impl __FBA_STOREFRONT_QUERY__ {
+    #[graphql(name = "storefront__MODULE_STEM__Records")]
+    async fn records(
+        &self,
+        context: &Context<'_>,
+        #[graphql(default = 25)] first: u32,
+        after: Option<String>,
+        search: Option<String>,
+        page: Option<u32>,
+        locale: Option<String>,
+    ) -> Result<StorefrontPage> {
+        let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.public;
+        let locale = resolve_graphql_locale(context, locale.as_deref());
+        if let Some(term) = search.as_deref().filter(|term| !term.trim().is_empty()) {
+            if after.is_some() {
+                return Err(FieldError::bad_user_input(
+                    "Search pages do not accept an Index cursor",
+                ));
+            }
+            PublicSearchGuard::enforce(context).await?;
+            let (page, has_more) = reader
+                .search(
+                    context.data::<TenantContext>()?,
+                    request(context)?,
+                    Some(&locale),
+                    LocalizedPublicSearch {
+                        first,
+                        term,
+                        page,
+                        transport: LocalizedSearchTransport::Graphql,
+                    },
+                )
+                .await
+                .map_err(public_error)?;
+            return Ok(StorefrontPage {
+                items: page.items.into_iter().map(Into::into).collect(),
+                has_more,
+                next_cursor: None,
+            });
+        }
+        let page = reader
+            .list(
+                context.data::<TenantContext>()?,
+                request(context)?,
+                Some(&locale),
+                first,
+                after.as_deref(),
+            )
+            .await
+            .map_err(public_error)?;
+        Ok(StorefrontPage {
+            items: page.items.into_iter().map(Into::into).collect(),
+            has_more: page.next_cursor.is_some(),
+            next_cursor: page.next_cursor,
+        })
+    }
+
+    #[graphql(name = "storefront__MODULE_STEM__Record")]
+    async fn record(
+        &self,
+        context: &Context<'_>,
+        id: Uuid,
+        locale: Option<String>,
+    ) -> Result<Option<StorefrontRecord>> {
+        let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.public;
+        let locale = resolve_graphql_locale(context, locale.as_deref());
+        reader
+            .get(
+                context.data::<TenantContext>()?,
+                request(context)?,
+                Some(&locale),
+                id,
+            )
+            .await
+            .map(|row| row.map(Into::into))
+            .map_err(public_error)
+    }
+}
+
+fn request<'a>(context: &'a Context<'_>) -> Result<&'a RequestContext> {
+    context
+        .data_opt::<RequestContext>()
+        .ok_or_else(|| FieldError::permission_denied("Trusted public request context required"))
+}
+
+fn public_error(error: PortError) -> FieldError {
+    match error.kind {
+        PortErrorKind::Validation => FieldError::bad_user_input(&error.message),
+        PortErrorKind::Forbidden => FieldError::permission_denied("Public records access denied"),
+        _ => unavailable(),
+    }
+}
+
+fn unavailable() -> FieldError {
+    FieldError::internal_error("Public records are temporarily unavailable")
+}
+
+#[derive(SimpleObject)]
+#[graphql(name = "__MODULE_STEM__StorefrontRecordsPage")]
+struct StorefrontPage {
+    items: Vec<StorefrontRecord>,
+    has_more: bool,
+    next_cursor: Option<String>,
+}
+
+#[derive(SimpleObject)]
+#[graphql(name = "__MODULE_STEM__StorefrontRecord")]
+struct StorefrontRecord {
+    id: Uuid,
+    title: String,
+}
+
+impl From<PublicRecord> for StorefrontRecord {
+    fn from(record: PublicRecord) -> Self {
+        Self {
+            id: record.id,
+            title: record.title,
+        }
+    }
+}

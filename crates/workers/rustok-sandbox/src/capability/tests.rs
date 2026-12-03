@@ -338,6 +338,7 @@ fn http_constraints_enforce_https_by_default() {
         hosts: vec!["api.example.com".to_string()],
         methods: vec!["GET".to_string()],
         path_prefixes: vec!["/v1/".to_string()],
+        ports: Vec::new(),
         allow_plain_http: false,
     };
 
@@ -384,6 +385,7 @@ fn http_constraints_allow_plain_http_when_explicitly_configured() {
         hosts: vec!["api.example.com".to_string()],
         methods: vec!["GET".to_string()],
         path_prefixes: vec!["/v1/".to_string()],
+        ports: Vec::new(),
         allow_plain_http: true,
     };
 

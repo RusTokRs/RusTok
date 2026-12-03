@@ -5,8 +5,8 @@ use rustok_core::{Error, Result};
 use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, RbacRoleMutationEvent};
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
 use sea_orm::{
-    ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, PaginatorTrait, Set, TransactionTrait,
+    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, Set, TransactionTrait,
 };
 use sea_orm_migration::MigrationTrait;
 use sea_orm_migration::prelude::SchemaManager;
@@ -57,6 +57,61 @@ async fn publish_inserts_event_on_sqlite_without_unpack_insert_id_error() {
 
     let count = SysEvents::find().count(&db).await.unwrap();
     assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn rewritten_event_insert_is_not_acknowledged() {
+    let db = setup_test_db().await;
+    let transport = OutboxTransport::new(db.clone());
+    // The immutable-envelope guard permits retry-state updates. An
+    // anomalous insert trigger must not manufacture a pre-retried event.
+    db.execute_unprepared(
+        "CREATE TRIGGER rewrite_event_insert AFTER INSERT ON sys_events
+         BEGIN UPDATE sys_events SET retry_count = 7 WHERE id = NEW.id; END",
+    )
+    .await
+    .unwrap();
+    let tenant = Uuid::new_v4();
+    let envelope = EventEnvelope::new(
+        tenant,
+        None,
+        DomainEvent::UserLoggedIn {
+            user_id: Uuid::new_v4(),
+        },
+    );
+    assert!(transport.publish(envelope.clone()).await.is_err());
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+
+    let txn = db.begin().await.unwrap();
+    assert!(
+        transport
+            .write_to_outbox(&txn, envelope.clone())
+            .await
+            .is_err()
+    );
+    txn.rollback().await.unwrap();
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+
+    let txn = db.begin().await.unwrap();
+    let bus = TransactionalEventBus::new(Arc::new(transport.clone()));
+    assert!(
+        bus.publish_contract_in_tx(
+            &txn,
+            tenant,
+            None,
+            RbacRoleMutationEvent::user_role_assignment_repaired(Uuid::new_v4(), "admin", 1),
+        )
+        .await
+        .is_err()
+    );
+    txn.rollback().await.unwrap();
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+
+    db.execute_unprepared("DROP TRIGGER rewrite_event_insert")
+        .await
+        .unwrap();
+    transport.publish(envelope).await.unwrap();
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 1);
 }
 
 #[tokio::test]
@@ -234,22 +289,37 @@ async fn write_to_outbox_in_transaction_works_on_sqlite() {
 #[tokio::test]
 async fn unfenced_transport_ack_cannot_steal_a_relay_claim() {
     let db = setup_test_db().await;
-    rustok_outbox::RelayConfig::default().verify_execution_admission(&db).await.expect("bind execution policy");
+    rustok_outbox::RelayConfig::default()
+        .verify_execution_admission(&db)
+        .await
+        .expect("bind execution policy");
     let transport = OutboxTransport::new(db.clone());
     let envelope = EventEnvelope::new(
-        Uuid::new_v4(), None,
-        DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        Uuid::new_v4(),
+        None,
+        DomainEvent::UserLoggedIn {
+            user_id: Uuid::new_v4(),
+        },
     );
     let id = envelope.id;
     transport.publish(envelope).await.expect("event");
-    let mut claimed: rustok_outbox::entity::ActiveModel =
-        SysEvents::find_by_id(id).one(&db).await.unwrap().unwrap().into();
+    let mut claimed: rustok_outbox::entity::ActiveModel = SysEvents::find_by_id(id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
     claimed.claimed_by = Set(Some("other-relay".to_string()));
-    claimed.claimed_at = Set(Some(chrono::Utc::now()));
+    claimed.claimed_at = Set(Some(
+        rustok_outbox_storage::database_now(&db).await.unwrap(),
+    ));
     claimed.update(&db).await.expect("claim");
     assert!(transport.acknowledge(id).await.is_err());
     let stored = SysEvents::find_by_id(id).one(&db).await.unwrap().unwrap();
-    assert_eq!(stored.status, rustok_outbox::entity::SysEventStatus::Pending);
+    assert_eq!(
+        stored.status,
+        rustok_outbox::entity::SysEventStatus::Pending
+    );
     assert_eq!(stored.claimed_by.as_deref(), Some("other-relay"));
     let mut released: rustok_outbox::entity::ActiveModel = stored.into();
     released.claimed_by = Set(None);

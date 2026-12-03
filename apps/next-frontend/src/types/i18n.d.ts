@@ -244,6 +244,8 @@ export type AppMessageKey =
   | 'Catalog.subtitle'
   | 'Catalog-title'
   | 'Catalog.title'
+  | 'Catalog-unavailable'
+  | 'Catalog.unavailable'
   | 'Catalog-viewAll'
   | 'Catalog.viewAll'
   | 'Checkout-address'
@@ -1104,6 +1106,8 @@ export interface AppMessageArgs {
   'Catalog.subtitle'?: Record<string, never>;
   'Catalog-title'?: Record<string, never>;
   'Catalog.title'?: Record<string, never>;
+  'Catalog-unavailable'?: Record<string, never>;
+  'Catalog.unavailable'?: Record<string, never>;
   'Catalog-viewAll'?: Record<string, never>;
   'Catalog.viewAll'?: Record<string, never>;
   'Checkout-address'?: Record<string, never>;
@@ -1965,6 +1969,8 @@ export interface AppMessages {
   'Catalog.subtitle': Record<string, never>;
   'Catalog-title': Record<string, never>;
   'Catalog.title': Record<string, never>;
+  'Catalog-unavailable': Record<string, never>;
+  'Catalog.unavailable': Record<string, never>;
   'Catalog-viewAll': Record<string, never>;
   'Catalog.viewAll': Record<string, never>;
   'Checkout-address': Record<string, never>;

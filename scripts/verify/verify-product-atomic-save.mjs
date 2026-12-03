@@ -9,9 +9,10 @@ export const paths = {
   values:
     'crates/modules/rustok-product/src/services/catalog_schema_service/values.rs',
   dto: 'crates/modules/rustok-product/ports/src/dto/product.rs',
-  next: 'apps/next-admin/src/app/dashboard/product/actions.ts',
+  next: 'apps/next-admin/packages/rustok-product/src/transport/editor-commands.ts',
   leptos: 'crates/modules/rustok-product/admin/src/ui/leptos.rs',
-  routedEditor: 'crates/modules/rustok-product/admin/src/ui/product_editor.rs'
+  routedEditor: 'crates/modules/rustok-product/admin/src/ui/product_editor.rs',
+  variantMutation: 'crates/modules/rustok-product/admin/src/ui/variant_mutation.rs'
 };
 function body(source, marker) {
   const start = source.indexOf(marker);
@@ -32,9 +33,7 @@ export function verifyAtomicSave(source) {
   for (const method of ['create_product', 'update_product']) {
     const command = body(source.commands, `pub async fn ${method}(`);
     const write = command.indexOf('.apply_product_attribute_batches_in_tx(');
-    const publish = command.indexOf(
-      '.validate_product_publish_requirements_in('
-    );
+    const publish = command.search(/(?:\.|::)validate_product_publish_requirements_in\(/);
     const commit = command.lastIndexOf('txn.commit().await?');
     require(write >= 0 &&
       publish > write &&
@@ -131,30 +130,36 @@ export function verifyAtomicSave(source) {
     source.routedEditor.indexOf('let save_variant ='),
     source.routedEditor.indexOf('let page_title =')
   );
-  require(variantSave.includes(
-    'catalog_transport::update_product_variant('
-  ), 'explicit Variant action must use the canonical command');
+  const variantAck = source.routedEditor.slice(
+    source.routedEditor.indexOf('let on_variant_update_saved ='),
+    source.routedEditor.indexOf('let delete_product_id =')
+  );
+  const sendPending = source.variantMutation.slice(
+    source.variantMutation.indexOf('let send_pending ='),
+    source.variantMutation.indexOf('let retry_pending =')
+  );
+  require(source.routedEditor.includes('update_request=variant_update_request') &&
+    source.routedEditor.includes('on_update_saved=on_variant_update_saved') &&
+    sendPending.includes('catalog_transport::update_product_variant_with_key('),
+  'explicit Variant action must use the canonical command');
   require(!documentSave.includes(
-    'catalog_transport::update_product_variant('
+    'catalog_transport::update_product_variant'
   ), 'document Save must not send a secondary Variant command');
   require(!documentSave.includes('set_refresh_nonce.update(') &&
-    !variantSave.includes(
+    variantAck.includes('set_loaded_product.update(') &&
+    !variantAck.includes(
       'set_refresh_nonce.update('
     ), 'independent acknowledgements must not refetch over dirty fields');
   require(documentSave.includes(
     'set_loaded_product.set(Some(saved))'
   ), 'document acknowledgement must advance only its confirmed snapshot');
-  const snapshot = variantSave.indexOf(
-    'let draft = crate::model::VariantUpdateDraft'
-  );
-  const io = variantSave.indexOf('spawn_local(async move');
-  require(snapshot >= 0 &&
-    io > snapshot &&
-    !variantSave
-      .slice(io)
-      .includes(
-        '.get_untracked()'
-      ), 'Variant controls must be snapshotted before IO');
+  const snapshot = variantSave.indexOf('let draft = VariantUpdateDraft::from_editor_state_with_price_clear(');
+  const handoff = variantSave.indexOf('variant_update_request.set(Some((target_id, draft)))');
+  const io = sendPending.indexOf('spawn_local(async move');
+  require(snapshot >= 0 && handoff > snapshot && !variantSave.includes('spawn_local(') &&
+    source.variantMutation.includes('ready.begin_update(variant_id, draft)') &&
+    io >= 0 && sendPending.slice(io).includes('expected.state.pending_update()') &&
+    !sendPending.slice(io).includes('.get_untracked()'), 'Variant controls must be snapshotted before IO');
   require(variantSave.includes('variant.id == target_id') &&
     !variantSave.includes(
       '.variants.first()'

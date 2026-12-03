@@ -4,10 +4,17 @@ use crate::dto::{
 };
 use crate::entities;
 use crate::error::{CommerceError, CommerceResult};
+use crate::index_channel_visibility::{
+    MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES, MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS,
+    ProductChannelVisibility, decode_product_visibility,
+};
+use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
+use crate::services::catalog_schema_service::effective_forms::load_taxonomy_category_parent_map;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, locale_tags_match};
 use rustok_core::field_schema::{
     CustomFieldsSchema, FieldDefinition, attached_values as field_values,
 };
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::attached_localized_storage;
 use crate::services::flex_schema_projection::ProductFlexSchemaSource;
@@ -77,32 +84,19 @@ pub fn is_metadata_visible_for_public_channel(
     metadata: &Value,
     public_channel_slug: Option<&str>,
 ) -> bool {
-    let allowed_channel_slugs = extract_allowed_channel_slugs(metadata);
-    let explicit_allowlist = metadata
-        .as_object()
-        .and_then(|object| object.get("channel_visibility"))
-        .and_then(Value::as_object)
-        .and_then(|object| object.get("allowed_channel_slugs"));
-    let malformed_nonempty_allowlist = match explicit_allowlist {
-        Some(Value::Array(values)) => !values.is_empty() && allowed_channel_slugs.is_empty(),
-        Some(_) => true,
-        None => false,
-    };
-
-    // A malformed non-empty allowlist must not collapse to the empty-list
-    // "visible everywhere" default.
-    if malformed_nonempty_allowlist {
-        return false;
+    match decode_product_visibility(metadata) {
+        Ok(ProductChannelVisibility::Unrestricted) => true,
+        Ok(ProductChannelVisibility::Restricted(slugs)) => {
+            is_allowlist_visible_for_public_channel(&slugs, public_channel_slug)
+        }
+        Err(_) => false,
     }
-
-    is_allowlist_visible_for_public_channel(&allowed_channel_slugs, public_channel_slug)
 }
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     FromQueryResult, QueryFilter, QueryOrder, Statement, Value as SqlValue, sea_query::Expr,
 };
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
@@ -230,61 +224,152 @@ pub fn variant_display_title(
 /// Bound for one category filter's subtree resolution: lists and facets refuse a
 /// filter whose live subtree exceeds this size instead of silently truncating it.
 pub const MAX_CATEGORY_FILTER_SUBTREE: usize = 1024;
+const MAX_CATEGORY_FILTER_OWNER_ROWS: usize = 10_000;
 
 #[derive(Debug, sea_orm::FromQueryResult)]
 struct CategoryFilterSubtreeRow {
     id: Uuid,
+    kind: String,
+    is_active: bool,
 }
 
-/// Resolves a category filter to the category itself plus all of its live
-/// descendant categories.
+/// Resolves a category filter from Product lifecycle/kind state and Taxonomy-owned ancestry.
 ///
-/// Lists and facets aggregate by primary-category subtree, matching the tree the
-/// category selector presents: choosing a parent includes products filed under
-/// its children. The walk is tenant-scoped over live rows and bounded; a missing
-/// or deleted root resolves to an empty set (the filter matches no products).
-pub async fn load_category_filter_subtree<C: ConnectionTrait>(
+/// Product keeps lifecycle and category kind; Taxonomy alone supplies parent links. Deleted
+/// Product rows are included in the owner read so an active child of a deleted parent is
+/// not silently promoted to a root, but traversal only follows active structural nodes.
+pub async fn load_category_filter_subtree<C>(
     conn: &C,
+    taxonomy_port: &dyn ProductTaxonomyPort,
     tenant_id: Uuid,
     category_id: Uuid,
-) -> CommerceResult<Vec<Uuid>> {
+) -> CommerceResult<Vec<Uuid>>
+where
+    C: ConnectionTrait + AsTaxonomyConnection,
+{
     let backend = conn.get_database_backend();
     let rows = CategoryFilterSubtreeRow::find_by_statement(Statement::from_sql_and_values(
         backend,
         format!(
-            r#"
-            WITH RECURSIVE category_subtree(id) AS (
-                SELECT id
-                FROM catalog_categories
-                WHERE tenant_id = {tenant}
-                  AND id = {root}
-                  AND deleted_at IS NULL
-                  AND kind = 'structural'
-                UNION ALL
-                SELECT c.id
-                FROM catalog_categories c
-                JOIN category_subtree s ON c.parent_id = s.id
-                WHERE c.tenant_id = {tenant_again}
-                  AND c.deleted_at IS NULL
-                  AND c.kind = 'structural'
-            )
-            SELECT id FROM category_subtree LIMIT {limit}
-            "#,
+            "SELECT id, kind, (deleted_at IS NULL) AS is_active FROM catalog_categories WHERE tenant_id = {tenant} ORDER BY id ASC LIMIT {limit}",
             tenant = sql_placeholder(backend, 1),
-            root = sql_placeholder(backend, 2),
-            tenant_again = sql_placeholder(backend, 3),
-            limit = MAX_CATEGORY_FILTER_SUBTREE + 1,
+            limit = MAX_CATEGORY_FILTER_OWNER_ROWS + 1,
         ),
-        vec![tenant_id.into(), category_id.into(), tenant_id.into()],
+        vec![tenant_id.into()],
     ))
     .all(conn)
     .await?;
-    if rows.len() > MAX_CATEGORY_FILTER_SUBTREE {
+    if rows.len() > MAX_CATEGORY_FILTER_OWNER_ROWS {
         return Err(CommerceError::Validation(format!(
-            "category filter subtree exceeds its bound of {MAX_CATEGORY_FILTER_SUBTREE} live categories"
+            "category owner projection exceeds its bound of {MAX_CATEGORY_FILTER_OWNER_ROWS} rows"
         )));
     }
-    Ok(rows.into_iter().map(|row| row.id).collect())
+    if rows.is_empty()
+        || !rows
+            .iter()
+            .any(|row| row.id == category_id && row.is_active && row.kind == "structural")
+    {
+        return Ok(Vec::new());
+    }
+
+    let category_ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    let parent_map = load_taxonomy_category_parent_map(
+        conn,
+        taxonomy_port,
+        tenant_id,
+        &category_ids,
+        PLATFORM_FALLBACK_LOCALE,
+        Some(PLATFORM_FALLBACK_LOCALE),
+    )
+    .await?;
+
+    category_filter_subtree_from_taxonomy(category_id, rows, &parent_map)
+}
+
+/// Applies the storefront/admin subtree policy after the strict Taxonomy owner read.
+/// Deleted or non-structural nodes are branch boundaries, matching the former recursive walk.
+fn category_filter_subtree_from_taxonomy(
+    root_id: Uuid,
+    categories: Vec<CategoryFilterSubtreeRow>,
+    parent_map: &HashMap<Uuid, Option<Uuid>>,
+) -> CommerceResult<Vec<Uuid>> {
+    let mut kinds = HashMap::with_capacity(categories.len());
+    let mut active = HashMap::with_capacity(categories.len());
+    for category in categories {
+        if kinds.insert(category.id, category.kind).is_some() {
+            return Err(
+                crate::services::catalog_schema_service::taxonomy_projection_error(
+                    "Product category filter contains duplicate category identities",
+                ),
+            );
+        }
+        active.insert(category.id, category.is_active);
+    }
+    if kinds.len() != parent_map.len()
+        || kinds
+            .keys()
+            .any(|category_id| !parent_map.contains_key(category_id))
+    {
+        return Err(
+            crate::services::catalog_schema_service::taxonomy_projection_error(
+                "Product category filter and Taxonomy hierarchy projections do not match",
+            ),
+        );
+    }
+    if !active.get(&root_id).copied().unwrap_or(false)
+        || kinds.get(&root_id).map(String::as_str) != Some("structural")
+    {
+        return Ok(Vec::new());
+    }
+
+    let mut children_by_parent = HashMap::<Uuid, Vec<Uuid>>::new();
+    for (category_id, kind) in &kinds {
+        if kind != "structural" || !active.get(category_id).copied().unwrap_or(false) {
+            continue;
+        }
+        let parent_id = *parent_map.get(category_id).ok_or_else(|| {
+            crate::services::catalog_schema_service::taxonomy_projection_error(
+                "Product category is missing its Taxonomy parent projection",
+            )
+        })?;
+        if let Some(parent_id) = parent_id {
+            if active.get(&parent_id).copied().unwrap_or(false)
+                && kinds.get(&parent_id).map(String::as_str) == Some("structural")
+            {
+                children_by_parent
+                    .entry(parent_id)
+                    .or_default()
+                    .push(*category_id);
+            }
+        }
+    }
+    for children in children_by_parent.values_mut() {
+        children.sort_unstable();
+    }
+
+    let mut pending = VecDeque::new();
+    pending.push_back(root_id);
+    let mut visited = HashSet::new();
+    let mut subtree = Vec::new();
+    while let Some(category_id) = pending.pop_front() {
+        if !visited.insert(category_id) {
+            return Err(
+                crate::services::catalog_schema_service::taxonomy_projection_error(
+                    "Product category filter encountered a cyclic Taxonomy subtree",
+                ),
+            );
+        }
+        subtree.push(category_id);
+        if subtree.len() > MAX_CATEGORY_FILTER_SUBTREE {
+            return Err(CommerceError::Validation(format!(
+                "category filter subtree exceeds its bound of {MAX_CATEGORY_FILTER_SUBTREE} live categories"
+            )));
+        }
+        if let Some(children) = children_by_parent.get(&category_id) {
+            pending.extend(children.iter().copied());
+        }
+    }
+    Ok(subtree)
 }
 
 pub fn format_product_media_url(media_id: Uuid) -> String {
@@ -377,6 +462,15 @@ pub fn extract_shipping_profile_slug(metadata: &Value) -> Option<String> {
         })
 }
 
+/// Resolves the effective shipping profile without allowing a legacy metadata mirror
+/// to override an explicitly supplied typed field.
+pub fn resolve_shipping_profile_slug(typed_slug: Option<&str>, metadata: &Value) -> Option<String> {
+    match typed_slug {
+        Some(value) => normalize_shipping_profile_slug(value),
+        None => extract_shipping_profile_slug(metadata),
+    }
+}
+
 pub fn apply_shipping_profile_to_metadata(
     mut metadata: Value,
     shipping_profile_slug: Option<String>,
@@ -454,6 +548,25 @@ pub fn normalize_update_product_metadata(
     }
 }
 
+// These values belong to Product, not to an independently authored Flex schema.
+const PRODUCT_OWNER_METADATA_KEYS: &[&str] = &[
+    "tags",
+    "shipping_profile",
+    "shipping_profile_slug",
+    "channel_visibility",
+];
+
+pub(crate) fn product_custom_fields_schema(
+    definitions: Vec<FieldDefinition>,
+) -> CustomFieldsSchema {
+    CustomFieldsSchema::new(
+        definitions
+            .into_iter()
+            .filter(|field| !PRODUCT_OWNER_METADATA_KEYS.contains(&field.field_key.as_str()))
+            .collect(),
+    )
+}
+
 pub async fn load_product_custom_fields_schema<C>(
     db: &C,
     tenant_id: Uuid,
@@ -474,7 +587,7 @@ where
         .map(product_field_definition_from_row)
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(CustomFieldsSchema::new(definitions))
+    Ok(product_custom_fields_schema(definitions))
 }
 
 rustok_api::impl_field_definition_source!(product_field_definitions_storage::Model);
@@ -599,13 +712,31 @@ pub(super) async fn resolve_product_attached_payload<C>(
 where
     C: ConnectionTrait,
 {
-    let localized = if schema.active_definitions().is_empty() {
+    // Public callers may supply a schema directly. Apply the same owner boundary
+    // as the embedded and remote schema loaders before resolving any locale data.
+    let schema =
+        product_custom_fields_schema(schema.active_definitions().into_iter().cloned().collect());
+    let localized_keys: HashSet<String> = schema
+        .active_definitions()
+        .into_iter()
+        .filter(|field| field.is_localized)
+        .map(|field| field.field_key.clone())
+        .collect();
+    let localized = if localized_keys.is_empty() {
         Default::default()
     } else {
-        attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?
+        let mut rows =
+            attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?;
+        // Stale rows from removed or changed Flex definitions must never shadow
+        // shared Product metadata. Empty rows must not suppress locale fallback.
+        rows.retain(|_, values| {
+            values.retain(|key, _| localized_keys.contains(key));
+            !values.is_empty()
+        });
+        rows
     };
     field_values::resolve_attached_payload_from_values(
-        schema,
+        &schema,
         metadata,
         &localized,
         locale,
@@ -655,42 +786,65 @@ pub fn product_channel_visibility_condition(
     backend: DbBackend,
     public_channel_slug: Option<&str>,
 ) -> Condition {
+    let channel_slug = normalize_public_channel_slug(public_channel_slug);
     if backend == DbBackend::Sqlite {
-        return match normalize_public_channel_slug(public_channel_slug) {
-            None => Condition::all().add(Expr::cust(
-                "COALESCE(json_type(metadata, '$.channel_visibility.allowed_channel_slugs'), 'array') = 'array'
-                 AND COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
-            )),
-            Some(slug) => Condition::all().add(Expr::cust_with_values(
-                "COALESCE(json_type(metadata, '$.channel_visibility.allowed_channel_slugs'), 'array') = 'array'
-                 AND (
-                     COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
-                     OR EXISTS (
-                         SELECT 1
-                         FROM json_each(COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]'))
-                         WHERE value = ?
+        // Match Rust's Unicode edge whitespace and ASCII lowercasing.
+        let valid = format!(
+            "CASE
+                WHEN NOT json_valid(products.metadata) THEN FALSE
+                WHEN json_type(products.metadata) <> 'object' THEN FALSE
+                WHEN json_type(products.metadata, '$.channel_visibility') IS NULL THEN TRUE
+                WHEN json_type(products.metadata, '$.channel_visibility') = 'object'
+                     AND json_type(products.metadata, '$.channel_visibility.allowed_channel_slugs') = 'array'
+                THEN json_array_length(products.metadata, '$.channel_visibility.allowed_channel_slugs') <= {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS}
+                     AND NOT EXISTS (
+                         SELECT 1 FROM json_each(products.metadata, '$.channel_visibility.allowed_channel_slugs')
+                         WHERE type <> 'text'
+                            OR length(CAST(value AS BLOB)) NOT BETWEEN 1 AND {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES}
+                            OR instr(value, char(0)) > 0
+                            OR value COLLATE BINARY <> trim(value, char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))
+                            OR value GLOB '*[A-Z]*'
                      )
-                 )",
-                vec![SqlValue::from(slug)],
-            )),
+                     AND (SELECT count(DISTINCT value COLLATE BINARY)
+                          FROM json_each(products.metadata, '$.channel_visibility.allowed_channel_slugs'))
+                         = json_array_length(products.metadata, '$.channel_visibility.allowed_channel_slugs')
+                ELSE FALSE
+             END"
+        );
+        let membership = match channel_slug.as_deref() {
+            None => "COALESCE(json_extract(products.metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
+            Some(_) => "(COALESCE(json_extract(products.metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
+                 OR EXISTS (
+                     SELECT 1
+                     FROM json_each(products.metadata, '$.channel_visibility.allowed_channel_slugs')
+                     WHERE type = 'text' AND value COLLATE BINARY = ?
+                 ))",
         };
+
+        // SQLite can evaluate independent WHERE clauses in a different order.
+        return Condition::all().add(Expr::cust_with_values(
+            format!("CASE WHEN ({valid}) THEN ({membership}) ELSE FALSE END"),
+            channel_slug.into_iter().map(SqlValue::from),
+        ));
     }
 
-    match normalize_public_channel_slug(public_channel_slug) {
+    // PostgreSQL uses the same admission predicate as the metadata write trigger.
+    let shape = Condition::all().add(Expr::cust(
+        "rustok_product_channel_visibility_valid(products.metadata)",
+    ));
+    shape.add(match channel_slug {
         None => Condition::all().add(Expr::cust(
-            "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb",
+            "COALESCE(products.metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb",
         )),
-        Some(slug) => {
-            Condition::all().add(Expr::cust_with_values(
-                "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb
-                 OR metadata @> jsonb_build_object(
-                     'channel_visibility',
-                     jsonb_build_object('allowed_channel_slugs', jsonb_build_array($1::text))
-                 )",
-                vec![SqlValue::from(slug)],
-            ))
-        }
-    }
+        Some(slug) => Condition::all().add(Expr::cust_with_values(
+            "(COALESCE(products.metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb
+             OR products.metadata @> jsonb_build_object(
+                 'channel_visibility',
+                 jsonb_build_object('allowed_channel_slugs', jsonb_build_array($1::text))
+             ))",
+            vec![SqlValue::from(slug)],
+        )),
+    })
 }
 
 pub(super) fn resolve_variant_inventory_quantity(
@@ -922,6 +1076,33 @@ mod product_metadata_tests {
     }
 
     #[test]
+    fn shipping_profile_resolution_prefers_typed_value_and_supports_legacy_metadata() {
+        let metadata = json!({
+            "shipping_profile": { "slug": "legacy-nested" },
+            "shipping_profile_slug": "legacy-flat"
+        });
+        assert_eq!(
+            super::resolve_shipping_profile_slug(Some(" EXPRESS "), &metadata),
+            Some("express".to_string())
+        );
+        assert_eq!(
+            super::resolve_shipping_profile_slug(None, &metadata),
+            Some("legacy-nested".to_string())
+        );
+        assert_eq!(
+            super::resolve_shipping_profile_slug(
+                None,
+                &json!({"shipping_profile_slug": "  legacy-flat  "})
+            ),
+            Some("legacy-flat".to_string())
+        );
+        assert_eq!(
+            super::resolve_shipping_profile_slug(Some("  "), &metadata),
+            None
+        );
+    }
+
+    #[test]
     fn shipping_profile_clears_from_metadata_when_empty_string_provided() {
         let metadata = json!({
             "source": "erp",
@@ -962,12 +1143,59 @@ mod product_metadata_tests {
 
         let tenant_id = Uuid::new_v4();
         let product_id = Uuid::new_v4();
-        let schema = CustomFieldsSchema::new(vec![definition("fit"), definition("material")]);
+        let mut headline = definition("headline");
+        headline.is_localized = true;
+        let mut collision = definition("channel_visibility");
+        collision.is_localized = true;
+        let definitions = vec![
+            definition("fit"),
+            definition("material"),
+            headline,
+            collision,
+            definition("tags"),
+            definition("shipping_profile"),
+            definition("shipping_profile_slug"),
+        ];
+        let filtered = super::product_custom_fields_schema(definitions.clone());
+        assert_eq!(filtered.active_definitions().len(), 3);
+        // Pass an unfiltered schema to exercise the public resolver's own guard.
+        let schema = CustomFieldsSchema::new(definitions);
+        let visibility = json!({"allowed_channel_slugs": ["wholesale"]});
+        for (key, locale, value) in [
+            (
+                "channel_visibility",
+                "en",
+                json!({"allowed_channel_slugs": []}),
+            ),
+            ("shipping_profile", "en", json!("wrong")),
+            ("source", "en", json!("wrong")),
+            ("material", "en", json!("wrong")),
+            ("headline", "fr", json!("French headline")),
+        ] {
+            db.execute_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Sqlite,
+                "INSERT INTO product_attached_localized_values
+                 (id, tenant_id, product_id, field_key, locale, value)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    Uuid::new_v4().into(),
+                    tenant_id.into(),
+                    product_id.into(),
+                    key.into(),
+                    locale.into(),
+                    value.into(),
+                ],
+            ))
+            .await
+            .expect("insert localized fixture");
+        }
 
         let metadata = json!({
             "source": "erp",
             "fit": "oversized",
             "material": "cotton",
+            "channel_visibility": visibility,
+            "shipping_profile": {"slug": "standard"},
         });
 
         let resolved = resolve_product_metadata_with_schema(
@@ -979,6 +1207,15 @@ mod product_metadata_tests {
         assert_eq!(resolved.get("source"), Some(&json!("erp")));
         assert_eq!(resolved.get("fit"), Some(&json!("oversized")));
         assert_eq!(resolved.get("material"), Some(&json!("cotton")));
+        assert_eq!(
+            resolved.get("channel_visibility"),
+            metadata.get("channel_visibility")
+        );
+        assert_eq!(
+            resolved.get("shipping_profile"),
+            metadata.get("shipping_profile")
+        );
+        assert_eq!(resolved.get("headline"), Some(&json!("French headline")));
     }
 }
 
@@ -1107,140 +1344,112 @@ mod variant_title_tests {
 mod category_filter_subtree_tests {
     use super::*;
 
-    async fn subtree_db() -> sea_orm::DatabaseConnection {
-        let db = sea_orm::Database::connect("sqlite::memory:")
-            .await
-            .expect("sqlite in-memory db");
-        db.execute_raw(sea_orm::Statement::from_string(
-            sea_orm::DatabaseBackend::Sqlite,
-            r#"
-            CREATE TABLE catalog_categories (
-                id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL,
-                parent_id TEXT,
-                deleted_at TEXT,
-                kind TEXT NOT NULL DEFAULT 'structural'
-            )
-            "#
-            .to_string(),
-        ))
-        .await
-        .expect("create catalog_categories");
-        db
+    fn node(id: Uuid, kind: &str, is_active: bool) -> CategoryFilterSubtreeRow {
+        CategoryFilterSubtreeRow {
+            id,
+            kind: kind.to_string(),
+            is_active,
+        }
     }
 
-    async fn insert_category(
-        db: &sea_orm::DatabaseConnection,
-        tenant_id: Uuid,
-        id: Uuid,
-        parent_id: Option<Uuid>,
-        deleted: bool,
-    ) {
-        let deleted_at: Option<String> = deleted.then(|| "deleted".to_string());
-        db.execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Sqlite,
-            "INSERT INTO catalog_categories (id, tenant_id, parent_id, deleted_at) VALUES (?, ?, ?, ?)",
-            [
-                id.into(),
-                tenant_id.into(),
-                parent_id.into(),
-                deleted_at.into(),
-            ],
-        ))
-        .await
-        .expect("insert category");
-    }
-
-    #[tokio::test]
-    async fn subtree_walks_live_descendants_of_the_requested_tenant() {
-        let db = subtree_db().await;
-        let tenant_id = Uuid::new_v4();
-        let other_tenant = Uuid::new_v4();
+    #[test]
+    fn subtree_walks_only_live_structural_descendants() {
         let root = Uuid::new_v4();
         let child = Uuid::new_v4();
         let grandchild = Uuid::new_v4();
         let deleted_child = Uuid::new_v4();
         let child_of_deleted = Uuid::new_v4();
-        let foreign_root = Uuid::new_v4();
+        let categories = vec![
+            node(root, "structural", true),
+            node(child, "structural", true),
+            node(grandchild, "structural", true),
+            node(deleted_child, "structural", false),
+            node(child_of_deleted, "structural", true),
+        ];
+        let parents = HashMap::from([
+            (root, None),
+            (child, Some(root)),
+            (grandchild, Some(child)),
+            (deleted_child, Some(root)),
+            (child_of_deleted, Some(deleted_child)),
+        ]);
 
-        insert_category(&db, tenant_id, root, None, false).await;
-        insert_category(&db, tenant_id, child, Some(root), false).await;
-        insert_category(&db, tenant_id, grandchild, Some(child), false).await;
-        insert_category(&db, tenant_id, deleted_child, Some(root), true).await;
-        insert_category(&db, tenant_id, child_of_deleted, Some(deleted_child), false).await;
-        insert_category(&db, other_tenant, foreign_root, None, false).await;
-
-        let mut subtree = load_category_filter_subtree(&db, tenant_id, root)
-            .await
-            .expect("resolve subtree");
-        subtree.sort();
+        let mut subtree = category_filter_subtree_from_taxonomy(root, categories, &parents)
+            .expect("resolve Taxonomy-backed subtree");
+        subtree.sort_unstable();
         let mut expected = vec![root, child, grandchild];
-        expected.sort();
+        expected.sort_unstable();
         assert_eq!(subtree, expected);
-
-        assert!(
-            load_category_filter_subtree(&db, tenant_id, Uuid::new_v4())
-                .await
-                .expect("unknown root resolves")
-                .is_empty(),
-            "an unknown or deleted root matches no products"
-        );
     }
 
-    #[tokio::test]
-    async fn subtree_ignores_non_structural_categories_and_their_descendants() {
-        let db = subtree_db().await;
-        let tenant_id = Uuid::new_v4();
+    #[test]
+    fn subtree_stops_at_non_structural_categories_and_their_descendants() {
         let root = Uuid::new_v4();
         let virtual_child = Uuid::new_v4();
         let structural_grandchild = Uuid::new_v4();
+        let categories = vec![
+            node(root, "structural", true),
+            node(virtual_child, "virtual", true),
+            node(structural_grandchild, "structural", true),
+        ];
+        let parents = HashMap::from([
+            (root, None),
+            (virtual_child, Some(root)),
+            (structural_grandchild, Some(virtual_child)),
+        ]);
 
-        insert_category(&db, tenant_id, root, None, false).await;
-        insert_category(&db, tenant_id, virtual_child, Some(root), false).await;
-        db.execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Sqlite,
-            "UPDATE catalog_categories SET kind = ? WHERE id = ?",
-            ["virtual".into(), virtual_child.into()],
-        ))
-        .await
-        .expect("mark child as virtual");
-        insert_category(
-            &db,
-            tenant_id,
-            structural_grandchild,
-            Some(virtual_child),
-            false,
-        )
-        .await;
-
-        let subtree = load_category_filter_subtree(&db, tenant_id, root)
-            .await
-            .expect("resolve structural subtree");
-        assert_eq!(subtree, vec![root]);
+        assert_eq!(
+            category_filter_subtree_from_taxonomy(root, categories, &parents)
+                .expect("resolve structural subtree"),
+            vec![root]
+        );
         assert!(
-            load_category_filter_subtree(&db, tenant_id, virtual_child)
-                .await
-                .expect("non-structural root resolves to an empty subtree")
-                .is_empty()
+            category_filter_subtree_from_taxonomy(
+                virtual_child,
+                vec![node(virtual_child, "virtual", true)],
+                &HashMap::from([(virtual_child, Some(root))]),
+            )
+            .expect("non-structural root resolves to empty")
+            .is_empty()
         );
     }
 
-    #[tokio::test]
-    async fn subtree_refuses_filters_whose_live_tree_exceeds_the_bound() {
-        let db = subtree_db().await;
-        let tenant_id = Uuid::new_v4();
+    #[test]
+    fn subtree_returns_empty_for_unknown_or_deleted_roots() {
         let root = Uuid::new_v4();
+        let categories = vec![node(root, "structural", false)];
+        let parents = HashMap::from([(root, None)]);
+        assert!(
+            category_filter_subtree_from_taxonomy(root, categories, &parents)
+                .expect("deleted root resolves to empty")
+                .is_empty()
+        );
+        assert!(
+            category_filter_subtree_from_taxonomy(
+                Uuid::new_v4(),
+                vec![node(root, "structural", true)],
+                &parents,
+            )
+            .expect("unknown root resolves to empty")
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn subtree_refuses_live_trees_that_exceed_the_bound() {
+        let root = Uuid::new_v4();
+        let mut categories = vec![node(root, "structural", true)];
+        let mut parents = HashMap::from([(root, None)]);
         let mut parent = root;
-        insert_category(&db, tenant_id, root, None, false).await;
         for _ in 0..MAX_CATEGORY_FILTER_SUBTREE {
-            let next = Uuid::new_v4();
-            insert_category(&db, tenant_id, next, Some(parent), false).await;
-            parent = next;
+            let child = Uuid::new_v4();
+            categories.push(node(child, "structural", true));
+            parents.insert(child, Some(parent));
+            parent = child;
         }
 
-        let error = load_category_filter_subtree(&db, tenant_id, root)
-            .await
-            .expect_err("an oversized subtree must be refused");
+        let error = category_filter_subtree_from_taxonomy(root, categories, &parents)
+            .expect_err("oversized subtree must be refused");
         assert!(matches!(error, CommerceError::Validation(_)));
     }
 }
@@ -1369,6 +1578,131 @@ mod product_handle_and_visibility_tests {
             product_translation_handle(Some("custom-handle"), "Chair"),
             "custom-handle"
         );
+    }
+
+    #[tokio::test]
+    async fn sqlite_channel_visibility_matches_owner_for_malformed_shapes() {
+        use sea_orm::{
+            ConnectionTrait, Database, DatabaseBackend, EntityTrait, QueryFilter, QuerySelect,
+            QueryTrait, Statement,
+        };
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "CREATE TABLE products (id TEXT PRIMARY KEY, metadata TEXT NOT NULL)",
+        ))
+        .await
+        .unwrap();
+        db.execute_unprepared(
+            "INSERT INTO products (id, metadata) VALUES ('malformed', 'invalid JSON')",
+        )
+        .await
+        .unwrap();
+
+        let cases = [
+            (json!({}), true, true),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": []}}),
+                true,
+                true,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web"]}}),
+                false,
+                true,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["mobile"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", " x "]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "\u{00a0}x"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "x".repeat(101)]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": vec!["web"; super::MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS + 1]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": "web"}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": null}}),
+                false,
+                false,
+            ),
+            (json!({"channel_visibility": {}}), false, false),
+            (json!({"channel_visibility": null}), false, false),
+            (json!({"channel_visibility": "web"}), false, false),
+            (json!({"channel_visibility": []}), false, false),
+            (json!(null), false, false),
+            (json!([]), false, false),
+        ];
+
+        for (metadata, without_channel, with_web) in cases {
+            db.execute_unprepared("DELETE FROM products WHERE id = 'fixture'")
+                .await
+                .unwrap();
+            db.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO products (id, metadata) VALUES ('fixture', ?)",
+                [metadata.to_string().into()],
+            ))
+            .await
+            .unwrap();
+            for (channel, expected) in [(None, without_channel), (Some("web"), with_web)] {
+                assert_eq!(
+                    is_metadata_visible_for_public_channel(&metadata, channel),
+                    expected,
+                    "{metadata}, {channel:?}"
+                );
+                let query = super::entities::product::Entity::find()
+                    .select_only()
+                    .column(super::entities::product::Column::Id)
+                    .filter(super::product_channel_visibility_condition(
+                        DatabaseBackend::Sqlite,
+                        channel,
+                    ))
+                    .build(DatabaseBackend::Sqlite);
+                let rows = db.query_all_raw(query).await.unwrap();
+                assert_eq!(rows.len(), usize::from(expected), "{metadata}, {channel:?}");
+                if let Some(row) = rows.first() {
+                    let id: String = row.try_get("", "id").unwrap();
+                    assert_eq!(id, "fixture");
+                }
+            }
+        }
     }
 
     #[test]

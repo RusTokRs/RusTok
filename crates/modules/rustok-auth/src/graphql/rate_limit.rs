@@ -36,7 +36,7 @@ pub trait AuthGraphqlRateLimiter: Send + Sync {
 #[derive(Clone)]
 pub struct AuthGraphqlRateLimiterHandle(pub Arc<dyn AuthGraphqlRateLimiter>);
 
-/// Credential surfaces, including authenticated password changes and logout.
+/// Credential surfaces, including authenticated password changes and session revocation.
 /// The set mirrors credential operations behind the dedicated REST auth limiter.
 /// Each invocation consumes the shared per-IP budget, regardless of credentials,
 /// tenant, or transport.
@@ -52,6 +52,8 @@ enum AuthGraphqlSurface {
     RequestEmailChange,
     ConfirmEmailChange,
     Logout,
+    RevokeSession,
+    RevokeAllSessions,
 }
 
 impl AuthGraphqlSurface {
@@ -67,6 +69,8 @@ impl AuthGraphqlSurface {
             (OperationType::Mutation, "requestEmailChange") => Some(Self::RequestEmailChange),
             (OperationType::Mutation, "confirmEmailChange") => Some(Self::ConfirmEmailChange),
             (OperationType::Mutation, "logout") => Some(Self::Logout),
+            (OperationType::Mutation, "revokeSession") => Some(Self::RevokeSession),
+            (OperationType::Mutation, "revokeAllSessions") => Some(Self::RevokeAllSessions),
             _ => None,
         }
     }
@@ -83,6 +87,8 @@ impl AuthGraphqlSurface {
             Self::RequestEmailChange => "request_email_change",
             Self::ConfirmEmailChange => "confirm_email_change",
             Self::Logout => "logout",
+            Self::RevokeSession => "revoke_session",
+            Self::RevokeAllSessions => "revoke_all_sessions",
         }
     }
 }
@@ -245,7 +251,7 @@ impl Extension for AuthGraphqlRateLimitPolicyExtension {
                     metrics::record_rate_limit_exceeded(limiter.0.namespace());
                     metrics::record_module_error("auth", "rate_limit_exceeded", "warning");
                     tracing::warn!(
-                        operation_name = ?operation_name,
+                        operation_name_present = operation_name.is_some(),
                         surface = surface.name(),
                         tenant_id = %tenant.id,
                         retry_after = exceeded.retry_after,
@@ -269,7 +275,7 @@ impl Extension for AuthGraphqlRateLimitPolicyExtension {
                     metrics::record_rate_limit_backend_unavailable(limiter.0.namespace());
                     metrics::record_module_error("auth", "rate_limit_backend_unavailable", "error");
                     tracing::error!(
-                        operation_name = ?operation_name,
+                        operation_name_present = operation_name.is_some(),
                         surface = surface.name(),
                         tenant_id = %tenant.id,
                         %reason,
@@ -367,6 +373,35 @@ mod tests {
         assert_eq!(
             auth_graphql_fields(&document, Some("AuthFlow")),
             vec![AuthGraphqlSurface::SignIn, AuthGraphqlSurface::SignIn]
+        );
+    }
+
+    #[test]
+    fn charges_session_revocation_aliases_and_merged_selections() {
+        let document = parse_query(
+            r#"
+                mutation Sessions {
+                    first: revokeSession(sessionId: "550e8400-e29b-41d4-a716-446655440000") { success }
+                    ...Shared
+                    ...Shared
+                    second: revokeSession(sessionId: "550e8400-e29b-41d4-a716-446655440001") { revoked }
+                    all: revokeAllSessions { success }
+                    all: revokeAllSessions { revokedCount }
+                }
+                fragment Shared on Mutation {
+                    first: revokeSession(sessionId: "550e8400-e29b-41d4-a716-446655440000") { revoked }
+                }
+            "#,
+        )
+        .expect("document should parse");
+
+        assert_eq!(
+            auth_graphql_fields(&document, Some("Sessions")),
+            vec![
+                AuthGraphqlSurface::RevokeSession,
+                AuthGraphqlSurface::RevokeSession,
+                AuthGraphqlSurface::RevokeAllSessions,
+            ]
         );
     }
 

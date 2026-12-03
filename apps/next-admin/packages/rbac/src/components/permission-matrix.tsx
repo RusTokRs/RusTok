@@ -15,6 +15,7 @@ import {
   IconFolder
 } from '@tabler/icons-react';
 import type { PlatformPermissionItem } from '../api/roles';
+import { addAvailablePermissions } from '../permission-selection';
 
 interface PermissionMatrixProps {
   permissions: PlatformPermissionItem[];
@@ -97,13 +98,7 @@ export function PermissionMatrix({
 
   const selectAllInModule = (items: PlatformPermissionItem[]) => {
     if (disabled || isSuperAdmin) return;
-    const next = new Set(selectedSet);
-    for (const item of items) {
-      if (!isDormant(item)) {
-        next.add(item.id);
-      }
-    }
-    onChange(Array.from(next));
+    onChange(addAvailablePermissions(selectedPermissions, items));
   };
 
   const deselectAllInModule = (items: PlatformPermissionItem[]) => {
@@ -117,7 +112,7 @@ export function PermissionMatrix({
 
   const selectAll = () => {
     if (disabled || isSuperAdmin) return;
-    onChange(permissions.filter((p) => !isDormant(p)).map((p) => p.id));
+    onChange(addAvailablePermissions(selectedPermissions, permissions));
   };
 
   const clearAll = () => {
@@ -152,9 +147,7 @@ export function PermissionMatrix({
         <div className='flex items-center gap-2'>
           <Badge variant='outline' className='py-1 font-mono text-xs'>
             {t('matrix-selected-count', {
-              selected: isSuperAdmin
-                ? permissions.length
-                : selectedPermissions.length,
+              selected: selectedSet.size,
               total: permissions.length
             })}
           </Badge>
@@ -189,11 +182,9 @@ export function PermissionMatrix({
       {/* Modules List / Cards */}
       <div className='max-h-[480px] space-y-3 overflow-y-auto pr-1'>
         {Array.from(filteredGroups.entries()).map(([resource, items]) => {
-          const moduleSelectedCount = items.filter((i) =>
-            isSuperAdmin ? true : selectedSet.has(i.id)
-          ).length;
-          const allSelected = moduleSelectedCount === items.length;
-          const noneSelected = moduleSelectedCount === 0;
+          const moduleSelectedCount = items.filter((i) => selectedSet.has(i.id)).length;
+          const allSelected = moduleSelectedCount > 0 &&
+            items.every((item) => isDormant(item) || selectedSet.has(item.id));
 
           return (
             <div
@@ -246,7 +237,7 @@ export function PermissionMatrix({
               {/* Permissions Checkbox Grid */}
               <div className='grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6'>
                 {items.map((item) => {
-                  const isChecked = isSuperAdmin || selectedSet.has(item.id);
+                  const isChecked = selectedSet.has(item.id);
                   const dormant = isDormant(item);
                   return (
                     <label

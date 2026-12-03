@@ -189,6 +189,12 @@ async fn product_refresh_redelivery_uses_real_postgres_and_iggy_adapters() -> Te
         return Ok(());
     };
 
+    rustok_telemetry::init(rustok_telemetry::TelemetryConfig {
+        service_name: "product-index-redelivery-fixture".into(),
+        log_format: rustok_telemetry::LogFormat::Pretty,
+        metrics: false,
+        otel: None,
+    })?;
     run_ack_failure_redelivery(&database_url, &iggy).await?;
     run_behind_source_redelivery(&database_url, &iggy).await?;
     Ok(())
@@ -229,7 +235,11 @@ async fn run_ack_failure_redelivery(
             .publish_contract(variant_envelope(variant_event_id, variant_version)?)
             .await?;
 
-        let first = receive_event(&first_group).await?;
+        let first = receive_event(
+            &first_group,
+            "initial locale refresh before injected ACK failure",
+        )
+        .await?;
         ensure_delivery_identity(&first, locale_event_id)?;
         let first_offset = required_offset(&first)?;
         let first_raw = first.raw_payload().to_vec();
@@ -271,7 +281,7 @@ async fn run_ack_failure_redelivery(
         .await?;
 
         drop(worker);
-        drop(first_group);
+        first_group.shutdown().await?;
         first_transport.shutdown().await?;
         drop(first_transport);
 
@@ -285,7 +295,11 @@ async fn run_ack_failure_redelivery(
                 .await?,
         );
 
-        let redelivered = receive_event(&restarted_group).await?;
+        let redelivered = receive_event(
+            &restarted_group,
+            "locale refresh after failed ACK and restart",
+        )
+        .await?;
         ensure_delivery_identity(&redelivered, locale_event_id)?;
         if required_offset(&redelivered)? != first_offset {
             return Err(invalid_data(
@@ -325,7 +339,7 @@ async fn run_ack_failure_redelivery(
         )
         .await?;
 
-        let variant = receive_event(&restarted_group).await?;
+        let variant = receive_event(&restarted_group, "variant refresh after locale ACK").await?;
         ensure_delivery_identity(&variant, variant_event_id)?;
         let variant_offset = required_offset(&variant)?;
         if variant_offset <= first_offset {
@@ -365,6 +379,7 @@ async fn run_ack_failure_redelivery(
         )
         .await?;
 
+        restarted_group.shutdown().await?;
         restarted_transport.shutdown().await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
     }
@@ -403,7 +418,8 @@ async fn run_behind_source_redelivery(
             .publish_contract(locale_envelope(event_id, required_version)?)
             .await?;
 
-        let first = receive_event(&first_group).await?;
+        let first =
+            receive_event(&first_group, "locale refresh while the source is behind").await?;
         ensure_delivery_identity(&first, event_id)?;
         let first_offset = required_offset(&first)?;
         let first_raw = first.raw_payload().to_vec();
@@ -431,7 +447,7 @@ async fn run_behind_source_redelivery(
         assert_inbox_absent(&database.mutation, PRODUCT_SOURCE, source.event_id()).await?;
 
         drop(worker);
-        drop(first_group);
+        first_group.shutdown().await?;
         first_transport.shutdown().await?;
         drop(first_transport);
 
@@ -444,7 +460,11 @@ async fn run_behind_source_redelivery(
                 )
                 .await?,
         );
-        let redelivered = receive_event(&restarted_group).await?;
+        let redelivered = receive_event(
+            &restarted_group,
+            "behind-source locale refresh after restart",
+        )
+        .await?;
         ensure_delivery_identity(&redelivered, event_id)?;
         if required_offset(&redelivered)? != first_offset {
             return Err(invalid_data(
@@ -490,7 +510,7 @@ async fn run_behind_source_redelivery(
         assert_applied_inbox_once(&database.mutation, PRODUCT_SOURCE, current.event_id()).await?;
 
         drop(worker);
-        drop(restarted_group);
+        restarted_group.shutdown().await?;
         restarted_transport.shutdown().await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
     }
@@ -583,11 +603,12 @@ fn variant_envelope(event_id: Uuid, source_version: u64) -> TestResult<ContractE
 
 async fn receive_event(
     group: &PersistentContractConsumerGroup,
+    expected: &str,
 ) -> TestResult<ConsumedContractEvent> {
     let delivery = timeout(RECEIVE_TIMEOUT, group.receive_delivery())
         .await
-        .map_err(|_| invalid_data("timed out waiting for Product Index refresh Iggy delivery"))??
-        .ok_or_else(|| invalid_data("Product Index refresh Iggy cursor ended before delivery"))?;
+        .map_err(|_| invalid_data(format!("timed out waiting for {expected}")))??
+        .ok_or_else(|| invalid_data(format!("Iggy cursor ended before {expected}")))?;
     match delivery {
         PersistentContractDelivery::Event(consumed) => Ok(*consumed),
         PersistentContractDelivery::DecodeFailure(failure) => Err(invalid_data(format!(
@@ -847,6 +868,7 @@ impl ExternalIggyInputs {
                 ),
                 domain_partitions: 1,
                 replication_factor: 1,
+                ..TopologyConfig::default()
             },
             ..IggyConfig::default()
         }

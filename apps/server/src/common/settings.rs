@@ -560,6 +560,8 @@ pub struct RateLimitSettings {
     pub oauth_requests_per_minute: u32,
     #[serde(default = "default_oauth_burst")]
     pub oauth_burst: u32,
+    /// Charge an additional verified bearer-derived scope after the mandatory
+    /// IP budget (except in the IP-only Auth namespace).
     #[serde(default = "default_trusted_auth_dimensions")]
     pub trusted_auth_dimensions: bool,
 }
@@ -686,7 +688,7 @@ impl TenantSettings {
 
 pub use rustok_build::BuildRuntimeMode as RuntimeHostMode;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RequestTrustSettings {
     #[serde(default)]
     pub forwarded_headers_mode: ForwardedHeadersMode,
@@ -896,11 +898,12 @@ impl RustokSettings {
         parsed.email.smtp.host = parsed.email.smtp.host.trim().to_string();
         parsed.email.smtp.username = parsed.email.smtp.username.trim().to_string();
 
-        if let Ok(raw_profile) = std::env::var("RUSTOK_EVENT_DELIVERY_PROFILE") {
+        if let Some(raw_profile) = read_optional_environment_value("RUSTOK_EVENT_DELIVERY_PROFILE")?
+        {
             parsed.events.delivery_profile = parse_event_delivery_profile(&raw_profile)?;
         }
 
-        if let Ok(raw_host_mode) = std::env::var("RUSTOK_RUNTIME_HOST_MODE") {
+        if let Some(raw_host_mode) = read_optional_environment_value("RUSTOK_RUNTIME_HOST_MODE")? {
             parsed.runtime.host_mode = parse_runtime_host_mode(&raw_host_mode)?;
         }
 
@@ -1206,6 +1209,20 @@ impl RuntimeSettings {
         self.host_mode == RuntimeHostMode::StorefrontSsr
     }
 
+    /// Whether this host publishes the request-serving application surfaces.
+    ///
+    /// Worker and registry-only processes intentionally do not compose HTTP
+    /// application routes or GraphQL-owned cache services.
+    pub fn serves_http(&self) -> bool {
+        matches!(
+            self.host_mode,
+            RuntimeHostMode::Full
+                | RuntimeHostMode::Api
+                | RuntimeHostMode::AdminSsr
+                | RuntimeHostMode::StorefrontSsr
+        )
+    }
+
     pub fn runs_background_workers(&self) -> bool {
         matches!(
             self.host_mode,
@@ -1476,16 +1493,23 @@ fn settings_validation_error(message: impl Into<String>) -> serde_json::Error {
     ))
 }
 
-fn read_email_environment_value(
+fn optional_environment_value_from(
     name: &str,
+    value: std::result::Result<String, std::env::VarError>,
 ) -> Result<Option<String>, serde_json::Error> {
-    match std::env::var(name) {
+    match value {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => Err(settings_validation_error(format!(
             "{name} must be valid UTF-8"
         ))),
     }
+}
+
+pub(crate) fn read_optional_environment_value(
+    name: &str,
+) -> Result<Option<String>, serde_json::Error> {
+    optional_environment_value_from(name, std::env::var(name))
 }
 
 fn parse_email_environment_bool(name: &str, value: &str) -> Result<bool, serde_json::Error> {
@@ -1498,13 +1522,11 @@ fn parse_email_environment_bool(name: &str, value: &str) -> Result<bool, serde_j
     }
 }
 
-fn apply_email_environment_overrides(
-    email: &mut EmailSettings,
-) -> Result<(), serde_json::Error> {
-    if let Some(value) = read_email_environment_value("EMAIL_ENABLED")? {
+fn apply_email_environment_overrides(email: &mut EmailSettings) -> Result<(), serde_json::Error> {
+    if let Some(value) = read_optional_environment_value("EMAIL_ENABLED")? {
         email.enabled = parse_email_environment_bool("EMAIL_ENABLED", &value)?;
     }
-    if let Some(value) = read_email_environment_value("EMAIL_PROVIDER")? {
+    if let Some(value) = read_optional_environment_value("EMAIL_PROVIDER")? {
         email.provider = match value.trim().to_ascii_lowercase().as_str() {
             "smtp" => EmailProvider::Smtp,
             "none" => EmailProvider::None,
@@ -1515,28 +1537,30 @@ fn apply_email_environment_overrides(
             }
         };
     }
-    if let Some(value) = read_email_environment_value("EMAIL_FROM")? {
+    if let Some(value) = read_optional_environment_value("EMAIL_FROM")? {
         email.from = value.trim().to_string();
     }
-    if let Some(value) = read_email_environment_value("RESET_BASE_URL")? {
+    if let Some(value) = read_optional_environment_value("RESET_BASE_URL")? {
         email.reset_base_url = value.trim().to_string();
     }
-    if let Some(value) = read_email_environment_value("SMTP_HOST")? {
+    if let Some(value) = read_optional_environment_value("SMTP_HOST")? {
         email.smtp.host = value.trim().to_string();
     }
-    if let Some(value) = read_email_environment_value("SMTP_PORT")? {
+    if let Some(value) = read_optional_environment_value("SMTP_PORT")? {
         let port = value.trim().parse::<u16>().map_err(|_| {
             settings_validation_error("SMTP_PORT must be an integer from 1 through 65535")
         })?;
         if port == 0 {
-            return Err(settings_validation_error("SMTP_PORT must be greater than zero"));
+            return Err(settings_validation_error(
+                "SMTP_PORT must be greater than zero",
+            ));
         }
         email.smtp.port = port;
     }
-    if let Some(value) = read_email_environment_value("SMTP_USERNAME")? {
+    if let Some(value) = read_optional_environment_value("SMTP_USERNAME")? {
         email.smtp.username = value.trim().to_string();
     }
-    if let Some(value) = read_email_environment_value("SMTP_PASSWORD")? {
+    if let Some(value) = read_optional_environment_value("SMTP_PASSWORD")? {
         email.smtp.password = value;
     }
     Ok(())
@@ -1622,7 +1646,10 @@ fn validate_email_settings(
             "rustok.email.from must contain a sender address with a domain",
         ));
     };
-    let sender_domain = sender_domain.trim().trim_end_matches('>').trim_end_matches('.');
+    let sender_domain = sender_domain
+        .trim()
+        .trim_end_matches('>')
+        .trim_end_matches('.');
     if sender_domain.is_empty() {
         return Err(settings_validation_error(
             "rustok.email.from must contain a sender address with a domain",
@@ -1699,19 +1726,14 @@ fn normalize_environment_value(
     match value {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            Err(format!("{key} must be valid UTF-8"))
-        }
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{key} must be valid UTF-8")),
     }
 }
 
 pub(crate) fn resolve_environment_name() -> Result<String, String> {
     let mut values = Vec::with_capacity(3);
     for key in ["RUSTOK_ENV", "RUST_ENV", "APP_ENV"] {
-        values.push((
-            key,
-            normalize_environment_value(key, std::env::var(key))?,
-        ));
+        values.push((key, normalize_environment_value(key, std::env::var(key))?));
     }
     resolve_environment_from(values)
 }
@@ -2168,7 +2190,10 @@ mod tests {
         assert!(settings.email.enabled);
         assert_eq!(settings.email.provider, EmailProvider::Smtp);
         assert_eq!(settings.email.from, "no-reply@dev.internal");
-        assert_eq!(settings.email.reset_base_url, "http://localhost:3000/reset-password");
+        assert_eq!(
+            settings.email.reset_base_url,
+            "http://localhost:3000/reset-password"
+        );
         assert_eq!(settings.email.smtp.host, "smtp.dev.internal");
         assert_eq!(settings.email.smtp.port, 2525);
         assert_eq!(settings.email.smtp.username, "mailer");
@@ -2201,8 +2226,8 @@ mod tests {
         }
         {
             let _port = EnvVarGuard::set("SMTP_PORT", "0");
-            let error = RustokSettings::from_settings(&None)
-                .expect_err("zero SMTP port must be rejected");
+            let error =
+                RustokSettings::from_settings(&None).expect_err("zero SMTP port must be rejected");
             assert!(error.to_string().contains("SMTP_PORT"));
         }
     }
@@ -2233,9 +2258,14 @@ mod tests {
                 }
             }
         });
-        let error = RustokSettings::from_settings(&Some(raw))
-            .expect_err("whitespace-only SMTP credentials must not be treated as unauthenticated relay");
-        assert!(error.to_string().contains("must either both be set or both be empty"));
+        let error = RustokSettings::from_settings(&Some(raw)).expect_err(
+            "whitespace-only SMTP credentials must not be treated as unauthenticated relay",
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("must either both be set or both be empty")
+        );
     }
 
     #[test]
@@ -2764,6 +2794,24 @@ mod tests {
     }
 
     #[test]
+    fn http_serving_predicate_excludes_non_serving_host_modes() {
+        for (host_mode, expected) in [
+            (RuntimeHostMode::Full, true),
+            (RuntimeHostMode::Api, true),
+            (RuntimeHostMode::AdminSsr, true),
+            (RuntimeHostMode::StorefrontSsr, true),
+            (RuntimeHostMode::Worker, false),
+            (RuntimeHostMode::RegistryOnly, false),
+        ] {
+            let settings = RuntimeSettings {
+                host_mode,
+                ..RuntimeSettings::default()
+            };
+            assert_eq!(settings.serves_http(), expected, "{host_mode:?}");
+        }
+    }
+
+    #[test]
     fn parses_worker_runtime_host_mode() {
         let _guard = env_lock().lock().expect("env lock poisoned");
         let _env_guard = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
@@ -2956,10 +3004,34 @@ mod tests {
         );
     }
     #[test]
+    fn optional_environment_values_reject_non_unicode_values() {
+        let error = super::optional_environment_value_from(
+            "RUSTOK_RUNTIME_HOST_MODE",
+            Err(std::env::VarError::NotUnicode(std::ffi::OsString::from(
+                "invalid",
+            ))),
+        )
+        .expect_err("non-Unicode runtime configuration must fail closed");
+        assert!(error.to_string().contains("RUSTOK_RUNTIME_HOST_MODE"));
+        assert!(error.to_string().contains("valid UTF-8"));
+
+        assert_eq!(
+            super::optional_environment_value_from(
+                "RUSTOK_RUNTIME_HOST_MODE",
+                Err(std::env::VarError::NotPresent),
+            )
+            .expect("missing optional setting"),
+            None
+        );
+    }
+
+    #[test]
     fn non_unicode_environment_alias_is_rejected_instead_of_ignored() {
         let error = super::normalize_environment_value(
             "RUSTOK_ENV",
-            Err(std::env::VarError::NotUnicode(std::ffi::OsString::from("invalid"))),
+            Err(std::env::VarError::NotUnicode(std::ffi::OsString::from(
+                "invalid",
+            ))),
         )
         .expect_err("non-Unicode environment selectors must fail closed");
         assert!(error.contains("RUSTOK_ENV"));

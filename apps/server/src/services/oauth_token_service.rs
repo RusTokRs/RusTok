@@ -4,7 +4,8 @@ use rustok_api::context::scope_matches;
 use rustok_auth::{AuthRefreshRetryKey, OauthAccessTokenInput, TokenRequest, TokenResponse};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait, TryIntoModel,
+    sea_query::{Expr, LockBehavior, LockType},
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -81,6 +82,20 @@ impl OAuthTokenProtocolError {
         )
     }
 
+    /// A failed verifier execution is not a negative credential match.
+    /// Token exchange and RFC 7009 revocation share this protocol mapping.
+    pub(crate) fn client_secret_verification_failed(error: crate::error::Error) -> Self {
+        if auth::is_credential_work_unavailable(&error) {
+            Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                "Credential processing is temporarily unavailable",
+            )
+        } else {
+            Self::server_error("Client credential verification failed")
+        }
+    }
+
     fn new(status: StatusCode, error: &'static str, description: impl Into<String>) -> Self {
         Self {
             status,
@@ -109,6 +124,19 @@ fn check_application_clock() -> Result<(), OAuthTokenProtocolError> {
     rustok_auth::application_clock::check_local().map_err(|_| {
         OAuthTokenProtocolError::server_error("OAuth application database clock unavailable")
     })
+}
+
+/// Keep all OAuth grant and replay settlement failures on the same
+/// protocol boundary; the original database error is never retry advice.
+async fn commit_oauth_transaction(
+    tx: sea_orm::DatabaseTransaction,
+    operation: &'static str,
+) -> Result<(), OAuthTokenProtocolError> {
+    crate::services::auth_lifecycle::commit_auth_transaction(tx, operation)
+        .await
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
+        })
 }
 
 pub struct OAuthTokenService;
@@ -151,7 +179,7 @@ impl OAuthTokenService {
             runtime.runtime_ctx().settings().features.email_verification;
         let app = resolve_client(db, tenant_id, request).await?;
 
-        let (prepared, scopes) = match request.grant_type.as_str() {
+        let (prepared, scopes, recovery) = match request.grant_type.as_str() {
             CLIENT_CREDENTIALS_GRANT => {
                 require_grant(&app, CLIENT_CREDENTIALS_GRANT)?;
                 authenticate_client(&app, request, true).await?;
@@ -160,23 +188,21 @@ impl OAuthTokenService {
                         "Failed to begin client-credentials exchange",
                     )
                 })?;
-                let current_app = lock_active_oauth_app(&tx, app.id, tenant_id).await?;
+                let current_app = lock_issuance_oauth_app(&tx, app.id, tenant_id).await?;
                 ensure_authenticated_client_unchanged(&app, &current_app)?;
                 require_grant(&current_app, CLIENT_CREDENTIALS_GRANT)?;
                 let scopes = validate_requested_scopes(&current_app, request.scope.as_deref())?;
                 verify_application_clock(&tx, &clock).await?;
                 let prepared = prepare_service_access_token(&current_app, auth_config, &scopes)?;
-                validate_prepared_deadlines(&prepared, clock()?, None)?;
+                let now = clock()?;
+                validate_prepared_deadlines(&prepared, now, None)?;
+                record_exchange_usage(&tx, &current_app, now).await?;
                 persist_prepared_tokens(&tx, &prepared).await?;
                 let now = verify_application_clock(&tx, &clock).await?;
                 validate_prepared_deadlines(&prepared, now, None)?;
-                tx.commit().await.map_err(|_| {
-                    OAuthTokenProtocolError::server_error(
-                        "Failed to commit client-credentials exchange",
-                    )
-                })?;
+                commit_oauth_transaction(tx, "oauth_client_credentials").await?;
 
-                (prepared, scopes)
+                (prepared, scopes, None)
             }
             AUTHORIZATION_CODE_GRANT => {
                 require_grant(&app, AUTHORIZATION_CODE_GRANT)?;
@@ -224,7 +250,7 @@ impl OAuthTokenService {
                     &clock,
                 )
                 .await?;
-                (prepared, scopes)
+                (prepared, scopes, None)
             }
             REFRESH_TOKEN_GRANT => {
                 require_grant(&app, REFRESH_TOKEN_GRANT)?;
@@ -291,16 +317,7 @@ impl OAuthTokenService {
                     &clock,
                 )
                 .await?;
-                if let Some(window) = recovery {
-                    check_application_clock()?;
-                    prepared.ensure_publishable_signature(auth_config)?;
-                    let now = clock()?;
-                    window.ensure_live(now)?;
-                    let response = prepared.into_response(&scopes, now)?;
-                    // Recovery is not another rotation; do not extend deadlines.
-                    return Ok(response);
-                }
-                (prepared, scopes)
+                (prepared, scopes, recovery)
             }
             other => {
                 return Err(OAuthTokenProtocolError::unsupported_grant(format!(
@@ -309,16 +326,20 @@ impl OAuthTokenService {
             }
         };
 
-        if let Err(error) = OAuthAppService::touch_last_used_scoped(db, app.tenant_id, app.id).await
-        {
-            tracing::warn!(app_id = %app.id, tenant_id = %app.tenant_id, error = %error, "Failed to update OAuth app usage timestamp");
-        }
-
-        // Usage telemetry is asynchronous: calculate the lifetime only
-        // after it finishes, not from the pre-telemetry response.
+        // A confirmed issuance commit does not establish that the credential
+        // is still current. Observe a fresh coherent read-only snapshot;
+        // never retry, compensate, or classify a publication failure as replay.
+        revalidate_oauth_publication(
+            db, &app, &prepared, recovery.as_ref(), require_email_verification, &clock,
+        )
+        .await?;
         check_application_clock()?;
         prepared.ensure_publishable_signature(auth_config)?;
-        prepared.into_response(&scopes, clock()?)
+        let now = clock()?;
+        if let Some(window) = recovery {
+            window.ensure_live(now)?;
+        }
+        prepared.into_response(&scopes, now)
     }
 }
 
@@ -383,12 +404,7 @@ fn require_grant(
     app: &oauth_apps::Model,
     grant_type: &'static str,
 ) -> Result<(), OAuthTokenProtocolError> {
-    let incompatible_app_type = (app.app_type == "service"
-        && (grant_type == AUTHORIZATION_CODE_GRANT || grant_type == REFRESH_TOKEN_GRANT))
-        || (matches!(app.app_type.as_str(), "mobile" | "third_party")
-            && grant_type == CLIENT_CREDENTIALS_GRANT);
-
-    if app.supports_grant_type(grant_type) && !incompatible_app_type {
+    if app.supports_grant_type(grant_type) {
         Ok(())
     } else {
         Err(OAuthTokenProtocolError::unauthorized_client(format!(
@@ -426,7 +442,7 @@ async fn authenticate_client(
     let valid =
         OAuthAppService::verify_client_secret_async(secret.to_string(), secret_hash.to_string())
             .await
-            .map_err(|_| OAuthTokenProtocolError::invalid_client("Invalid client credentials"))?;
+            .map_err(OAuthTokenProtocolError::client_secret_verification_failed)?;
 
     if valid {
         Ok(())
@@ -543,7 +559,7 @@ async fn validate_authorization_code(
         ));
     }
     if code.used_at.is_some() {
-        revoke_authorization_code_family(db, app, &code).await?;
+        revoke_authorization_code_family(db, app, &code, clock).await?;
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Authorization code is invalid, expired, or already used",
         ));
@@ -662,9 +678,16 @@ async fn validate_token_consent_generation<C: ConnectionTrait>(
         OAuthTokenProtocolError::invalid_grant("Refresh token has no associated user")
     })?;
     if !OAuthConsents::matches_consumed_code_generation(
-        db, token.authorization_code_id, consent_id, token.app_id,
-        user_id, token.tenant_id,
-    ).await.map_err(|_| OAuthTokenProtocolError::server_error("Failed to validate consent generation"))? {
+        db,
+        token.authorization_code_id,
+        consent_id,
+        token.app_id,
+        user_id,
+        token.tenant_id,
+    )
+    .await
+    .map_err(|_| OAuthTokenProtocolError::server_error("Failed to validate consent generation"))?
+    {
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Refresh token belongs to a different or unbound consent generation",
         ));
@@ -889,36 +912,45 @@ where
     })
 }
 
-/// Rotation is serialized by the app/subject mutation fences. Reject a
-/// forked family before consuming anything; choosing one branch would hide
-/// inconsistent durable state and allow the other branch to survive.
-async fn ensure_single_live_refresh<C>(
+/// Rotation is serialized by the app/subject mutation fences. Match the
+/// database's family-wide uniqueness rule, including expired but unrevoked
+/// rows. A live predecessor/successor must be the exact sole family head;
+/// a revoked predecessor may have no head (or one matching its lineage).
+async fn ensure_single_unrevoked_refresh<C>(
     db: &C,
     current: &oauth_tokens::Model,
-    family: &RefreshTokenFamily,
-    now: chrono::DateTime<Utc>,
+    family_id: Uuid,
 ) -> Result<(), OAuthTokenProtocolError>
 where
     C: ConnectionTrait,
 {
-    let live = OAuthTokens::find()
-        .filter(oauth_tokens::Column::AppId.eq(current.app_id))
-        .filter(oauth_tokens::Column::TenantId.eq(current.tenant_id))
-        .filter(oauth_tokens::Column::UserId.eq(current.user_id))
-        .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
+    let heads = OAuthTokens::find()
+        .filter(oauth_tokens::Column::FamilyId.eq(family_id))
         .filter(oauth_tokens::Column::TokenKind.eq(oauth_tokens::TOKEN_KIND_REFRESH))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
-        .filter(oauth_tokens::Column::ExpiresAt.gt(now))
-        .filter(oauth_tokens::Column::FamilyId.eq(family.family_id))
         .limit(2)
         .all(db)
         .await
         .map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to validate OAuth refresh lineage")
         })?;
-    if live.len() > 1 {
+    if heads.len() > 1 {
         return Err(OAuthTokenProtocolError::invalid_grant(
-            "Refresh token family has multiple live branches",
+            "Refresh token family has multiple unrevoked branches",
+        ));
+    }
+    let head = heads.first();
+    if head.is_some_and(|head| {
+        head.app_id != current.app_id
+            || head.tenant_id != current.tenant_id
+            || head.user_id != current.user_id
+            || head.grant_type != AUTHORIZATION_CODE_GRANT
+            || head.authorization_code_id != current.authorization_code_id
+            || head.consent_granted_at != current.consent_granted_at
+    }) || (current.revoked_at.is_none() && head != Some(current))
+    {
+        return Err(OAuthTokenProtocolError::invalid_grant(
+            "Refresh token family head changed or is inconsistent",
         ));
     }
     Ok(())
@@ -933,7 +965,7 @@ async fn detect_oauth_refresh_reuse(
     tenant_id: Uuid,
     token_hash: &str,
     clock: &OAuthClock<'_>,
-) -> Result<(), OAuthTokenProtocolError> {
+) -> Result<bool, OAuthTokenProtocolError> {
     let app_id = authenticated_app.id;
     // Reject unknown tokens without taking an app mutation lock. A recognized
     // revoked token needs a second authoritative read after that lock; the
@@ -952,7 +984,7 @@ async fn detect_oauth_refresh_reuse(
             OAuthTokenProtocolError::server_error("Failed to check refresh-token reuse")
         })?;
     let Some(candidate) = candidate else {
-        return Ok(());
+        return Ok(false);
     };
 
     // Token issuance and refresh rotation both acquire the app row first.
@@ -985,7 +1017,7 @@ async fn detect_oauth_refresh_reuse(
         tx.rollback().await.map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to finish refresh-token reuse check")
         })?;
-        return Ok(());
+        return Ok(false);
     };
     let now = verify_application_clock(&tx, clock).await?;
     // A rotation recorded in the future is not elapsed-grace evidence.
@@ -1001,7 +1033,7 @@ async fn detect_oauth_refresh_reuse(
         tx.rollback().await.map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to finish refresh-token reuse check")
         })?;
-        return Ok(());
+        return Ok(false);
     }
 
     let family_id = stale.family_id;
@@ -1015,16 +1047,16 @@ async fn detect_oauth_refresh_reuse(
         "OAuth refresh token reuse detected; revoking token family"
     );
 
-    let result = OAuthTokens::update_many()
-        .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
-        .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now))
-        .filter(oauth_tokens::Column::AppId.eq(app_id))
-        .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
-        .filter(oauth_tokens::Column::UserId.eq(user_id))
-        .filter(oauth_tokens::Column::RevokedAt.is_null())
-        .filter(oauth_tokens::Column::FamilyId.eq(family_id))
-        .exec(&tx)
-        .await;
+    let result = revoke_oauth_token_scope_in_tx(
+        &tx,
+        sea_orm::Condition::all()
+            .add(oauth_tokens::Column::AppId.eq(app_id))
+            .add(oauth_tokens::Column::TenantId.eq(tenant_id))
+            .add(oauth_tokens::Column::UserId.eq(user_id))
+            .add(oauth_tokens::Column::FamilyId.eq(family_id)),
+        now,
+    )
+    .await;
     if let Err(error) = result {
         tracing::error!(
             %error,
@@ -1040,11 +1072,8 @@ async fn detect_oauth_refresh_reuse(
         ));
     }
     verify_application_clock(&tx, clock).await?;
-    tx.commit().await.map_err(|error| {
-        tracing::error!(%error, family_id = %family_id, "Failed to commit OAuth refresh replay revocation");
-        OAuthTokenProtocolError::server_error("Failed to commit refresh-token reuse revocation")
-    })?;
-    Ok(())
+    commit_oauth_transaction(tx, "oauth_refresh_replay_revocation").await?;
+    Ok(true)
 }
 
 /// Revoke the delegated token lineage issued from one authorization code.
@@ -1056,11 +1085,13 @@ async fn revoke_authorization_code_family(
     db: &DatabaseConnection,
     authenticated_app: &oauth_apps::Model,
     code: &oauth_codes::Model,
-) -> Result<(), OAuthTokenProtocolError> {
+    clock: &OAuthClock<'_>,
+) -> Result<bool, OAuthTokenProtocolError> {
     // A replayed authorization code can be observed outside the exchange
     // transaction. Revoke its lineage under the same app-row fence used by
-    // code exchange and refresh issuance, then commit the revocation before
-    // returning invalid_grant to the caller.
+    // code exchange and refresh issuance. This security-only path deliberately
+    // does not require an active tenant: a tenant deactivation racing a
+    // preflight must not suppress replay invalidation.
     let tx = db.begin().await.map_err(|_| {
         OAuthTokenProtocolError::server_error(
             "Failed to begin authorization-code replay revocation",
@@ -1069,7 +1100,41 @@ async fn revoke_authorization_code_family(
     let locked_app = lock_active_oauth_app(&tx, code.app_id, code.tenant_id).await?;
     ensure_authenticated_client_unchanged(authenticated_app, &locked_app)?;
     require_grant(&locked_app, AUTHORIZATION_CODE_GRANT)?;
-    if let Err(error) = revoke_authorization_code_family_in_tx(&tx, code).await {
+
+    // The preflight code is only a locator. Re-read its terminal state after
+    // the app fence so a concurrent exchange that won while this request was
+    // waiting is also recognized, while an unused code is never revoked.
+    let stored = oauth_codes::Entity::find_by_id(code.id)
+        .filter(oauth_codes::Column::AppId.eq(code.app_id))
+        .filter(oauth_codes::Column::TenantId.eq(code.tenant_id))
+        .one(&tx)
+        .await
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error(
+                "Failed to recheck authorization-code replay under lock",
+            )
+        })?;
+    let Some(stored) = stored else {
+        tx.rollback().await.map_err(|_| {
+            OAuthTokenProtocolError::server_error(
+                "Failed to finish authorization-code replay check",
+            )
+        })?;
+        return Ok(false);
+    };
+    if stored.code_hash != code.code_hash
+        || stored.user_id != code.user_id
+        || stored.used_at.is_none()
+    {
+        tx.rollback().await.map_err(|_| {
+            OAuthTokenProtocolError::server_error(
+                "Failed to finish authorization-code replay check",
+            )
+        })?;
+        return Ok(false);
+    }
+
+    if let Err(error) = revoke_authorization_code_family_in_tx(&tx, &stored, clock).await {
         tx.rollback().await.map_err(|_| {
             OAuthTokenProtocolError::server_error(
                 "Failed to roll back authorization-code replay revocation",
@@ -1077,70 +1142,174 @@ async fn revoke_authorization_code_family(
         })?;
         return Err(error);
     }
-    tx.commit().await.map_err(|_| {
-        OAuthTokenProtocolError::server_error(
-            "Failed to commit authorization-code replay revocation",
-        )
-    })
+    commit_oauth_transaction(tx, "oauth_code_replay_revocation").await?;
+    Ok(true)
 }
 
-async fn revoke_authorization_code_family_in_tx<C>(
-    db: &C,
+async fn revoke_authorization_code_family_in_tx(
+    db: &sea_orm::DatabaseTransaction,
     code: &oauth_codes::Model,
-) -> Result<(), OAuthTokenProtocolError>
-where
-    C: ConnectionTrait,
-{
-    let now = Utc::now();
-    let revoked = OAuthTokens::update_many()
-        .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
-        .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now))
-        .filter(oauth_tokens::Column::AuthorizationCodeId.eq(code.id))
-        .filter(oauth_tokens::Column::AppId.eq(code.app_id))
-        .filter(oauth_tokens::Column::TenantId.eq(code.tenant_id))
-        .filter(oauth_tokens::Column::UserId.eq(code.user_id))
-        .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
-        .filter(oauth_tokens::Column::RevokedAt.is_null())
-        .exec(db)
-        .await
-        .map_err(|_| {
-            OAuthTokenProtocolError::server_error("Failed to revoke replayed authorization code")
-        })?;
+    clock: &OAuthClock<'_>,
+) -> Result<(), OAuthTokenProtocolError> {
+    // Like refresh replay, use corroborated credential time inside the
+    // app fence. A fault before settlement must abort the security mutation.
+    let now = verify_application_clock(db, clock).await?;
+    let revoked = revoke_oauth_token_scope_in_tx(
+        db,
+        sea_orm::Condition::all()
+            .add(oauth_tokens::Column::AuthorizationCodeId.eq(code.id))
+            .add(oauth_tokens::Column::AppId.eq(code.app_id))
+            .add(oauth_tokens::Column::TenantId.eq(code.tenant_id))
+            .add(oauth_tokens::Column::UserId.eq(code.user_id))
+            .add(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT)),
+        now,
+    )
+    .await
+    .map_err(|_| {
+        OAuthTokenProtocolError::server_error("Failed to revoke replayed authorization code")
+    })?;
+    verify_application_clock(db, clock).await?;
     tracing::warn!(
         app_id = %code.app_id,
         tenant_id = %code.tenant_id,
         user_id = %code.user_id,
         authorization_code_id = %code.id,
-        revoked_tokens = revoked.rows_affected,
+        revoked_tokens = revoked,
         "OAuth authorization code replay detected; revoked issued token family"
     );
     Ok(())
 }
 
+/// Revoke an exact token scope while holding the canonical app mutation
+/// fence. Admit and update the same live rows, then verify the terminal
+/// markers of those exact identities. An affected-row count alone cannot
+/// establish the effect of a statement with triggers.
+pub(crate) async fn revoke_oauth_token_scope_in_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    scope: sea_orm::Condition,
+    now: chrono::DateTime<Utc>,
+) -> Result<u64, sea_orm::DbErr> {
+    let live = scope.clone().add(oauth_tokens::Column::RevokedAt.is_null());
+    let query = OAuthTokens::find()
+        .select_only()
+        .column(oauth_tokens::Column::Id)
+        .filter(live.clone())
+        .order_by_asc(oauth_tokens::Column::Id);
+    let admitted: Vec<Uuid> = match tx.get_database_backend() {
+        DbBackend::Postgres => {
+            // A filtered family is not a successful revocation. This setting
+            // denies RLS-filtered statements; it does not bypass policies.
+            tx.execute_unprepared("SET LOCAL row_security = off")
+                .await?;
+            tx.execute_unprepared("LOCK TABLE oauth_tokens IN ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
+            query
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .into_tuple::<Uuid>()
+                .all(tx)
+                .await?
+        }
+        DbBackend::Sqlite => {
+            // The caller has already reserved the SQLite owner write fence.
+            query.into_tuple::<Uuid>().all(tx).await?
+        }
+        _ => {
+            return Err(sea_orm::DbErr::Custom(
+                "unsupported OAuth token revocation database".into(),
+            ));
+        }
+    };
+    let result = OAuthTokens::update_many()
+        .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
+        .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now))
+        .filter(live.clone())
+        .exec(tx)
+        .await?;
+    let inconsistent = || sea_orm::DbErr::Custom(
+        "OAuth token revocation did not settle the admitted scope".into(),
+    );
+    if result.rows_affected != admitted.len() as u64 {
+        return Err(inconsistent());
+    }
+    // Read back bounded batches, avoiding an unbounded IN parameter list.
+    // Use the same timestamp bindings as the write, including the driver's
+    // PostgreSQL timestamp precision. IDs are unique primary keys.
+    for batch in admitted.chunks(256) {
+        let settled = OAuthTokens::find()
+            .select_only()
+            .column(oauth_tokens::Column::Id)
+            .filter(scope.clone())
+            .filter(oauth_tokens::Column::Id.is_in(batch.iter().copied()))
+            .filter(oauth_tokens::Column::RevokedAt.eq(now))
+            .filter(oauth_tokens::Column::UpdatedAt.eq(now))
+            .into_tuple::<Uuid>()
+            .all(tx)
+            .await?;
+        if settled.len() != batch.len() {
+            return Err(inconsistent());
+        }
+    }
+    // Also reject an unexpected surviving or newly introduced live row.
+    if OAuthTokens::find()
+        .select_only()
+        .column(oauth_tokens::Column::Id)
+        .filter(live)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+        .is_some()
+    {
+        return Err(inconsistent());
+    }
+    Ok(result.rows_affected)
+}
 
 /// A broad revocation may intersect another owner (app-wide versus
 /// user-wide). Its caller already holds the corresponding owner mutation
 /// fence. Never acquire a new app after a user: prelock exact credential
 /// rows in stable order without waiting, or abort the entire transaction.
+/// A concrete transaction is mandatory: statement-scoped locks and SET LOCAL
+/// on an autocommit connection cannot protect the subsequent mutations.
 pub(crate) enum BulkOAuthRevocationScope {
     Application(Uuid),
     User(Uuid),
     Consent { app_id: Uuid, user_id: Uuid },
 }
 
-pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
-    db: &C,
+pub(crate) async fn lock_bulk_oauth_credentials(
+    db: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     scope: BulkOAuthRevocationScope,
 ) -> Result<(), sea_orm::DbErr> {
     match db.get_database_backend() {
         DbBackend::Sqlite => return Ok(()),
         DbBackend::Postgres => {}
-        _ => return Err(sea_orm::DbErr::Custom("unsupported OAuth bulk revocation database".into())),
+        _ => {
+            return Err(sea_orm::DbErr::Custom(
+                "unsupported OAuth bulk revocation database".into(),
+            ));
+        }
     }
-    let (scope_predicate, values, token_filter, include_consents): (&str, Vec<sea_orm::Value>, &str, bool) = match scope {
-        BulkOAuthRevocationScope::Application(id) => ("app_id = $2", vec![tenant_id.into(), id.into()], "", true),
-        BulkOAuthRevocationScope::User(id) => ("user_id = $2", vec![tenant_id.into(), id.into()], " AND grant_type = 'authorization_code'", false),
+    // The owner transaction must observe the complete token/code/consent
+    // scope, including rows hidden by a SELECT or UPDATE policy. The local
+    // setting survives until transaction end and makes filtering an error.
+    db.execute_unprepared("SET LOCAL row_security = off")
+        .await?;
+    let (scope_predicate, values, token_filter, include_consents): (
+        &str,
+        Vec<sea_orm::Value>,
+        &str,
+        bool,
+    ) = match scope {
+        BulkOAuthRevocationScope::Application(id) => {
+            ("app_id = $2", vec![tenant_id.into(), id.into()], "", true)
+        }
+        BulkOAuthRevocationScope::User(id) => (
+            "user_id = $2",
+            vec![tenant_id.into(), id.into()],
+            " AND grant_type = 'authorization_code'",
+            false,
+        ),
         BulkOAuthRevocationScope::Consent { app_id, user_id } => (
             "app_id = $2 AND user_id = $3",
             vec![tenant_id.into(), app_id.into(), user_id.into()],
@@ -1155,7 +1324,13 @@ pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
         ("oauth_authorization_codes", "used_at IS NULL".to_owned()),
         ("oauth_consents", "revoked_at IS NULL".to_owned()),
     ] {
-        if table == "oauth_consents" && !include_consents { continue; }
+        if table == "oauth_consents" && !include_consents {
+            continue;
+        }
+        // FOR UPDATE NOWAIT only covers tuple locks. Reserve the relation
+        // mode needed by the subsequent UPDATE, also without waiting.
+        db.execute_unprepared(&format!("LOCK TABLE {table} IN ROW EXCLUSIVE MODE NOWAIT"))
+            .await?;
         db.query_all_raw(sea_orm::Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!("SELECT id FROM {table} WHERE tenant_id = $1 AND {scope_predicate} AND {predicate} ORDER BY id FOR UPDATE NOWAIT"),
@@ -1169,15 +1344,12 @@ pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
 /// credential-change transaction. Registered access rows are revoked here,
 /// and the user's `password_changed_at` epoch remains a second fence at
 /// validation time.
-pub(crate) async fn revoke_user_delegated_tokens_in_tx<C>(
-    db: &C,
+pub(crate) async fn revoke_user_delegated_tokens_in_tx(
+    db: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     user_id: Uuid,
     now: chrono::DateTime<Utc>,
-) -> Result<u64, sea_orm::DbErr>
-where
-    C: ConnectionTrait,
-{
+) -> Result<u64, sea_orm::DbErr> {
     lock_bulk_oauth_credentials(db, tenant_id, BulkOAuthRevocationScope::User(user_id)).await?;
     let revoked = oauth_tokens::Entity::update_many()
         .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
@@ -1195,7 +1367,44 @@ where
         .filter(oauth_codes::Column::UsedAt.is_null())
         .exec(db)
         .await?;
+    verify_user_delegated_revocation_settlement(db, tenant_id, user_id).await?;
     Ok(revoked.rows_affected)
+}
+
+/// Re-observe the previously fenced scope after any later owner writes.
+/// No new mutation lock or credential clock dependency is introduced.
+pub(super) async fn verify_user_delegated_revocation_settlement(
+    db: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), sea_orm::DbErr> {
+    let live_token = oauth_tokens::Entity::find()
+        .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
+        .filter(oauth_tokens::Column::UserId.eq(user_id))
+        .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
+        .filter(oauth_tokens::Column::RevokedAt.is_null())
+        .select_only()
+        .column(oauth_tokens::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(db)
+        .await?
+        .is_some();
+    let unused_code = oauth_codes::Entity::find()
+        .filter(oauth_codes::Column::TenantId.eq(tenant_id))
+        .filter(oauth_codes::Column::UserId.eq(user_id))
+        .filter(oauth_codes::Column::UsedAt.is_null())
+        .select_only()
+        .column(oauth_codes::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(db)
+        .await?
+        .is_some();
+    if live_token || unused_code {
+        return Err(sea_orm::DbErr::Custom(
+            "delegated credential revocation left an outstanding credential".into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn validate_active_subject_and_consent(
@@ -1204,8 +1413,14 @@ async fn validate_active_subject_and_consent(
     tenant_id: Uuid,
     user_id: Uuid,
     scopes: &[String],
-) -> Result<(users::Model, Option<sea_orm::prelude::DateTimeWithTimeZone>, Option<Uuid>), OAuthTokenProtocolError>
-{
+) -> Result<
+    (
+        users::Model,
+        Option<sea_orm::prelude::DateTimeWithTimeZone>,
+        Option<Uuid>,
+    ),
+    OAuthTokenProtocolError,
+> {
     let user = Users::find_by_id(user_id)
         .filter(users::Column::TenantId.eq(tenant_id))
         .one(db)
@@ -1275,6 +1490,25 @@ where
     }
 
     Ok(Some(consent.id))
+}
+
+/// Credential birth/rotation must fence the active tenant before the client.
+/// Security-only replay revocations use the app fence separately so that an
+/// inactive tenant cannot prevent invalidation of a compromised family.
+async fn lock_issuance_oauth_app(
+    tx: &sea_orm::DatabaseTransaction,
+    app_id: Uuid,
+    tenant_id: Uuid,
+) -> Result<oauth_apps::Model, OAuthTokenProtocolError> {
+    let active = crate::services::auth_invite::lock_active_auth_tenant(tx, tenant_id)
+        .await
+        .map_err(|_| OAuthTokenProtocolError::server_error("Failed to lock OAuth tenant"))?;
+    if !active {
+        return Err(OAuthTokenProtocolError::invalid_client(
+            "OAuth client is unavailable",
+        ));
+    }
+    lock_active_oauth_app(tx, app_id, tenant_id).await
 }
 
 async fn lock_active_oauth_app<C>(
@@ -1565,6 +1799,17 @@ async fn prepare_user_tokens(
     })
 }
 
+async fn record_exchange_usage(
+    tx: &sea_orm::DatabaseTransaction,
+    app: &oauth_apps::Model,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), OAuthTokenProtocolError> {
+    let used_at = oauth_persisted_timestamp(tx.get_database_backend(), now.into())?;
+    OAuthAppService::record_exchange_usage(tx, app, used_at)
+        .await
+        .map_err(|_| OAuthTokenProtocolError::server_error("OAuth usage settlement unavailable"))
+}
+
 async fn commit_authorization_code_exchange(
     db: &DatabaseConnection,
     authenticated_app: &oauth_apps::Model,
@@ -1576,7 +1821,32 @@ async fn commit_authorization_code_exchange(
     let tx = db.begin().await.map_err(|_| {
         OAuthTokenProtocolError::server_error("Failed to begin authorization-code exchange")
     })?;
-    let current_app = lock_active_oauth_app(&tx, authenticated_app.id, code.tenant_id).await?;
+    let current_app = match lock_issuance_oauth_app(&tx, authenticated_app.id, code.tenant_id).await
+    {
+        Ok(app) => app,
+        Err(error) => {
+            tx.rollback().await.map_err(|_| {
+                OAuthTokenProtocolError::server_error(
+                    "Failed to roll back rejected authorization-code exchange",
+                )
+            })?;
+            if error.error == "invalid_client" {
+                match revoke_authorization_code_family(db, authenticated_app, code, clock).await {
+                    Ok(true) => {
+                        return Err(OAuthTokenProtocolError::invalid_grant(
+                            "Authorization code is invalid, expired, or already used",
+                        ));
+                    }
+                    Ok(false) => {}
+                    Err(replay_error) if replay_error.error == "server_error" => {
+                        return Err(replay_error);
+                    }
+                    Err(_) => {}
+                }
+            }
+            return Err(error);
+        }
+    };
     ensure_authenticated_client_unchanged(authenticated_app, &current_app)?;
     require_grant(&current_app, AUTHORIZATION_CODE_GRANT)?;
     if prepared.refresh_model.is_some() {
@@ -1633,12 +1903,8 @@ async fn commit_authorization_code_exchange(
             .and_then(|stored| stored.used_at)
             .is_some();
         if used {
-            revoke_authorization_code_family_in_tx(&tx, code).await?;
-            tx.commit().await.map_err(|_| {
-                OAuthTokenProtocolError::server_error(
-                    "Failed to commit authorization-code replay revocation",
-                )
-            })?;
+            revoke_authorization_code_family_in_tx(&tx, code, clock).await?;
+            commit_oauth_transaction(tx, "oauth_code_replay_revocation").await?;
         } else {
             tx.rollback().await.map_err(|_| {
                 OAuthTokenProtocolError::server_error(
@@ -1650,19 +1916,22 @@ async fn commit_authorization_code_exchange(
             "Authorization code is invalid, expired, or already used",
         ));
     }
+    record_exchange_usage(&tx, &current_app, now).await?;
     persist_prepared_tokens(&tx, prepared).await?;
+    verify_consumed_authorization_code(&tx, code, now).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(prepared, now, None)?;
 
-    tx.commit().await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("Failed to commit authorization-code exchange")
-    })
+    commit_oauth_transaction(tx, "oauth_code_exchange").await
 }
 
 #[derive(Debug)]
 struct OAuthRecoveryWindow {
     rotated_at: chrono::DateTime<Utc>,
     deadline: chrono::DateTime<Utc>,
+    // Recovery returns the already committed refresh bearer, not the
+    // transient prepared refresh row with a newly generated ID.
+    successor: oauth_tokens::Model,
 }
 
 impl OAuthRecoveryWindow {
@@ -1738,10 +2007,11 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
             .ok_or_else(invalid)?
             .min(successor.expires_at.with_timezone(&Utc))
             .min(absolute_deadline),
+        successor: successor.clone(),
     };
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
-    ensure_single_live_refresh(db, &successor, family, now).await?;
+    ensure_single_unrevoked_refresh(db, &successor, family.family_id).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -1755,6 +2025,11 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
         .map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to register recovered OAuth access token")
         })?;
+    // The access insert must not change or remove the proven refresh head.
+    // Re-read the exact persisted successor before settling recovery.
+    ensure_single_unrevoked_refresh(db, &successor, family.family_id).await?;
+    verify_prepared_token_row(db, &prepared.access_model).await?;
+    verify_oauth_token_row(db, stale).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -1773,7 +2048,45 @@ async fn commit_refresh_rotation(
     let tx = db.begin().await.map_err(|_| {
         OAuthTokenProtocolError::server_error("Failed to begin refresh-token rotation")
     })?;
-    let current_app = lock_active_oauth_app(&tx, authenticated_app.id, current.tenant_id).await?;
+    let current_app =
+        match lock_issuance_oauth_app(&tx, authenticated_app.id, current.tenant_id).await {
+            Ok(app) => app,
+            Err(error) => {
+                tx.rollback().await.map_err(|_| {
+                    OAuthTokenProtocolError::server_error(
+                        "Failed to roll back rejected refresh-token issuance",
+                    )
+                })?;
+                // Proof-bearing requests reach this function only after
+                // admission of a live predecessor or a rotation in grace.
+                // Losing tenant/client admission cannot turn that request
+                // into a fresh post-grace replay. New presentations are
+                // classified in validate_refresh_token instead.
+                if error.error == "invalid_client" && !allow_recovery {
+                    match detect_oauth_refresh_reuse(
+                        db,
+                        authenticated_app,
+                        current.tenant_id,
+                        &current.token_hash,
+                        clock,
+                    )
+                    .await
+                    {
+                        Ok(true) => {
+                            return Err(OAuthTokenProtocolError::invalid_grant(
+                                "Refresh token is invalid, expired, or already used",
+                            ));
+                        }
+                        Ok(false) => {}
+                        Err(replay_error) if replay_error.error == "server_error" => {
+                            return Err(replay_error);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                return Err(error);
+            }
+        };
     ensure_authenticated_client_unchanged(authenticated_app, &current_app)?;
     require_grant(&current_app, REFRESH_TOKEN_GRANT)?;
     validate_scope_subset(&current_app.scopes_list(), &current.scopes_list())?;
@@ -1835,16 +2148,14 @@ async fn commit_refresh_rotation(
         now,
         Some(refresh_family_deadline(family.created_at)?),
     )?;
-    ensure_single_live_refresh(&tx, &stored, &family, now).await?;
+    ensure_single_unrevoked_refresh(&tx, &stored, family.family_id).await?;
     if stored.revoked_at.is_some() && allow_recovery {
         // Preflight admitted a live predecessor or a rotated one in grace.
         // If the request ages out while waiting, refuse recovery without
         // converting the admitted request into theft evidence. New post-grace
         // presentations are handled by validate_refresh_token at admission.
         let window = recover_refresh_in_tx(&tx, &stored, &family, prepared, clock).await?;
-        tx.commit().await.map_err(|_| {
-            OAuthTokenProtocolError::server_error("Failed to commit OAuth refresh recovery")
-        })?;
+        commit_oauth_transaction(tx, "oauth_refresh_recovery").await?;
         window.ensure_live(clock()?)?;
         return Ok(Some(window));
     }
@@ -1866,6 +2177,7 @@ async fn commit_refresh_rotation(
         .filter(oauth_tokens::Column::TenantId.eq(current.tenant_id))
         .filter(oauth_tokens::Column::TokenKind.eq(oauth_tokens::TOKEN_KIND_REFRESH))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
+        .filter(oauth_tokens::Column::CreatedAt.lte(now))
         .filter(oauth_tokens::Column::ExpiresAt.gt(now))
         .exec(&tx)
         .await
@@ -1874,29 +2186,40 @@ async fn commit_refresh_rotation(
         tx.rollback().await.map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to roll back refresh-token rotation")
         })?;
-        detect_oauth_refresh_reuse(
-            db,
-            authenticated_app,
-            current.tenant_id,
-            &current.token_hash,
-            clock,
-        )
-        .await?;
+        // A lost CAS is not a fresh presentation of a proof-bearing
+        // credential; preserve the admission decision even if grace elapsed.
+        if !allow_recovery {
+            detect_oauth_refresh_reuse(
+                db,
+                authenticated_app,
+                current.tenant_id,
+                &current.token_hash,
+                clock,
+            )
+            .await?;
+        }
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Refresh token is invalid, expired, or already used",
         ));
     }
 
+    record_exchange_usage(&tx, &current_app, now).await?;
     persist_prepared_tokens(&tx, prepared).await?;
+    // A successful CAS is not evidence that the final predecessor row
+    // retained the rotation markers after both replacement inserts.
+    let consumed_at = oauth_persisted_timestamp(tx.get_database_backend(), now.into())?;
+    let mut consumed = stored;
+    consumed.revoked_at = Some(consumed_at);
+    consumed.last_used_at = Some(consumed_at);
+    consumed.updated_at = consumed_at;
+    verify_oauth_token_row(&tx, &consumed).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(
         prepared,
         now,
         Some(refresh_family_deadline(family.created_at)?),
     )?;
-    tx.commit().await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("Failed to commit refresh-token rotation")
-    })?;
+    commit_oauth_transaction(tx, "oauth_refresh_rotation").await?;
     Ok(None)
 }
 
@@ -1925,13 +2248,228 @@ where
     Ok(consumed.rows_affected == 1)
 }
 
-async fn persist_prepared_tokens<C>(
-    db: &C,
+// PostgreSQL stores timestamp-with-time-zone values at microsecond precision.
+// Normalize only newly supplied timestamps, never relax the equality check
+// for a row read from the database. SQLite preserves the supplied precision.
+fn oauth_persisted_timestamp(
+    backend: DbBackend,
+    value: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<chrono::DateTime<chrono::FixedOffset>, OAuthTokenProtocolError> {
+    match backend {
+        DbBackend::Postgres => {
+            chrono::DateTime::<Utc>::from_timestamp_micros(value.timestamp_micros())
+                .map(|at| at.fixed_offset())
+                .ok_or_else(|| {
+                    OAuthTokenProtocolError::server_error("Invalid OAuth settlement timestamp")
+                })
+        }
+        DbBackend::Sqlite => Ok(value),
+        _ => Err(OAuthTokenProtocolError::server_error(
+            "Unsupported OAuth settlement database",
+        )),
+    }
+}
+
+async fn verify_oauth_token_row(
+    db: &impl ConnectionTrait,
+    expected: &oauth_tokens::Model,
+) -> Result<(), OAuthTokenProtocolError> {
+    let stored = OAuthTokens::find_by_id(expected.id)
+        .filter(oauth_tokens::Column::AppId.eq(expected.app_id))
+        .filter(oauth_tokens::Column::TenantId.eq(expected.tenant_id))
+        .one(db)
+        .await
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("Failed to verify OAuth token settlement")
+        })?;
+    if stored.as_ref() != Some(expected) {
+        return Err(OAuthTokenProtocolError::server_error(
+            "Persisted OAuth token differs from expected settlement",
+        ));
+    }
+    Ok(())
+}
+
+fn expected_prepared_token_row(
+    backend: DbBackend,
+    prepared: &oauth_tokens::ActiveModel,
+) -> Result<oauth_tokens::Model, OAuthTokenProtocolError> {
+    let mut expected: oauth_tokens::Model = prepared.clone().try_into_model().map_err(|_| {
+        OAuthTokenProtocolError::server_error("Incomplete prepared OAuth token settlement")
+    })?;
+    expected.created_at = oauth_persisted_timestamp(backend, expected.created_at)?;
+    expected.updated_at = oauth_persisted_timestamp(backend, expected.updated_at)?;
+    expected.expires_at = oauth_persisted_timestamp(backend, expected.expires_at)?;
+    Ok(expected)
+}
+
+async fn verify_prepared_token_row(
+    db: &impl ConnectionTrait,
+    prepared: &oauth_tokens::ActiveModel,
+) -> Result<(), OAuthTokenProtocolError> {
+    let expected = expected_prepared_token_row(db.get_database_backend(), prepared)?;
+    verify_oauth_token_row(db, &expected).await
+}
+
+/// A single transaction snapshot brackets every post-commit authority read.
+/// This is intentionally read-only, with no row locks or durable clock writes.
+/// Failure withholds a response; it does not undo the already settled grant.
+async fn revalidate_oauth_publication(
+    db: &DatabaseConnection,
+    authenticated_app: &oauth_apps::Model,
     prepared: &PreparedOAuthTokens,
-) -> Result<(), OAuthTokenProtocolError>
-where
-    C: ConnectionTrait,
-{
+    recovery: Option<&OAuthRecoveryWindow>,
+    require_email_verification: bool,
+    clock: &OAuthClock<'_>,
+) -> Result<(), OAuthTokenProtocolError> {
+    use crate::models::tenants;
+    use sea_orm::{AccessMode, IsolationLevel};
+
+    let unavailable = |_| OAuthTokenProtocolError::server_error("OAuth publication state unavailable");
+    let changed = || OAuthTokenProtocolError::invalid_grant("OAuth credential is no longer current");
+    let tx = match db.get_database_backend() {
+        DbBackend::Postgres => db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
+            .await,
+        // SQLite holds its read snapshot for the transaction; no write fence.
+        DbBackend::Sqlite => db.begin().await,
+        _ => return Err(OAuthTokenProtocolError::server_error("Unsupported OAuth publication database")),
+    }
+    .map_err(unavailable)?;
+
+    let tenant = tenants::Entity::find_by_id(authenticated_app.tenant_id)
+        .one(&tx)
+        .await
+        .map_err(unavailable)?
+        .filter(|tenant| tenant.is_active)
+        .ok_or_else(|| OAuthTokenProtocolError::invalid_client("OAuth tenant is unavailable"))?;
+    let app = oauth_apps::Entity::find_by_id(authenticated_app.id)
+        .filter(oauth_apps::Column::TenantId.eq(tenant.id))
+        .one(&tx)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| OAuthTokenProtocolError::invalid_client("OAuth client is unavailable"))?;
+    ensure_authenticated_client_unchanged(authenticated_app, &app)?;
+
+    let access = expected_prepared_token_row(db.get_database_backend(), &prepared.access_model)?;
+    let refresh = match recovery {
+        Some(window) => Some(window.successor.clone()),
+        None => prepared.refresh_model.as_ref()
+            .map(|model| expected_prepared_token_row(db.get_database_backend(), model))
+            .transpose()?,
+    };
+    let scopes = access.decoded_scopes().map_err(|_| changed())?;
+    validate_scope_subset(&app.scopes_list(), &scopes)?;
+    if access.app_id != app.id || access.tenant_id != tenant.id
+        || access.token_kind != oauth_tokens::TOKEN_KIND_ACCESS
+    {
+        return Err(changed());
+    }
+    match access.user_id {
+        Some(user_id) => {
+            require_grant(&app, AUTHORIZATION_CODE_GRANT)?;
+            let user = Users::find_by_id(user_id)
+                .filter(users::Column::TenantId.eq(tenant.id))
+                .one(&tx)
+                .await
+                .map_err(unavailable)?
+                .ok_or_else(changed)?;
+            if !user.is_active()
+                || user.rejects_delegated_token_issued_at(access.created_at.with_timezone(&Utc))
+                || (require_email_verification && !user.is_email_verified())
+            {
+                return Err(changed());
+            }
+            // The same consent scope/epoch and consumed-code checks used
+            // under issuance locks also apply inside this coherent snapshot.
+            let consent_id = validate_locked_oauth_consent(
+                &tx, &app, tenant.id, user_id, &scopes, access.consent_granted_at,
+            ).await?;
+            validate_token_consent_generation(&tx, &access, consent_id).await?;
+        }
+        None => {
+            require_grant(&app, CLIENT_CREDENTIALS_GRANT)?;
+            if refresh.is_some() {
+                return Err(changed());
+            }
+        }
+    }
+
+    for expected in std::iter::once(&access).chain(refresh.iter()) {
+        let stored = OAuthTokens::find_by_id(expected.id)
+            .filter(oauth_tokens::Column::AppId.eq(app.id))
+            .filter(oauth_tokens::Column::TenantId.eq(tenant.id))
+            .one(&tx)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(changed)?;
+        if stored != *expected || stored.revoked_at.is_some() {
+            return Err(changed());
+        }
+    }
+    if let Some(refresh) = &refresh {
+        require_grant(&app, REFRESH_TOKEN_GRANT)?;
+        if refresh.token_kind != oauth_tokens::TOKEN_KIND_REFRESH
+            || refresh.user_id != access.user_id
+            || refresh.app_id != access.app_id
+            || refresh.tenant_id != access.tenant_id
+            || refresh.family_id != access.family_id
+            || refresh.authorization_code_id != access.authorization_code_id
+            || refresh.consent_granted_at != access.consent_granted_at
+            || refresh.scopes != access.scopes
+        {
+            return Err(changed());
+        }
+        ensure_single_unrevoked_refresh(&tx, refresh, refresh.family_id).await?;
+    }
+    // Close the read snapshot before the local publication gates. No
+    // credential or business state was written by this transaction.
+    tx.rollback().await.map_err(unavailable)?;
+    let now = clock()?;
+    validate_prepared_deadlines(prepared, now, None)?;
+    if let Some(refresh) = refresh {
+        if refresh.created_at.with_timezone(&Utc) > now
+            || refresh.expires_at.with_timezone(&Utc) <= now
+        {
+            return Err(changed());
+        }
+    }
+    if let Some(window) = recovery {
+        window.ensure_live(now)?;
+    }
+    Ok(())
+}
+
+async fn verify_consumed_authorization_code(
+    db: &impl ConnectionTrait,
+    code: &oauth_codes::Model,
+    used_at: chrono::DateTime<Utc>,
+) -> Result<(), OAuthTokenProtocolError> {
+    let mut expected = code.clone();
+    expected.used_at = Some(oauth_persisted_timestamp(
+        db.get_database_backend(),
+        used_at.into(),
+    )?);
+    let stored = oauth_codes::Entity::find_by_id(code.id)
+        .filter(oauth_codes::Column::AppId.eq(code.app_id))
+        .filter(oauth_codes::Column::TenantId.eq(code.tenant_id))
+        .one(db)
+        .await
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("Failed to verify authorization code settlement")
+        })?;
+    if stored.as_ref() != Some(&expected) {
+        return Err(OAuthTokenProtocolError::server_error(
+            "Persisted authorization code differs from expected settlement",
+        ));
+    }
+    Ok(())
+}
+
+async fn persist_prepared_tokens(
+    db: &sea_orm::DatabaseTransaction,
+    prepared: &PreparedOAuthTokens,
+) -> Result<(), OAuthTokenProtocolError> {
     // A fresh family must insert its refresh root before its access row.
     // Both writes remain inside the caller's one-shot transaction.
     if let Some(model) = prepared.refresh_model.clone() {
@@ -1945,6 +2483,12 @@ where
         .insert(db)
         .await
         .map_err(|_| OAuthTokenProtocolError::server_error("Failed to persist access token"))?;
+    // Read after both inserts, not from INSERT RETURNING: a later write or
+    // an AFTER trigger may have modified or deleted the earlier row.
+    verify_prepared_token_row(db, &prepared.access_model).await?;
+    if let Some(model) = &prepared.refresh_model {
+        verify_prepared_token_row(db, model).await?;
+    }
     Ok(())
 }
 
@@ -1979,6 +2523,96 @@ mod tests {
 
     fn test_clock() -> Result<chrono::DateTime<Utc>, super::OAuthTokenProtocolError> {
         Ok(Utc::now())
+    }
+
+    #[tokio::test]
+    async fn issuance_rejects_inactive_tenant_before_reading_client() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("SQLite database");
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
+            .await
+            .expect("tenants table");
+        let mut tenant = tenants::ActiveModel::new("Inactive OAuth tenant", "inactive-oauth");
+        tenant.is_active = Set(false);
+        let tenant = tenant.insert(&db).await.expect("tenant");
+
+        // No oauth_apps table: an inactive or missing tenant must fail before
+        // any app lookup or credential write can occur.
+        for tenant_id in [tenant.id, Uuid::new_v4()] {
+            let tx = db.begin().await.expect("begin issuance");
+            let error = super::lock_issuance_oauth_app(&tx, Uuid::new_v4(), tenant_id)
+                .await
+                .expect_err("inactive or missing tenant must reject issuance");
+            assert_eq!(error.error, "invalid_client");
+            tx.rollback().await.expect("rollback issuance");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_issuance_rechecks_tenant_after_concurrent_deactivation() {
+        use sea_orm::{DbBackend, IsolationLevel};
+        use std::time::Duration;
+
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("oauth_tenant_admission_{}", Uuid::new_v4().simple());
+        let tenant_id = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL);
+             INSERT INTO {schema}.tenants VALUES ('{tenant_id}', TRUE)"
+        ))
+        .await
+        .unwrap();
+
+        let deactivation = db.begin().await.unwrap();
+        deactivation
+            .execute_unprepared(&format!(
+                "UPDATE {schema}.tenants SET is_active = FALSE WHERE id = '{tenant_id}'"
+            ))
+            .await
+            .unwrap();
+
+        let worker_db = db.clone();
+        let worker_schema = schema.clone();
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let mut worker = tokio::spawn(async move {
+            let tx = worker_db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}"))
+                .await
+                .unwrap();
+            ready_tx.send(()).unwrap();
+            // No app table in this isolated schema: touching it before the
+            // tenant fence would produce a database error, not invalid_client.
+            let result = super::lock_issuance_oauth_app(&tx, Uuid::new_v4(), tenant_id).await;
+            tx.rollback().await.unwrap();
+            result
+        });
+        ready_rx.await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut worker)
+                .await
+                .is_err()
+        );
+        deactivation.commit().await.unwrap();
+        let error = tokio::time::timeout(Duration::from_secs(5), worker)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.error, "invalid_client");
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -2246,7 +2880,34 @@ mod tests {
                     .await
                     .unwrap()
             );
+            if admissible {
+                super::verify_consumed_authorization_code(&db, &code, now)
+                    .await
+                    .expect("exact code settlement");
+                let mut changed: oauth_codes::ActiveModel = stored.into();
+                changed.used_at = Set(None);
+                changed.update(&db).await.expect("inject lost consumption");
+                let error = super::verify_consumed_authorization_code(&db, &code, now)
+                    .await
+                    .expect_err("missing consumption marker must not settle");
+                assert_eq!(error.error, "server_error");
+            }
         }
+    }
+
+    #[test]
+    fn oauth_settlement_timestamp_matches_database_precision() {
+        let instant = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 123_456_789)
+            .unwrap()
+            .fixed_offset();
+        let postgres = super::oauth_persisted_timestamp(sea_orm::DbBackend::Postgres, instant)
+            .expect("PostgreSQL precision");
+        assert_eq!(postgres.timestamp_subsec_nanos(), 123_456_000);
+        assert_eq!(
+            super::oauth_persisted_timestamp(sea_orm::DbBackend::Sqlite, instant)
+                .expect("SQLite precision"),
+            instant
+        );
     }
 
     #[test]
@@ -2285,16 +2946,25 @@ mod tests {
         let id = Uuid::new_v4();
         let replacement = Uuid::new_v4();
         assert!(super::validate_code_consent_epoch(&code, None, None).is_ok());
-        assert!(super::validate_code_consent_epoch(&code, Some(&older), Some(id)).is_err(),
-            "legacy unbound code cannot adopt a consent");
+        assert!(
+            super::validate_code_consent_epoch(&code, Some(&older), Some(id)).is_err(),
+            "legacy unbound code cannot adopt a consent"
+        );
         let mut code = code;
         code.consent_id = Some(id);
         assert!(super::validate_code_consent_epoch(&code, Some(&older), Some(id)).is_ok());
-        assert!(super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(id)).is_ok());
-        assert!(super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(replacement)).is_err(),
-            "same-timestamp replacement is a different generation");
-        assert!(super::validate_code_consent_epoch(&code, None, None).is_err(),
-            "a bound code cannot silently become consent-exempt");
+        assert!(
+            super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(id)).is_ok()
+        );
+        assert!(
+            super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(replacement))
+                .is_err(),
+            "same-timestamp replacement is a different generation"
+        );
+        assert!(
+            super::validate_code_consent_epoch(&code, None, None).is_err(),
+            "a bound code cannot silently become consent-exempt"
+        );
         let error = super::validate_code_consent_epoch(&code, Some(&newer), Some(id))
             .expect_err("a stale code cannot adopt later consent");
         assert_eq!(error.error, "invalid_grant");
@@ -2323,7 +2993,8 @@ mod tests {
             .await
             .expect("OAuth tokens table");
         db.execute_raw(backend.build(&schema.create_table_from_entity(oauth_codes::Entity)))
-            .await.expect("OAuth codes table");
+            .await
+            .expect("OAuth codes table");
 
         let tenant = tenants::ActiveModel::new("Consent lock tenant", "consent-lock")
             .insert(&db)
@@ -2374,7 +3045,10 @@ mod tests {
             expires_at: Set((now + chrono::Duration::minutes(10)).into()),
             used_at: Set(Some(now.into())),
             created_at: Set(now.into()),
-        }.insert(&db).await.expect("consumed original code");
+        }
+        .insert(&db)
+        .await
+        .expect("consumed original code");
         let current_id = Uuid::new_v4();
         let current = oauth_tokens::ActiveModel {
             id: Set(current_id),
@@ -2441,31 +3115,48 @@ mod tests {
         };
 
         super::validate_token_consent_generation(&db, &current, Some(consent.id))
-            .await.expect("original consumed code proves generation");
+            .await
+            .expect("original consumed code proves generation");
         super::validate_prepared_consent_lineage(&prepared, Some(original_code.id))
             .expect("prepared models retain exact code");
-        assert!(super::validate_prepared_consent_lineage(&prepared, Some(Uuid::new_v4()))
-            .is_err());
+        assert!(super::validate_prepared_consent_lineage(&prepared, Some(Uuid::new_v4())).is_err());
         let mut unbound = current.clone();
         unbound.authorization_code_id = None;
-        assert!(super::validate_token_consent_generation(&db, &unbound, Some(consent.id))
-            .await.is_err());
+        assert!(
+            super::validate_token_consent_generation(&db, &unbound, Some(consent.id))
+                .await
+                .is_err()
+        );
         let mut retired: oauth_consents::ActiveModel = consent.clone().into();
         retired.revoked_at = Set(Some(now.into()));
         retired.update(&db).await.expect("retire old grant");
-        assert!(super::validate_token_consent_generation(&db, &current, Some(consent.id))
-            .await.is_err(), "a stale grant observation cannot authorize a retired code");
+        assert!(
+            super::validate_token_consent_generation(&db, &current, Some(consent.id))
+                .await
+                .is_err(),
+            "a stale grant observation cannot authorize a retired code"
+        );
         let mut replacement: oauth_consents::ActiveModel = consent.clone().into();
         replacement.id = Set(Uuid::new_v4());
         replacement.revoked_at = Set(None);
-        let changed_consent = replacement.insert(&db).await.expect("same-timestamp replacement");
+        let changed_consent = replacement
+            .insert(&db)
+            .await
+            .expect("same-timestamp replacement");
         let live_id = super::validate_locked_oauth_consent(
-            &db, &client, tenant.id, user.id, &["profile".to_string()],
+            &db,
+            &client,
+            tenant.id,
+            user.id,
+            &["profile".to_string()],
             Some(granted_at.clone()),
-        ).await.expect("timestamp alone cannot distinguish grants");
+        )
+        .await
+        .expect("timestamp alone cannot distinguish grants");
         assert_eq!(live_id, Some(changed_consent.id));
         let stale_epoch = super::validate_token_consent_generation(&db, &current, live_id)
-            .await.expect_err("different UUID must reject in-flight issuance");
+            .await
+            .expect_err("different UUID must reject in-flight issuance");
         assert_eq!(stale_epoch.error, "invalid_grant");
 
         let commit_error = super::commit_refresh_rotation(
@@ -2533,6 +3224,390 @@ mod tests {
         .await
         .expect_err("partially malformed consent must not authorize token issuance");
         assert_eq!(error.error, "invalid_grant");
+    }
+
+    #[tokio::test]
+    async fn inactive_tenant_after_code_preflight_still_revokes_replayed_lineage() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("SQLite database");
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)",
+        )
+        .await
+        .expect("application clock table");
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .expect("application clock floor");
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
+            .await
+            .expect("tenants table");
+        db.execute_raw(backend.build(&schema.create_table_from_entity(oauth_apps::Entity)))
+            .await
+            .expect("oauth_apps table");
+        db.execute_unprepared(
+            r#"CREATE TABLE oauth_tokens (
+                id TEXT PRIMARY KEY NOT NULL,
+                app_id TEXT NOT NULL,
+                user_id TEXT NULL,
+                tenant_id TEXT NOT NULL,
+                token_hash TEXT NOT NULL,
+                family_id TEXT NOT NULL,
+                authorization_code_id TEXT NULL,
+                grant_type TEXT NOT NULL,
+                scopes TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                revoked_at TEXT NULL,
+                last_used_at TEXT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                token_kind TEXT NOT NULL DEFAULT 'refresh',
+                consent_granted_at TEXT NULL
+            )"#,
+        )
+        .await
+        .expect("oauth_tokens table");
+        db.execute_unprepared(
+            r#"CREATE TABLE oauth_authorization_codes (
+                id TEXT PRIMARY KEY NOT NULL,
+                app_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                consent_id TEXT NULL,
+                redirect_uri TEXT NOT NULL,
+                scopes TEXT NOT NULL,
+                code_challenge TEXT NOT NULL,
+                code_challenge_method TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT NULL,
+                created_at TEXT NOT NULL
+            )"#,
+        )
+        .await
+        .expect("oauth_authorization_codes table");
+
+        let tenant_id = Uuid::new_v4();
+        let app_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        let mut tenant =
+            tenants::ActiveModel::new("Inactive replay tenant", "inactive-replay-tenant");
+        tenant.id = Set(tenant_id);
+        tenant.is_active = Set(false);
+        tenant.insert(&db).await.expect("inactive tenant");
+
+        let mut client = app(
+            serde_json::json!(["openid"]),
+            serde_json::json!(["authorization_code", "refresh_token"]),
+        );
+        client.id = app_id;
+        client.tenant_id = tenant_id;
+        let active_app: crate::models::_entities::oauth_apps::ActiveModel = client.clone().into();
+        active_app.insert(&db).await.expect("OAuth app");
+
+        let now = Utc::now();
+        let make_code = |id, used_at| oauth_codes::Model {
+            id,
+            app_id,
+            user_id,
+            tenant_id,
+            code_hash: format!("code-{id}"),
+            consent_id: None,
+            redirect_uri: "https://client.example/callback".to_string(),
+            scopes: serde_json::json!(["openid"]),
+            code_challenge: "challenge".to_string(),
+            code_challenge_method: "S256".to_string(),
+            expires_at: (now + chrono::Duration::minutes(5)).into(),
+            used_at,
+            created_at: now.into(),
+        };
+        let replayed_snapshot = make_code(Uuid::new_v4(), None);
+        let mut replayed_row: oauth_codes::ActiveModel = replayed_snapshot.clone().into();
+        replayed_row.used_at = Set(Some(now.into()));
+        replayed_row
+            .insert(&db)
+            .await
+            .expect("insert concurrently consumed code");
+
+        let unused_snapshot = make_code(Uuid::new_v4(), None);
+        let unused_row: oauth_codes::ActiveModel = unused_snapshot.clone().into();
+        unused_row.insert(&db).await.expect("insert unused code");
+
+        let make_token = |id, code_id, family_id, kind: &str| oauth_tokens::ActiveModel {
+            id: Set(id),
+            app_id: Set(app_id),
+            user_id: Set(Some(user_id)),
+            tenant_id: Set(tenant_id),
+            token_hash: Set(format!("token-{id}")),
+            family_id: Set(family_id),
+            authorization_code_id: Set(Some(code_id)),
+            grant_type: Set("authorization_code".to_string()),
+            token_kind: Set(kind.to_string()),
+            consent_granted_at: Set(None),
+            scopes: Set(serde_json::json!(["openid"])),
+            expires_at: Set((now + chrono::Duration::days(1)).into()),
+            revoked_at: Set(None),
+            last_used_at: Set(None),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        };
+        let replayed_family = Uuid::new_v4();
+        let replayed_access_id = Uuid::new_v4();
+        let replayed_refresh_id = Uuid::new_v4();
+        make_token(
+            replayed_access_id,
+            replayed_snapshot.id,
+            replayed_family,
+            "access",
+        )
+        .insert(&db)
+        .await
+        .expect("replayed access row");
+        make_token(
+            replayed_refresh_id,
+            replayed_snapshot.id,
+            replayed_family,
+            "refresh",
+        )
+        .insert(&db)
+        .await
+        .expect("replayed refresh row");
+
+        let unused_family = Uuid::new_v4();
+        let unused_token_id = Uuid::new_v4();
+        make_token(unused_token_id, unused_snapshot.id, unused_family, "access")
+            .insert(&db)
+            .await
+            .expect("unused code access row");
+
+        let prepared = PreparedOAuthTokens {
+            access_token: "not-published".to_string(),
+            access_model: make_token(
+                Uuid::new_v4(),
+                replayed_snapshot.id,
+                replayed_family,
+                "access",
+            ),
+            refresh_token: None,
+            refresh_model: None,
+            consent_granted_at: None,
+            expires_in: 1,
+        };
+        let replay_error = super::commit_authorization_code_exchange(
+            &db,
+            &client,
+            &replayed_snapshot,
+            &prepared,
+            false,
+            &test_clock,
+        )
+        .await
+        .expect_err(
+            "a concurrent code replay must revoke its lineage even after tenant deactivation",
+        );
+        assert_eq!(replay_error.error, "invalid_grant");
+        for id in [replayed_access_id, replayed_refresh_id] {
+            assert!(
+                oauth_tokens::Entity::find_by_id(id)
+                    .one(&db)
+                    .await
+                    .expect("lookup")
+                    .expect("token")
+                    .revoked_at
+                    .is_some(),
+                "every token issued from the replayed code must be revoked"
+            );
+        }
+
+        let unused_error = super::commit_authorization_code_exchange(
+            &db,
+            &client,
+            &unused_snapshot,
+            &prepared,
+            false,
+            &test_clock,
+        )
+        .await
+        .expect_err("an unused code must remain an inactive-client rejection");
+        assert_eq!(unused_error.error, "invalid_client");
+        assert!(
+            oauth_tokens::Entity::find_by_id(unused_token_id)
+                .one(&db)
+                .await
+                .expect("lookup")
+                .expect("token")
+                .revoked_at
+                .is_none(),
+            "an unused code must not revoke its token lineage"
+        );
+    }
+
+    #[tokio::test]
+    async fn inactive_tenant_after_refresh_preflight_preserves_admitted_proof_and_revokes_unproved_replay()
+     {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("SQLite database");
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
+            .await
+            .expect("tenants table");
+        db.execute_raw(backend.build(&schema.create_table_from_entity(oauth_apps::Entity)))
+            .await
+            .expect("oauth_apps table");
+        db.execute_unprepared(
+            r#"CREATE TABLE oauth_tokens (
+                id TEXT PRIMARY KEY NOT NULL,
+                app_id TEXT NOT NULL,
+                user_id TEXT NULL,
+                tenant_id TEXT NOT NULL,
+                token_hash TEXT NOT NULL,
+                family_id TEXT NOT NULL,
+                authorization_code_id TEXT NULL,
+                grant_type TEXT NOT NULL,
+                scopes TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                revoked_at TEXT NULL,
+                last_used_at TEXT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                token_kind TEXT NOT NULL DEFAULT 'refresh',
+                consent_granted_at TEXT NULL
+            )"#,
+        )
+        .await
+        .expect("oauth_tokens table");
+
+        let tenant_id = Uuid::new_v4();
+        let app_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        let mut tenant =
+            tenants::ActiveModel::new("Inactive refresh tenant", "inactive-refresh-tenant");
+        tenant.id = Set(tenant_id);
+        tenant.is_active = Set(false);
+        tenant.insert(&db).await.expect("inactive tenant");
+
+        let mut client = app(
+            serde_json::json!(["openid"]),
+            serde_json::json!(["authorization_code", "refresh_token"]),
+        );
+        client.id = app_id;
+        client.tenant_id = tenant_id;
+        let active_app: crate::models::_entities::oauth_apps::ActiveModel = client.clone().into();
+        active_app.insert(&db).await.expect("OAuth app");
+
+        let now = Utc::now();
+        let family_id = Uuid::new_v4();
+        let stale_hash = "stale-refresh-hash";
+        let make_token = |id, hash: &str, revoked_at, last_used_at| oauth_tokens::ActiveModel {
+            id: Set(id),
+            app_id: Set(app_id),
+            user_id: Set(Some(user_id)),
+            tenant_id: Set(tenant_id),
+            token_hash: Set(hash.to_string()),
+            family_id: Set(family_id),
+            authorization_code_id: Set(None),
+            grant_type: Set("authorization_code".to_string()),
+            token_kind: Set("refresh".to_string()),
+            consent_granted_at: Set(None),
+            scopes: Set(serde_json::json!(["openid"])),
+            expires_at: Set((now + chrono::Duration::days(1)).into()),
+            revoked_at: Set(revoked_at),
+            last_used_at: Set(last_used_at),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        };
+        let mut predecessor = make_token(family_id, stale_hash, None, None);
+        predecessor.created_at = Set((now - chrono::Duration::minutes(3)).into());
+        let current = predecessor
+            .insert(&db)
+            .await
+            .expect("preflight refresh snapshot");
+        let rotated_at = now - chrono::Duration::minutes(2);
+        let mut stored_stale: oauth_tokens::ActiveModel = current.clone().into();
+        stored_stale.revoked_at = Set(Some(rotated_at.into()));
+        stored_stale.last_used_at = Set(Some(rotated_at.into()));
+        stored_stale.updated_at = Set(rotated_at.into());
+        let stored_stale = stored_stale
+            .update(&db)
+            .await
+            .expect("simulate concurrent rotation");
+        assert!(super::within_refresh_rotation_grace(
+            &stored_stale,
+            rotated_at
+        ));
+        assert!(!super::within_refresh_rotation_grace(&stored_stale, now));
+
+        let live_id = Uuid::new_v4();
+        make_token(live_id, "live-successor", None, None)
+            .insert(&db)
+            .await
+            .expect("live family descendant");
+
+        let prepared = PreparedOAuthTokens {
+            access_token: "not-published".to_string(),
+            access_model: make_token(Uuid::new_v4(), "prepared-access", None, None),
+            refresh_token: None,
+            refresh_model: None,
+            consent_granted_at: None,
+            expires_in: 1,
+        };
+        // Both admitted proof-bearing cases (a live predecessor and a
+        // predecessor observed in grace) may outlast grace before the
+        // tenant fence is acquired. Neither may revoke the live successor.
+        for admitted in [&current, &stored_stale] {
+            let error = super::commit_refresh_rotation(
+                &db,
+                &client,
+                admitted,
+                &prepared,
+                false,
+                true,
+                &test_clock,
+            )
+            .await
+            .expect_err("tenant deactivation must deny proof-bearing issuance");
+            assert_eq!(error.error, "invalid_client");
+            assert!(
+                oauth_tokens::Entity::find_by_id(live_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .revoked_at
+                    .is_none(),
+                "an admitted proof-bearing request must not become replay evidence"
+            );
+            assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 2);
+        }
+
+        let error = super::commit_refresh_rotation(
+            &db,
+            &client,
+            &current,
+            &prepared,
+            false,
+            false,
+            &test_clock,
+        )
+        .await
+        .expect_err(
+            "an unproved refresh replay must revoke its family even after tenant deactivation",
+        );
+        assert_eq!(error.error, "invalid_grant");
+        assert!(
+            oauth_tokens::Entity::find_by_id(live_id)
+                .one(&db)
+                .await
+                .expect("lookup")
+                .expect("live descendant")
+                .revoked_at
+                .is_some(),
+            "a replayed refresh must revoke every live family descendant"
+        );
     }
 
     #[tokio::test]
@@ -2667,16 +3742,19 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER fail_refresh_reuse_revocation")
             .await
             .expect("remove fault injection");
+        // A newly presented stale bearer still triggers revocation even
+        // when a retry proof is supplied; admission is not granted by the
+        // presence of the header alone.
         let retry = super::validate_refresh_token(
             &db,
             &client,
             tenant_id,
             raw_stale_token,
-            false,
+            true,
             &test_clock,
         )
         .await
-        .expect_err("already-revoked stale token still cannot be used");
+        .expect_err("a new proof-bearing replay must not bypass revocation");
         assert_eq!(retry.error, "invalid_grant");
         assert!(
             oauth_tokens::Entity::find_by_id(live_id)
@@ -2698,13 +3776,17 @@ mod tests {
         );
     }
 
-
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_bulk_oauth_revocation_prelocks_exact_rows_without_waiting() {
-        let db = sea_orm::Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db =
+            sea_orm::Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
         let schema = format!("oauth_bulk_fence_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let tenant = uuid::Uuid::new_v4();
         let app = uuid::Uuid::new_v4();
         let user = uuid::Uuid::new_v4();
@@ -2716,7 +3798,10 @@ mod tests {
         let other_app_token = uuid::Uuid::new_v4();
         let other_app = uuid::Uuid::new_v4();
         let setup = db.begin().await.unwrap();
-        setup.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        setup
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         setup.execute_unprepared(&format!(
             "CREATE TABLE oauth_tokens (id UUID PRIMARY KEY, tenant_id UUID, app_id UUID, user_id UUID, grant_type TEXT, revoked_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);
              CREATE TABLE oauth_authorization_codes (id UUID PRIMARY KEY, tenant_id UUID, app_id UUID, user_id UUID, used_at TIMESTAMPTZ);
@@ -2729,58 +3814,488 @@ mod tests {
         )).await.unwrap();
         setup.commit().await.unwrap();
 
-        for (table, id) in [("oauth_tokens", token), ("oauth_authorization_codes", code), ("oauth_consents", consent)] {
-            let owner = db.begin().await.unwrap();
-            owner.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            owner.execute_unprepared(&format!("SELECT id FROM {table} WHERE id = '{id}' FOR UPDATE")).await.unwrap();
-            let mut scopes = vec![
-                super::BulkOAuthRevocationScope::Application(app),
-                super::BulkOAuthRevocationScope::Consent { app_id: app, user_id: user },
-            ];
-            if table != "oauth_consents" {
-                scopes.push(super::BulkOAuthRevocationScope::User(user));
-            }
-            for scope in scopes {
+        // A nonprivileged owner subject to FORCE RLS must not commit a
+        // partial revocation, even if an earlier relation was visible.
+        for (table, id) in [
+            ("oauth_tokens", token),
+            ("oauth_authorization_codes", code),
+            ("oauth_consents", consent),
+        ] {
+            let policy = db.begin().await.unwrap();
+            policy
+                .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            policy
+                .execute_unprepared(&format!(
+                    "ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
+                 ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
+                 CREATE POLICY hidden_credential ON {table} USING (id <> '{id}')"
+                ))
+                .await
+                .unwrap();
+            let active = policy
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    format!("SELECT row_security_active('{table}'::regclass) AS active"),
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<bool>("", "active")
+                .unwrap();
+            policy.commit().await.unwrap();
+            if active {
                 let writer = db.begin().await.unwrap();
-                writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-                let result = tokio::time::timeout(std::time::Duration::from_secs(3),
-                    super::lock_bulk_oauth_credentials(&writer, tenant, scope)).await.expect("bulk prelock must not wait");
-                let error = result.unwrap_err();
-                assert_eq!(
+                writer
+                    .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                    .await
+                    .unwrap();
+                assert!(
+                    super::lock_bulk_oauth_credentials(
+                        &writer,
+                        tenant,
+                        super::BulkOAuthRevocationScope::Application(app),
+                    )
+                    .await
+                    .is_err(),
+                    "{table}"
+                );
+                writer.rollback().await.unwrap();
+                if table != "oauth_consents" {
+                    let writer = db.begin().await.unwrap();
+                    writer
+                        .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                        .await
+                        .unwrap();
+                    assert!(
+                        super::revoke_user_delegated_tokens_in_tx(
+                            &writer,
+                            tenant,
+                            user,
+                            chrono::Utc::now(),
+                        )
+                        .await
+                        .is_err(),
+                        "{table}"
+                    );
+                    writer.rollback().await.unwrap();
+                }
+            }
+            db.execute_unprepared(&format!(
+                "ALTER TABLE {schema}.{table} DISABLE ROW LEVEL SECURITY;
+                 DROP POLICY hidden_credential ON {schema}.{table}"
+            ))
+            .await
+            .unwrap();
+        }
+
+        for (table, id) in [
+            ("oauth_tokens", token),
+            ("oauth_authorization_codes", code),
+            ("oauth_consents", consent),
+        ] {
+            for lock in [
+                format!("SELECT id FROM {table} WHERE id = '{id}' FOR UPDATE"),
+                format!("LOCK TABLE {table} IN SHARE MODE"),
+            ] {
+                let owner = db.begin().await.unwrap();
+                owner
+                    .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                    .await
+                    .unwrap();
+                owner.execute_unprepared(&lock).await.unwrap();
+                let mut scopes = vec![
+                    super::BulkOAuthRevocationScope::Application(app),
+                    super::BulkOAuthRevocationScope::Consent {
+                        app_id: app,
+                        user_id: user,
+                    },
+                ];
+                if table != "oauth_consents" {
+                    scopes.push(super::BulkOAuthRevocationScope::User(user));
+                }
+                for scope in scopes {
+                    let writer = db.begin().await.unwrap();
+                    writer
+                        .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                        .await
+                        .unwrap();
+                    let result = tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        super::lock_bulk_oauth_credentials(&writer, tenant, scope),
+                    )
+                    .await
+                    .expect("bulk prelock must not wait");
+                    let error = result.unwrap_err();
+                    assert_eq!(
                     rustok_core::resilience::retry::PostgresTransactionConflict::classify(
                         sea_orm::DbBackend::Postgres, &error
                     ),
                     Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)
                 );
-                assert!(rustok_core::resilience::retry::rollback_for_transaction_retry(writer, &error, 1).await.unwrap());
+                    assert!(
+                        rustok_core::resilience::retry::rollback_for_transaction_retry(
+                            writer, &error, 1
+                        )
+                        .await
+                        .unwrap()
+                    );
+                }
+                // Exercise the real re-grant writer, not only its prelock helper.
+                // The deliberately minimal fixture is sufficient because no
+                // INSERT or credential UPDATE may be reached under contention.
+                let writer = db.begin().await.unwrap();
+                writer
+                    .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                    .await
+                    .unwrap();
+                let scopes = serde_json::json!(["profile"]);
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    crate::services::oauth_app::OAuthAppService::grant_consent_in_transaction(
+                        &writer,
+                        app,
+                        user,
+                        tenant,
+                        &scopes,
+                        Utc::now(),
+                    ),
+                )
+                .await
+                .expect("consent re-grant must not wait on a late credential lock");
+                let error = match result {
+                    Err(crate::services::oauth_app::GrantConsentAttempt::Fatal(
+                        crate::error::Error::Database(error),
+                    )) => error,
+                    _ => panic!("consent re-grant must preserve the typed lock conflict"),
+                };
+                assert_eq!(
+                rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                    sea_orm::DbBackend::Postgres, &error,
+                ),
+                Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+            );
+                writer.rollback().await.unwrap();
+                owner.rollback().await.unwrap();
             }
-            owner.rollback().await.unwrap();
         }
 
+        // No failed re-grant may leave a committed partial invalidation.
+        let check = db.begin().await.unwrap();
+        check
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        for (table, column, id) in [
+            ("oauth_tokens", "revoked_at", token),
+            ("oauth_authorization_codes", "used_at", code),
+            ("oauth_consents", "revoked_at", consent),
+        ] {
+            let row = check
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    format!("SELECT {column} IS NULL AS unchanged FROM {table} WHERE id = '{id}'"),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(row.try_get::<bool>("", "unchanged").unwrap());
+        }
+        check.rollback().await.unwrap();
+
         let owner = db.begin().await.unwrap();
-        owner.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_tokens WHERE id = '{unrelated}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_tokens WHERE id = '{unrelated}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         let writer = db.begin().await.unwrap();
-        writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        writer
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         // Consent scope must not lock either another user in this app or
         // another app for the same user. Roll back the probe before exercising
         // the broader user-wide writer.
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_tokens WHERE id = '{other_app_token}' FOR UPDATE")).await.unwrap();
-        super::lock_bulk_oauth_credentials(&writer, tenant,
-            super::BulkOAuthRevocationScope::Consent { app_id: app, user_id: user }).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_tokens WHERE id = '{other_app_token}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
+        super::lock_bulk_oauth_credentials(
+            &writer,
+            tenant,
+            super::BulkOAuthRevocationScope::Consent {
+                app_id: app,
+                user_id: user,
+            },
+        )
+        .await
+        .unwrap();
         writer.rollback().await.unwrap();
         owner.rollback().await.unwrap();
 
         let writer = db.begin().await.unwrap();
-        writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        writer
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         let now = chrono::Utc::now();
-        assert_eq!(super::revoke_user_delegated_tokens_in_tx(&writer, tenant, user, now).await.unwrap(), 2);
+        assert_eq!(
+            super::revoke_user_delegated_tokens_in_tx(&writer, tenant, user, now)
+                .await
+                .unwrap(),
+            2
+        );
         writer.commit().await.unwrap();
         let check = db.begin().await.unwrap();
-        check.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        assert_eq!(super::revoke_user_delegated_tokens_in_tx(&check, tenant, user, now).await.unwrap(), 0);
+        check
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            super::revoke_user_delegated_tokens_in_tx(&check, tenant, user, now)
+                .await
+                .unwrap(),
+            0
+        );
         check.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn exact_oauth_revocation_rejects_incomplete_settlement() {
+        use sea_orm::QuerySelect;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let family = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let unrelated = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE TABLE oauth_tokens (
+                id TEXT PRIMARY KEY NOT NULL, family_id TEXT NOT NULL,
+                revoked_at TEXT, updated_at TEXT);
+             INSERT INTO oauth_tokens VALUES
+                ('{first}', '{family}', NULL, NULL),
+                ('{second}', '{family}', NULL, NULL),
+                ('{unrelated}', '{unrelated}', NULL, NULL);"
+        ))
+        .await
+        .unwrap();
+        let scope = || sea_orm::Condition::all()
+            .add(oauth_tokens::Column::FamilyId.eq(family));
+        let now = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+        for (timing, effect) in [
+            ("BEFORE", "SELECT RAISE(IGNORE)".to_string()),
+            ("AFTER", format!("UPDATE oauth_tokens SET revoked_at = NULL WHERE id = '{second}'")),
+            ("AFTER", format!("UPDATE oauth_tokens SET updated_at = NULL WHERE id = '{second}'")),
+            ("AFTER", format!("DELETE FROM oauth_tokens WHERE id = '{second}'")),
+        ] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER alter_revocation {timing} UPDATE OF revoked_at ON oauth_tokens
+                 WHEN OLD.id = '{second}' AND OLD.revoked_at IS NULL
+                 BEGIN {effect}; END;"
+            ))
+            .await
+            .unwrap();
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared("UPDATE oauth_tokens SET updated_at = updated_at WHERE 0")
+                .await
+                .unwrap();
+            let error = super::revoke_oauth_token_scope_in_tx(&tx, scope(), now)
+                .await
+                .expect_err("incomplete revocation must fail");
+            assert!(error.to_string().contains("did not settle"));
+            tx.rollback().await.unwrap();
+            let remaining = oauth_tokens::Entity::find()
+                .select_only()
+                .column(oauth_tokens::Column::Id)
+                .filter(oauth_tokens::Column::RevokedAt.is_null())
+                .into_tuple::<Uuid>()
+                .all(&db)
+                .await
+                .unwrap();
+            assert_eq!(remaining.len(), 3);
+            assert!(remaining.contains(&first));
+            assert!(remaining.contains(&second));
+            assert!(remaining.contains(&unrelated));
+            db.execute_unprepared("DROP TRIGGER alter_revocation")
+                .await
+                .unwrap();
+        }
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared("UPDATE oauth_tokens SET updated_at = updated_at WHERE 0")
+            .await
+            .unwrap();
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), now)
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), now + chrono::Duration::seconds(1))
+                .await
+                .unwrap(),
+            0
+        );
+        tx.commit().await.unwrap();
+        let remaining = oauth_tokens::Entity::find()
+            .select_only()
+            .column(oauth_tokens::Column::Id)
+            .filter(oauth_tokens::Column::RevokedAt.is_null())
+            .into_tuple::<Uuid>()
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(remaining, vec![unrelated]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_exact_oauth_family_revocation_rejects_busy_scope_only() {
+        use sea_orm::{Condition, DbBackend, Statement};
+        use std::time::Duration;
+
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("oauth_exact_revoke_{}", Uuid::new_v4().simple());
+        let family = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let tenant = Uuid::new_v4();
+        let app = Uuid::new_v4();
+        let subject = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.oauth_tokens (
+                id UUID PRIMARY KEY, tenant_id UUID, app_id UUID, user_id UUID,
+                family_id UUID, revoked_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);
+             INSERT INTO {schema}.oauth_tokens VALUES
+                ('{target}', '{tenant}', '{app}', '{subject}', '{family}', NULL, NULL),
+                ('{other}', '{tenant}', '{app}', '{subject}', '{other}', NULL, NULL)"
+        ))
+        .await
+        .unwrap();
+        let scope = || {
+            Condition::all()
+                .add(oauth_tokens::Column::TenantId.eq(tenant))
+                .add(oauth_tokens::Column::AppId.eq(app))
+                .add(oauth_tokens::Column::UserId.eq(subject))
+                .add(oauth_tokens::Column::FamilyId.eq(family))
+        };
+
+        db.execute_unprepared(&format!(
+            "ALTER TABLE {schema}.oauth_tokens ENABLE ROW LEVEL SECURITY;
+             ALTER TABLE {schema}.oauth_tokens FORCE ROW LEVEL SECURITY;
+             CREATE POLICY hidden_family ON {schema}.oauth_tokens USING (id <> '{target}')"
+        ))
+        .await
+        .unwrap();
+        let active = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT row_security_active('{schema}.oauth_tokens'::regclass) AS active"),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<bool>("", "active")
+            .unwrap();
+        if active {
+            let writer = db.begin().await.unwrap();
+            writer
+                .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            assert!(
+                super::revoke_oauth_token_scope_in_tx(&writer, scope(), Utc::now())
+                    .await
+                    .is_err()
+            );
+            writer.rollback().await.unwrap();
+        }
+        db.execute_unprepared(&format!(
+            "ALTER TABLE {schema}.oauth_tokens DISABLE ROW LEVEL SECURITY;
+             DROP POLICY hidden_family ON {schema}.oauth_tokens"
+        ))
+        .await
+        .unwrap();
+
+        for lock in [
+            format!("SELECT id FROM {schema}.oauth_tokens WHERE id = '{target}' FOR UPDATE"),
+            format!("LOCK TABLE {schema}.oauth_tokens IN SHARE MODE"),
+        ] {
+            let holder = db.begin().await.unwrap();
+            holder.execute_unprepared(&lock).await.unwrap();
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            let error = tokio::time::timeout(
+                Duration::from_secs(3),
+                super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now()),
+            )
+            .await
+            .expect("exact revocation must not wait")
+            .unwrap_err();
+            assert_eq!(
+                rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                    DbBackend::Postgres,
+                    &error,
+                ),
+                Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+            );
+            tx.rollback().await.unwrap();
+            holder.rollback().await.unwrap();
+        }
+
+        let holder = db.begin().await.unwrap();
+        holder
+            .execute_unprepared(&format!(
+                "SELECT id FROM {schema}.oauth_tokens WHERE id = '{other}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now())
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now())
+                .await
+                .unwrap(),
+            0
+        );
+        tx.commit().await.unwrap();
+        holder.rollback().await.unwrap();
+
+        let row = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!("SELECT COUNT(*) AS remaining FROM {schema}.oauth_tokens WHERE revoked_at IS NULL"),
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "remaining").unwrap(), 1);
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -2846,7 +4361,7 @@ mod tests {
             user_id: Set(user_id),
             tenant_id: Set(tenant_id),
             code_hash: Set("pending-authorization-code".to_string()),
-                consent_id: Set(None),
+            consent_id: Set(None),
             redirect_uri: Set("https://client.example/callback".to_string()),
             scopes: Set(serde_json::json!(["openid"])),
             code_challenge: Set("challenge".to_string()),
@@ -2859,10 +4374,93 @@ mod tests {
         .await
         .expect("insert pending authorization code");
 
-        let revoked = super::revoke_user_delegated_tokens_in_tx(&db, tenant_id, user_id, now)
+        // Fail the second mutation after the token update has succeeded.
+        // The owner must be able to roll back the entire credential change.
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_code_invalidation BEFORE UPDATE OF used_at
+             ON oauth_authorization_codes
+             BEGIN SELECT RAISE(ABORT, 'injected code invalidation failure'); END;",
+        )
+        .await
+        .expect("install failure trigger");
+        let tx = db.begin().await.expect("begin failing revocation");
+        assert!(
+            super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
+                .await
+                .is_err()
+        );
+        let staged = oauth_tokens::Entity::find_by_id(token_id)
+            .one(&tx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            staged.revoked_at.is_some(),
+            "token update preceded the failed code update"
+        );
+        tx.rollback().await.expect("rollback failed revocation");
+        let token = oauth_tokens::Entity::find_by_id(token_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let code = oauth_codes::Entity::find_by_id(code_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(token.revoked_at.is_none());
+        assert!(code.used_at.is_none());
+        db.execute_unprepared("DROP TRIGGER reject_code_invalidation")
+            .await
+            .expect("remove failure trigger");
+
+        for (table, column) in [
+            ("oauth_tokens", "revoked_at"),
+            ("oauth_authorization_codes", "used_at"),
+        ] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER suppress_credential_update BEFORE UPDATE OF {column} ON {table}
+                 BEGIN SELECT RAISE(IGNORE); END"
+            ))
+            .await
+            .unwrap();
+            let tx = db.begin().await.unwrap();
+            assert!(
+                super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
+                    .await
+                    .is_err(),
+                "{table}"
+            );
+            tx.rollback().await.unwrap();
+            assert!(
+                oauth_tokens::Entity::find_by_id(token_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .revoked_at
+                    .is_none()
+            );
+            assert!(
+                oauth_codes::Entity::find_by_id(code_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .used_at
+                    .is_none()
+            );
+            db.execute_unprepared("DROP TRIGGER suppress_credential_update")
+                .await
+                .unwrap();
+        }
+        let tx = db.begin().await.expect("begin revocation");
+        let revoked = super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
             .await
             .expect("revoke delegated tokens");
         assert_eq!(revoked, 1);
+        tx.commit().await.expect("commit revocation");
 
         let stored = oauth_tokens::Entity::find_by_id(token_id)
             .one(&db)
@@ -2878,10 +4476,12 @@ mod tests {
             .expect("authorization code exists");
         assert!(stored_code.used_at.is_some());
 
-        let second = super::revoke_user_delegated_tokens_in_tx(&db, tenant_id, user_id, now)
+        let tx = db.begin().await.expect("begin repeat revocation");
+        let second = super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
             .await
             .expect("idempotent revoke");
         assert_eq!(second, 0);
+        tx.commit().await.expect("commit repeat revocation");
     }
 
     #[tokio::test]
@@ -3160,6 +4760,14 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite database");
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)",
+        )
+        .await
+        .expect("application clock table");
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .expect("application clock floor");
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
         db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
@@ -3323,6 +4931,63 @@ mod tests {
                 .is_none()
         );
 
+        assert!(
+            oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_used_at
+                .is_none(),
+            "a failed rotation cannot publish usage telemetry"
+        );
+
+        // All statements can succeed while a later write silently changes
+        // a credential. Fault injection must roll back the entire rotation.
+        for mutation in [
+            "UPDATE oauth_tokens SET revoked_at = NEW.created_at WHERE id = NEW.id",
+            "UPDATE oauth_tokens SET scopes = '[\"other\"]' WHERE token_hash = 'settlement-fault'",
+            "UPDATE oauth_tokens SET last_used_at = NULL WHERE token_hash = 'current-hash'",
+        ] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER alter_rotation_settlement AFTER INSERT ON oauth_tokens
+                 WHEN NEW.token_kind = 'access' BEGIN {mutation}; END;"
+            ))
+            .await
+            .expect("inject settlement mutation");
+            let error = commit_refresh_rotation(
+                &db,
+                &client,
+                &current,
+                &replacement("settlement-fault"),
+                false,
+                true,
+                &test_clock,
+            )
+            .await
+            .expect_err("changed durable settlement must abort rotation");
+            assert_eq!(error.error, "server_error");
+            assert!(error.description.contains("expected settlement"));
+            assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 1);
+            assert_eq!(
+                oauth_tokens::Entity::find_by_id(current.id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                current
+            );
+            db.execute_unprepared("DROP TRIGGER alter_rotation_settlement")
+                .await
+                .expect("remove settlement mutation");
+        }
+
+        db.execute_unprepared(
+            "CREATE TRIGGER fail_exchange_usage BEFORE UPDATE OF last_used_at ON oauth_apps
+             BEGIN SELECT RAISE(FAIL, 'injected usage write failure'); END;",
+        )
+        .await
+        .expect("inject usage write failure");
         commit_refresh_rotation(
             &db,
             &client,
@@ -3333,7 +4998,19 @@ mod tests {
             &test_clock,
         )
         .await
-        .expect("first rotation");
+        .expect("first rotation survives a rolled-back usage write");
+        db.execute_unprepared("DROP TRIGGER fail_exchange_usage")
+            .await
+            .expect("remove usage write failure");
+        assert!(
+            oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_used_at
+                .is_none()
+        );
 
         // The replacement remains individually unexpired, but its original
         // family may cross the absolute deadline while issuance is in flight.
@@ -3362,7 +5039,7 @@ mod tests {
         .await
         .expect_err("a forked lineage must not rotate either live branch");
         assert_eq!(error.error, "invalid_grant");
-        assert!(error.description.contains("multiple live branches"));
+        assert!(error.description.contains("multiple unrevoked branches"));
         for id in [successor.id, fork_id] {
             assert!(
                 oauth_tokens::Entity::find_by_id(id)
@@ -3374,6 +5051,42 @@ mod tests {
                     .is_none()
             );
         }
+        // The schema rejects even expired unrevoked forks. The runtime
+        // must not silently ignore one in a legacy/corrupt store.
+        let mut expired_fork: oauth_tokens::ActiveModel = oauth_tokens::Entity::find_by_id(fork_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        expired_fork.created_at = Set((now - chrono::Duration::minutes(2)).into());
+        expired_fork.expires_at = Set((now - chrono::Duration::minutes(1)).into());
+        expired_fork
+            .update(&db)
+            .await
+            .expect("expire injected fork");
+        let error = commit_refresh_rotation(
+            &db,
+            &client,
+            &successor,
+            &replacement("replacement-expired-fork"),
+            false,
+            true,
+            &test_clock,
+        )
+        .await
+        .expect_err("expired unrevoked branch must block rotation");
+        assert_eq!(error.error, "invalid_grant");
+        assert!(error.description.contains("multiple unrevoked branches"));
+        assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 4);
+        assert_eq!(
+            oauth_tokens::Entity::find_by_id(successor.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap(),
+            successor
+        );
         oauth_tokens::Entity::delete_by_id(fork_id)
             .exec(&db)
             .await
@@ -3509,6 +5222,42 @@ mod tests {
             .await
             .is_err()
         );
+        // An access-row insertion may have side effects inside the same
+        // transaction (fault injection here). Never commit recovery if the
+        // previously proven successor was revoked by that write.
+        db.execute_unprepared(
+            "CREATE TRIGGER revoke_successor_on_recovery AFTER INSERT ON oauth_tokens
+             WHEN NEW.token_kind = 'access'
+             BEGIN UPDATE oauth_tokens SET revoked_at = NEW.created_at
+             WHERE token_hash = 'replacement-1'; END;",
+        )
+        .await
+        .expect("inject successor mutation");
+        let error = commit_refresh_rotation(
+            &db,
+            &client,
+            &current,
+            &replacement("replacement-1"),
+            false,
+            true,
+            &test_clock,
+        )
+        .await
+        .expect_err("changed refresh head must abort recovery");
+        assert_eq!(error.error, "invalid_grant");
+        assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 3);
+        assert_eq!(
+            oauth_tokens::Entity::find_by_id(successor.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap(),
+            successor
+        );
+        db.execute_unprepared("DROP TRIGGER revoke_successor_on_recovery")
+            .await
+            .expect("remove successor mutation");
+
         let mut recovery = replacement("replacement-1");
         recovery.access_model.token_hash = Set("recovered-access-hash".to_string());
         let window =
@@ -3518,6 +5267,11 @@ mod tests {
                 .expect("recovery window");
         assert!(window.ensure_live(window.rotated_at).is_ok());
         assert!(window.ensure_live(window.deadline).is_err());
+        super::revalidate_oauth_publication(
+            &db, &client, &recovery, Some(&window), false, &test_clock,
+        )
+        .await
+        .expect("recovery publication uses the actual committed successor");
         let retained = oauth_tokens::Entity::find_by_id(successor.id)
             .one(&db)
             .await
@@ -3536,17 +5290,53 @@ mod tests {
 
         // Once B rotates to C, the proof for A cannot recover B or C.
         let next_hash = "next-generation-refresh";
+        let next_prepared = replacement(next_hash);
         commit_refresh_rotation(
             &db,
             &client,
             &successor,
-            &replacement(next_hash),
+            &next_prepared,
             false,
             false,
             &test_clock,
         )
         .await
         .expect("rotate successor");
+        let publication_error = super::revalidate_oauth_publication(
+            &db, &client, &recovery, Some(&window), false, &test_clock,
+        )
+        .await
+        .expect_err("superseded recovery must not publish the revoked bearer");
+        assert_eq!(publication_error.error, "invalid_grant");
+        super::revalidate_oauth_publication(
+            &db, &client, &next_prepared, None, false, &test_clock,
+        )
+        .await
+        .expect("publication rejection must not revoke the newer head");
+        let used_app = oauth_apps::Entity::find_by_id(app_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let used_at = used_app.last_used_at.expect("rotation records usage");
+        let tx = db.begin().await.expect("usage transaction");
+        super::OAuthAppService::record_exchange_usage(
+            &tx,
+            &used_app,
+            used_at - chrono::Duration::seconds(1),
+        )
+        .await
+        .expect("older usage is a no-op");
+        tx.commit().await.expect("commit usage no-op");
+        assert_eq!(
+            oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_used_at,
+            Some(used_at)
+        );
         let error = commit_refresh_rotation(
             &db,
             &client,
@@ -3613,6 +5403,15 @@ mod tests {
             .update(&db)
             .await
             .expect("record password change");
+        assert_eq!(
+            super::revalidate_oauth_publication(
+                &db, &client, &next_prepared, None, false, &test_clock,
+            )
+            .await
+            .expect_err("publication must observe the changed password epoch")
+            .error,
+            "invalid_grant",
+        );
 
         let pre_change_id = Uuid::new_v4();
         let pre_change = oauth_tokens::ActiveModel {
@@ -3664,6 +5463,14 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("connect sqlite");
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)",
+        )
+        .await
+        .expect("application clock table");
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .expect("application clock floor");
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
         db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
@@ -3694,13 +5501,32 @@ mod tests {
         )
         .await
         .expect("create token table");
+        db.execute_unprepared(
+            r#"CREATE TABLE oauth_authorization_codes (
+                id TEXT PRIMARY KEY NOT NULL,
+                app_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                consent_id TEXT NULL,
+                redirect_uri TEXT NOT NULL,
+                scopes TEXT NOT NULL,
+                code_challenge TEXT NOT NULL,
+                code_challenge_method TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT NULL,
+                created_at TEXT NOT NULL
+            )"#,
+        )
+        .await
+        .expect("create authorization-code table");
         let code_id = Uuid::new_v4();
         let app_id = Uuid::new_v4();
         let tenant_id = Uuid::new_v4();
         let user_id = Uuid::new_v4();
         let mut tenant = tenants::ActiveModel::new("Code replay tenant", "code-replay-tenant");
         tenant.id = Set(tenant_id);
-        tenant.insert(&db).await.expect("insert tenant");
+        let tenant = tenant.insert(&db).await.expect("insert tenant");
         let mut client = app(
             serde_json::json!(["openid"]),
             serde_json::json!(["authorization_code", "refresh_token"]),
@@ -3761,12 +5587,23 @@ mod tests {
             used_at: Some(now.into()),
             created_at: now.into(),
         };
+        let stored_code: oauth_codes::ActiveModel = code.clone().into();
+        stored_code
+            .insert(&db)
+            .await
+            .expect("persist used authorization code");
+        let mut inactive_tenant: tenants::ActiveModel = tenant.clone().into();
+        inactive_tenant.is_active = Set(false);
+        inactive_tenant
+            .update(&db)
+            .await
+            .expect("deactivate replay tenant");
 
         // A client authenticated with a superseded secret must not revoke
         // the lineage, even when it knows the original authorization code.
         let mut stale_client = client.clone();
         stale_client.client_secret_hash = Some("superseded-hash".to_string());
-        let error = super::revoke_authorization_code_family(&db, &stale_client, &code)
+        let error = super::revoke_authorization_code_family(&db, &stale_client, &code, &test_clock)
             .await
             .expect_err("stale client cannot authorize replay revocation");
         assert_eq!(error.error, "invalid_client");
@@ -3782,6 +5619,39 @@ mod tests {
             );
         }
 
+        // A clock/lease fault on either side of the write must prevent a
+        // committed replay effect. Inject errors without poisoning the
+        // process-wide production clock latch shared by other tests.
+        for fail_at in [0, 1] {
+            let observations = std::sync::atomic::AtomicUsize::new(0);
+            let clock = || {
+                if observations.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == fail_at {
+                    Err(super::OAuthTokenProtocolError::server_error(
+                        "injected clock failure",
+                    ))
+                } else {
+                    test_clock()
+                }
+            };
+            let error = super::revoke_authorization_code_family(&db, &client, &code, &clock)
+                .await
+                .expect_err("unavailable replay clock must abort settlement");
+            assert_eq!(error.error, "server_error");
+            assert_eq!(
+                observations.load(std::sync::atomic::Ordering::SeqCst),
+                fail_at + 1
+            );
+            for id in &ids[0..2] {
+                let stored = oauth_tokens::Entity::find_by_id(*id)
+                    .one(&db)
+                    .await
+                    .expect("lookup after clock failure")
+                    .expect("token");
+                assert!(stored.revoked_at.is_none());
+                assert_eq!(stored.updated_at, stored.created_at);
+            }
+        }
+
         // A persistence error must be observable: replay revocation must not
         // silently report a security effect that the database did not commit.
         db.execute_unprepared(
@@ -3790,7 +5660,7 @@ mod tests {
         )
         .await
         .expect("create revocation fault injection");
-        let error = super::revoke_authorization_code_family(&db, &client, &code)
+        let error = super::revoke_authorization_code_family(&db, &client, &code, &test_clock)
             .await
             .expect_err("a failed code replay revocation must propagate");
         assert_eq!(error.error, "server_error");
@@ -3809,7 +5679,7 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER fail_code_replay_revocation")
             .await
             .expect("remove revocation fault injection");
-        super::revoke_authorization_code_family(&db, &client, &code)
+        super::revoke_authorization_code_family(&db, &client, &code, &test_clock)
             .await
             .expect("replay revocation succeeds after retry");
 
@@ -3821,7 +5691,7 @@ mod tests {
                 .expect("token exists");
             assert_eq!(stored.revoked_at.is_some(), index < 2);
         }
-        super::revoke_authorization_code_family(&db, &client, &code)
+        super::revoke_authorization_code_family(&db, &client, &code, &test_clock)
             .await
             .expect("replay revocation is idempotent");
     }

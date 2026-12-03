@@ -28,6 +28,15 @@ implements `EventTransport` and holds transport-level abstractions over
 - exposes `PersistentConsumerGroup`, which retains the same remote cursor for
   receive and offset acknowledgement; callers must acknowledge a delivery
   before receiving another one;
+- callers of `PersistentConsumerGroup` and `PersistentContractConsumerGroup`
+  await the group's `shutdown()` on worker exit before closing the shared
+  `IggyTransport`. The broker can reassign the partition without advancing past
+  an unacknowledged delivery;
+- exposes typed root poison delivery through `receive_delivery`, preserving
+  exact bytes and source cursor metadata for owner-directed DLQ publication;
+- typed contract schema-validation failures may retain candidate envelope
+  tenant/UUID/type/canonical payload for an exact Outbox source-row check; raw
+  deserialization failures never invent a domain identity;
 - does not expose an in-memory consumer-group registry or a per-partition
   re-subscribe acknowledgement path, because either could acknowledge on a
   different broker cursor than the one that received the delivery;
@@ -38,6 +47,8 @@ implements `EventTransport` and holds transport-level abstractions over
 
 - targeted compile/tests for transport configuration, serialization/deserialization, consumer consume path, topology and DLQ abstractions;
 - integration tests are needed when changing the real Iggy SDK path;
+- integration fixtures inherit both persisted durability defaults from `TopologyConfig::default()`.
+  Set a different value explicitly when the test exercises that durability mode;
 - structural verification for local docs and connector/transport boundary.
 
 ## Related documents
@@ -86,3 +97,72 @@ unconfirmed and may redeliver the same identity. A successful transport
 reply followed by SQL failure or process death may also redeliver; the
 existing fenced SQL acknowledgement and consumer idempotency still apply.
 No transaction spans the database and the broker.
+
+## Observed broker topic incarnation (source only)
+
+Connector startup admits the actual topic ID, creation time and sorted
+partition ID/creation-time set, checks the configured partition count against
+broker metadata and rejects duplicate partition IDs. Publication requires an
+admitted topic, verifies its observed incarnation before and after producer
+initialization, and disables implicit stream/topic creation on the send path.
+Explicit startup topology provisioning remains supported; it cannot rebind an
+already admitted topic in the same connector. Bundled delegates to external.
+IggyTransport binds its route fingerprint to the configuration and observed
+incarnations; embedded and standalone Outbox use distinct canonical route
+keys. Embedded fanout verifies the admitted topology even when primary
+publication is skipped on a committed checkpoint. An incompatible bound
+route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
+Broker credentials, message counts and offsets are not part of the fingerprint.
+
+Metadata is an observed incarnation, not a cryptographic cluster identity,
+broker-issued fencing token or evidence of retained deduplication state.
+Metadata-preserving restore, history eviction, broker changes after the
+last check, routing-algorithm changes and SDK reconnect races remain outside
+this guarantee. The dedicated deterministic DLQ publisher has its separate
+existing routing contract and is not covered by the new send checks. Source
+regressions authored; compile and live Iggy tests pending.
+
+## Stable partition routing authority (source only)
+
+Ordinary tenant-keyed publications use the single connector-owned
+`tenant_partition_index` function, with algorithm
+`siphash13-zero-utf8-ff-mod`: SipHash-1-3 with keys (0, 0), over the exact
+UTF-8 partition-key bytes followed by byte 0xff, then unsigned 64-bit digest
+modulo the nonzero configured partition count. The result is a zero-based SDK
+partition index; one-based connector receipt/log numbering is a separate
+projection. Tenant UUID keys retain the existing canonical string encoding.
+The pinned siphasher dependency is already present in the lockfile. No
+standard-library Hash/DefaultHasher behavior is part of the new wire contract.
+The algorithm is defined by its exact byte contract and fixed vectors,
+not by Rust's standard-library implementation.
+Fixed regression vectors cover UUIDs, UTF-8, multiple counts and zero count.
+Zero partition count is rejected by the canonical function; callers must
+handle absence explicitly. No compatibility helper remains.
+
+The canonical Outbox route fingerprint includes actual configuration,
+observed topology and the routing algorithm, without revision tags.
+Reconcile incompatible persisted route bindings before delivery; do not rewrite
+checkpoints or infer equality from an unknown historical hash. Unbound rows
+use the current route without rewriting their UUID. A partition count change
+still requires coordinated reconciliation. This is not a migration of broker
+messages or consumer offsets, nor a proof of historical ordering/deduplication.
+
+The deterministic poison-DLQ path intentionally retains its separate
+numeric UUID modulo mapping (one-based connector number), with explicit
+zero-count rejection and fixed vectors. It is not changed to tenant routing.
+Source tests added; compilation, live Iggy tests and old/new deployment
+equivalence verification remain pending.
+
+## Root consumer poison-delivery boundary
+
+The root-only `PersistentConsumerGroup::receive_delivery` validates
+stream/topic metadata before decoding. It returns either a validated root
+event or a typed `ConsumedEventDecodeFailure` with exact bytes, partition,
+offset and opaque acknowledgement token. The stable UUIDv8 identifies the
+connector delivery, not a decoded domain event. Owner code persists or
+publishes its terminal poison result before calling
+`acknowledge_decode_failure`. Valid sealed contracts are not misclassified
+as poison; they require `PersistentContractConsumerGroup`. The legacy
+`receive` method is a compatibility projection and discards the typed
+failure from its return value, so poison-aware callers must use
+`receive_delivery` from the first read.

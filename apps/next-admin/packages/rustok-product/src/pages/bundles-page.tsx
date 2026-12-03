@@ -9,78 +9,85 @@
 'use client';
 
 import * as React from 'react';
-import { useRouter } from 'next/navigation';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import { useLocale } from '@rustok/next-fluent/client';
+import { createBundle, deleteBundle, fetchBundles } from '../api/bundles';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { Boxes, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BundlesTable } from '../components/bundles/bundles-table';
 import { BundleCreateDialog } from '../components/bundles/bundle-create-dialog';
-import type { ProductBundle, CreateBundleInput } from '../api/types';
+import type { CreateBundleInput } from '../api/types';
 
-interface BundlesPageProps {
-  initialBundles: ProductBundle[];
-  total: number;
-  page: number;
-  perPage: number;
-  onCreateBundle?: (
-    input: CreateBundleInput,
-    idempotencyKey: string
-  ) => Promise<void>;
-  onDeleteBundle?: (id: string) => Promise<void>;
-  onFilterChange?: (filters: {
-    search?: string;
-    status?: string;
-    bundleType?: string;
-    page?: number;
-  }) => void;
+type BundleFilters = {
+  search?: string;
+  status?: string;
+  bundleType?: string;
+  page?: number;
+};
+
+export function BundlesPage({ search, status, bundleType, page = 1 }: BundleFilters) {
+  const { graphqlScope, scope, loading } = useDashboardSessionScope();
+  if (loading) return <p role='status'>Loading bundles…</p>;
+  if (!graphqlScope) return <p role='alert'>Sign in to manage bundles.</p>;
+  return <BundleDirectory key={scope?.key} scope={graphqlScope} search={search} status={status} bundleType={bundleType} page={page} />;
 }
 
-export function BundlesPage({
-  initialBundles,
-  total,
-  page,
-  perPage,
-  onCreateBundle,
-  onDeleteBundle,
-  onFilterChange
-}: BundlesPageProps) {
+function BundleDirectory({ scope, search, status, bundleType, page }: BundleFilters & {
+  scope: NonNullable<ReturnType<typeof useDashboardSessionScope>['graphqlScope']>;
+}) {
   const router = useRouter();
-  const [bundles, setBundles] = React.useState<ProductBundle[]>(initialBundles);
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const locale = useLocale();
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
+  const load = React.useCallback(() => fetchBundles(
+    scope,
+    { search, status, bundleType, page, perPage: 20 },
+    locale
+  ), [scope, search, status, bundleType, page, locale]);
+  const { result, reload } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading bundles…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  const { items: bundles, total, page: currentPage, perPage } = result.data;
 
-  React.useEffect(() => {
-    setBundles(initialBundles);
-  }, [initialBundles]);
+  const onFilterChange = (filters: BundleFilters) => {
+    const query = new URLSearchParams(searchParams.toString());
+    for (const [name, value] of Object.entries(filters)) {
+      if (value) query.set(name, String(value));
+      else query.delete(name);
+    }
+    router.replace(pathname + '?' + query.toString());
+  };
 
   const handleCreate = async (
     input: CreateBundleInput,
     idempotencyKey: string
   ) => {
-    if (!onCreateBundle) return;
     try {
-      await onCreateBundle(input, idempotencyKey);
+      await createBundle(scope, input, locale, idempotencyKey);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Failed to create bundle.'
       );
       return;
     }
-    router.refresh();
+    reload();
   };
 
   const handleDelete = async (id: string) => {
-    if (!onDeleteBundle) return;
     if (!confirm('Are you sure you want to delete this bundle?')) return;
     try {
-      await onDeleteBundle(id);
+      await deleteBundle(scope, id);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Failed to delete bundle.'
       );
       return;
     }
-    setBundles((prev) => prev.filter((b) => b.id !== id));
-    router.refresh();
+    reload();
   };
 
   return (
@@ -110,13 +117,13 @@ export function BundlesPage({
       <BundlesTable
         bundles={bundles}
         total={total}
-        page={page}
+        page={currentPage}
         perPage={perPage}
-        onPageChange={(p) => onFilterChange?.({ page: p })}
-        onSearchChange={(search) => onFilterChange?.({ search, page: 1 })}
-        onStatusFilterChange={(status) => onFilterChange?.({ status, page: 1 })}
+        onPageChange={(p) => onFilterChange({ page: p })}
+        onSearchChange={(search) => onFilterChange({ search, page: 1 })}
+        onStatusFilterChange={(status) => onFilterChange({ status, page: 1 })}
         onTypeFilterChange={(bundleType) =>
-          onFilterChange?.({ bundleType, page: 1 })
+          onFilterChange({ bundleType, page: 1 })
         }
         onDeleteBundle={handleDelete}
         onCreateClick={() => setIsCreateOpen(true)}

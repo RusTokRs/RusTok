@@ -1,0 +1,159 @@
+use leptos::prelude::*;
+use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
+use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_ui_leptos::{Alert, Button, Spinner};
+use uuid::Uuid;
+
+use crate::core::list;
+use crate::i18n::t;
+use crate::model::{Principal, Rejection, RequestFailure};
+use crate::transport::{AdminClient, selected_path};
+
+use super::{editor::RecordEditor, list_filters::RecordFilters, table::RecordTable};
+
+#[derive(Clone, PartialEq, Eq)]
+struct EditorSelection {
+    principal: Principal,
+    record_id: Option<Uuid>,
+}
+
+#[component]
+pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
+    let locale = StoredValue::new(locale);
+    let page_query = use_route_query_value(list::PAGE);
+    let size_query = use_route_query_value(list::PER_PAGE);
+    let search_query = use_route_query_value(list::SEARCH);
+    let publication_query = use_route_query_value(list::PUBLICATION);
+    let order_query = use_route_query_value(list::ORDER);
+    let filter = Memo::new(move |_| {
+        list::from_route(
+            page_query.get(),
+            size_query.get(),
+            search_query.get(),
+            publication_query.get(),
+            order_query.get(),
+        )
+    });
+    let query = StoredValue::new(use_route_query_writer());
+    let apply_filters =
+        Callback::new(move |write| query.with_value(|query| query.apply_query_write(write)));
+    let token = use_token();
+    let path = selected_path();
+    let tenant = use_tenant();
+    let user = use_current_user();
+    let principal = Memo::new(move |_| Principal {
+        actor: user.get().map(|user| user.id),
+        tenant: tenant.get(),
+    });
+    let selection = RwSignal::new(None::<EditorSelection>);
+    let open = Callback::new(move |record_id: Option<Uuid>| {
+        if selection.with_untracked(Option::is_none) {
+            selection.set(Some(EditorSelection {
+                principal: principal.get_untracked(),
+                record_id,
+            }));
+        }
+    });
+    let clear = Callback::new(move |()| selection.set(None));
+    Effect::new(move |_| {
+        let current = principal.get();
+        if selection
+            .with_untracked(|open| open.as_ref().is_some_and(|open| open.principal != current))
+        {
+            clear.run(());
+        }
+    });
+    let editing = Signal::derive(move || selection.with(Option::is_some));
+    // Keep filters in core::list and fetch through the facade. Reuse this
+    // principal key when adding a read so stale results cannot cross tenants.
+    let page = Resource::new(
+        move || {
+            (
+                filter.get(),
+                token.get(),
+                principal.get(),
+                locale.get_value(),
+            )
+        },
+        move |(filter, token, principal, locale)| async move {
+            let result = AdminClient::with_path(token, principal.tenant.clone(), path)
+                .list(filter, locale)
+                .await;
+            (principal, result)
+        },
+    );
+
+    let title = t(locale.get_value().as_deref(), "records-heading", "Records");
+    let new_label = t(
+        locale.get_value().as_deref(),
+        "record-create-heading",
+        "New record",
+    );
+    let loading = t(
+        locale.get_value().as_deref(),
+        "records-loading",
+        "Loading records",
+    );
+    let new_record = {
+        #[cfg(feature = "ssr")]
+        if super::standalone::active() {
+            view! { <a class="text-primary underline" href=format!("{}?editor=new", super::standalone::RECORDS)>{new_label}</a> }.into_any()
+        } else {
+            view! { <Button disabled=editing on_click=Box::new(move || open.run(None))>{new_label}</Button> }.into_any()
+        }
+        #[cfg(not(feature = "ssr"))]
+        view! { <Button disabled=editing on_click=Box::new(move || open.run(None))>{new_label}</Button> }.into_any()
+    };
+    #[cfg(feature = "ssr")]
+    let standalone = super::standalone::active();
+    #[cfg(feature = "ssr")]
+    let standalone_editor = standalone.then(|| view! { <super::standalone::RecordPanel locale=locale.get_value() /> });
+    #[cfg(not(feature = "ssr"))]
+    let standalone_editor = ();
+    view! {
+        <section class="space-y-4">
+            <div class="flex items-center justify-between gap-3">
+                <h1 class="text-xl font-semibold">{title}</h1>
+                {new_record}
+            </div>
+            <RecordFilters filter=filter locale=locale.get_value() on_apply=apply_filters />
+            {standalone_editor}
+            {move || {
+                let current = principal.get();
+                selection.get().filter(|open| open.principal == current).map(|selected| {
+                    let on_changed = Callback::new(move |()| {
+                        if principal.get_untracked() == current {
+                            page.refetch();
+                        }
+                    });
+                    view! { <RecordEditor id=selected.record_id ui_locale=locale.get_value() on_close=clear on_changed=on_changed /> }
+                })
+            }}
+            <Suspense fallback=move || view! { <Spinner aria_label=loading.clone() /> }>
+                {move || {
+                    let locale = locale.get_value();
+                    let current = principal.get();
+                    page.get().filter(|(owner, _)| *owner == current).map(|(_, page)| match page {
+                        #[cfg(feature = "ssr")]
+                        Ok(page) if standalone => view! {
+                            <super::standalone::RecordTable page=page filter=filter.get_untracked() locale=locale />
+                        }.into_any(),
+                        Ok(page) => view! {
+                            <RecordTable page=page filter=filter query=query.get_value() locale=locale open=open editing=editing />
+                        }.into_any(),
+                        Err(RequestFailure::Rejected(Rejection::Access)) => view! {
+                            <Alert>
+                                {t(locale.as_deref(), "record-access", "You do not have access to this record operation.")}
+                            </Alert>
+                        }.into_any(),
+                        Err(_) => view! {
+                            <Alert>
+                                {t(locale.as_deref(), "records-failed", "Couldn't load records")}
+                            </Alert>
+                        }.into_any(),
+                    })
+                }}
+            </Suspense>
+        </section>
+    }
+}

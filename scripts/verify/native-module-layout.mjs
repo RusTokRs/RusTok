@@ -207,7 +207,7 @@ function checkModulePathNoSymlinks(root, moduleRoot, diagnostics) {
   return true;
 }
 
-function checkNoSymlinks(root, directory, diagnostics) {
+function checkNoSymlinks(root, directory, diagnostics, excludedDirectory = null) {
   let stat;
   try {
     stat = lstatSync(directory);
@@ -221,10 +221,11 @@ function checkNoSymlinks(root, directory, diagnostics) {
   if (!stat.isDirectory()) return;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
+    if (path === excludedDirectory) continue;
     if (entry.isSymbolicLink()) {
       diagnostics.push(relative(root, path) + ": symlinks are forbidden in native source/package trees");
     } else if (entry.isDirectory()) {
-      checkNoSymlinks(root, path, diagnostics);
+      checkNoSymlinks(root, path, diagnostics, excludedDirectory);
     }
   }
 }
@@ -460,7 +461,8 @@ function checkNextUiSurface(root, side, manifest, diagnostics) {
   const packageRoot = matches[0].root;
   const packageManifest = matches[0].manifest;
   if (!checkModulePathNoSymlinks(root, packageRoot, diagnostics)) return;
-  checkNoSymlinks(root, packageRoot, diagnostics);
+  const dependencies = join(packageRoot, "node_modules");
+  checkNoSymlinks(root, packageRoot, diagnostics, dependencies);
 
   const main = typeof packageManifest.main === "string" ? packageManifest.main.trim() : "";
   if (!main) {
@@ -469,6 +471,8 @@ function checkNextUiSurface(root, side, manifest, diagnostics) {
     const entry = resolve(packageRoot, main);
     if (entry !== packageRoot && !entry.startsWith(packageRoot + sep)) {
       diagnostics.push(relative(root, join(packageRoot, "package.json")) + ": Next.js package main entry escapes its package root");
+    } else if (entry === dependencies || entry.startsWith(dependencies + sep)) {
+      diagnostics.push(relative(root, join(packageRoot, "package.json")) + ": Next.js package main entry points into installed dependencies");
     } else if (!hasSource(entry)) {
       diagnostics.push(relative(root, join(packageRoot, "package.json")) + ": Next.js package main entry is missing");
     }
@@ -489,9 +493,12 @@ function checkNextUiSurface(root, side, manifest, diagnostics) {
     diagnostics.push(relative(root, packageRoot) + ": Next.js /register source is missing");
   }
 
+  const scopedStorefrontPath = join(root, "apps", host, "src", "app", "[locale]", "modules", routeSegment, "page.tsx");
   const routePath = side === "admin"
     ? join(root, "apps", host, "src", "app", "dashboard", routeSegment, "page.tsx")
-    : join(root, "apps", host, "src", "app", "[locale]", routeSegment, "page.tsx");
+    : existsSync(scopedStorefrontPath)
+      ? scopedStorefrontPath
+      : join(root, "apps", host, "src", "app", "[locale]", routeSegment, "page.tsx");
   const routeSource = readRequired(root, routePath, diagnostics);
   if (routeSource && !hasStaticImport(routeSource, packageName)) {
     diagnostics.push(relative(root, routePath) +

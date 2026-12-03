@@ -718,7 +718,7 @@ async fn apply(
         pg_admin_url: request.pg_admin_url,
         bootstrap_public_key_base64: configured_value(
             "RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY",
-        ),
+        )?,
     };
     let registry = ctx
         .shared_get::<rustok_core::ModuleRegistry>()
@@ -912,9 +912,7 @@ async fn bind_host_install_plan(
     plan.topology.distribution = None;
     plan.topology.distribution =
         Some(resolve_host_distribution_binding(ctx, &host_composition).await?);
-    let configured_root = std::env::var("RUSTOK_INSTANCE_ROOT")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
+    let configured_root = configured_value("RUSTOK_INSTANCE_ROOT")?;
     if host_is_production && configured_root.is_none() {
         return Err(bad_request_error(
             "production installer HTTP requests require a host-selected RUSTOK_INSTANCE_ROOT",
@@ -932,9 +930,9 @@ async fn resolve_host_distribution_binding(
     ctx: &ServerRuntimeContext,
     host_composition: &InstallComposition,
 ) -> Result<InstallDistributionBinding> {
-    let release_id = configured_value("RUSTOK_INSTALL_DISTRIBUTION_RELEASE_ID");
-    let receipt_path = configured_value("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT");
-    let receipt_public_key = configured_value("RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY");
+    let release_id = configured_value("RUSTOK_INSTALL_DISTRIBUTION_RELEASE_ID")?;
+    let receipt_path = configured_value("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT")?;
+    let receipt_public_key = configured_value("RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY")?;
 
     match (release_id, receipt_path, receipt_public_key) {
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => Err(bad_request_error(
@@ -999,10 +997,10 @@ async fn resolve_host_distribution_binding(
     }
 }
 
-fn configured_value(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
+fn configured_value(name: &str) -> Result<Option<String>> {
+    crate::common::settings::read_optional_environment_value(name)
+        .map(|value| value.filter(|value| !value.trim().is_empty()))
+        .map_err(|error| Error::Message(error.to_string()))
 }
 
 async fn job_status(
@@ -1169,9 +1167,7 @@ fn validate_setup_token_value(provided: Option<&str>, expected: &str) -> bool {
 
 fn require_setup_token(headers: &HeaderMap) -> Result<()> {
     let production = is_production_security_mode();
-    let expected = std::env::var("RUSTOK_INSTALL_SETUP_TOKEN")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
+    let expected = configured_value("RUSTOK_INSTALL_SETUP_TOKEN")?;
     let Some(expected) = expected else {
         if production {
             return Err(forbidden_error(
@@ -1411,7 +1407,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installer_shutdown_after_claim_marks_unstarted_job_failed() {
+    async fn installer_shutdown_after_admission_marks_unstarted_job_failed() {
         use crate::common::settings::RustokSettings;
         use std::time::Duration;
 
@@ -1420,9 +1416,6 @@ mod tests {
         let persistence = InstallerPersistenceService::new(db);
         let job_id = Uuid::new_v4();
         assert!(ctx.shared_insert_if_absent(ActiveInstallerJobHandle(job_id)));
-        crate::services::app_lifecycle::StopHandle::ensure(&ctx)
-            .stop()
-            .await;
         let (ran_tx, mut ran_rx) = tokio::sync::mpsc::channel(1);
         let ready = spawn_persisted_installer_job(
             ctx.clone(),
@@ -1434,6 +1427,11 @@ mod tests {
             },
         )
         .expect("runtime accepts installer job task");
+        // On this current-thread test runtime, spawn has not polled the
+        // admitted task yet. stop() publishes true before its first yield.
+        crate::services::app_lifecycle::StopHandle::ensure(&ctx)
+            .stop()
+            .await;
         ready.await.expect("claim reply").expect("claim persisted");
         tokio::time::timeout(Duration::from_secs(2), async {
             while ctx.shared_contains::<ActiveInstallerJobHandle>() {
@@ -1449,6 +1447,43 @@ mod tests {
             .expect("job");
         assert_eq!(job.status, "failed");
         assert!(ran_rx.try_recv().is_err(), "installer work must not start");
+    }
+
+    #[tokio::test]
+    async fn installer_admission_rejects_stopped_host_before_creating_durable_claim() {
+        use crate::common::settings::RustokSettings;
+
+        for initialize_registry in [false, true] {
+            let db = installer_job_test_db().await;
+            let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+            let persistence = InstallerPersistenceService::new(db);
+            if initialize_registry {
+                assert!(crate::services::app_lifecycle::spawn_installer_job_task(
+                    &ctx,
+                    async {},
+                ));
+            }
+            let job_id = Uuid::new_v4();
+            assert!(ctx.shared_insert_if_absent(ActiveInstallerJobHandle(job_id)));
+            crate::services::app_lifecycle::StopHandle::ensure(&ctx)
+                .stop()
+                .await;
+
+            let ready = spawn_persisted_installer_job(
+                ctx.clone(),
+                persistence.clone(),
+                job_id,
+                Utc::now(),
+                async { panic!("rejected installer must not execute") },
+            );
+            assert!(ready.is_none(), "stop must fence admission before the drain");
+            assert!(!ctx.shared_contains::<ActiveInstallerJobHandle>());
+            assert!(
+                persistence.get_http_job(job_id).await.expect("lookup").is_none(),
+                "rejected installer must not create a durable claim"
+            );
+            assert!(crate::services::app_lifecycle::drain_installer_job_tasks(&ctx).await);
+        }
     }
 
     #[tokio::test]

@@ -215,18 +215,20 @@ impl ResizeSession {
         }
         // The opposite edges belong to the initial rectangle, before aspect-ratio
         // adjustments, snapping or size limits.
-        if self.handle.moves_left_edge() && rect.width != self.start_rect.width {
+        if self.handle.moves_left_edge() && dims_differ(rect.width, self.start_rect.width) {
             rect.x = self.start_rect.x + (self.start_rect.width - rect.width);
         }
-        if self.handle.moves_top_edge() && rect.height != self.start_rect.height {
+        if self.handle.moves_top_edge() && dims_differ(rect.height, self.start_rect.height) {
             rect.y = self.start_rect.y + (self.start_rect.height - rect.height);
         }
 
         if !rect.is_valid() {
             return unchanged();
         }
-        let width_changed = self.handle.changes_width() && rect.width != self.start_rect.width;
-        let height_changed = self.handle.changes_height() && rect.height != self.start_rect.height;
+        let width_changed =
+            self.handle.changes_width() && dims_differ(rect.width, self.start_rect.width);
+        let height_changed =
+            self.handle.changes_height() && dims_differ(rect.height, self.start_rect.height);
         if self.aspect_ratio_locked()
             && (width_changed || height_changed)
             && (!width_changed || !height_changed || !self.matches_aspect_ratio(rect))
@@ -299,8 +301,8 @@ impl ResizeSession {
             } else {
                 true
             };
-            let actual_width_changed = result.rect.width != self.start_rect.width;
-            let actual_height_changed = result.rect.height != self.start_rect.height;
+            let actual_width_changed = dims_differ(result.rect.width, self.start_rect.width);
+            let actual_height_changed = dims_differ(result.rect.height, self.start_rect.height);
             let aspect_ratio_valid = !self.aspect_ratio_locked()
                 || (!result.width_changed
                     && !result.height_changed
@@ -333,6 +335,10 @@ fn snap(value: f64, grid_size: Option<f64>) -> f64 {
         Some(grid) => (value / grid).round() * grid,
         None => value,
     }
+}
+
+fn dims_differ(a: f64, b: f64) -> bool {
+    a.to_bits() != b.to_bits()
 }
 
 fn dimension_bounds(minimum: f64, maximum: Option<f64>) -> Option<(f64, f64)> {

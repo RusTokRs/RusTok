@@ -71,10 +71,32 @@ compileFunction(
     extractSurfacePresetsJson,
     parseJsonArrayForEditor,
     mergeRelevanceEditorConfig,
-    errorMessage
+    errorMessage,
+    graphqlRequest
   });`,
   ['searchExports']
 )(searchExports);
+
+test('search sends tenant and session binding to its host executor without a bearer', async () => {
+  const query = searchExports.TRACK_SEARCH_CLICK_MUTATION;
+  const variables = { input: { queryLogId: 'query-id' } };
+  const expectedSessionId = '11111111-1111-4111-8111-111111111111';
+  const response = await searchExports.graphqlRequest(query, variables, {
+    expectedSessionId,
+    tenantSlug: 'tenant-a',
+    graphql: async (...args) => {
+      assert.deepEqual(args, [
+        query,
+        variables,
+        undefined,
+        'tenant-a',
+        { expectedSessionId, graphqlUrl: undefined }
+      ]);
+      return { trackSearchClick: { success: true } };
+    }
+  });
+  assert.equal(response.trackSearchClick.success, true);
+});
 
 test('searchNavItems specifies correct dashboard route and plugin group', () => {
   assert.equal(searchNavItems.length, 1);

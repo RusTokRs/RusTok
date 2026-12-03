@@ -117,7 +117,7 @@ pub fn issue_direct_access_token(
         "Encoding access token"
     );
     let now = config.credential_now()?;
-    let configured_expiry = token_expiration(now, config.access_expiration)?;
+    let configured_expiry = token_expiration(now, config.access_expiration())?;
     let bounded_expiry = deadline.map_or(configured_expiry, |cap| configured_expiry.min(cap));
     let expires_at = chrono::DateTime::<Utc>::from_timestamp(bounded_expiry.timestamp(), 0)
         .ok_or(AuthError::TokenEncodingFailed)?;
@@ -130,8 +130,8 @@ pub fn issue_direct_access_token(
         tenant_id,
         role,
         session_id,
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: usize::try_from(expires_at.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         iat: usize::try_from(now.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         client_id: None,
@@ -201,8 +201,8 @@ pub fn issue_oauth_access_token(
         tenant_id: input.tenant_id,
         role: input.role,
         session_id: Uuid::nil(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: usize::try_from(expires_at.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         iat: usize::try_from(now.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         client_id: Some(input.client_id),
@@ -240,13 +240,13 @@ pub fn decode_access_token(config: &AuthConfig, token: &str) -> Result<Claims> {
         return Err(AuthError::InvalidAccessToken);
     }
     tracing::debug!("Decoding access token");
-    let claims = decode_for_purpose::<Claims>(config, token, JwtPurpose::Access)
+    let (claims, checked_at) = decode_for_purpose::<Claims>(config, token, JwtPurpose::Access)
         .map_err(|_| AuthError::InvalidAccessToken)?;
 
     if claims.sub.is_nil()
         || claims.tenant_id.is_nil()
         || !valid_access_subject(&claims)
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
     {
         return Err(AuthError::InvalidAccessToken);
     }
@@ -291,8 +291,8 @@ pub fn encode_password_reset_token(
         sub: email.to_lowercase(),
         tenant_id,
         purpose: PASSWORD_RESET_PURPOSE.to_string(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: exp.timestamp() as usize,
         iat: now.timestamp() as usize,
     };
@@ -309,13 +309,13 @@ pub fn decode_password_reset_token(
         return Err(AuthError::InvalidResetToken);
     }
     tracing::debug!("Decoding password reset token");
-    let claims =
+    let (claims, checked_at) =
         decode_for_purpose::<PasswordResetClaims>(config, token, JwtPurpose::PasswordReset)
             .map_err(|_| AuthError::InvalidResetToken)?;
 
     if claims.tenant_id.is_nil()
         || claims.sub.trim().is_empty()
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
         || claims.purpose != PASSWORD_RESET_PURPOSE
     {
         return Err(AuthError::InvalidResetToken);
@@ -342,8 +342,8 @@ pub fn encode_email_verification_token(
         sub: email.to_lowercase(),
         tenant_id,
         purpose: EMAIL_VERIFICATION_PURPOSE.to_string(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: exp.timestamp() as usize,
         iat: now.timestamp() as usize,
     };
@@ -360,13 +360,13 @@ pub fn decode_email_verification_token(
         return Err(AuthError::InvalidVerificationToken);
     }
     tracing::debug!("Decoding email verification token");
-    let claims =
+    let (claims, checked_at) =
         decode_for_purpose::<EmailVerificationClaims>(config, token, JwtPurpose::EmailVerification)
             .map_err(|_| AuthError::InvalidVerificationToken)?;
 
     if claims.tenant_id.is_nil()
         || claims.sub.trim().is_empty()
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
         || claims.purpose != EMAIL_VERIFICATION_PURPOSE
     {
         return Err(AuthError::InvalidVerificationToken);
@@ -401,8 +401,8 @@ pub fn encode_invite_token(
         custom_role_slug,
         jti: Uuid::new_v4(),
         purpose: INVITE_PURPOSE.to_string(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: exp.timestamp() as usize,
         iat: now.timestamp() as usize,
     };
@@ -416,12 +416,13 @@ pub fn decode_invite_token(config: &AuthConfig, token: &str) -> Result<InviteCla
         return Err(AuthError::InvalidInviteToken);
     }
     tracing::debug!("Decoding invite token");
-    let claims = decode_for_purpose::<InviteClaims>(config, token, JwtPurpose::Invite)
-        .map_err(|_| AuthError::InvalidInviteToken)?;
+    let (claims, checked_at) =
+        decode_for_purpose::<InviteClaims>(config, token, JwtPurpose::Invite)
+            .map_err(|_| AuthError::InvalidInviteToken)?;
 
     if claims.tenant_id.is_nil()
         || claims.sub.trim().is_empty()
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
         || claims.purpose != INVITE_PURPOSE
         || claims.jti.is_nil()
     {
@@ -544,16 +545,17 @@ fn decode_for_purpose<T: DeserializeOwned>(
     config: &AuthConfig,
     token: &str,
     purpose: JwtPurpose,
-) -> Result<T> {
+) -> Result<(T, chrono::DateTime<Utc>)> {
     let header = auth_jwt_header(token)?;
-    config.with_jwt_operation(|prepared| {
+    let before = config.credential_now()?;
+    let (claims, cutoff) = config.with_jwt_operation(|prepared| {
         let selected = prepared.for_purpose(purpose);
         if header.typ != purpose.typ() || header.alg != Algorithm::RS256 {
             return Err(AuthError::InvalidAccessToken);
         }
         let kid = header.kid.as_str();
         let (key, cutoff) = selected
-            .select(kid, Utc::now().timestamp())
+            .select(kid, before.timestamp())
             .ok_or(AuthError::InvalidAccessToken)?;
         let validation = strict_jwt_validation(config);
         let claims = decode::<T>(token, key, &validation)
@@ -562,20 +564,25 @@ fn decode_for_purpose<T: DeserializeOwned>(
         if cutoff.is_some_and(|until| Utc::now().timestamp() >= until) {
             return Err(AuthError::InvalidAccessToken);
         }
-        Ok(claims)
-    })
+        Ok((claims, cutoff))
+    })?;
+    let checked_at = config.credential_now()?;
+    if checked_at < before || cutoff.is_some_and(|until| checked_at.timestamp() >= until) {
+        return Err(AuthError::InvalidAccessToken);
+    }
+    Ok((claims, checked_at))
 }
 
 // ─── Validation ──────────────────────────────────────────────────────
 
-fn valid_token_times(iat: usize, exp: usize) -> bool {
+fn valid_token_times(iat: usize, exp: usize, checked_at: chrono::DateTime<Utc>) -> bool {
     let (Ok(iat), Ok(exp)) = (i64::try_from(iat), i64::try_from(exp)) else {
         return false;
     };
     let Some(expiration) = chrono::DateTime::<Utc>::from_timestamp(exp, 0) else {
         return false;
     };
-    let now = Utc::now().timestamp();
+    let now = checked_at.timestamp();
     iat > 0 && iat <= now && iat < expiration.timestamp() && now < expiration.timestamp()
 }
 
@@ -589,8 +596,8 @@ fn strict_jwt_validation(config: &AuthConfig) -> Validation {
     validation.leeway = 0;
     // RFC 7519: token MUST NOT be accepted on or after `exp`.
     validation.reject_tokens_expiring_in_less_than = 1;
-    validation.set_issuer(&[config.issuer.as_str()]);
-    validation.set_audience(&[config.audience.as_str()]);
+    validation.set_issuer(&[config.issuer()]);
+    validation.set_audience(&[config.audience()]);
     validation
 }
 
@@ -1175,19 +1182,8 @@ mod tests {
         for ttl in [i64::MAX as u64, (i64::MAX / 2) as u64] {
             assert!(token_expiration(Utc::now(), ttl).is_err());
         }
-        let access = config
-            .clone()
-            .with_expiration(u64::MAX, config.refresh_expiration);
-        assert!(
-            encode_access_token(
-                &access,
-                Uuid::new_v4(),
-                Uuid::new_v4(),
-                UserRole::Customer,
-                Uuid::new_v4(),
-            )
-            .is_err()
-        );
+        assert!(token_expiration(Utc::now(), 0).is_err());
+        assert!(config.clone().with_expiration(u64::MAX, config.refresh_expiration()).is_err());
 
         assert!(
             encode_oauth_access_token(
@@ -1236,8 +1232,8 @@ mod tests {
             tenant_id: Uuid::new_v4(),
             role: UserRole::Customer,
             session_id: Uuid::new_v4(),
-            iss: config.issuer.clone(),
-            aud: config.audience.clone(),
+            iss: config.issuer().to_owned(),
+            aud: config.audience().to_owned(),
             exp: now + 600,
             iat: now + 60,
             client_id: None,
@@ -1271,8 +1267,8 @@ mod tests {
             sub: "user@example.com".to_string(),
             tenant_id: claims.tenant_id,
             purpose: PASSWORD_RESET_PURPOSE.to_string(),
-            iss: config.issuer.clone(),
-            aud: config.audience.clone(),
+            iss: config.issuer().to_owned(),
+            aud: config.audience().to_owned(),
             exp: now + 600,
             iat: now + 60,
         };
@@ -1288,13 +1284,22 @@ mod tests {
     #[test]
     fn jwt_time_claims_reject_unsigned_overflow_and_unrepresentable_dates() {
         if let Ok(max_signed) = usize::try_from(i64::MAX) {
-            assert!(!valid_token_times(1, max_signed));
-            assert!(!valid_token_times(max_signed, max_signed));
+            assert!(!valid_token_times(1, max_signed, Utc::now()));
+            assert!(!valid_token_times(max_signed, max_signed, Utc::now()));
             if let Some(overflow) = max_signed.checked_add(1) {
-                assert!(!valid_token_times(1, overflow));
-                assert!(!valid_token_times(overflow, overflow));
+                assert!(!valid_token_times(1, overflow, Utc::now()));
+                assert!(!valid_token_times(overflow, overflow, Utc::now()));
             }
         }
+    }
+
+    #[test]
+    fn verification_times_use_the_checked_observation_and_exclusive_expiry() {
+        let at = |seconds| chrono::DateTime::<Utc>::from_timestamp(seconds, 0).unwrap();
+        assert!(!valid_token_times(100, 200, at(99)));
+        assert!(valid_token_times(100, 200, at(100)));
+        assert!(valid_token_times(100, 200, at(199)));
+        assert!(!valid_token_times(100, 200, at(200)));
     }
 
     #[test]
@@ -1365,32 +1370,7 @@ mod tests {
         )
         .unwrap();
         assert!(decode_access_token(&config, &expired).is_err());
-        let zero = config.with_expiration(0, 900);
-        assert!(
-            encode_access_token(
-                &zero,
-                Uuid::new_v4(),
-                Uuid::new_v4(),
-                UserRole::Customer,
-                Uuid::new_v4()
-            )
-            .is_err()
-        );
-        assert!(encode_password_reset_token(&zero, Uuid::new_v4(), "a@example.com", 0).is_err());
-        assert!(
-            encode_email_verification_token(&zero, Uuid::new_v4(), "a@example.com", 0).is_err()
-        );
-        assert!(
-            encode_invite_token(
-                &zero,
-                Uuid::new_v4(),
-                "a@example.com",
-                UserRole::Customer,
-                None,
-                0
-            )
-            .is_err()
-        );
+        assert!(config.clone().with_expiration(0, 900).is_err());
     }
 
     #[test]
@@ -1455,7 +1435,7 @@ mod tests {
         )
         .unwrap();
 
-        let wrong_config = config.clone().with_issuer("wrong-issuer");
+        let wrong_config = config.clone().with_issuer("wrong-issuer").expect("non-empty issuer remains valid policy");
         assert!(
             decode_access_token(&wrong_config, &token).is_err(),
             "Wrong issuer MUST be rejected"
@@ -1474,7 +1454,7 @@ mod tests {
         )
         .unwrap();
 
-        let wrong_config = config.clone().with_audience("wrong-audience");
+        let wrong_config = config.clone().with_audience("wrong-audience").expect("non-empty audience remains valid policy");
         assert!(
             decode_access_token(&wrong_config, &token).is_err(),
             "Wrong audience MUST be rejected"

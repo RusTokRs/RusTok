@@ -68,7 +68,7 @@ async fn malformed_delivery_redelivers_until_explicit_ack_and_dlq_keeps_exact_by
     assert_eq!(first_dlq.payload.as_slice(), first_payload.as_slice());
     acknowledge_cursor_message(&mut dlq_cursor, &first_dlq).await?;
 
-    drop(first_source_cursor);
+    first_source_cursor.shutdown().await?;
     transport.shutdown().await?;
 
     let reopened_transport = IggyTransport::new(config.clone()).await?;
@@ -99,7 +99,9 @@ async fn malformed_delivery_redelivers_until_explicit_ack_and_dlq_keeps_exact_by
         .acknowledge_decode_failure(&second_failure)
         .await?;
 
+    dlq_cursor.shutdown().await?;
     fixture_connector.shutdown().await?;
+    reopened_source_cursor.shutdown().await?;
     reopened_transport.shutdown().await?;
     Ok(())
 }
@@ -198,6 +200,7 @@ fn external_test_config() -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name("stream"),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

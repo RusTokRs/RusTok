@@ -29,6 +29,12 @@ JSONB, partial indexes, enum types, and composite foreign keys.
   PostgreSQL in addition to service validation. Detached state is derived from
   the effective schema rather than independently persisted.
 
+- Product owns the channel visibility allowlist in `products.metadata`. The owner
+  normalizes valid authored slugs. PostgreSQL rejects malformed or noncanonical
+  metadata on inserts and metadata updates without modifying the incoming document.
+  Public SQL reads use the same PostgreSQL predicate, so historical malformed
+  rows stay hidden until explicitly repaired. Other column updates can proceed.
+
 ## Consequences
 
 - Existing databases with duplicate root slugs, duplicate tenant handles/SKUs,

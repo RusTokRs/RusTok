@@ -1351,7 +1351,8 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         tenant_id: Uuid,
         supported_payload_kinds: &[crate::ArtifactPayloadKind],
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        self.artifact_serving_policy_for_context(tenant_id, supported_payload_kinds, None, None).await
+        self.artifact_serving_policy_for_context(tenant_id, supported_payload_kinds, None, None)
+            .await
     }
 
     /// Evaluate contextual inputs against the same mixed artifact catalog.
@@ -1363,7 +1364,10 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         channel: Option<ModuleEffectivePolicyChannelInput>,
         maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        if channel.as_ref().is_some_and(|channel| channel.tenant_id != tenant_id) {
+        if channel
+            .as_ref()
+            .is_some_and(|channel| channel.tenant_id != tenant_id)
+        {
             return Err(ModuleLifecycleDbWriterError::Policy(
                 ModuleEffectivePolicyError::InvalidChannelInput(
                     "channel tenant_id does not match the policy tenant".into(),

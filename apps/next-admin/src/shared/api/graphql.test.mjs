@@ -88,12 +88,14 @@ test('browser GraphQL requests use same-origin BFF without bearer or token-deriv
   };
   try {
     await graphqlRequest(query,{slug:'x'},'secret-access-token','tenant-a',{
-      graphqlUrl:'https://attacker.example.test/graphql'
+      graphqlUrl:'https://attacker.example.test/graphql',
+      expectedSessionId:'11111111-1111-4111-8111-111111111111'
     });
     assert.equal(observed.url,'/api/rustok/graphql');
     assert.equal(observed.headers.get('authorization'),null);
     assert.equal(observed.headers.get('x-tenant-id'),null);
     assert.equal(observed.headers.get('x-tenant-slug'),'tenant-a');
+    assert.equal(observed.headers.get('x-rustok-expected-session-id'),'11111111-1111-4111-8111-111111111111');
   } finally {
     globalThis.fetch=originalFetch;
     if(hadWindow) Object.defineProperty(globalThis,'window',{configurable:true,writable:true,value:originalWindow});

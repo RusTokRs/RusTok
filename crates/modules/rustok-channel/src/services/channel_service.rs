@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
+    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 use tracing::instrument;
@@ -54,6 +54,12 @@ const CHANNEL_MODULE_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_POLICY_SET_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_TARGET_VALUE_MAX_CHARS: usize = 500;
 const CHANNEL_SETTINGS_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelIdentity {
+    pub id: Uuid,
+    pub slug: String,
+}
 
 #[derive(Debug, Clone)]
 pub struct ChannelService {
@@ -1803,6 +1809,82 @@ impl ChannelService {
             .await?
             .pop()
             .ok_or(ChannelError::NotFound(channel_id))
+    }
+
+    /// Resolves a tenant-scoped channel identity (`id`, `slug`) on any database connection
+    /// or transaction without exposing `channel` entities to external modules.
+    pub async fn resolve_channel_identity_in_conn<C: ConnectionTrait>(
+        conn: &C,
+        tenant_id: Uuid,
+        channel_id: Option<Uuid>,
+        channel_slug: Option<&str>,
+    ) -> ChannelResult<Option<ChannelIdentity>> {
+        if tenant_id.is_nil() {
+            return Err(ChannelError::Validation(
+                "tenant_id must not be a nil UUID".to_string(),
+            ));
+        }
+        if channel_id.is_some_and(|id| id.is_nil()) {
+            return Err(ChannelError::Validation(
+                "channel_id must not be a nil UUID".to_string(),
+            ));
+        }
+        let normalized_slug = channel_slug
+            .map(str::trim)
+            .filter(|slug| !slug.is_empty())
+            .map(str::to_ascii_lowercase);
+        match channel_id {
+            Some(channel_id) => {
+                let row = channel::Entity::find_by_id(channel_id)
+                    .select_only()
+                    .column(channel::Column::Id)
+                    .column(channel::Column::Slug)
+                    .filter(channel::Column::TenantId.eq(tenant_id))
+                    .into_tuple::<(Uuid, String)>()
+                    .one(conn)
+                    .await?
+                    .ok_or_else(|| {
+                        ChannelError::Validation(
+                            "channel_id must reference a channel owned by the tenant".to_string(),
+                        )
+                    })?;
+                if let Some(slug) = normalized_slug.as_deref()
+                    && slug != row.1.trim().to_ascii_lowercase()
+                {
+                    return Err(ChannelError::Validation(
+                        "channel_id and channel_slug must reference the same tenant channel"
+                            .to_string(),
+                    ));
+                }
+                Ok(Some(ChannelIdentity {
+                    id: row.0,
+                    slug: row.1,
+                }))
+            }
+            None => {
+                let Some(slug) = normalized_slug else {
+                    return Ok(None);
+                };
+                let row = channel::Entity::find()
+                    .select_only()
+                    .column(channel::Column::Id)
+                    .column(channel::Column::Slug)
+                    .filter(channel::Column::TenantId.eq(tenant_id))
+                    .filter(channel::Column::Slug.eq(&slug))
+                    .into_tuple::<(Uuid, String)>()
+                    .one(conn)
+                    .await?
+                    .ok_or_else(|| {
+                        ChannelError::Validation(
+                            "channel_slug must reference a channel owned by the tenant".to_string(),
+                        )
+                    })?;
+                Ok(Some(ChannelIdentity {
+                    id: row.0,
+                    slug: row.1,
+                }))
+            }
+        }
     }
 }
 

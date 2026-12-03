@@ -136,11 +136,18 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES_GUARDS).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES_GUARDS)
+                    .await?;
             }
             // SQLite serializes writers and retains the existing triggers.
             DatabaseBackend::Sqlite => {}
-            _ => return Err(DbErr::Custom("unsupported RBAC parent fence backend".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "unsupported RBAC parent fence backend".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -159,7 +166,11 @@ impl MigrationTrait for Migration {
                 ).await?;
             }
             DatabaseBackend::Sqlite => {}
-            _ => return Err(DbErr::Custom("unsupported RBAC parent fence backend".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "unsupported RBAC parent fence backend".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -168,7 +179,9 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait};
+    use sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait,
+    };
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -182,16 +195,23 @@ mod tests {
     const G: &str = "00000000-0000-0000-0000-000000000008";
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-        let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"))
-            .await.unwrap();
+        let tx = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
+        tx.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"
+        ))
+        .await
+        .unwrap();
         tx
     }
 
     async fn reject_busy(db: &DatabaseConnection, schema: &str, sql: &str, message: &str) {
         let writer = tx(db, schema).await;
         let error = tokio::time::timeout(Duration::from_secs(5), writer.execute_unprepared(sql))
-            .await.expect("late parent acquisition must not wait")
+            .await
+            .expect("late parent acquisition must not wait")
             .expect_err("late parent acquisition must fail");
         assert!(error.to_string().contains(message), "{error}");
         writer.rollback().await.unwrap();
@@ -201,16 +221,25 @@ mod tests {
         tx.query_one_raw(sea_orm::Statement::from_string(
             DatabaseBackend::Postgres,
             format!("SELECT {column} AS revision FROM {table} WHERE id = '{id}'"),
-        )).await.unwrap().unwrap().try_get("", "revision").unwrap()
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "revision")
+        .unwrap()
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_relation_and_receipt_parent_fences_reject_late_locks() {
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("rbac_parent_fence_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         setup.execute_unprepared(
             "CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, UNIQUE(tenant_id,id));
@@ -223,9 +252,18 @@ mod tests {
              CREATE TABLE rbac_artifact_role_permission_operations (tenant_id UUID NOT NULL, role_id UUID NOT NULL, artifact_permission_id UUID NOT NULL, permission_scope_key TEXT NOT NULL, actor_id UUID NOT NULL, FOREIGN KEY(tenant_id,role_id) REFERENCES roles(tenant_id,id), FOREIGN KEY(tenant_id,actor_id) REFERENCES users(tenant_id,id), FOREIGN KEY(artifact_permission_id,permission_scope_key) REFERENCES rbac_artifact_permission_definitions(id,scope_key));"
         ).await.unwrap();
         let manager = SchemaManager::new(&setup);
-        crate::m20260714_900001_enforce_rbac_relation_tenant_integrity::Migration.up(&manager).await.unwrap();
-        crate::m20261127_000001_create_rbac_membership_revision::Migration.up(&manager).await.unwrap();
-        crate::m20261127_000003_create_rbac_role_grant_revision::Migration.up(&manager).await.unwrap();
+        crate::m20260714_900001_enforce_rbac_relation_tenant_integrity::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261127_000001_create_rbac_membership_revision::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261127_000003_create_rbac_role_grant_revision::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         setup.execute_unprepared(&format!(
             "INSERT INTO users(id,tenant_id) VALUES ('{U}','{T}'),('{V}','{T}');
@@ -238,36 +276,111 @@ mod tests {
         setup.commit().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT 1 FROM users WHERE id = '{U}' FOR UPDATE")).await.unwrap();
-        reject_busy(&db, &schema, &format!("DELETE FROM user_roles WHERE id = '{M}'"), "RBAC membership parent fence busy").await;
-        reject_busy(&db, &schema, &format!("UPDATE user_roles SET user_id = '{V}' WHERE id = '{M}'"), "RBAC membership parent fence busy").await;
+        owner
+            .execute_unprepared(&format!("SELECT 1 FROM users WHERE id = '{U}' FOR UPDATE"))
+            .await
+            .unwrap();
+        reject_busy(
+            &db,
+            &schema,
+            &format!("DELETE FROM user_roles WHERE id = '{M}'"),
+            "RBAC membership parent fence busy",
+        )
+        .await;
+        reject_busy(
+            &db,
+            &schema,
+            &format!("UPDATE user_roles SET user_id = '{V}' WHERE id = '{M}'"),
+            "RBAC membership parent fence busy",
+        )
+        .await;
         reject_busy(&db, &schema, &format!("INSERT INTO rbac_artifact_role_permission_operations VALUES ('{T}','{R}','{P}','platform','{U}')"), "RBAC artifact authority parent fence busy").await;
         // A role cascade must fail instead of waiting for a user beneath it.
-        reject_busy(&db, &schema, &format!("DELETE FROM roles WHERE id = '{R}'"), "RBAC membership parent fence busy").await;
-        owner.execute_unprepared(&format!("UPDATE user_roles SET role_id = role_id WHERE id = '{M}'")).await.unwrap();
-        assert_eq!(revision(&owner, "users", "rbac_membership_revision", U).await, 1);
+        reject_busy(
+            &db,
+            &schema,
+            &format!("DELETE FROM roles WHERE id = '{R}'"),
+            "RBAC membership parent fence busy",
+        )
+        .await;
+        owner
+            .execute_unprepared(&format!(
+                "UPDATE user_roles SET role_id = role_id WHERE id = '{M}'"
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            revision(&owner, "users", "rbac_membership_revision", U).await,
+            1
+        );
         owner.commit().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT 1 FROM roles WHERE id = '{R}' FOR UPDATE")).await.unwrap();
-        reject_busy(&db, &schema, &format!("DELETE FROM role_permissions WHERE id = '{G}'"), "RBAC grant parent fence busy").await;
-        reject_busy(&db, &schema, &format!("UPDATE role_permissions SET role_id = '{S}' WHERE id = '{G}'"), "RBAC grant parent fence busy").await;
-        reject_busy(&db, &schema, &format!("DELETE FROM permissions WHERE id = '{P}'"), "RBAC grant parent fence busy").await;
+        owner
+            .execute_unprepared(&format!("SELECT 1 FROM roles WHERE id = '{R}' FOR UPDATE"))
+            .await
+            .unwrap();
+        reject_busy(
+            &db,
+            &schema,
+            &format!("DELETE FROM role_permissions WHERE id = '{G}'"),
+            "RBAC grant parent fence busy",
+        )
+        .await;
+        reject_busy(
+            &db,
+            &schema,
+            &format!("UPDATE role_permissions SET role_id = '{S}' WHERE id = '{G}'"),
+            "RBAC grant parent fence busy",
+        )
+        .await;
+        reject_busy(
+            &db,
+            &schema,
+            &format!("DELETE FROM permissions WHERE id = '{P}'"),
+            "RBAC grant parent fence busy",
+        )
+        .await;
         reject_busy(&db, &schema, &format!("INSERT INTO rbac_artifact_role_permissions VALUES ('{T}','{R}','{P}','platform','{U}')"), "RBAC artifact authority parent fence busy").await;
-        owner.execute_unprepared(&format!("DELETE FROM role_permissions WHERE id = '{G}'")).await.unwrap();
+        owner
+            .execute_unprepared(&format!("DELETE FROM role_permissions WHERE id = '{G}'"))
+            .await
+            .unwrap();
         assert_eq!(revision(&owner, "roles", "grant_revision", R).await, 2);
         owner.rollback().await.unwrap();
 
         let writer = tx(&db, &schema).await;
         assert_eq!(revision(&writer, "roles", "grant_revision", R).await, 1);
-        writer.execute_unprepared(&format!("UPDATE user_roles SET user_id = '{V}' WHERE id = '{M}'")).await.unwrap();
-        assert_eq!(revision(&writer, "users", "rbac_membership_revision", U).await, 2);
-        assert_eq!(revision(&writer, "users", "rbac_membership_revision", V).await, 1);
-        writer.execute_unprepared(&format!("DELETE FROM permissions WHERE id = '{P}'")).await.unwrap();
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE user_roles SET user_id = '{V}' WHERE id = '{M}'"
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            revision(&writer, "users", "rbac_membership_revision", U).await,
+            2
+        );
+        assert_eq!(
+            revision(&writer, "users", "rbac_membership_revision", V).await,
+            1
+        );
+        writer
+            .execute_unprepared(&format!("DELETE FROM permissions WHERE id = '{P}'"))
+            .await
+            .unwrap();
         assert_eq!(revision(&writer, "roles", "grant_revision", R).await, 2);
-        writer.execute_unprepared(&format!("DELETE FROM roles WHERE id = '{R}'")).await.unwrap();
-        assert_eq!(revision(&writer, "users", "rbac_membership_revision", V).await, 2);
+        writer
+            .execute_unprepared(&format!("DELETE FROM roles WHERE id = '{R}'"))
+            .await
+            .unwrap();
+        assert_eq!(
+            revision(&writer, "users", "rbac_membership_revision", V).await,
+            2
+        );
         writer.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

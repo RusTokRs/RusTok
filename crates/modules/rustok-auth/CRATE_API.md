@@ -29,7 +29,7 @@
   - `AuthLifecyclePort` / `AuthLifecycleRuntime`
   - `AuthUserBackfillReadPort` / `AuthUserBackfillRuntime`
   - `AuthUserBootstrapDbWriter`, `AuthUserBackfillDbReader`
-- **Configuration**: `AuthConfig`, `AuthSettingsOverrides`, `build_auth_config_from_document`, `validate_auth_config`, `AuthConfig::validate_production_mac_root`. Raw MAC-root extraction is crate-private; host composition opens the authority through `JwtAuthorityConfig::open_for`.
+- **Configuration**: `AuthConfig`, `AuthSettingsOverrides`, `build_auth_config_from_document`, `validate_auth_config`, `AuthConfig::validate_production_mac_root`. `AuthConfig` policy fields are private and exposed through read-only getters; checked `with_*` builders return `Result` and reject policy changes after live-runtime promotion. Raw MAC-root extraction is crate-private; host composition opens the authority through `JwtAuthorityConfig::open_for`.
 - **Process-local key rotation**: `AuthConfig::prepare_jwt_document`, `AuthConfig::into_live_jwt`, `JwtKeyringPublisher::prepare_document`, `publish`, `generation`. The publisher is host-owned, never a request capability. All prepared signing and verification keys are RSA; the independent MAC root is never exposed as JWT material.
 - **Durable generation admission**: `JwtGenerationFence::new` and `admit`. The Auth-owned database singleton must admit a complete positive-generation candidate before host startup/publication. Generation zero represents only the empty ledger. The store retains authenticated metadata, never signing key material.
 - **Cluster JWT lease**: `AuthConfig::into_cluster_jwt`, `JwtGenerationFence::renew`, `JwtAdmission::{Admitted, Draining, AwaitingReplicas}`. HTTP hosts gate crypto by bounded monotonic and wall-clock deadlines, with sticky clock faults, retry draining/awaiting admissions, and revoke local authority on shutdown. `JwtGenerationFence::activate` acquires a registered candidate grant before atomically exchanging the local keys and lease, then ACKs replacement for that incarnation. `JwtKeyringPublisher::lease_readiness` returns a read-only view of the same gate for host health checks.
@@ -75,7 +75,17 @@
 
 ### Domain Invariants
 
-- Password hashing must use Argon2 with salt and configured cost parameters.
+- Password hashing uses Argon2id with random salt and the current owner defaults.
+  Stored PHC verification admits only supported complete hashes within the
+  fixed 512-byte, 64 MiB, six-iteration, four-lane and 256 MiB-pass ceilings
+  described in [Auth documentation](docs/README.md#argon2-verification-resource-admission).
+  Over-budget hashes fail closed; reset or rotate the affected credential.
+- `hash_password_async` and `verify_password_async` use the same process-wide
+  four-slot credential budget as the synchronous helpers. Async admission
+  allows 32 waiters for at most two seconds; synchronous admission is
+  nonwaiting. Saturation returns `AuthError::CredentialWorkUnavailable`.
+  Use async helpers on runtime threads; cancellation does not release a
+  running blocking job's permit.
 - Multi-tenant tenant boundary checks are mandatory on all user lookups and mutations.
 - Refresh tokens must be hashed before persistence. `AuthRefreshRetryKey` and `REFRESH_RETRY_KEY_HEADER` define optional proof-bound direct-session recovery: the same current successor may be returned again during grace only after the host revalidates the exact operation, tenant, subject, session and history. Never log the key or credential.
 - Expired or revoked tokens must fail verification closed.
@@ -89,7 +99,7 @@
 
 ### Errors / Failure Codes
 
-- `AuthError` and port-specific mutation errors (`AuthAdminMutationError`, `AuthLifecycleMutationError`) represent typed failure reasons (InvalidCredentials, TokenExpired, UserNotFound, ValidationFailed).
+- `AuthError` and port-specific mutation errors (`AuthAdminMutationError`, `AuthLifecycleMutationError`) represent typed failure reasons (InvalidCredentials, TokenExpired, UserNotFound, ValidationFailed). `AuthLifecycleMutationError::InvalidVerificationToken` keeps verification-token rejection distinct from ordinary input validation. Invalid/expired reset, verification, invitation, email-change and refresh credentials map to GraphQL `UNAUTHENTICATED`, matching REST; duplicate email and policy validation map to `BAD_USER_INPUT`. `AuthLifecycleMutationError::TenantUnavailable` represents both missing and inactive tenant admission, mapped to generic not-found semantics, not an account or credential error.
 
 ## Current worker service contexts
 
@@ -102,7 +112,11 @@ retain exact scope, a non-nil UUID service actor, bounded deadline and read sema
 The server adapter resolves a deployment-owned `SecretRef` using `rustok-secrets` and calls
 the same current access-token/principal resolver as authenticated transports. Only OAuth
 `client_credentials` service principals are admitted; current app grants and module availability
-restrict claims. The host projects current authenticated facts into canonical `AuthContext` and
+restrict claims. The adapter uses that admitted permission snapshot directly, without a second
+asynchronous policy lookup. The returned read deadline is the lesser of the remaining task
+budget and the effective credential expiry, with expired credentials or sub-millisecond
+remaining deadlines rejected. This admission bound does not cancel already-started reads.
+The host projects current authenticated facts into canonical `AuthContext` and
 uses `AuthContext::port_actor()`: service actors carry the genuine authenticated `client_id`,
 which is distinct from the separately verified application/JWT subject. That distinction is not
 an identity defect and the worker must not introduce a competing subject-based actor rule.

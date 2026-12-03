@@ -6,7 +6,6 @@ use axum::routing::{get, post};
 use leptos::prelude::provide_context;
 use leptos_axum::handle_server_fns_with_context;
 use rustok_api::{HostRuntimeContext, HostSettingsSnapshot};
-use rustok_core::ModuleRuntimeExtensions;
 use rustok_index_admin::transport::IndexAdminReplayStop;
 use std::sync::Arc;
 
@@ -22,13 +21,12 @@ use crate::error::{Error, Result};
 use crate::middleware;
 use crate::middleware::rate_limit::rate_limit_for_paths;
 use crate::services::app_runtime::AppRuntimeBootstrap;
-use crate::services::commerce_provider_runtime::attach_commerce_provider_registries;
 use crate::services::effective_module_policy::{
     ServerEffectiveModulePolicyReader, ServerStaticModuleLifecycleReader,
 };
-use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::platform_composition::ServerStaticInstalledModuleReader;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
+use crate::services::host_runtime::host_runtime_context_from_context;
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
 
 pub(crate) mod routes_codegen {
@@ -37,7 +35,7 @@ pub(crate) mod routes_codegen {
 
 #[cfg(feature = "embed-admin-assets")]
 use axum::{
-    http::header::{ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH},
+    http::header::{ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
     response::Response as AxumResponse,
 };
 #[cfg(feature = "embed-admin-assets")]
@@ -99,11 +97,7 @@ pub fn build_admin_router() -> AxumRouter {
         }
 
         let is_head = request.method() == axum::http::Method::HEAD;
-        let if_none_match = request
-            .headers()
-            .get(IF_NONE_MATCH)
-            .and_then(|val| val.to_str().ok())
-            .map(|s| s.to_string());
+        let if_none_match = admin_if_none_match(request.headers());
 
         let path = request.uri().path().trim_start_matches('/');
         let path = if path.is_empty() { "index.html" } else { path };
@@ -134,11 +128,39 @@ pub fn build_admin_router() -> AxumRouter {
     })
 }
 
+#[cfg(feature = "embed-admin")]
+fn admin_if_none_match(headers: &axum::http::HeaderMap) -> Option<String> {
+    // If-None-Match is a list-valued field: repeated field lines form one list.
+    let values = headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .map(|value| value.to_str())
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .ok()?;
+    (!values.is_empty()).then(|| values.join(","))
+}
+
 #[cfg(feature = "embed-admin-assets")]
 fn header_value(raw: &str, fallback: &'static str) -> axum::http::HeaderValue {
     axum::http::HeaderValue::from_str(raw)
         .or_else(|_| axum::http::HeaderValue::from_str(fallback))
         .unwrap_or_else(|_| axum::http::HeaderValue::from_static("application/octet-stream"))
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn is_content_fingerprinted_asset(path: &str) -> bool {
+    let Some(file_name) = path.rsplit('/').next() else {
+        return false;
+    };
+    let Some((stem, extension)) = file_name.rsplit_once('.') else {
+        return false;
+    };
+    if extension.is_empty() {
+        return false;
+    }
+
+    stem.split(|character| matches!(character, '-' | '_' | '.'))
+        .any(|segment| segment.len() >= 8 && segment.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -181,7 +203,7 @@ fn admin_asset_response(
     // expected branch.
 
     let mime = mime_guess::from_path(path).first_or_octet_stream();
-    let cache_control = if is_document {
+    let cache_control = if is_document || !is_content_fingerprinted_asset(path) {
         "no-cache"
     } else {
         "public, max-age=31536000, immutable"
@@ -191,13 +213,16 @@ fn admin_asset_response(
 
     if !is_document {
         let digest = hex::encode(Sha256::digest(response_bytes.as_slice()));
-        let etag = format!("\"{}\"", &digest[..16]);
+        let opaque_tag = format!("\"{digest}\"");
+        // The outer HTTP stack can encode the same asset differently. This
+        // validator identifies the decoded content, not the wire bytes.
+        let etag = format!("W/{opaque_tag}");
 
         if let Some(inm) = if_none_match {
-            let matches = inm.split(',').map(str::trim).any(|candidate| {
-                candidate == "*"
-                    || candidate.strip_prefix("W/").unwrap_or(candidate) == etag.as_str()
-            });
+            let matches = inm.trim() == "*"
+                || inm.split(',').map(str::trim).any(|candidate| {
+                    candidate.strip_prefix("W/").unwrap_or(candidate) == opaque_tag.as_str()
+                });
             if matches {
                 let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
                 let headers = response.headers_mut();
@@ -206,7 +231,8 @@ fn admin_asset_response(
                     header_value(mime.as_ref(), "application/octet-stream"),
                 );
                 headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
-                headers.insert(ETAG, header_value(&etag, "\"0\""));
+                headers.insert(ETAG, header_value(&etag, "W/\"0\""));
+                headers.insert(VARY, axum::http::HeaderValue::from_static("Accept-Encoding"));
                 return response;
             }
         }
@@ -224,7 +250,8 @@ fn admin_asset_response(
         );
         headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
         headers.insert(CONTENT_LENGTH, header_value(&content_length, "0"));
-        headers.insert(ETAG, header_value(&etag, "\"0\""));
+        headers.insert(ETAG, header_value(&etag, "W/\"0\""));
+        headers.insert(VARY, axum::http::HeaderValue::from_static("Accept-Encoding"));
         return response;
     }
 
@@ -281,6 +308,22 @@ pub fn build_storefront_router(_runtime: HostRuntimeContext) -> AxumRouter {
             "Storefront UI is disabled. Rebuild server with feature `embed-storefront`.",
         )
     })
+}
+
+#[cfg(feature = "richtext-assets")]
+fn mount_admin_only_richtext_assets(
+    router: AxumRouter,
+    embed_admin: bool,
+    embed_storefront: bool,
+) -> AxumRouter {
+    // The embedded admin shell references the shared frame path from the site
+    // root. When there is no storefront router to contribute the content-owned
+    // frame routes, mount them here exactly once.
+    if embed_admin && !embed_storefront {
+        router.merge(rustok_content::richtext_assets::router())
+    } else {
+        router
+    }
 }
 
 pub fn mount_application_shell(
@@ -383,6 +426,33 @@ async fn dispatch_embedded_admin_fallback(
     }
 }
 
+/// Enforce the original HTTP admission before exposing request parts to
+/// Leptos. Public functions keep anonymous access, while authenticated
+/// functions retain the middleware's existing task-local RBAC state.
+async fn native_server_fn_authority(
+    axum::extract::State(runtime): axum::extract::State<ServerAuthRuntime>,
+    request: axum::extract::Request,
+    next: axum_middleware::Next,
+) -> Response {
+    let (mut parts, body) = request.into_parts();
+    match crate::extractors::auth::validate_native_http_admission(&mut parts, &runtime).await {
+        Ok(true) => next.run(axum::http::Request::from_parts(parts, body)).await,
+        Ok(false) => {
+            crate::services::rbac_request_scope::with_rbac_request_scope(
+                None,
+                next.run(axum::http::Request::from_parts(parts, body)),
+            )
+            .await
+        }
+        Err((status, _)) => rustok_web::HttpError::new(
+            status,
+            "native_request_authority_unavailable",
+            "Native request authority is unavailable",
+        )
+        .into_response(),
+    }
+}
+
 pub fn compose_application_router(
     router: AxumRouter,
     middleware_runtime_ctx: ServerRuntimeContext,
@@ -391,6 +461,24 @@ pub fn compose_application_router(
     runtime: AppRuntimeBootstrap,
     rustok_settings: &RustokSettings,
 ) -> Result<AxumRouter> {
+    middleware_runtime_ctx.require_matching_settings(rustok_settings)?;
+    if !middleware_runtime_ctx.same_runtime(auth_runtime.runtime_ctx()) {
+        return Err(Error::BadRequest(
+            "Router authentication context belongs to a different runtime".into(),
+        ));
+    }
+    let settings = middleware_runtime_ctx.settings_arc();
+    if runtime.rate_limit_state.request_trust != settings.runtime.request_trust
+        || runtime.rate_limit_state.trusted_auth_dimensions
+            != settings.rate_limit.trusted_auth_dimensions
+    {
+        return Err(Error::BadRequest(
+            "Router rate-limit policy does not match the runtime context".into(),
+        ));
+    }
+    let settings_snapshot =
+        middleware_runtime_ctx.bind_router_settings_snapshot(settings_snapshot)?;
+
     // Observability and global registry boundaries are not tied to a particular
     // deployment profile. Install them before profile-specific middleware
     // diverges so registry-only cannot bypass the same guards.
@@ -409,6 +497,7 @@ pub fn compose_application_router(
 
     // Release binaries retain production security gates even with a staging/development label.
     let is_production = crate::common::is_production_security_mode();
+    let cookie_security = (settings.runtime.request_trust.clone(), is_production);
     let settings_origins = settings_snapshot
         .pointer("/rustok/cors/allowed_origins")
         .map(|value| {
@@ -426,7 +515,7 @@ pub fn compose_application_router(
 
     // Keep CSP reporting unauthenticated and tenant-independent, but behind the public API
     // rate limiter. The report gate therefore sits outside auth/tenant and inside rate limiting.
-    if rustok_settings.runtime.is_registry_only() || rustok_settings.runtime.is_worker_only() {
+    if !settings.runtime.serves_http() {
         let router = router
             .layer(Extension(runtime.registry))
             .layer(axum_middleware::from_fn_with_state(
@@ -452,12 +541,19 @@ pub fn compose_application_router(
             allowed_origins.as_deref(),
             timeout_seconds,
         )
+        .layer(axum_middleware::from_fn_with_state(
+            cookie_security,
+            crate::common::request_trust::enforce_response_cookie_security,
+        ))
         .layer(axum_middleware::from_fn(
             middleware::security_headers::security_headers,
         ));
         return Ok(router);
     }
 
+    let graphql_schema = runtime.graphql_schema.ok_or_else(|| {
+        Error::Message("Serving host requires a composed GraphQL schema".to_string())
+    })?;
     let effective_policy_reader = ServerEffectiveModulePolicyReader::shared_cached(
         middleware_runtime_ctx.db_clone(),
         runtime.registry.clone(),
@@ -473,109 +569,49 @@ pub fn compose_application_router(
         &middleware_runtime_ctx,
         runtime.registry.clone(),
     );
-    let server_fn_runtime_ctx = {
-        // Native replay must observe the same safe-point stop signal as GraphQL replay.
-        let stop = crate::services::stop_handle::StopHandle::ensure(&middleware_runtime_ctx);
-        let runtime_ctx = HostRuntimeContext::new(middleware_runtime_ctx.db_clone())
-            .with_shared_value(IndexAdminReplayStop::new(move || stop.is_stopping()))
-            .with_shared_value(transactional_event_bus_from_context(
-                &middleware_runtime_ctx,
-            ))
-            .with_shared_value(rustok_api::SharedEventDeliveryControl(Arc::new(
-                crate::services::event_delivery_control_adapter::ServerEventDeliveryControl::new(
-                    middleware_runtime_ctx.clone(),
-                ),
-            )))
-            .with_shared_value(rustok_iggy_connector::SharedIggyConnectorControl(Arc::new(
-                crate::services::iggy_connector_control_adapter::ServerIggyConnectorControl::new(
-                    middleware_runtime_ctx.clone(),
-                ),
-            )))
-            .with_shared_value(effective_policy_reader)
-            .with_shared_value(static_module_lifecycle_reader)
-            .with_shared_value(
-                crate::services::static_module_settings_admin::ServerStaticModuleSettingsAdminReader::shared(
-                    middleware_runtime_ctx.db_clone(),
-                    runtime.registry.clone(),
-                ),
-            )
-            .with_shared_value(static_installed_module_reader)
-            .with_shared_value(static_module_registry_reader)
-            .with_shared_value(HostSettingsSnapshot::new(settings_snapshot))
-            // The cache admin server functions report real runtime health and persist the
-            // `cache` settings category; without these handles they would have to fake both.
-            .with_shared_value(crate::services::cache_runtime::ensure_cache_service(
-                &middleware_runtime_ctx,
-            ))
-            .with_shared_value(
-                crate::services::cache_settings_admin::ServerCacheSettingsAdmin::shared(
-                    &middleware_runtime_ctx,
-                ),
-            );
-        let runtime_ctx = if let Some(registry) =
-            middleware_runtime_ctx.shared_get::<rustok_core::ModuleRegistry>()
-        {
-            runtime_ctx.with_shared_value(registry)
-        } else {
-            runtime_ctx
-        };
-        let runtime_ctx = if let Some(storage) =
-            middleware_runtime_ctx.shared_get::<rustok_storage::StorageRuntime>()
-        {
-            runtime_ctx.with_shared_value(storage)
-        } else {
-            runtime_ctx
-        };
-        let runtime_ctx = if let Some(catalog) =
-            middleware_runtime_ctx.shared_get::<rustok_modules::SharedModuleMarketplaceCatalog>()
-        {
-            runtime_ctx.with_shared_value(catalog)
-        } else {
-            runtime_ctx
-        };
-        let runtime_ctx = if let Some(build_control) =
-            middleware_runtime_ctx.shared_get::<rustok_build::SharedBuildControl>()
-        {
-            runtime_ctx.with_shared_value(build_control)
-        } else {
-            runtime_ctx
-        };
-        if let Some(extensions) =
-            middleware_runtime_ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
-        {
-            extensions
-                .apply_to_host_runtime(runtime_ctx)
-                .with_shared_value(extensions)
-        } else {
-            runtime_ctx
-        }
-    };
-    let server_fn_runtime_ctx =
-        attach_commerce_provider_registries(server_fn_runtime_ctx, &middleware_runtime_ctx)?;
     #[cfg(feature = "mod-alloy")]
-    let server_fn_runtime_ctx = if let Some(alloy_runtime) =
-        middleware_runtime_ctx.shared_get::<alloy::SharedAlloyRuntime>()
-    {
-        let storage = middleware_runtime_ctx
+    if middleware_runtime_ctx.shared_get::<alloy::SharedAlloyRuntime>().is_some()
+        && middleware_runtime_ctx
             .shared_get::<rustok_storage::StorageRuntime>()
-            .ok_or_else(|| {
-                Error::Message(
-                    "Alloy published-release import requires initialized durable storage"
-                        .to_string(),
-                )
-            })?;
-        let server_fn_runtime_ctx = server_fn_runtime_ctx.with_shared_value(alloy_runtime);
-        let server_fn_runtime_ctx = server_fn_runtime_ctx.with_shared_value(
-            crate::services::registry_governance::alloy_release_governance_handle(
-                middleware_runtime_ctx.db_clone(),
+            .is_none()
+    {
+        return Err(Error::Message(
+            "Alloy published-release import requires initialized durable storage".to_string(),
+        ));
+    }
+    let stop = crate::services::stop_handle::StopHandle::ensure(&middleware_runtime_ctx);
+    let server_fn_runtime_ctx = host_runtime_context_from_context(&middleware_runtime_ctx)?
+        .with_shared_value(IndexAdminReplayStop::new(move || stop.is_stopping()))
+        .with_shared_value(rustok_api::SharedEventDeliveryControl(Arc::new(
+            crate::services::event_delivery_control_adapter::ServerEventDeliveryControl::new(
+                middleware_runtime_ctx.clone(),
             ),
-        );
-        server_fn_runtime_ctx.with_shared_value(
-            crate::services::registry_governance::alloy_published_rhai_source_provider_handle(
+        )))
+        .with_shared_value(rustok_iggy_connector::SharedIggyConnectorControl(Arc::new(
+            crate::services::iggy_connector_control_adapter::ServerIggyConnectorControl::new(
+                middleware_runtime_ctx.clone(),
+            ),
+        )))
+        .with_shared_value(effective_policy_reader)
+        .with_shared_value(static_module_lifecycle_reader)
+        .with_shared_value(
+            crate::services::static_module_settings_admin::ServerStaticModuleSettingsAdminReader::shared(
                 middleware_runtime_ctx.db_clone(),
-                storage,
+                runtime.registry.clone(),
             ),
         )
+        .with_shared_value(static_installed_module_reader)
+        .with_shared_value(static_module_registry_reader)
+        .with_shared_value(HostSettingsSnapshot::new(settings_snapshot.as_ref().clone()))
+        .with_shared_value(
+            crate::services::cache_settings_admin::ServerCacheSettingsAdmin::shared(
+                &middleware_runtime_ctx,
+            ),
+        );
+    let server_fn_runtime_ctx = if let Some(build_control) =
+        middleware_runtime_ctx.shared_get::<rustok_build::SharedBuildControl>()
+    {
+        server_fn_runtime_ctx.with_shared_value(build_control)
     } else {
         server_fn_runtime_ctx
     };
@@ -589,6 +625,13 @@ pub fn compose_application_router(
                     "Failed to compose optional module Axum routes: {error}"
                 ))
             })?;
+
+    #[cfg(feature = "richtext-assets")]
+    let router = mount_admin_only_richtext_assets(
+        router,
+        runtime.deployment_surfaces.embed_admin,
+        runtime.deployment_surfaces.embed_storefront,
+    );
 
     let router = mount_application_shell(
         router.route(
@@ -606,7 +649,11 @@ pub fn compose_application_router(
                     )
                     .await
                 }
-            }),
+            })
+            .layer(axum_middleware::from_fn_with_state(
+                auth_runtime.clone(),
+                native_server_fn_authority,
+            )),
         ),
         runtime
             .deployment_surfaces
@@ -618,7 +665,7 @@ pub fn compose_application_router(
             .then(|| build_storefront_router(storefront_runtime_ctx)),
     )
     .layer(Extension(runtime.registry))
-    .layer(Extension(runtime.graphql_schema));
+    .layer(Extension(graphql_schema));
     #[cfg(feature = "mod-cart")]
     let router = router.layer(axum_middleware::from_fn(
         rustok_cart::guest_access_http::resolve,
@@ -662,9 +709,14 @@ pub fn compose_application_router(
         allowed_origins.as_deref(),
         timeout_seconds,
     );
-    Ok(router.layer(axum_middleware::from_fn(
-        middleware::security_headers::security_headers,
-    )))
+    Ok(router
+        .layer(axum_middleware::from_fn_with_state(
+            cookie_security,
+            crate::common::request_trust::enforce_response_cookie_security,
+        ))
+        .layer(axum_middleware::from_fn(
+            middleware::security_headers::security_headers,
+        )))
 }
 
 #[cfg(all(test, feature = "embed-admin"))]
@@ -674,7 +726,7 @@ mod admin_asset_path_tests {
     #[test]
     fn spa_navigation_paths_remain_spa_routes_but_missing_assets_do_not() {
         for asset in [
-            "pkg/app.js",
+            "pkg/app-0123456789abcdef.js",
             "pkg/app_bg.wasm",
             "assets/logo.svg",
             "favicon.ico",
@@ -697,6 +749,8 @@ mod admin_asset_path_tests {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "richtext-assets")]
+    use super::mount_admin_only_richtext_assets;
     use super::mount_application_shell;
     use axum::Router as AxumRouter;
     use axum::body::{Body, to_bytes};
@@ -710,6 +764,202 @@ mod tests {
     use super::nonce_trusted_admin_elements;
     #[cfg(feature = "embed-admin-assets")]
     use rustok_web::CspNonce;
+
+    #[cfg(feature = "richtext-assets")]
+    #[tokio::test]
+    async fn admin_only_profile_serves_root_richtext_frame_assets() {
+        use axum::http::header::CACHE_CONTROL;
+
+        let app = mount_admin_only_richtext_assets(AxumRouter::new(), true, false);
+        let frame = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/richtext/frame")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+        assert_eq!(
+            frame
+                .headers()
+                .get(CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("no-store")
+        );
+
+        let adapter = app
+            .oneshot(
+                Request::builder()
+                    .uri("/richtext/frame/leptos-adapter.mjs")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(adapter.status(), StatusCode::OK);
+        assert_eq!(
+            adapter
+                .headers()
+                .get(CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("public, max-age=0, must-revalidate")
+        );
+    }
+
+    #[tokio::test]
+    async fn router_rejects_foreign_auth_context_and_mismatched_rate_limit_policy() {
+        use super::{AppRuntimeBootstrap, RustokSettings, ServerAuthRuntime, ServerRuntimeContext};
+        use crate::graphql::schema::{Mutation, Query, Subscription};
+        use crate::middleware::rate_limit::PathRateLimitMiddlewareState;
+        use crate::modules::DeploymentSurfaceContract;
+        use std::sync::Arc;
+
+        let settings = RustokSettings::default();
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings.clone());
+        let other =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings.clone());
+        let runtime = |trust_matches: bool| AppRuntimeBootstrap {
+            deployment_surfaces: DeploymentSurfaceContract {
+                profile: rustok_build::DeploymentProfile::HeadlessApi,
+                embed_admin: false,
+                embed_storefront: false,
+            },
+            registry: rustok_core::ModuleRegistry::new(),
+            graphql_schema: Some(Arc::new(
+                async_graphql::Schema::build(
+                    Query::default(),
+                    Mutation::default(),
+                    Subscription::default(),
+                )
+                .finish(),
+            )),
+            rate_limit_state: PathRateLimitMiddlewareState {
+                policies: Arc::new(Vec::new()),
+                auth_config: None,
+                trusted_auth_dimensions: if trust_matches {
+                    settings.rate_limit.trusted_auth_dimensions
+                } else {
+                    !settings.rate_limit.trusted_auth_dimensions
+                },
+                request_trust: settings.runtime.request_trust.clone(),
+            },
+        };
+
+        let error = super::compose_application_router(
+            AxumRouter::new(),
+            ctx.clone(),
+            ServerAuthRuntime::without_auth(other),
+            serde_json::json!({}),
+            runtime(true),
+            &settings,
+        )
+        .expect_err("foreign auth context must be rejected");
+        assert!(error.to_string().contains("different runtime"));
+
+        let error = super::compose_application_router(
+            AxumRouter::new(),
+            ctx.clone(),
+            ServerAuthRuntime::without_auth(ctx.clone()),
+            serde_json::json!({}),
+            runtime(false),
+            &settings,
+        )
+        .expect_err("mismatched rate-limit policy must be rejected");
+        assert!(error.to_string().contains("rate-limit policy"));
+        assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
+    }
+
+    #[tokio::test]
+    async fn native_dispatch_requires_explicit_coherent_http_admission() {
+        use super::{RustokSettings, ServerAuthRuntime, ServerRuntimeContext};
+        use crate::extractors::auth::HttpUserAdmission;
+        use axum::{middleware as axum_middleware, routing::post};
+        use rustok_api::{AuthContext, AuthContextExtension};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use uuid::Uuid;
+
+        let runtime = ServerAuthRuntime::without_auth(ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        ));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = AxumRouter::new().route(
+            "/api/fn/test",
+            post({
+                let calls = calls.clone();
+                move || {
+                    let calls = calls.clone();
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::OK
+                    }
+                }
+            })
+            .layer(axum_middleware::from_fn_with_state(
+                runtime,
+                super::native_server_fn_authority,
+            )),
+        );
+        let make_request = || {
+            Request::builder()
+                .method("POST")
+                .uri("/api/fn/test")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let response = app.clone().oneshot(make_request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let mut injected = make_request();
+        injected
+            .extensions_mut()
+            .insert(HttpUserAdmission::Anonymous);
+        injected
+            .headers_mut()
+            .insert("authorization", "Bearer injected".parse().unwrap());
+        assert_eq!(
+            app.clone().oneshot(injected).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let mut partial = make_request();
+        partial
+            .extensions_mut()
+            .insert(HttpUserAdmission::Anonymous);
+        partial
+            .extensions_mut()
+            .insert(AuthContextExtension(AuthContext {
+                tenant_id: Uuid::new_v4(),
+                user_id: Uuid::new_v4(),
+                session_id: Uuid::new_v4(),
+                permissions: vec![],
+                client_id: None,
+                scopes: vec![],
+                grant_type: "direct".into(),
+            }));
+        assert_eq!(
+            app.clone().oneshot(partial).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        let mut anonymous = make_request();
+        anonymous
+            .extensions_mut()
+            .insert(HttpUserAdmission::Anonymous);
+        assert_eq!(
+            app.oneshot(anonymous).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 
     #[tokio::test]
     async fn index_native_json_routes_enforce_request_scope_without_embedded_admin() {
@@ -1091,7 +1341,7 @@ mod tests {
 
         let content = b"console.log('asset');";
         let ok_res = admin_asset_response(
-            "pkg/app.js",
+            "pkg/app-0123456789abcdef.js",
             std::borrow::Cow::Borrowed(content),
             None,
             None,
@@ -1101,7 +1351,7 @@ mod tests {
         let etag = ok_res.headers().get(ETAG).unwrap().to_str().unwrap();
 
         let not_modified_res = admin_asset_response(
-            "pkg/app.js",
+            "pkg/app-0123456789abcdef.js",
             std::borrow::Cow::Borrowed(content),
             None,
             Some(etag),
@@ -1123,6 +1373,109 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "embed-admin")]
+    #[test]
+    fn admin_asset_condition_combines_repeated_header_fields() {
+        use axum::http::{HeaderMap, HeaderValue, header::IF_NONE_MATCH};
+
+        let mut headers = HeaderMap::new();
+        assert!(super::admin_if_none_match(&headers).is_none());
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"current\""));
+        assert_eq!(
+            super::admin_if_none_match(&headers).as_deref(),
+            Some("\"old\",W/\"current\"")
+        );
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[test]
+    fn admin_asset_validators_are_weak_and_preserve_encoding_variance() {
+        use super::admin_asset_response;
+        use axum::http::header::{ETAG, VARY};
+
+        let response = |condition: Option<&str>, is_head| {
+            admin_asset_response(
+                "output.css",
+                std::borrow::Cow::Borrowed(b"body { color: red; }"),
+                None,
+                condition,
+                is_head,
+            )
+        };
+        let initial = response(None, false);
+        let tag = initial.headers().get(ETAG).unwrap().to_str().unwrap();
+        let strong_form = tag.strip_prefix("W/").expect("weak content validator");
+        assert_eq!(strong_form.len(), 66); // quoted full SHA-256 digest
+        let list = format!("\"old\", {strong_form}");
+
+        for condition in [tag, strong_form, list.as_str(), "*"] {
+            for is_head in [false, true] {
+                let revalidated = response(Some(condition), is_head);
+                assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+                assert_eq!(revalidated.headers().get(ETAG), initial.headers().get(ETAG));
+                assert_eq!(revalidated.headers().get(VARY).unwrap(), "Accept-Encoding");
+            }
+        }
+        let stale = response(Some("W/\"old\""), false);
+        assert_eq!(stale.status(), StatusCode::OK);
+        assert_eq!(stale.headers().get(VARY).unwrap(), "Accept-Encoding");
+        let updated = admin_asset_response(
+            "output.css",
+            std::borrow::Cow::Borrowed(b"body { color: blue; }"),
+            None,
+            Some(tag),
+            false,
+        );
+        assert_eq!(updated.status(), StatusCode::OK);
+        assert_ne!(updated.headers().get(ETAG), initial.headers().get(ETAG));
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[test]
+    fn stable_name_admin_assets_are_revalidated_after_deployments() {
+        use super::admin_asset_response;
+        use axum::http::header::{CACHE_CONTROL, ETAG};
+
+        let content = b"stable asset";
+        for path in [
+            "output.css",
+            "richtext/frame/leptos-adapter.mjs",
+            "richtext/frame/asset-manifest.json",
+        ] {
+            let response =
+                admin_asset_response(path, std::borrow::Cow::Borrowed(content), None, None, false);
+            let headers = response.headers();
+            assert_eq!(
+                headers
+                    .get(CACHE_CONTROL)
+                    .and_then(|value| value.to_str().ok()),
+                Some("no-cache"),
+                "{path}"
+            );
+            let etag = headers
+                .get(ETAG)
+                .and_then(|value| value.to_str().ok())
+                .expect("stable assets retain a content validator");
+            let revalidated = admin_asset_response(
+                path,
+                std::borrow::Cow::Borrowed(content),
+                None,
+                Some(etag),
+                false,
+            );
+            assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED, "{path}");
+            assert_eq!(
+                revalidated
+                    .headers()
+                    .get(CACHE_CONTROL)
+                    .and_then(|value| value.to_str().ok()),
+                Some("no-cache"),
+                "{path}"
+            );
+        }
+    }
+
     #[cfg(feature = "embed-admin-assets")]
     #[tokio::test]
     async fn admin_asset_head_response_preserves_get_length_without_a_body() {
@@ -1131,14 +1484,14 @@ mod tests {
 
         let content = b"console.log('head');";
         let get_response = admin_asset_response(
-            "pkg/app.js",
+            "pkg/app-0123456789abcdef.js",
             std::borrow::Cow::Borrowed(content),
             None,
             None,
             false,
         );
         let head_response = admin_asset_response(
-            "pkg/app.js",
+            "pkg/app-0123456789abcdef.js",
             std::borrow::Cow::Borrowed(content),
             None,
             None,
@@ -1545,13 +1898,37 @@ mod tests {
                 auth_config.clone(),
             )
             .expect("build shared runtime extensions");
-            runtime_context.shared_insert(runtime_extensions);
+            runtime_context.shared_insert(runtime_extensions.clone());
             // Deliberately unlike production, the registry is not inserted
             // into the server runtime context: that activates dormant-grant
             // filtering in the auth extractor, which resolves the tenant's
             // effective module policy from platform-composition tables this
-            // minimal fixture does not migrate. Route composition uses the
-            // bootstrap registry below directly.
+            // minimal fixture does not migrate. The native server-function
+            // context still receives a minimal immutable host snapshot.
+            let host = runtime_extensions.apply_to_host_runtime(
+                rustok_api::HostRuntimeContext::new(runtime_context.db_clone())
+                    .with_shared_value(
+                        crate::services::event_bus::transactional_event_bus_from_context(
+                            &runtime_context,
+                        ),
+                    )
+                    .with_shared_value(registry.clone())
+                    .with_shared_value(
+                        runtime_context
+                            .shared_get::<rustok_storage::StorageRuntime>()
+                            .expect("test storage runtime"),
+                    ),
+            );
+            let host = crate::services::commerce_provider_runtime::attach_commerce_provider_registries(
+                host,
+                &runtime_context,
+            )
+            .expect("compose test commerce providers");
+            runtime_context.shared_insert(
+                crate::services::host_runtime::SharedHostRuntimeContext(
+                    host.with_shared_value(runtime_extensions),
+                ),
+            );
             let access_token = encode_access_token(
                 &auth_config,
                 user.id,
@@ -1566,7 +1943,7 @@ mod tests {
                     prefixes: Arc::new(vec!["/api/"]),
                 }]),
                 auth_config: Some(auth_config.clone()),
-                trusted_auth_dimensions: false,
+                trusted_auth_dimensions: settings.rate_limit.trusted_auth_dimensions,
                 request_trust: settings.runtime.request_trust.clone(),
             };
             let runtime = AppRuntimeBootstrap {
@@ -1576,14 +1953,14 @@ mod tests {
                     embed_storefront: false,
                 },
                 registry,
-                graphql_schema: Arc::new(
+                graphql_schema: Some(Arc::new(
                     async_graphql::Schema::build(
                         Query::default(),
                         Mutation::default(),
                         Subscription::default(),
                     )
                     .finish(),
-                ),
+                )),
                 rate_limit_state,
             };
             let app = compose_application_router(

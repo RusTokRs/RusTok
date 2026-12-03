@@ -149,14 +149,29 @@ pub fn validate_project_with_embed_registry(
         return report;
     }
 
+    let resolved_document = if crate::document_has_symbol_instances(document) {
+        match crate::resolve_symbol_instances(document) {
+            Ok(resolved) => Some(resolved),
+            Err(error) => {
+                if let Some(diagnostic) = symbol_materialization_diagnostic(&error) {
+                    report.diagnostics.push(diagnostic);
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let effective_document = resolved_document.as_ref().unwrap_or(document);
+
     // Reuses the document-resident index if already built, avoiding a redundant tree walk.
-    let index = document.component_index();
-    validate_theme_tokens(document, &mut report);
-    // Typed checks, opaque checks and URL-attribute checks all happen in this one traversal.
-    validate_components(document, registries, embeds, limits, &mut report);
-    validate_assets(document, &mut report);
-    validate_style_rules(document, index, &mut report);
-    validate_symbols(document, &mut report);
+    let index = effective_document.component_index();
+    validate_theme_tokens(effective_document, &mut report);
+    // Validate the effective page tree: shared symbols are materialized before publish too.
+    validate_components(effective_document, registries, embeds, limits, &mut report);
+    validate_assets(effective_document, &mut report);
+    validate_style_rules(effective_document, index, &mut report);
+    validate_symbols(document, registries, embeds, limits, &mut report);
 
     if report.node_count > limits.maximum_nodes {
         report.diagnostics.push(ValidationDiagnostic {
@@ -172,7 +187,7 @@ pub fn validate_project_with_embed_registry(
 
     report
         .diagnostics
-        .extend(validate_runtime_extensions(document));
+        .extend(validate_runtime_extensions(effective_document));
     deduplicate_diagnostics(&mut report.diagnostics);
     report
 }
@@ -432,11 +447,13 @@ fn walk_opaque_value(
                 "page_content_slot is only allowed inside layout templates",
             ));
         }
-        let has_children = object.get("components").is_some_and(|children| match children {
-            Value::Array(children) => !children.is_empty(),
-            Value::Null => false,
-            _ => true,
-        });
+        let has_children = object
+            .get("components")
+            .is_some_and(|children| match children {
+                Value::Array(children) => !children.is_empty(),
+                Value::Null => false,
+                _ => true,
+            });
         if has_children {
             report.diagnostics.push(diagnostic(
                 ValidationSeverity::Error,
@@ -447,20 +464,29 @@ fn walk_opaque_value(
         }
     }
 
-    if let Some(id) = object.get("id").and_then(Value::as_str) {
-        if !ids.insert(id.to_string()) {
-            report.diagnostics.push(diagnostic(
-                ValidationSeverity::Error,
-                "duplicate_component_id",
-                path,
-                format!("component id `{id}` is duplicated"),
-            ));
-        } else if let Err(reason) = validate_identifier(id) {
+    if let Some(raw_id) = object.get("id") {
+        if let Some(id) = raw_id.as_str() {
+            if !ids.insert(id.to_string()) {
+                report.diagnostics.push(diagnostic(
+                    ValidationSeverity::Error,
+                    "duplicate_component_id",
+                    path,
+                    format!("component id `{id}` is duplicated"),
+                ));
+            } else if let Err(reason) = validate_identifier(id) {
+                report.diagnostics.push(diagnostic(
+                    ValidationSeverity::Error,
+                    "invalid_component_id",
+                    format!("{path}.id"),
+                    format!("component id `{id}` is not a valid identifier: {reason}"),
+                ));
+            }
+        } else {
             report.diagnostics.push(diagnostic(
                 ValidationSeverity::Error,
                 "invalid_component_id",
                 format!("{path}.id"),
-                format!("component id `{id}` is not a valid identifier: {reason}"),
+                "component id must be a string when present",
             ));
         }
     }
@@ -1027,6 +1053,35 @@ fn deduplicate_diagnostics(diagnostics: &mut Vec<ValidationDiagnostic>) {
     });
 }
 
+fn symbol_materialization_diagnostic(error: &crate::FlyError) -> Option<ValidationDiagnostic> {
+    let code = match error {
+        crate::FlyError::MaximumNodesExceeded { .. } => "symbol_expansion_maximum_nodes_exceeded",
+        crate::FlyError::MaximumStyleRulesExceeded { .. } => {
+            "symbol_expansion_maximum_style_rules_exceeded"
+        }
+        crate::FlyError::MaximumAssetsExceeded { .. } => "symbol_expansion_maximum_assets_exceeded",
+        crate::FlyError::InvalidAssetReference(message)
+            if message.contains("conflicts with an existing asset") =>
+        {
+            "symbol_asset_materialization_invalid"
+        }
+        crate::FlyError::InvalidSymbolReference(message)
+            if message.contains("collides with the page") =>
+        {
+            "symbol_form_id_page_collision"
+        }
+        // Missing references, cycles, malformed instances and invalid definitions already have
+        // more precise diagnostics in validate_symbols.
+        _ => return None,
+    };
+    Some(diagnostic(
+        ValidationSeverity::Error,
+        code,
+        FLY_SYMBOLS_FIELD,
+        error.to_string(),
+    ))
+}
+
 fn diagnostic(
     severity: ValidationSeverity,
     code: impl Into<String>,
@@ -1041,7 +1096,13 @@ fn diagnostic(
     }
 }
 
-fn validate_symbols(document: &ProjectDocument, report: &mut ValidationReport) {
+fn validate_symbols(
+    document: &ProjectDocument,
+    registries: &RegistrySet,
+    embeds: &EmbedProviderRegistry,
+    limits: ValidationLimits,
+    report: &mut ValidationReport,
+) {
     if let Some(block) = document.project().extensions.get(FLY_SYMBOLS_FIELD) {
         if let Err(error) =
             crate::codec::ensure_depth_within_limit(block, crate::MAXIMUM_DECODE_DEPTH)
@@ -1122,12 +1183,42 @@ fn validate_symbols(document: &ProjectDocument, report: &mut ValidationReport) {
             } else {
                 "invalid_symbol_definition"
             };
-            report.diagnostics.push(diagnostic(
-                ValidationSeverity::Error,
-                code,
-                &path,
-                message,
-            ));
+            report
+                .diagnostics
+                .push(diagnostic(ValidationSeverity::Error, code, &path, message));
+        } else {
+            // Symbol definitions are authored content too. Validate their component trees with
+            // the same URL, raw-HTML, rich-text, embed and provider checks as page components,
+            // but keep each definition's node budget independent of the live page tree.
+            let mut symbol_report = ValidationReport::default();
+            let mut symbol_component_ids = BTreeSet::new();
+            let mut symbol_slot_count = 0;
+            for (component_index, component) in descriptor.components.iter().enumerate() {
+                walk_component(
+                    component,
+                    1,
+                    &format!("{path}.components[{component_index}]"),
+                    registries,
+                    embeds,
+                    limits,
+                    crate::DocumentKind::Page,
+                    &mut symbol_component_ids,
+                    &mut symbol_slot_count,
+                    &mut symbol_report,
+                );
+            }
+            if symbol_report.node_count > limits.maximum_nodes {
+                report.diagnostics.push(diagnostic(
+                    ValidationSeverity::Error,
+                    "symbol_definition_maximum_nodes_exceeded",
+                    &path,
+                    format!(
+                        "symbol definition contains {} components, exceeding configured maximum {}",
+                        symbol_report.node_count, limits.maximum_nodes
+                    ),
+                ));
+            }
+            report.diagnostics.extend(symbol_report.diagnostics);
         }
         if catalog.insert(descriptor.id.clone(), descriptor).is_some() {
             report.diagnostics.push(diagnostic(
@@ -1158,42 +1249,52 @@ fn validate_symbols(document: &ProjectDocument, report: &mut ValidationReport) {
             format!("symbol definitions form a reference cycle: {cycle}"),
         ));
     }
-    document.project().visit_components(|component, _, path| {
-        let Some(symbol_id) = component.symbol_id.as_deref() else {
-            return;
+    for instance in crate::symbol::symbol_instances_in_document(document) {
+        let path = instance.path;
+        if instance.malformed_symbol_id {
+            report.diagnostics.push(diagnostic(
+                ValidationSeverity::Error,
+                "invalid_symbol_id",
+                &path,
+                "symbol reference must be a string identifier",
+            ));
+            continue;
+        }
+        let Some(symbol_id) = instance.symbol_id.as_deref() else {
+            continue;
         };
         if crate::validate_identifier(symbol_id).is_err() {
             report.diagnostics.push(diagnostic(
                 ValidationSeverity::Error,
                 "invalid_symbol_id",
-                path,
+                &path,
                 format!("symbol reference `{symbol_id}` is not a valid identifier"),
             ));
         } else if !catalog.contains_key(symbol_id) {
             report.diagnostics.push(diagnostic(
                 ValidationSeverity::Error,
                 "symbol_reference_missing",
-                path,
+                &path,
                 format!("component references missing symbol `{symbol_id}`"),
             ));
         }
-        if component.id.is_none() {
+        if instance.component_id.is_none() {
             report.diagnostics.push(diagnostic(
                 ValidationSeverity::Error,
                 "symbol_instance_without_id",
-                path,
+                &path,
                 "symbol instance must carry a component id",
             ));
         }
-        if !component.components.is_empty() {
+        if instance.has_children {
             report.diagnostics.push(diagnostic(
                 ValidationSeverity::Error,
                 "symbol_instance_with_children",
-                path,
+                &path,
                 "symbol instance must not carry children at rest; definition content is expanded at resolution",
             ));
         }
-    });
+    }
 }
 
 #[cfg(test)]
@@ -1312,9 +1413,12 @@ mod tests {
             ValidationLimits::default(),
         );
 
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "symbol_definition_limit_exceeded"
-        }));
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == "symbol_definition_limit_exceeded" })
+        );
     }
 
     #[test]
@@ -1342,9 +1446,12 @@ mod tests {
             ValidationLimits::default(),
         );
 
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "symbol_definition_limit_exceeded"
-        }));
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == "symbol_definition_limit_exceeded" })
+        );
     }
 
     #[test]
@@ -1370,8 +1477,54 @@ mod tests {
             ValidationLimits::default(),
         );
 
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == "page_content_slot_cannot_have_children" })
+        );
+    }
+
+    #[test]
+    fn validates_symbol_references_inside_object_valued_opaque_children() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "cta",
+                "components": [{ "id": "cta-1", "type": "text" }]
+            }],
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": {
+                        "id": "opaque-parent",
+                        "type": "custom-wrapper",
+                        "components": {
+                            "id": "nested-slot",
+                            "type": "symbol",
+                            "symbolId": "missing",
+                            "components": { "id": "opaque-child" }
+                        }
+                    }
+                }
+            }]
+        }))
+        .expect("document");
+        let report = validate_project(
+            &document,
+            &RegistrySet::with_builtins(),
+            ValidationLimits::default(),
+        );
+
+        // Opaque object-valued child paths are structural paths, not component-id labels.
         assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "page_content_slot_cannot_have_children"
+            diagnostic.code == "symbol_reference_missing"
+                && diagnostic.path.starts_with("pages[0].component.components")
+                && diagnostic.message.contains("missing symbol")
+        }));
+        assert!(report.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "symbol_instance_with_children"
+                && diagnostic.path.starts_with("pages[0].component.components")
         }));
     }
 
@@ -1402,9 +1555,12 @@ mod tests {
             ValidationLimits::default(),
         );
 
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "symbol_instance_with_children"
-        }));
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == "symbol_instance_with_children" })
+        );
     }
 
     #[test]
@@ -1597,6 +1753,131 @@ mod tests {
     }
 
     #[test]
+    fn symbol_definition_components_receive_the_page_static_url_policy() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "cta",
+                "components": [{
+                    "id": "unsafe-link",
+                    "type": "link",
+                    "attributes": { "href": "javascript:alert(1)" }
+                }]
+            }],
+            "pages": [{
+                "id": "home",
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": "cta-instance",
+                        "type": "symbol",
+                        "symbolId": "cta"
+                    }]
+                }
+            }]
+        }))
+        .expect("document");
+
+        let report = validate_project(
+            &document,
+            &RegistrySet::with_builtins(),
+            ValidationLimits::default(),
+        );
+
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "runtime_public_url_invalid"
+                    && diagnostic.path.contains("flySymbols")
+            }),
+            "{:?}",
+            report.diagnostics
+        );
+    }
+
+    #[test]
+    fn symbol_definitions_respect_custom_component_limits() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "cta",
+                "components": [{
+                    "id": "first",
+                    "type": "text"
+                }, {
+                    "id": "second",
+                    "type": "text"
+                }]
+            }],
+            "pages": [{
+                "id": "home",
+                "component": { "id": "root", "type": "wrapper" }
+            }]
+        }))
+        .expect("document");
+        let limits = ValidationLimits {
+            maximum_nodes: 1,
+            ..ValidationLimits::default()
+        };
+
+        let report = validate_project(&document, &RegistrySet::with_builtins(), limits);
+
+        assert!(report.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "symbol_definition_maximum_nodes_exceeded"
+                && diagnostic.severity == ValidationSeverity::Error
+        }));
+    }
+
+    #[test]
+    fn symbol_expansion_budget_is_reported_by_project_validation() {
+        let symbol_components = (0..crate::MAX_SYMBOL_COMPONENTS)
+            .map(|index| {
+                json!({
+                    "id": format!("node-{index}"),
+                    "type": "text"
+                })
+            })
+            .collect::<Vec<_>>();
+        let instances = (0..20)
+            .map(|index| {
+                json!({
+                    "id": format!("instance-{index}"),
+                    "type": "symbol",
+                    "symbolId": "heavy"
+                })
+            })
+            .collect::<Vec<_>>();
+        let document = GrapesJsCodec::decode_value(json!({
+            "flySymbols": [{
+                "id": "heavy",
+                "components": symbol_components
+            }],
+            "pages": [{
+                "id": "home",
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": instances
+                }
+            }]
+        }))
+        .expect("document");
+
+        let report = validate_project(
+            &document,
+            &RegistrySet::with_builtins(),
+            ValidationLimits::default(),
+        );
+
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == "symbol_expansion_maximum_nodes_exceeded" }),
+            "{:?}",
+            report.diagnostics
+        );
+    }
+
+    #[test]
     fn public_url_attributes_are_revalidated_for_rendering() {
         let document = GrapesJsCodec::decode_value(json!({
             "pages": [{
@@ -1682,6 +1963,40 @@ mod tests {
 
         assert!(codes.contains(&"invalid_page_id"), "{codes:?}");
         assert!(codes.contains(&"invalid_component_id"), "{codes:?}");
+    }
+
+    #[test]
+    fn opaque_components_with_non_string_ids_are_validation_errors() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "pages": [{
+                "id": "home",
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": 42,
+                        "type": "future-widget"
+                    }]
+                }
+            }]
+        }))
+        .expect("decode");
+
+        let report = validate_project(
+            &document,
+            &RegistrySet::with_builtins(),
+            ValidationLimits::default(),
+        );
+
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "invalid_component_id"
+                    && diagnostic.path.ends_with("components[0].id")
+                    && diagnostic.severity == ValidationSeverity::Error
+            }),
+            "{:?}",
+            report.diagnostics
+        );
     }
 
     #[test]

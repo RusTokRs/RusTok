@@ -1,9 +1,6 @@
-query __MODULE_STEM__StorefrontRecords($first: Int!, $after: String) {
-  storefront__MODULE_STEM__Records(first: $first, after: $after) {
-    items {
-      id
-      title
-    }
+query __MODULE_STEM__StorefrontRecords($first: Int!, $after: String, $search: String, $page: Int, $locale: String) {
+  storefront__MODULE_STEM__Records(first: $first, after: $after, search: $search, page: $page, locale: $locale) {
+    items { id title }
     hasMore
     nextCursor
   }

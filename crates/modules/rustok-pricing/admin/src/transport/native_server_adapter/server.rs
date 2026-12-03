@@ -180,11 +180,9 @@ pub(crate) async fn pricing_admin_products_native(
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|value| match value {
-                "ACTIVE" => rustok_commerce_foundation::entities::product::ProductStatus::Active,
-                "ARCHIVED" => {
-                    rustok_commerce_foundation::entities::product::ProductStatus::Archived
-                }
-                _ => rustok_commerce_foundation::entities::product::ProductStatus::Draft,
+                "ACTIVE" => rustok_product::ProductStatus::Active,
+                "ARCHIVED" => rustok_product::ProductStatus::Archived,
+                _ => rustok_product::ProductStatus::Draft,
             });
         let data = service
             .list_admin_product_pricing_with_locale_fallback(

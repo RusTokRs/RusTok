@@ -1,37 +1,84 @@
-import type { MessageKey, MessageArgs } from '../messages';
+'use client';
 
-import { getLocale, getTranslations } from '@rustok/next-fluent/server';
+import { useLocale, useTranslations } from '@rustok/next-fluent/client';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, AlertDescription } from '@/shared/ui/shadcn/alert';
-import type { GqlOpts } from '@/shared/api/graphql';
+import {
+  useDashboardSessionScope,
+  type DashboardSessionScope
+} from '@/shared/hooks/use-dashboard-session-scope';
 import { RecordEditor } from '../components/record-editor';
 import { RecordTable } from '../components/record-table';
 import {
   parseFilters,
   selection,
   selectionHref,
+  type RecordPage,
+  type RecordView,
   type RouteQuery
 } from '../model';
 import { listRecords, getRecord, errorCode } from '../transport';
 
-export async function RecordsPage({
-  searchParams,
-  auth
-}: {
+export function RecordsPage({ searchParams }: { searchParams: RouteQuery }) {
+  const { scope } = useDashboardSessionScope();
+  if (!scope) return null;
+  return <RecordWorkspace key={scope.key} scope={scope} searchParams={searchParams} />;
+}
+
+function RecordWorkspace({ searchParams, scope }: {
   searchParams: RouteQuery;
-  auth: GqlOpts & { actor: string | null };
+  scope: DashboardSessionScope;
 }) {
-  const locale = await getLocale();
-  const t = await getTranslations<MessageKey, MessageArgs>('__ROUTE__');
-  const opts = { ...auth, locale };
-  const selected = selection(searchParams.record_id);
-  let page;
-  try {
-    page = await listRecords(parseFilters(searchParams), opts);
-  } catch (error) {
+  const locale = useLocale();
+  const t = useTranslations('__ROUTE__');
+  const request = useMemo(() => ({
+    filter: parseFilters(searchParams),
+    selected: selection(searchParams.record_id),
+    opts: {
+      tenantSlug: scope.tenantSlug,
+      tenantId: scope.tenantId,
+      expectedSessionId: scope.sessionId,
+      locale
+    }
+  }), [searchParams, scope, locale]);
+  const [refresh, setRefresh] = useState(0);
+  const [snapshot, setSnapshot] = useState<{
+    request: typeof request;
+    result: { page: RecordPage; record: RecordView | null; detailFailed: boolean } |
+      { error: string | undefined };
+  }>();
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const page = await listRecords(request.filter, request.opts);
+        if (!active) return;
+        let record = null;
+        let detailFailed = false;
+        if (request.selected && request.selected !== 'new') {
+          try {
+            record = await getRecord(request.selected, locale, request.opts);
+          } catch {
+            detailFailed = true;
+          }
+        }
+        if (active) setSnapshot({ request, result: { page, record, detailFailed } });
+      } catch (error) {
+        if (active) setSnapshot({ request, result: { error: errorCode(error) } });
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [request, locale, refresh]);
+
+  if (snapshot?.request !== request) return <p role='status'>{t('records-loading')}</p>;
+  const { result } = snapshot;
+  if ('error' in result) {
     return (
       <Alert>
         <AlertDescription>
-          {errorCode(error) === 'PERMISSION_DENIED'
+          {result.error === 'PERMISSION_DENIED' || result.error === 'UNAUTHENTICATED'
             ? t('record-access')
             : t('records-failed')}
         </AlertDescription>
@@ -39,15 +86,8 @@ export async function RecordsPage({
     );
   }
 
-  let record = null;
-  let detailFailed = false;
-  if (selected && selected !== 'new') {
-    try {
-      record = await getRecord(selected, locale, opts);
-    } catch {
-      detailFailed = true;
-    }
-  }
+  const { page, record, detailFailed } = result;
+  const { selected } = request;
 
   const search = Object.fromEntries(
     Object.entries(searchParams).filter(
@@ -65,11 +105,11 @@ export async function RecordsPage({
       )}
       {(record || selected === 'new') && (
         <RecordEditor
-          key={auth.actor + ':' + auth.tenantId + ':' + selected}
+          key={selected}
           initial={record}
-          actor={auth.actor}
-          tenantId={auth.tenantId ?? null}
+          scopeKey={scope.key}
           closeHref={selectionHref(searchParams)}
+          onChanged={() => setRefresh(value => value + 1)}
         />
       )}
       <RecordTable page={page} search={search} />

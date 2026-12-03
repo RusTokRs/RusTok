@@ -229,14 +229,11 @@ impl ServerArtifactSecurityAuthorizer {
             ));
         }
 
-        let mut deadline = self
-            .credential_deadline
-            .lock()
-            .map_err(|_| {
-                ModuleArtifactSecurityError::Store(
-                    "artifact security credential deadline is unavailable".to_string(),
-                )
-            })?;
+        let mut deadline = self.credential_deadline.lock().map_err(|_| {
+            ModuleArtifactSecurityError::Store(
+                "artifact security credential deadline is unavailable".to_string(),
+            )
+        })?;
         *deadline = Some(authority.deadline);
         Ok(())
     }

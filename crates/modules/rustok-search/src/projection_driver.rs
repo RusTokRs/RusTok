@@ -14,6 +14,9 @@ use rustok_core::search_projection::{
 use rustok_core::{Error, Result};
 use rustok_telemetry::metrics;
 
+use crate::projector::{
+    CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL, is_reserved_core_document_key,
+};
 use crate::{MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionSource};
 
 /// Temporary staging table used to make one scope replacement atomic.
@@ -47,6 +50,10 @@ impl SearchProjectionDriver {
 
     pub(crate) fn reindex_entity_type(&self) -> Option<&'static str> {
         self.source.reindex_entity_type()
+    }
+
+    pub(crate) fn localized_refresh_entity_type(&self) -> Option<&'static str> {
+        self.source.localized_refresh_entity_type()
     }
 
     pub(crate) async fn rebuild_tenant(&self, tenant_id: Uuid) -> Result<()> {
@@ -134,6 +141,28 @@ impl SearchProjectionDriver {
         entity_type: &str,
         entity_id: Uuid,
     ) -> Result<()> {
+        self.refresh_entity_from_owner(tenant_id, entity_type, entity_id, None)
+            .await
+    }
+
+    pub(crate) async fn refresh_localized_entity(
+        &self,
+        tenant_id: Uuid,
+        entity_type: &str,
+        entity_id: Uuid,
+        minimum_revision: u64,
+    ) -> Result<()> {
+        self.refresh_entity_from_owner(tenant_id, entity_type, entity_id, Some(minimum_revision))
+            .await
+    }
+
+    async fn refresh_entity_from_owner(
+        &self,
+        tenant_id: Uuid,
+        entity_type: &str,
+        entity_id: Uuid,
+        minimum_revision: Option<u64>,
+    ) -> Result<()> {
         self.ensure_postgres()?;
         if tenant_id.is_nil() || entity_id.is_nil() {
             return Err(Error::Validation(
@@ -145,19 +174,25 @@ impl SearchProjectionDriver {
         // The owner declares how wide one entity refresh has to be; Search does not
         // infer it from an entity-type name.
         if self.source.refresh_scope(entity_type) == SearchProjectionRefreshScope::Tenant {
+            if minimum_revision.is_some() {
+                return Err(Error::Validation(
+                    "Localized refresh requires entity replacement".into(),
+                ));
+            }
             return self.rebuild_tenant(tenant_id).await;
         }
         let started_at = Instant::now();
         let result = async {
-            let legacy_documents = if self.source.reindex_entity_type().is_none() {
+            let legacy_documents = if minimum_revision.is_none() && self.source.reindex_entity_type().is_none() {
                 Some(self.source.load_public_entity(tenant_id, entity_type, entity_id).await?)
             } else {
                 None
             };
             let tx = self.begin_scope_transaction(tenant_id).await?;
-            let documents = match legacy_documents {
-                Some(documents) => documents,
-                None => self.source.load_public_entity_in_transaction(&tx, tenant_id, entity_type, entity_id).await?,
+            let documents = match (minimum_revision, legacy_documents) {
+                (Some(revision), _) => self.source.load_localized_refresh(tenant_id, entity_type, entity_id, revision).await?,
+                (None, Some(documents)) => documents,
+                (None, None) => self.source.load_public_entity_in_transaction(&tx, tenant_id, entity_type, entity_id).await?,
             };
             if documents.len() > MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY {
                 return Err(Error::Validation(format!(
@@ -339,21 +374,25 @@ impl SearchProjectionDriver {
                 "Search projection document exceeded storage bounds".to_string(),
             ));
         }
+        if is_reserved_core_document_key(&document.document_key) {
+            return Err(Error::Validation(
+                "Search projection document used a reserved legacy key".to_owned(),
+            ));
+        }
         Ok(())
     }
 
-    /// Deletes every stored document of this source module for one tenant.
-    ///
-    /// Scoping by `source_module` (instead of a hard-coded module name and entity
-    /// list) is what keeps a rebuild of one owner from touching another owner's
-    /// documents.
+    /// Deletes one registered source's rows while preserving direct projector rows.
     async fn delete_scope<C>(&self, conn: &C, tenant_id: Uuid) -> Result<()>
     where
         C: ConnectionTrait,
     {
         let statement = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2",
+            format!(
+                "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2
+                 AND NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+            ),
             vec![tenant_id.into(), self.source_module().into()],
         );
         conn.execute_raw(statement).await.map_err(Error::Database)?;
@@ -372,7 +411,11 @@ impl SearchProjectionDriver {
     {
         let statement = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2 AND entity_type = $3 AND document_id = $4",
+            format!(
+                "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2
+                 AND sd.entity_type = $3 AND sd.document_id = $4
+                 AND NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+            ),
             vec![
                 tenant_id.into(),
                 self.source_module().into(),

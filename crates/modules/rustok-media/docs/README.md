@@ -65,6 +65,10 @@ Direct-public media has the same public-delivery revocation model as before: onc
 
 ## Integration
 
+The Next Admin library reads usage and assets and deletes assets through the
+same-origin GraphQL gateway. Its requests carry the tenant and expected
+session, and a confirmed deletion triggers a fresh list and usage read.
+
 - uses the host-provided direct `object_store` runtime; Media rows keep immutable object references and lifecycle metadata;
 - `apps/server` remains the composition root and wiring layer for media routes/GraphQL;
 - runtime guard relies on tenant resolution for public image delivery and tenant-scoped module enablement for other public surfaces;
@@ -106,6 +110,12 @@ retention must not combine an unrelated read provider with an embedded write fal
 The Product consumer uses receipt-bound retain-before-commit and a Product-owned durable
 release queue; see its [workflow and open runtime gates](../../rustok-product/docs/media-reference-retention.md).
 This does not advance Media transport readiness or certify a new remote deployment.
+
+The Media write port locks the admitted receipt before changing a reference or
+translation. Both the owner row and successful replay receipt commit in one
+database transaction. Upload, deletion and reconciliation use their persisted
+lifecycle checkpoints for object storage recovery and finalize the successful
+port receipt in a separate database transaction.
 
 ## Public-image HTTP retry advice (2026-10-30; source only)
 

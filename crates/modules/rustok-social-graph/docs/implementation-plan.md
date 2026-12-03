@@ -139,6 +139,14 @@ runtime evidence remain maintainer-run or pending.
 - Only `ContractEventPayload::SocialGraphRelation` reaches schema registration and
   mutation apply; unrelated validated sealed families are acknowledged without
   projection.
+- Startup registers the exact Social Graph event type with Outbox before the Iggy
+  group opens. The Index inbox/projection and exact tenant/type/payload Outbox ACK
+  commit in one transaction.
+- Decoded DLQ receipt publication and its exact Outbox ACK commit together; both
+  decoded and schema-validation poison paths persist Outbox ACK before cursor ACK.
+- Schema-validation failures retain candidate envelope tenant/UUID/type/payload and
+  may release retention only after exact source-row comparison. Raw deserialization
+  failures remain unattributable and intentionally keep the source retention hold.
 - `receive_delivery`, `project_consumed`, `acknowledge_consumed`, and
   `acknowledge_decode_failure` retain one outstanding cursor delivery and expose
   result-first decoded and raw paths.
@@ -223,10 +231,16 @@ The harness and source guard are source-complete; no PostgreSQL run has been exe
 7. Corrupt/delete projection state and prove bounded owner replay/rescan repair while
    Profiles privacy remains on authoritative owner ports.
 8. Define decoded/raw receipt retention and reconciliation before deletion; retain
-   cleanup CLI dry-run/live evidence.
-9. Retain receipt/event concurrency, replay-window, rollback, telemetry, storefront,
-   privacy, and operational packets.
-10. Continue friendship lifecycle, directory/follow UX, lists, block/mute management,
+   cleanup CLI dry-run/live evidence, including the raw-deserialization Outbox hold.
+9. Define operator reconciliation for pre-registration broker backlog whose Outbox
+   source rows were pruned without a terminal owner receipt; startup backfill now
+   covers applied Index inbox and published/acknowledged DLQ receipts, while cursor
+   retries may backfill only after verifying an exact terminal owner receipt.
+10. Review every other remote consumer that reads Outbox-published topics and decide
+    whether it requires source retention; register and bridge only those that do.
+11. Retain receipt/event concurrency, replay-window, rollback, telemetry, storefront,
+    privacy, and operational packets.
+12. Continue friendship lifecycle, directory/follow UX, lists, block/mute management,
     and moderation/admin repair.
 
 ## Receipt retention and rollout contract

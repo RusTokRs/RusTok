@@ -155,9 +155,9 @@ impl SettingsValidator for EmailSettingsValidator {
 
         if let Some(provider_val) = settings.get("provider") {
             if let Some(provider) = provider_val.as_str() {
-                if !matches!(provider, "smtp" | "sendgrid" | "mailgun" | "ses" | "none") {
+                if !matches!(provider, "smtp" | "none") {
                     errors.push(format!(
-                        "email.provider must be one of: smtp, sendgrid, mailgun, ses, none; got '{provider}'"
+                        "email.provider must be a supported provider (smtp or none); got '{provider}'"
                     ));
                 }
             } else {
@@ -313,10 +313,17 @@ impl SettingsValidator for GeneralSettingsValidator {
                         Ok(parsed) => {
                             if !matches!(parsed.scheme(), "http" | "https")
                                 || parsed.host_str().is_none()
+                                || !parsed.username().is_empty()
+                                || parsed.password().is_some()
+                                || parsed.query().is_some()
+                                || parsed.fragment().is_some()
                             {
                                 errors.push(
-                                    "general.site_url must be an http or https URL with a host"
-                                        .to_string(),
+                                    concat!(
+                                        "general.site_url must be an http or https URL with a host ",
+                                        "and no credentials, query, or fragment"
+                                    )
+                                    .to_string(),
                                 );
                             }
                         }
@@ -530,6 +537,31 @@ impl SettingsValidator for OAuthSettingsValidator {
                             } else {
                                 errors.push(format!(
                                     "oauth provider at index {idx} identifier must be a string"
+                                ));
+                            }
+                        } else {
+                            errors.push(format!(
+                                "oauth provider at index {idx} must include provider, name, or id"
+                            ));
+                        }
+
+                        if let Some(client_id) =
+                            p_cfg.get("client_id").or_else(|| p_cfg.get("clientId"))
+                        {
+                            if !client_id.is_string() {
+                                errors.push(format!(
+                                    "oauth provider at index {idx} client_id must be a string"
+                                ));
+                            }
+                        }
+                        if let Some(secret) = p_cfg
+                            .get("client_secret")
+                            .or_else(|| p_cfg.get("clientSecret"))
+                            .or_else(|| p_cfg.get("secret"))
+                        {
+                            if !secret.is_string() {
+                                errors.push(format!(
+                                    "oauth provider at index {idx} client_secret must be a string"
                                 ));
                             }
                         }
@@ -1533,12 +1565,28 @@ mod tests {
     }
 
     #[test]
-    fn email_validator_accepts_known_providers() {
+    fn email_validator_accepts_only_implemented_providers() {
         let v = EmailSettingsValidator;
-        for provider in ["smtp", "sendgrid", "mailgun", "ses", "none"] {
+        for provider in ["smtp", "none"] {
             assert!(
                 v.validate(&json!({ "provider": provider })).is_ok(),
-                "should accept provider '{provider}'"
+                "should accept implemented provider '{provider}'"
+            );
+        }
+    }
+
+    #[test]
+    fn email_validator_rejects_unimplemented_providers() {
+        let v = EmailSettingsValidator;
+        for provider in ["sendgrid", "mailgun", "ses"] {
+            let errors = v
+                .validate(&json!({ "provider": provider }))
+                .expect_err("an unimplemented provider must not be persisted as supported");
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains("supported providers: smtp, none")),
+                "unexpected validation errors for '{provider}': {errors:?}"
             );
         }
     }
@@ -2088,6 +2136,22 @@ mod tests {
             v.validate(&json!({ "site_url": "https://rustok.dev" }))
                 .is_ok()
         );
+        assert!(
+            v.validate(&json!({ "site_url": "https://rustok.dev/docs" }))
+                .is_ok(),
+            "a site URL may include a path prefix"
+        );
+        for url in [
+            "https://user:secret@rustok.dev",
+            "https://user@rustok.dev",
+            "https://rustok.dev/?token=secret",
+            "https://rustok.dev/#secret",
+        ] {
+            assert!(
+                v.validate(&json!({ "site_url": url })).is_err(),
+                "site URL must not expose credentials or opaque URL data: {url}"
+            );
+        }
     }
 
     #[test]
@@ -2226,6 +2290,34 @@ mod tests {
         let incoming_new = json!({ "client_secret": "[REDACTED]" });
         let cleared = preserve_oauth_secret_fields(empty_prior, incoming_new);
         assert_eq!(cleared["client_secret"], "");
+    }
+
+    #[test]
+    fn oauth_validator_checks_array_provider_identifiers_and_credentials() {
+        let validator = OAuthSettingsValidator;
+        assert!(
+            validator
+                .validate(&json!({
+                    "providers": [{
+                        "provider": "google",
+                        "client_id": "google-id",
+                        "client_secret": "google-secret"
+                    }]
+                }))
+                .is_ok()
+        );
+
+        for invalid in [
+            json!({ "providers": [{}] }),
+            json!({ "providers": [{ "provider": "" }] }),
+            json!({ "providers": [{ "provider": "google", "client_id": 42 }] }),
+            json!({ "providers": [{ "provider": "google", "client_secret": false }] }),
+        ] {
+            assert!(
+                validator.validate(&invalid).is_err(),
+                "invalid OAuth provider array entry must be rejected: {invalid}"
+            );
+        }
     }
 
     #[test]

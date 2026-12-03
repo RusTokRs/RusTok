@@ -1,16 +1,20 @@
+// @publication
 mod list;
+pub(super) use list::ListPageQuery;
+// @end-publication
+// @embedded-projections
+use sea_orm::QuerySelect;
+// @end-embedded-projections
 
 use rustok_api::locale::{available_locales_from, resolve_by_locale_with_fallback};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set, UpdateMany,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, UpdateMany,
     sea_query::{Expr, OnConflict},
 };
 use uuid::Uuid;
 
 use crate::entities::{record, translation};
 use crate::{__ENTITY__View, RecordError};
-
-pub(super) use list::ListPageQuery;
 
 pub(super) fn validate_scope(tenant_id: Uuid, record_id: Uuid) -> Result<(), RecordError> {
     if tenant_id.is_nil() {
@@ -49,6 +53,7 @@ pub(super) async fn save_copy(
     Ok(())
 }
 
+// @embedded-projections
 pub(super) async fn published_revision(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -63,6 +68,7 @@ pub(super) async fn published_revision(
         .await?
         .ok_or(RecordError::NotFound)
 }
+// @end-embedded-projections
 
 pub(super) async fn load(
     db: &impl ConnectionTrait,
@@ -70,16 +76,22 @@ pub(super) async fn load(
     record_id: Uuid,
     requested_locale: &str,
     tenant_default_locale: Option<&str>,
+    // @publication
     published_only: bool,
+    // @end-publication
 ) -> Result<__ENTITY__View, RecordError> {
     // One statement keeps the revision and its localized content in the same
     // read snapshot on both supported database profiles.
-    let mut query = record::Entity::find()
+    let query = record::Entity::find()
         .filter(record::Column::TenantId.eq(tenant_id))
         .filter(record::Column::Id.eq(record_id));
-    if published_only {
-        query = query.filter(record::Column::PublishedAt.is_not_null());
-    }
+    // @publication
+    let query = if published_only {
+        query.filter(record::Column::PublishedAt.is_not_null())
+    } else {
+        query
+    };
+    // @end-publication
     let (record, copies) = query
         .find_with_related(translation::Entity)
         .all(db)
@@ -104,7 +116,9 @@ pub(super) fn localized_view(
     Ok(__ENTITY__View {
         id: record.id,
         revision: record.revision,
+        // @publication
         published: record.published_at.is_some(),
+        // @end-publication
         title: chosen.title.clone(),
         requested_locale: requested_locale.to_owned(),
         effective_locale: chosen.locale.clone(),

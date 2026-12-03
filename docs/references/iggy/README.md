@@ -9,7 +9,7 @@ status: verified
 
 # Iggy Reference Package (RusToK)
 
-Last updated: **2026-11-16**.
+Last updated: **2026-12-02**.
 
 > This package captures the working Iggy integration layer in RusToK (`rustok-iggy`, `rustok-iggy-connector`, `rustok-outbox`) and protects against incorrect migrations from Kafka/NATS.
 
@@ -25,7 +25,7 @@ connects directly to the same external Iggy deployment as its consumers.
 | Component | Version |
 |-----------|--------|
 | Rust SDK (`iggy` crate) | `0.12.0` |
-| Iggy Server (Docker) | `apache/iggy:0.9.0` |
+| Iggy Server (Docker and bundled runtime) | `0.10.0` |
 
 ## 1) Minimal working example: bring up transport
 
@@ -153,7 +153,7 @@ iggy:
   mode: bundled
   bundled:
     executable: "<instance-root>/bin/iggy-server"
-    data_dir: "<instance-root>/data/iggy"
+    data_dir: "<instance-root>/data/iggy-v010"
     tcp_port: 8090
     http_port: 0
     startup_timeout_ms: 30000
@@ -181,11 +181,14 @@ a supported Linux host instead.
 
 ## 7) Docker Compose
 
-The Iggy server is added to `docker-compose.yml` as the `iggy` service:
+The `iggy` service in `docker-compose.yml` is enabled by the `iggy` profile.
+Enable that profile with `docker compose --profile iggy up` for `outbox_iggy`.
+The default Compose services support the single-node `outbox` profile.
 
 ```yaml
 iggy:
-  image: apache/iggy:0.9.0
+  profiles: [iggy]
+  image: apache/iggy:0.10.0
   security_opt:
     - seccomp:unconfined
   ports:
@@ -195,13 +198,21 @@ iggy:
     - IGGY_ROOT_PASSWORD=iggy
     - IGGY_TCP_ENABLED=true
     - IGGY_TCP_ADDRESS=0.0.0.0:8090
+    - IGGY_PATH=/app/local_data
     - IGGY_NODE_ADVERTISED_ADDRESS=127.0.0.1
     - IGGY_SHARDING_CPU_ALLOCATION=all
+  volumes:
+    - iggy_v010_data:/app/local_data
 ```
 
-Compose uses a fresh `iggy_v09_data` volume. Preserve the previous volume if it
-contains broker history. Apache Iggy documents the incompatible data format in
-the [0.9 upgrade guide](https://iggy.apache.org/docs/server/upgrading/).
+Compose uses a fresh `iggy_v010_data` volume. The bundled connector defaults to
+`./data/iggy-v010`. Keep the 0.9 volume or directory available for export with
+a matching 0.9 server when it contains retained messages. Apache Iggy 0.10
+uses a new on-disk format and a new wire protocol. See the
+[0.9 to 0.10 upgrade guide](https://iggy.apache.org/docs/server/upgrading/).
+When reusing an Outbox database, reconcile its existing route bindings before
+delivery to the new volume. See the
+[Outbox broker topology contract](../../../crates/modules/rustok-outbox/docs/README.md#observed-broker-topic-incarnation-source-only).
 
 The connector translates between zero-based Iggy SDK IDs and the one-based
 partition numbers recorded in RusToK receipts, offsets and operator tooling.
@@ -224,10 +235,28 @@ credentials through the mounted file.
   },
   "topology": {
     "stream_name": "rustok",
-    "domain_partitions": 8
+    "domain_partitions": 8,
+    "replication_factor": 1,
+    "durability": "persisted",
+    "consumer_offset_durability": "persisted"
+  },
+  "retention": {
+    "domain_max_age_days": 30,
+    "domain_max_size_gb": 10,
+    "system_max_age_days": 7,
+    "dlq_max_age_days": 365
   }
 }
 ```
+
+Iggy topic settings are applied during topology setup. The defaults use
+persisted message and consumer-offset durability, replication factor 1,
+30-day domain retention with a 10 GiB domain topic cap, 7-day system
+retention, and 365-day DLQ retention. Set an age or size to zero for no
+expiry or unlimited size. Existing topic replication factor and durability
+are create-only; a mismatch fails startup and requires a deliberate topic
+migration. Retention/size changes are applied to existing topics and can make
+old segments eligible for deletion.
 
 ## 9) Synchronization with code (procedure)
 

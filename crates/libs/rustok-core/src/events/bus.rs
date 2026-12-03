@@ -1,12 +1,12 @@
 use std::sync::{
-    Arc, RwLock,
+    Arc, Mutex, RwLock,
     atomic::{AtomicUsize, Ordering},
 };
 
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use super::backpressure::BackpressureController;
+use super::backpressure::{BackpressureController, BackpressureOwnership};
 use super::contract_delivery::ContractListenerRegistry;
 use super::{DomainEvent, EventEnvelope};
 
@@ -18,6 +18,46 @@ pub struct EventBus {
     sender: broadcast::Sender<EventEnvelope>,
     stats: Arc<EventBusStats>,
     backpressure: Option<Arc<BackpressureController>>,
+    primary_admission: Option<Arc<Mutex<bool>>>,
+}
+
+/// Exclusive outbound subscription. Unlike a broadcast observer, this
+/// receiver owns admission to the bus and accounts for its unread tail.
+pub struct PrimaryEventReceiver {
+    receiver: broadcast::Receiver<EventEnvelope>,
+    ownership: Arc<BackpressureOwnership>,
+    admission: Arc<Mutex<bool>>,
+}
+
+impl PrimaryEventReceiver {
+    pub fn ownership(&self) -> Arc<BackpressureOwnership> {
+        Arc::clone(&self.ownership)
+    }
+
+    pub fn close_admission(&self) {
+        *self.admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    }
+
+    pub fn unread_len(&self) -> usize {
+        self.receiver.len()
+    }
+
+    pub async fn recv(&mut self) -> Result<EventEnvelope, broadcast::error::RecvError> {
+        self.receiver.recv().await
+    }
+
+    pub fn try_recv(&mut self) -> Result<EventEnvelope, broadcast::error::TryRecvError> {
+        self.receiver.try_recv()
+    }
+}
+
+impl Drop for PrimaryEventReceiver {
+    fn drop(&mut self) {
+        // No send may enter between this closure and the unread snapshot.
+        // The owner token remains live until receiver and in-flight slots drop.
+        self.close_admission();
+        self.ownership.release_slots(self.receiver.len());
+    }
 }
 
 #[derive(Debug, Default)]
@@ -53,6 +93,7 @@ impl EventBus {
             sender,
             stats: Arc::new(EventBusStats::default()),
             backpressure: None,
+            primary_admission: None,
         }
     }
 
@@ -64,7 +105,38 @@ impl EventBus {
             sender,
             stats: Arc::new(EventBusStats::default()),
             backpressure: Some(Arc::new(backpressure)),
+            primary_admission: None,
         }
+    }
+
+    /// Outbound compatibility bridge: only an installed primary receiver may
+    /// admit publications. Raw observers are not a persistence authority.
+    pub fn with_required_primary(capacity: usize, backpressure: BackpressureController) -> Self {
+        let mut bus = Self::with_backpressure(capacity, backpressure);
+        bus.primary_admission = Some(Arc::new(Mutex::new(false)));
+        bus
+    }
+
+    /// Install the receiver and its exclusive claim before opening admission.
+    /// No historical reservations may be assigned to a late subscription.
+    pub fn subscribe_primary(&self) -> crate::Result<PrimaryEventReceiver> {
+        let admission = self.primary_admission.as_ref().ok_or_else(|| {
+            crate::Error::External("event bus does not require primary admission".to_owned())
+        })?;
+        let mut active = admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *active {
+            return Err(crate::Error::External("primary event receiver already active".to_owned()));
+        }
+        let ownership = self.backpressure.as_ref()
+            .and_then(|controller| controller.claim_primary_ownership())
+            .ok_or_else(|| crate::Error::External("previous event receiver still owns slots".to_owned()))?;
+        let receiver = self.subscribe();
+        *active = true;
+        Ok(PrimaryEventReceiver {
+            receiver,
+            ownership: Arc::new(ownership),
+            admission: Arc::clone(admission),
+        })
     }
 
     pub(super) fn record_contract_published(
@@ -101,6 +173,9 @@ impl EventBus {
     /// [`super::BackpressureOwnership`]); in-memory dispatchers use this when
     /// no durable gate owns the bus.
     pub fn claim_backpressure_ownership(&self) -> Option<super::BackpressureOwnership> {
+        if self.primary_admission.is_some() {
+            return None;
+        }
         self.backpressure
             .as_ref()
             .and_then(|controller| controller.claim_ownership())
@@ -110,6 +185,9 @@ impl EventBus {
     /// durable event forwarder uses this: slots are released only after the
     /// event is persisted, regardless of consumer startup order.
     pub fn claim_primary_backpressure_ownership(&self) -> Option<super::BackpressureOwnership> {
+        if self.primary_admission.is_some() {
+            return None;
+        }
         self.backpressure
             .as_ref()
             .and_then(|controller| controller.claim_primary_ownership())
@@ -198,7 +276,28 @@ impl EventBus {
         let published_event_type = envelope.event_type.clone();
         let published_tenant_id = envelope.tenant_id;
 
-        match self.sender.send(envelope) {
+        // Only the synchronous send is fenced. Admission reservation and
+        // telemetry stay outside the mutex; a refused send rolls back its own
+        // reservation even if a successor subscribes in the meantime.
+        let sent = if let Some(admission) = &self.primary_admission {
+            let active = admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *active {
+                Some(self.sender.send(envelope))
+            } else {
+                None
+            }
+        } else {
+            Some(self.sender.send(envelope))
+        };
+        let Some(sent) = sent else {
+            if let Some(backpressure) = &self.backpressure {
+                backpressure.release();
+            }
+            self.stats.events_dropped.fetch_add(1, Ordering::Relaxed);
+            return Err(crate::Error::External("primary event receiver is not admitting publications".to_owned()));
+        };
+
+        match sent {
             Ok(_) => {
                 self.stats.events_published.fetch_add(1, Ordering::Relaxed);
                 rustok_telemetry::metrics::record_event_published(
@@ -243,6 +342,7 @@ impl Clone for EventBus {
             sender: self.sender.clone(),
             stats: Arc::clone(&self.stats),
             backpressure: self.backpressure.as_ref().map(Arc::clone),
+            primary_admission: self.primary_admission.as_ref().map(Arc::clone),
         }
     }
 }

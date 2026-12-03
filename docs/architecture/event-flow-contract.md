@@ -12,6 +12,9 @@ status: verified
 This document captures the canonical path of a `DomainEvent` in RusToK: from a domain
 operation to updating downstream read-side state.
 
+The [proposed independent Iggy delivery decision](../../DECISIONS/2026-12-03-independent-iggy-event-delivery.md)
+records the planned cutover and its recovery requirements.
+
 ## Canonical Path
 
 1. Domain/service layer performs a business operation.

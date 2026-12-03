@@ -1,9 +1,15 @@
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 
-use super::{options::ScaffoldOptions, PlannedFile};
+use super::{
+    PlannedFile, options::ScaffoldOptions, transaction::require_vacant_directory, ui::ADMIN_PAGES,
+};
 
+pub(super) const PACKAGES: &str = "apps/next-admin/packages";
+pub(super) const DASHBOARD: &str = "apps/next-admin/src/app/dashboard";
 pub(super) const HOST_CONFIG: &str = "apps/next-admin/tsconfig.json";
 pub(super) const HOST_REGISTRY: &str = "apps/next-admin/src/modules/index.ts";
 pub(super) const CATALOGS: [&str; 2] = [
@@ -20,7 +26,8 @@ pub(super) fn render(
 ) -> Result<Vec<PlannedFile>> {
     let route = opts.kebab_name();
     let field = super::options::graphql_field_prefix(stem);
-    let package_root = root.join("apps/next-admin/packages").join(&route);
+    let package_root = root.join(PACKAGES).join(&route);
+    require_vacant_directory(&package_root)?;
     let source = |relative: &str| -> Result<&str> {
         let path = module_dir.join(relative);
         owner_files
@@ -88,6 +95,11 @@ pub(super) fn render(
         path: package_root.join(path),
         original: None,
         content: content
+            .replace("__ADMIN_KEY_JSON__", if opts.has_fba_admin() { ", idempotencyKey: crypto.randomUUID()" } else { "" })
+            .replace("__ADMIN_WRITE_REQUEST__", if opts.has_fba_admin() { "write" } else { "request" })
+            .replace("__ADMIN_RETRY__", if opts.has_fba_admin() {
+                "async function write<T>(operation: string, field: string, variables: Record<string, unknown>, opts: GqlOpts): Promise<T> {\n  try {\n    return await request<T>(operation, field, variables, opts);\n  } catch (error) {\n    if (error instanceof GraphqlError && error.code && error.code !== 'INTERNAL_SERVER_ERROR') throw error;\n    return request<T>(operation, field, variables, opts);\n  }\n}"
+            } else { "" })
             .replace("__SLUG__", &opts.slug)
             .replace("__ROUTE__", &route)
             .replace("__MODULE_FIELD__", &field)
@@ -155,11 +167,7 @@ pub(super) fn render(
                 }
             }
             if opts.mounts_record_admin() {
-                for key in [
-                    "records-heading",
-                    "settings-heading",
-                    "settings-records-nav",
-                ] {
+                for (_, _, key) in ADMIN_PAGES {
                     let id = format!("app-nav-{route}-{key}");
                     check_new_message(original, locale, &id)?;
                     messages.push_str(&format!("{id} = {{ {route}-{key} }}\n"));
@@ -187,7 +195,7 @@ fn check_new_message(original: &str, locale: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn edit_host_file(
+pub(super) fn edit_host_file(
     root: &Path,
     relative: &str,
     edit: impl FnOnce(&str) -> Result<String>,
@@ -195,7 +203,7 @@ fn edit_host_file(
     let path = root.join(relative);
     super::ensure_no_symlink_ancestors(root, &path)?;
     let original = fs::read_to_string(&path)
-        .with_context(|| format!("Cannot read Next Admin registration {}", path.display()))?;
+        .with_context(|| format!("Cannot read Next host registration {}", path.display()))?;
     let content = edit(&original)?;
     Ok(PlannedFile {
         path,
@@ -204,7 +212,7 @@ fn edit_host_file(
     })
 }
 
-fn match_line_endings(original: &str, addition: &str) -> String {
+pub(super) fn match_line_endings(original: &str, addition: &str) -> String {
     if original.contains("\r\n") {
         addition.replace('\n', "\r\n")
     } else {
@@ -220,8 +228,18 @@ fn render_mount(
 ) -> Result<Vec<PlannedFile>> {
     let package = format!("@rustok/{route}-admin");
     let package_register = format!("{package}/register");
-    let routes = root.join("apps/next-admin/src/app/dashboard").join(route);
+    let routes = root.join(DASHBOARD).join(route);
+    require_vacant_directory(&routes)?;
     let title = serde_json::to_string(&opts.title)?;
+    let nav_items = ADMIN_PAGES
+        .iter()
+        .map(|(subpath, label, key)| {
+            format!(
+                "{{ title: {label:?}, i18nKey: '{route}-{key}', url: '/dashboard/{route}/{subpath}' }}"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n        ");
     let mut files = [
         (
             package_root.join("src/register.ts"),
@@ -261,6 +279,7 @@ fn render_mount(
                     "__SHOW_RECORD_SETTINGS__",
                     if show_records { "true" } else { "false" },
                 )
+                .replace("// __NAV_ITEMS__", &nav_items)
                 .replace("__TITLE__", &title),
         }
     })
@@ -287,17 +306,69 @@ fn render_mount(
         ))
     })?);
     files.push(edit_host_file(root, HOST_CONFIG, |original| {
-        let config: serde_json::Value = serde_json::from_str(original)?;
-        let paths = config.pointer("/compilerOptions/paths").and_then(serde_json::Value::as_object)
-            .context("Next Admin TypeScript configuration must define compilerOptions.paths")?;
-        ensure!(!paths.contains_key(&package) && !paths.contains_key(&package_register), "Next Admin TypeScript aliases already exist: {package}");
-        let anchor = "\"paths\": {";
-        let (before, after) = original.split_once(anchor).context("Next Admin TypeScript aliases anchor is missing")?;
-        let aliases = format!("\n      \"{package}\": [\"./packages/{route}/src/index.ts\"],\n      \"{package_register}\": [\"./packages/{route}/src/register.ts\"],");
-        let content = format!("{before}{anchor}{}{after}", match_line_endings(original, &aliases));
-        let updated: serde_json::Value = serde_json::from_str(&content)?;
-        ensure!(updated["compilerOptions"]["paths"][&package_register][0] == format!("./packages/{route}/src/register.ts"), "Next Admin aliases must be inside compilerOptions.paths");
-        Ok(content)
+        register_aliases(original, route, &package, &package_register)
     })?);
     Ok(files)
+}
+
+pub(super) fn register_aliases(
+    source: &str,
+    route: &str,
+    package: &str,
+    register: &str,
+) -> Result<String> {
+    #[derive(Deserialize)]
+    struct Config<'a> {
+        #[serde(rename = "compilerOptions", borrow)]
+        compiler_options: &'a RawValue,
+    }
+
+    #[derive(Deserialize)]
+    struct CompilerOptions<'a> {
+        #[serde(borrow)]
+        paths: &'a RawValue,
+    }
+
+    ensure!(
+        source.trim_start().starts_with('{'),
+        "Next host TypeScript configuration must be a JSON object"
+    );
+    let config: Config<'_> =
+        serde_json::from_str(source).context("Invalid Next host TypeScript configuration")?;
+    let options = config.compiler_options.get();
+    ensure!(
+        options.starts_with('{'),
+        "Next host compilerOptions must be a JSON object"
+    );
+    let options: CompilerOptions<'_> =
+        serde_json::from_str(options).context("Invalid Next host compilerOptions.paths")?;
+    let paths = options.paths.get();
+    let existing: HashMap<String, Vec<String>> =
+        serde_json::from_str(paths).context("Invalid Next host compilerOptions.paths")?;
+    ensure!(
+        !existing.contains_key(package) && !existing.contains_key(register),
+        "Next host TypeScript aliases already exist: {package}"
+    );
+
+    // RawValue borrows the exact JSON value from the input, including its layout.
+    let offset = paths
+        .as_ptr()
+        .addr()
+        .checked_sub(source.as_ptr().addr())
+        .context("Next host compilerOptions.paths has no source offset")?;
+    let (before, after) = source
+        .split_at_checked(offset + 1)
+        .context("Invalid Next host compilerOptions.paths source span")?;
+    let [index, registration] = [(package, "index.ts"), (register, "register.ts")]
+        .map(|(alias, file)| format!("\"{alias}\": [\"./packages/{route}/src/{file}\"]"));
+    let separator = if existing.is_empty() { "" } else { "," };
+    let aliases = if paths.contains('\n') {
+        format!("\n      {index},\n      {registration}{separator}")
+    } else {
+        format!("{index}, {registration}{separator}")
+    };
+    Ok(format!(
+        "{before}{}{after}",
+        match_line_endings(paths, &aliases)
+    ))
 }

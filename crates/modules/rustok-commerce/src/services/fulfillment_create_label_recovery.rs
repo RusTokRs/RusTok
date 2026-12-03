@@ -1,4 +1,3 @@
-use rustok_fulfillment::entities::provider_operation;
 use rustok_fulfillment::providers::{
     FulfillmentProviderOperationRequest, FulfillmentProviderOperationResult,
     FulfillmentProviderRegistry,
@@ -7,6 +6,7 @@ use rustok_fulfillment::{
     FulfillmentProviderOperationJournal, FulfillmentService, PROVIDER_OPERATION_COMMITTED,
     PROVIDER_OPERATION_ERROR, PROVIDER_OPERATION_EXECUTING,
     PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
+    ProviderOperationSnapshot,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -60,7 +60,7 @@ impl FulfillmentCreateLabelRecoveryService {
             "retrying create_label fulfillment recovery"
         );
         let journal = FulfillmentProviderOperationJournal::new(self.db.clone());
-        let operation = journal.get(tenant_id, operation_id).await?;
+        let operation = journal.get_snapshot(tenant_id, operation_id).await?;
         // INVARIANT: database query filtered by tenant_id precedes in-memory operation tenant verification.
         if operation.tenant_id != tenant_id || operation.operation != "create_label" {
             return Err(FulfillmentOrchestrationError::Validation(format!(
@@ -120,7 +120,7 @@ impl FulfillmentCreateLabelRecoveryService {
         }
 
         let operation = journal
-            .claim_execution(tenant_id, operation_id)
+            .claim_execution_snapshot(tenant_id, operation_id)
             .await?
             .ok_or_else(|| {
                 FulfillmentOrchestrationError::Validation(format!(
@@ -164,7 +164,7 @@ impl FulfillmentCreateLabelRecoveryService {
             Ok(payload) => payload,
             Err(_) => {
                 if let Err(checkpoint_error) = journal
-                    .mark_execution_reconciliation_required(
+                    .mark_execution_reconciliation_required_snapshot(
                         tenant_id,
                         operation_id,
                         result.external_reference.clone(),
@@ -193,7 +193,7 @@ impl FulfillmentCreateLabelRecoveryService {
             }
         };
         let operation = journal
-            .mark_provider_succeeded(
+            .mark_provider_succeeded_snapshot(
                 tenant_id,
                 operation_id,
                 result.external_reference.clone(),
@@ -206,7 +206,7 @@ impl FulfillmentCreateLabelRecoveryService {
     async fn commit_provider_result(
         &self,
         journal: &FulfillmentProviderOperationJournal,
-        operation: provider_operation::Model,
+        operation: ProviderOperationSnapshot,
     ) -> FulfillmentOrchestrationResult<crate::dto::FulfillmentResponse> {
         let result = validate_result(&operation)?;
         match FulfillmentService::new(self.db.clone())
@@ -250,7 +250,7 @@ impl FulfillmentCreateLabelRecoveryService {
 }
 
 fn validate_result(
-    operation: &provider_operation::Model,
+    operation: &ProviderOperationSnapshot,
 ) -> FulfillmentOrchestrationResult<FulfillmentProviderOperationResult> {
     let value = operation.provider_result.clone().ok_or_else(|| {
         FulfillmentOrchestrationError::Validation(format!(
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn create_label_result_replay_requires_valid_provider_result() {
-        let operation = provider_operation::Model {
+        let operation = ProviderOperationSnapshot {
             id: Uuid::new_v4(),
             tenant_id: Uuid::new_v4(),
             fulfillment_id: Uuid::new_v4(),
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn create_label_result_replay_rejects_wrong_provider() {
-        let operation = provider_operation::Model {
+        let operation = ProviderOperationSnapshot {
             id: Uuid::new_v4(),
             tenant_id: Uuid::new_v4(),
             fulfillment_id: Uuid::new_v4(),

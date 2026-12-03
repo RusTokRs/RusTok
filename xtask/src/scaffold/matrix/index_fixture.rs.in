@@ -186,14 +186,19 @@ async fn assert_index_replay(db: DatabaseConnection) {
     db.execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT fixture_reject_ru")
         .await
         .unwrap();
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "UPDATE sys_events SET next_attempt_at = NULL WHERE id = $1",
-        [publication_fact.id.into()],
-    ))
+    // Let the relay reclaim the event when the persisted retry becomes due.
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let dispatched = relay.process_pending_once(None).await.unwrap();
+            if dispatched > 0 {
+                assert_eq!(dispatched, 1);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
     .await
-    .unwrap();
-    assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+    .expect("the Index refresh is dispatched on the scheduled retry");
     assert!(
         SysEvents::find_by_id(publication_fact.id)
             .one(&db)

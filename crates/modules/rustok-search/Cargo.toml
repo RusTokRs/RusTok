@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 async-graphql = { workspace = true, optional = true }
 rustok-core.workspace = true
+rustok-channel-ports.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
 rustok-events.workspace = true
 rustok-outbox = { workspace = true, optional = true }
@@ -38,6 +39,7 @@ flex.workspace = true
 # port, so the Blog module is a test-only dependency: Search itself still never depends
 # on a module crate at runtime.
 rustok-blog.workspace = true
+rustok-content-orchestration = { workspace = true, features = ["mod-blog"] }
 rustok-forum.workspace = true
 rustok-outbox.workspace = true
 rustok-profiles.workspace = true

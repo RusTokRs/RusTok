@@ -5,7 +5,8 @@ use crate::error::{Error, Result};
 use crate::models::users;
 
 use super::rbac_cache_invalidation::publish_all_rbac_invalidation;
-use super::rbac_invalidation_generation::reserve_rbac_invalidation_generation;
+use super::rbac_invalidation_generation::flush_rbac_static_relation_generation;
+use super::rbac_runtime::invalidate_all_user_permissions_cache;
 use super::rbac_service::RbacService;
 
 impl RbacService {
@@ -46,16 +47,27 @@ impl RbacService {
             }
         }
 
-        let durable_generation = if effective_affected_users.is_empty() {
-            None
+        // Static grant triggers own the watermark, including seed grants on
+        // roles without members. Do not reserve an additional generation.
+        let durable_generation = if report.role_permission_links_added != 0
+            || report.role_permission_links_removed != 0
+        {
+            Some(flush_rbac_static_relation_generation(&tx).await?)
         } else {
-            Some(reserve_rbac_invalidation_generation(&tx).await?)
+            None
         };
-        tx.commit().await?;
+        if let Err(error) = tx.commit().await {
+            // A failed commit acknowledgement is not proof of rollback.
+            // Expire local authority but never publish an unconfirmed generation.
+            if durable_generation.is_some() {
+                invalidate_all_user_permissions_cache().await;
+            }
+            return Err(error.into());
+        }
         report.applied = true;
 
-        for affected in &effective_affected_users {
-            Self::invalidate_user_rbac_caches(&affected.tenant_id, &affected.user_id).await;
+        if durable_generation.is_some() {
+            invalidate_all_user_permissions_cache().await;
         }
         if let Some(durable_generation) = durable_generation
             && let Err(error) =
@@ -213,7 +225,7 @@ mod tests {
                 .expect("primed permission lookup should succeed")
             );
         }
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        let baseline = read_rbac_invalidation_generation(&db).await.unwrap();
 
         let system_roles_before = roles::Entity::find()
             .filter(roles::Column::TenantId.eq(tenant_id))
@@ -240,12 +252,25 @@ mod tests {
         assert_eq!(report.roles_created, missing_before);
         assert!(report.role_permission_links_added > 0);
         // The persisted grant graph is tenant-owned state: repair seeds
-        // missing role records but never rewrites existing grants, so no
-        // links are removed and no permission snapshots need invalidation.
+        // missing role records but never rewrites existing grants. The
+        // namespace watermark still advances for actual new grant links.
         assert_eq!(report.role_permission_links_removed, 0);
         assert!(report.affected_users.is_empty());
         assert!(!report.runtime_restart_required);
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), 0);
+        let committed_generation = baseline + report.role_permission_links_added;
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            committed_generation
+        );
+        let repeat =
+            RbacService::repair_system_roles_committed(&db, &cache_service, Some(tenant_id))
+                .await
+                .expect("repeated repair should succeed");
+        assert_eq!(repeat.changes_total(), 0);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            committed_generation
+        );
 
         for user_id in [first_user, second_user] {
             assert!(

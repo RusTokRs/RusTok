@@ -267,6 +267,41 @@ async fn subdomain_resolution_extracts_slug_and_resolves_tenant() {
 
 #[tokio::test]
 #[serial]
+async fn overlapping_base_domains_do_not_route_a_base_to_another_tenant() {
+    let mut settings = RustokSettings::default();
+    settings.tenant.enabled = true;
+    settings.tenant.resolution = TenantResolutionMode::Subdomain;
+    // Typed settings bypass the deserializer's length-based sorting.
+    settings.tenant.base_domains = vec![
+        "example.test".to_string(),
+        "division.example.test".to_string(),
+    ];
+    let (db, _runtime_ctx, app) = setup_tenant_router(settings).await;
+    insert_tenant(&db, "division", None, true).await;
+    insert_tenant(&db, "resolver-subdomain", None, true).await;
+
+    // The more specific configured base is reserved, even when its label
+    // names a real, enabled tenant under the broader base.
+    assert_eq!(
+        request_host_tenant_slug(&app, "division.example.test").await,
+        (StatusCode::BAD_REQUEST, None)
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, "resolver-subdomain.division.example.test").await,
+        (StatusCode::OK, Some("resolver-subdomain".to_string()))
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, "resolver-subdomain.example.test").await,
+        (StatusCode::OK, Some("resolver-subdomain".to_string()))
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, "a.b.division.example.test").await,
+        (StatusCode::BAD_REQUEST, None)
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn conflicting_id_and_slug_headers_are_rejected() {
     let mut settings = RustokSettings::default();
     settings.tenant.enabled = true;

@@ -1,5 +1,7 @@
 'use client';
 
+import type { GqlOpts } from '../api/iggy-connector';
+import { useTranslations } from '@rustok/next-fluent/client';
 import { useState, useTransition } from 'react';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
@@ -10,22 +12,31 @@ import {
 } from '@/shared/ui/shadcn/card';
 import {
   type IggyConnectorConfiguration,
+  type IggyConnectorInput,
   saveIggyConnectorConfiguration
 } from '../api/iggy-connector';
 
 interface IggyConnectorFormProps {
   configuration: IggyConnectorConfiguration;
-  token: string | null;
-  tenantSlug: string | null;
+  opts: GqlOpts;
+  onSaved: () => void;
 }
 
-import { formatSaveOutcome, parseAddresses } from './iggy-connector-model';
+import {
+  bundledInput,
+  bundledState,
+  CONNECTOR_MODES,
+  parseAddresses,
+  readinessKey,
+  saveOutcomeKey
+} from './iggy-connector-model';
 
 export function IggyConnectorForm({
   configuration,
-  token,
-  tenantSlug
+  opts,
+  onSaved
 }: IggyConnectorFormProps) {
+  const t = useTranslations('iggy');
   const [isPending, startTransition] = useTransition();
   const [mode, setMode] = useState(configuration.desiredMode);
   const [addresses, setAddresses] = useState(
@@ -35,7 +46,7 @@ export function IggyConnectorForm({
   const [resolver, setResolver] = useState(
     configuration.passwordResolver === 'deployment'
       ? 'env'
-      : configuration.passwordResolver
+      : configuration.passwordResolver || 'env'
   );
   const [passwordKey, setPasswordKey] = useState(
     configuration.passwordResolver === 'deployment'
@@ -48,28 +59,34 @@ export function IggyConnectorForm({
     null
   );
 
-  function save() {
+  const local = bundledState(configuration);
+
+  function save(input: IggyConnectorInput) {
     startTransition(async () => {
       try {
-        const outcome = await saveIggyConnectorConfiguration(
-          {
-            mode,
-            externalAddresses: parseAddresses(addresses),
-            externalUsername: username,
-            passwordResolver: resolver,
-            passwordKey,
-            tlsEnabled,
-            tlsDomain: tlsDomain.trim() || null
-          },
-          { token, tenantSlug }
-        );
+        const outcome = await saveIggyConnectorConfiguration(input, opts);
         setResult({
           ok: true,
-          message: formatSaveOutcome(outcome.restartRequired)
+          message: t(
+            saveOutcomeKey(configuration.activeMode, outcome.restartRequired)
+          )
         });
+        onSaved();
       } catch (error) {
         setResult({ ok: false, message: String(error) });
       }
+    });
+  }
+
+  function saveExternal() {
+    save({
+      mode: 'external',
+      externalAddresses: parseAddresses(addresses),
+      externalUsername: username,
+      passwordResolver: resolver,
+      passwordKey,
+      tlsEnabled,
+      tlsDomain: tlsDomain.trim() || null
     });
   }
 
@@ -77,46 +94,34 @@ export function IggyConnectorForm({
     <div className='space-y-6'>
       <Card>
         <CardHeader>
-          <CardTitle>Connection mode</CardTitle>
+          <CardTitle>{t('connection.mode')}</CardTitle>
         </CardHeader>
         <CardContent className='space-y-5'>
           <div className='grid gap-3 md:grid-cols-2'>
-            <button
-              type='button'
-              disabled={!configuration.bundledAvailable}
-              onClick={() => setMode('bundled')}
-              className={`rounded-lg border p-4 text-left disabled:cursor-not-allowed disabled:opacity-50 ${
-                mode === 'bundled' ? 'border-primary bg-primary/5' : ''
-              }`}
-            >
-              <p className='font-medium'>Bundled</p>
-              <p className='text-muted-foreground mt-1 text-sm'>
-                Use the Iggy artifact installed with this module.
-              </p>
-            </button>
-            <button
-              type='button'
-              onClick={() => setMode('external')}
-              className={`rounded-lg border p-4 text-left ${
-                mode === 'external' ? 'border-primary bg-primary/5' : ''
-              }`}
-            >
-              <p className='font-medium'>External</p>
-              <p className='text-muted-foreground mt-1 text-sm'>
-                Connect to an operator-managed Iggy deployment.
-              </p>
-            </button>
+            {CONNECTOR_MODES.map((value) => (
+              <Button
+                key={value}
+                type='button'
+                variant={mode === value ? 'default' : 'outline'}
+                aria-pressed={mode === value}
+                disabled={isPending}
+                onClick={() => {
+                  setMode(value);
+                  setResult(null);
+                }}
+              >
+                {t(`mode.${value}`)}
+              </Button>
+            ))}
           </div>
 
           <dl className='grid max-w-xl grid-cols-2 gap-2 text-sm'>
-            <dt className='text-muted-foreground'>Active mode</dt>
+            <dt className='text-muted-foreground'>{t('active.mode')}</dt>
             <dd className='font-mono'>{configuration.activeMode}</dd>
-            <dt className='text-muted-foreground'>Desired mode</dt>
+            <dt className='text-muted-foreground'>{t('desired.mode')}</dt>
             <dd className='font-mono'>{configuration.desiredMode}</dd>
-            <dt className='text-muted-foreground'>Readiness</dt>
-            <dd>
-              {configuration.configured ? 'Ready' : 'Configuration required'}
-            </dd>
+            <dt className='text-muted-foreground'>{t('status')}</dt>
+            <dd>{t(readinessKey(configuration))}</dd>
           </dl>
 
           {configuration.configurationError && (
@@ -127,14 +132,36 @@ export function IggyConnectorForm({
         </CardContent>
       </Card>
 
+      {mode === 'bundled' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('mode.bundled')}</CardTitle>
+          </CardHeader>
+          <CardContent className='space-y-3'>
+            <p role='status'>{t(`bundled.${local}`)}</p>
+            {local === 'missing' && (
+              <details>
+                <summary>{t('install')}</summary>
+                <p>{t('install.help')}</p>
+              </details>
+            )}
+            {local === 'disabled' && (
+              <Button onClick={() => save(bundledInput())} disabled={isPending}>
+                {t(isPending ? 'saving' : 'enable')}
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {mode === 'external' && (
         <Card>
           <CardHeader>
-            <CardTitle>External Iggy</CardTitle>
+            <CardTitle>{t('mode.external')}</CardTitle>
           </CardHeader>
           <CardContent className='grid gap-5 md:grid-cols-2'>
             <label className='space-y-2 md:col-span-2'>
-              <span className='text-sm font-medium'>Iggy addresses</span>
+              <span className='text-sm font-medium'>{t('addresses')}</span>
               <textarea
                 value={addresses}
                 onChange={(event) => setAddresses(event.target.value)}
@@ -142,11 +169,11 @@ export function IggyConnectorForm({
                 className='min-h-24 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm'
               />
               <span className='text-muted-foreground block text-xs'>
-                One host:port per line.
+                {t('addresses.help')}
               </span>
             </label>
             <label className='space-y-2'>
-              <span className='text-sm font-medium'>Username</span>
+              <span className='text-sm font-medium'>{t('username')}</span>
               <input
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
@@ -154,18 +181,18 @@ export function IggyConnectorForm({
               />
             </label>
             <label className='space-y-2'>
-              <span className='text-sm font-medium'>Secret resolver</span>
+              <span className='text-sm font-medium'>{t('resolver')}</span>
               <select
                 value={resolver}
                 onChange={(event) => setResolver(event.target.value)}
                 className='bg-background w-full rounded-md border px-3 py-2 text-sm'
               >
-                <option value='env'>Environment variable</option>
-                <option value='mounted_file'>Mounted file</option>
+                <option value='env'>{t('resolver.env')}</option>
+                <option value='mounted_file'>{t('resolver.file')}</option>
               </select>
             </label>
             <label className='space-y-2 md:col-span-2'>
-              <span className='text-sm font-medium'>Password secret key</span>
+              <span className='text-sm font-medium'>{t('password.key')}</span>
               <input
                 value={passwordKey}
                 onChange={(event) => setPasswordKey(event.target.value)}
@@ -173,8 +200,7 @@ export function IggyConnectorForm({
                 className='w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm'
               />
               <span className='text-muted-foreground block text-xs'>
-                Only the reference is stored. The password never enters the
-                database or UI.
+                {t('password.key.help')}
               </span>
             </label>
             <label className='flex items-center gap-3'>
@@ -183,12 +209,12 @@ export function IggyConnectorForm({
                 checked={tlsEnabled}
                 onChange={(event) => setTlsEnabled(event.target.checked)}
               />
-              <span className='text-sm font-medium'>Enable TLS</span>
+              <span className='text-sm font-medium'>{t('tls')}</span>
             </label>
             {tlsEnabled && (
               <label className='space-y-2'>
                 <span className='text-sm font-medium'>
-                  TLS server name (optional)
+                  {t('tls.domain')}
                 </span>
                 <input
                   value={tlsDomain}
@@ -202,9 +228,11 @@ export function IggyConnectorForm({
       )}
 
       <div className='flex items-center gap-4'>
-        <Button onClick={save} disabled={isPending}>
-          {isPending ? 'Saving...' : 'Save connector settings'}
-        </Button>
+        {mode === 'external' && (
+          <Button onClick={saveExternal} disabled={isPending}>
+            {t(isPending ? 'saving' : 'check.and.save')}
+          </Button>
+        )}
         {result && (
           <span
             className={

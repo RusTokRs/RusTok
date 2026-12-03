@@ -1,0 +1,248 @@
+use super::scope::{BoundedWriter, Scope};
+use super::{ResolveValue, ResolverError, WriteValue};
+
+use std::borrow::Borrow;
+use std::fmt;
+
+use fluent_syntax::ast;
+use fluent_syntax::unicode::unescape_unicode;
+
+use crate::entry::GetEntry;
+use crate::memoizer::MemoizerKind;
+use crate::resource::FluentResource;
+use crate::types::FluentValue;
+
+impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
+    fn write<'ast, 'args, 'errors, W, R, M>(
+        &'ast self,
+        w: &mut W,
+        scope: &mut Scope<'bundle, 'ast, 'args, 'errors, R, M>,
+    ) -> fmt::Result
+    where
+        W: fmt::Write,
+        R: Borrow<FluentResource>,
+        M: MemoizerKind,
+    {
+        match self {
+            Self::StringLiteral { value } => unescape_unicode(w, value),
+            Self::MessageReference { id, attribute } => {
+                if let Some(msg) = scope.bundle.get_entry_message(id.name) {
+                    if let Some(attr) = attribute {
+                        msg.attributes
+                            .iter()
+                            .find_map(|a| {
+                                if !scope.consume_step() {
+                                    Some(Ok(()))
+                                } else if a.id.name == attr.name {
+                                    Some(scope.track(w, &a.value, self))
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or_else(|| scope.write_ref_error(w, self))
+                    } else {
+                        msg.value
+                            .as_ref()
+                            .map(|value| scope.track(w, value, self))
+                            .unwrap_or_else(|| {
+                                scope.add_error(ResolverError::NoValue(id.name.to_string()));
+                                w.write_char('{')?;
+                                self.write_error(w)?;
+                                w.write_char('}')
+                            })
+                    }
+                } else {
+                    scope.write_ref_error(w, self)
+                }
+            }
+            Self::NumberLiteral { value } => FluentValue::try_number(value).write(w, scope),
+            Self::TermReference {
+                id,
+                attribute,
+                arguments,
+            } => {
+                if !scope.consume_step() {
+                    return Ok(());
+                }
+                let (_, resolved_named_args) = scope.get_arguments(arguments.as_ref());
+                if scope.dirty {
+                    return Ok(());
+                }
+
+                // Each term has its own arguments; restore the caller's scope
+                // even when the nested reference produces a resolver/write error.
+                let previous_args = scope.local_args.replace(resolved_named_args);
+                let result = scope
+                    .bundle
+                    .get_entry_term(id.name)
+                    .and_then(|term| {
+                        if let Some(attr) = attribute {
+                            term.attributes.iter().find_map(|a| {
+                                if !scope.consume_step() {
+                                    Some(Ok(()))
+                                } else if a.id.name == attr.name {
+                                    Some(scope.track(w, &a.value, self))
+                                } else {
+                                    None
+                                }
+                            })
+                        } else {
+                            Some(scope.track(w, &term.value, self))
+                        }
+                    })
+                    .unwrap_or_else(|| scope.write_ref_error(w, self));
+                scope.local_args = previous_args;
+                result
+            }
+            Self::FunctionReference { id, arguments } => {
+                match scope.resolve_function(id.name, arguments) {
+                    Some(FluentValue::Error) if scope.work_limit_hit || scope.output_limit_hit => Ok(()),
+                    Some(FluentValue::Error) => self.write_error(w),
+                    Some(value) => w.write_str(&value.into_string(scope)),
+                    None => {
+                        w.write_char('{')?;
+                        self.write_error(w)?;
+                        w.write_char('}')
+                    }
+                }
+            }
+            Self::VariableReference { id } => {
+                let args = scope.local_args.as_ref().or(scope.args);
+
+                if let Some(arg) = args.and_then(|args| args.get(id.name)) {
+                    arg.write(w, scope)
+                } else {
+                    // Interpolation requires a value even inside a term.
+                    // Only selector resolution may omit a term parameter to
+                    // intentionally choose a default variant.
+                    scope.add_error(self.into());
+                    w.write_char('{')?;
+                    self.write_error(w)?;
+                    w.write_char('}')
+                }
+            }
+            Self::Placeable { expression } => {
+                if scope.consume_placeable() {
+                    expression.write(w, scope)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    fn write_error<W>(&self, w: &mut W) -> fmt::Result
+    where
+        W: fmt::Write,
+    {
+        match self {
+            Self::MessageReference {
+                id,
+                attribute: Some(attribute),
+            } => write!(w, "{}.{}", id.name, attribute.name),
+            Self::MessageReference {
+                id,
+                attribute: None,
+            } => w.write_str(id.name),
+            Self::TermReference {
+                id,
+                attribute: Some(attribute),
+                ..
+            } => write!(w, "-{}.{}", id.name, attribute.name),
+            Self::TermReference {
+                id,
+                attribute: None,
+                ..
+            } => write!(w, "-{}", id.name),
+            Self::FunctionReference { id, .. } => write!(w, "{}()", id.name),
+            Self::VariableReference { id } => write!(w, "${}", id.name),
+            // A nested expression or literal selector can be on the error
+            // path when a descendant exhausts the placeable budget. Do not
+            // recurse into the failed expression or expose literal values.
+            Self::Placeable { .. } | Self::StringLiteral { .. } | Self::NumberLiteral { .. } => {
+                w.write_str("...")
+            }
+        }
+    }
+}
+
+impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
+    fn resolve<'ast, 'args, 'errors, R, M>(
+        &'ast self,
+        scope: &mut Scope<'bundle, 'ast, 'args, 'errors, R, M>,
+    ) -> FluentValue<'bundle>
+    where
+        R: Borrow<FluentResource>,
+        M: MemoizerKind,
+    {
+        match self {
+            Self::StringLiteral { value } => {
+                // Decode into a bounded buffer instead of allocating from the
+                // authored length (which may include escapes).
+                let mut result = String::new();
+                let mut writer = BoundedWriter::new(&mut result);
+                let status = unescape_unicode(&mut writer, value);
+                if writer.exceeded {
+                    scope.fail_output_limit();
+                    return FluentValue::Error;
+                }
+                status.expect("Failed to write to a string.");
+                if scope.charge_argument_bytes(result.len()) {
+                    result.into()
+                } else {
+                    FluentValue::Error
+                }
+            },
+            Self::NumberLiteral { value } => FluentValue::try_number(value),
+            Self::VariableReference { id } => {
+                if let Some(local_args) = &scope.local_args {
+                    if let Some(arg) = local_args.get(id.name) {
+                        if let FluentValue::String(value) = arg {
+                            if value.len() > scope.remaining_argument_bytes {
+                                scope.fail_output_limit();
+                                return FluentValue::Error;
+                            }
+                            scope.remaining_argument_bytes -= value.len();
+                        }
+                        return arg.clone();
+                    }
+                } else if let Some(arg) = scope.args.and_then(|args| args.get(id.name)) {
+                    if let FluentValue::String(value) = arg {
+                        if value.len() > scope.remaining_argument_bytes {
+                            scope.fail_output_limit();
+                            return FluentValue::Error;
+                        }
+                        scope.remaining_argument_bytes -= value.len();
+                    }
+                    return arg.into_owned();
+                }
+
+                if scope.local_args.is_none() {
+                    scope.add_error(self.into());
+                }
+                FluentValue::Error
+            }
+            Self::FunctionReference { id, arguments } => {
+                scope.resolve_function(id.name, arguments).unwrap_or(FluentValue::Error)
+            }
+            _ => {
+                let before = scope.error_count;
+                let mut result = String::new();
+                let mut writer = BoundedWriter::new(&mut result);
+                let status = self.write(&mut writer, scope);
+                if writer.exceeded {
+                    scope.fail_output_limit();
+                    return FluentValue::Error;
+                }
+                status.expect("Failed to write to a string.");
+                if scope.dirty || scope.error_count != before
+                    || !scope.charge_argument_bytes(result.len())
+                {
+                    FluentValue::Error
+                } else {
+                    result.into()
+                }
+            }
+        }
+    }
+}

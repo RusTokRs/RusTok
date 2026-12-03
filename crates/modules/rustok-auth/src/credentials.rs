@@ -4,11 +4,111 @@ use argon2::{
 };
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{AuthError, Result};
 
 /// Maximum allowed password length in bytes to prevent CPU exhaustion DoS on Argon2.
 pub const MAX_PASSWORD_LENGTH_BYTES: usize = 1024;
+
+// Verification is driven by persisted PHC parameters, not the Argon2
+// instance defaults. Bound both peak allocation and cumulative work before
+// invoking the library. These are admission ceilings, not issuance targets.
+const MAX_PASSWORD_HASH_LENGTH_BYTES: usize = 512;
+const MAX_ARGON2_VERIFY_MEMORY_KIB: u32 = 64 * 1024;
+const MAX_ARGON2_VERIFY_ITERATIONS: u32 = 6;
+const MAX_ARGON2_VERIFY_LANES: u32 = 4;
+const MAX_ARGON2_VERIFY_KIB_PASSES: u64 = 256 * 1024;
+
+const fn argon2_verification_cost_allowed(memory_kib: u32, iterations: u32, lanes: u32) -> bool {
+    memory_kib <= MAX_ARGON2_VERIFY_MEMORY_KIB
+        && iterations <= MAX_ARGON2_VERIFY_ITERATIONS
+        && lanes <= MAX_ARGON2_VERIFY_LANES
+        && (memory_kib as u64) * (iterations as u64) <= MAX_ARGON2_VERIFY_KIB_PASSES
+}
+
+// A dependency update must never silently issue credentials outside the
+// verifier's admission policy. Review the budget before raising the target.
+const _: () = assert!(argon2_verification_cost_allowed(
+    Params::DEFAULT_M_COST,
+    Params::DEFAULT_T_COST,
+    Params::DEFAULT_P_COST,
+));
+
+// Worst-case Argon2 memory is 4 × 64 MiB per process, excluding allocator
+// and runtime overhead. The wait queue is separate from the blocking pool.
+const MAX_RUNNING_CREDENTIAL_JOBS: usize = 4;
+const MAX_WAITING_CREDENTIAL_JOBS: usize = 32;
+const CREDENTIAL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(2);
+
+struct CredentialWorkBudget {
+    running: Arc<Semaphore>,
+    waiting: Semaphore,
+    wait_timeout: Duration,
+}
+
+impl CredentialWorkBudget {
+    fn new(running: usize, waiting: usize, wait_timeout: Duration) -> Self {
+        Self {
+            running: Arc::new(Semaphore::new(running)),
+            waiting: Semaphore::new(waiting),
+            wait_timeout,
+        }
+    }
+
+    fn try_reserve(&self) -> Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.running)
+            .try_acquire_owned()
+            .map_err(|_| AuthError::CredentialWorkUnavailable)
+    }
+
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() {
+            return Ok(permit);
+        }
+        let _waiting = self
+            .waiting
+            .try_acquire()
+            .map_err(|_| AuthError::CredentialWorkUnavailable)?;
+        let deadline = tokio::time::Instant::now() + self.wait_timeout;
+        let permit = tokio::time::timeout_at(deadline, Arc::clone(&self.running).acquire_owned())
+            .await
+            .map_err(|_| AuthError::CredentialWorkUnavailable)?
+            .map_err(|_| AuthError::CredentialWorkUnavailable)?;
+        // A ready acquisition can win over the timeout after a delayed poll.
+        // Do not admit work at or beyond the original queue deadline.
+        if tokio::time::Instant::now() >= deadline {
+            return Err(AuthError::CredentialWorkUnavailable);
+        }
+        Ok(permit)
+    }
+
+    async fn run<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        let permit = self.reserve().await?;
+        // The blocking closure owns admission, not its awaiting request.
+        // Dropping or aborting the request cannot free a running job's slot.
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        })
+        .await
+        .map_err(|_| AuthError::Internal("Credential work did not complete".into()))?
+    }
+}
+
+static CREDENTIAL_WORK: LazyLock<CredentialWorkBudget> = LazyLock::new(|| {
+    CredentialWorkBudget::new(
+        MAX_RUNNING_CREDENTIAL_JOBS,
+        MAX_WAITING_CREDENTIAL_JOBS,
+        CREDENTIAL_ADMISSION_TIMEOUT,
+    )
+});
 
 /// Absolute floor for the configurable minimum password length. Operators may
 /// raise the minimum through `AuthConfig`, but it can never be configured
@@ -51,29 +151,95 @@ pub fn validate_password_policy(password: &str, min_length_chars: usize) -> Resu
     Ok(())
 }
 
-/// Hash a password with Argon2id and a random salt.
+/// Hash a password with Argon2id and a random salt. Synchronous callers
+/// share the process budget but never wait for admission on their thread.
 pub fn hash_password(password: &str) -> Result<String> {
     if password.is_empty() || password.len() > MAX_PASSWORD_LENGTH_BYTES {
         return Err(AuthError::PasswordHashFailed);
     }
+    let _permit = CREDENTIAL_WORK.try_reserve()?;
+    hash_password_admitted(password)
+}
+
+/// Hash on the blocking pool after bounded asynchronous admission.
+pub async fn hash_password_async(password: String) -> Result<String> {
+    if password.is_empty() || password.len() > MAX_PASSWORD_LENGTH_BYTES {
+        return Err(AuthError::PasswordHashFailed);
+    }
+    CREDENTIAL_WORK
+        .run(move || hash_password_admitted(&password))
+        .await
+}
+
+fn hash_password_admitted(password: &str) -> Result<String> {
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|hash| hash.to_string())
         .map_err(|_| AuthError::PasswordHashFailed)
 }
 
-/// Verify a password against an Argon2 hash.
+/// Parse and admit the exact PHC representation passed to the verifier.
+/// No Argon2 work or cost-dependent allocation is performed here. Preserve
+/// supported legacy algorithms and versions within the same resource budget.
+fn parse_bounded_password_hash(password_hash: &str) -> Option<(PasswordHash, Params)> {
+    if password_hash.len() > MAX_PASSWORD_HASH_LENGTH_BYTES {
+        return None;
+    }
+    let parsed = PasswordHash::new(password_hash).ok()?;
+    if !matches!(
+        parsed.algorithm.as_str(),
+        "argon2id" | "argon2i" | "argon2d"
+    ) || !matches!(parsed.version, None | Some(0x10 | 0x13))
+        || parsed.salt.is_none()
+        || parsed.hash.is_none()
+    {
+        return None;
+    }
+    let params = Params::try_from(&parsed).ok()?;
+    if !argon2_verification_cost_allowed(params.m_cost(), params.t_cost(), params.p_cost()) {
+        return None;
+    }
+    Some((parsed, params))
+}
+
+/// Verify a password or generated client secret against a bounded Argon2 PHC hash.
+/// Malformed and over-budget credentials fail closed without expensive work.
 pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
     if password.is_empty() || password.len() > MAX_PASSWORD_LENGTH_BYTES {
         return Ok(false);
     }
-    let parsed = match PasswordHash::new(password_hash) {
-        Ok(p) => p,
-        Err(_) => return Ok(false),
+    let Some((parsed, _)) = parse_bounded_password_hash(password_hash) else {
+        return Ok(false);
     };
-    Ok(Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok())
+    let _permit = CREDENTIAL_WORK.try_reserve()?;
+    Ok(verify_password_admitted(password, &parsed))
+}
+
+/// Verify on the blocking pool after bounded asynchronous admission. Reject
+/// incomplete or excessive inputs before allocating a queue or worker slot.
+pub async fn verify_password_async(password: String, password_hash: String) -> Result<bool> {
+    if password.is_empty()
+        || password.len() > MAX_PASSWORD_LENGTH_BYTES
+        || parse_bounded_password_hash(&password_hash).is_none()
+    {
+        return Ok(false);
+    }
+    CREDENTIAL_WORK
+        .run(move || {
+            // The owned PHC is unchanged since admission; reparse inside the
+            // closure rather than carrying a borrowed representation across it.
+            let Some((parsed, _)) = parse_bounded_password_hash(&password_hash) else {
+                return Ok(false);
+            };
+            Ok(verify_password_admitted(&password, &parsed))
+        })
+        .await
+}
+
+fn verify_password_admitted(password: &str, parsed: &PasswordHash) -> bool {
+    Argon2::default()
+        .verify_password(password.as_bytes(), parsed)
+        .is_ok()
 }
 
 /// Whether a stored password hash predates the current Argon2id parameters
@@ -82,11 +248,11 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
 /// Only a *weaker-than-current* hash counts: a future parameter raise then
 /// upgrades every active account on its next login without a mass reset, and
 /// hashes already at (or above) the target parameters are left untouched.
-/// Malformed hashes report `true` as well. They cannot be upgraded without
-/// a valid password, but failed-login paths use this signal to run dummy
-/// Argon2 work instead of making corrupt or legacy rows a timing oracle.
+/// Malformed, incomplete and over-budget hashes report `true` as well.
+/// They cannot pass verification or be transparently upgraded, but failed
+/// login paths use this signal to run fixed-cost dummy Argon2 work.
 pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
-    let Ok(parsed) = PasswordHash::new(password_hash) else {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else {
         return true;
     };
     if parsed.algorithm.as_str() != "argon2id" {
@@ -95,9 +261,6 @@ pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
     if parsed.version != Some(0x13) {
         return true;
     }
-    let Ok(params) = Params::try_from(&parsed) else {
-        return true;
-    };
     params.m_cost() < Params::DEFAULT_M_COST
         || params.t_cost() < Params::DEFAULT_T_COST
         || params.p_cost() < Params::DEFAULT_P_COST
@@ -125,6 +288,110 @@ pub fn hash_refresh_token(token: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn credential_admission_bounds_waiters_and_releases_cancelled_or_expired_waits() {
+        let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
+        let running = budget.try_reserve().unwrap();
+        assert!(matches!(
+            budget.try_reserve(),
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
+
+        let mut queued = Box::pin(budget.reserve());
+        tokio::select! {
+            biased;
+            _ = &mut queued => panic!("a saturated budget must wait"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert_eq!(budget.waiting.available_permits(), 0);
+        assert!(matches!(
+            budget.reserve().await,
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
+        drop(queued);
+        assert_eq!(budget.waiting.available_permits(), 1);
+
+        assert!(matches!(
+            budget.reserve().await,
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
+        assert_eq!(budget.waiting.available_permits(), 1);
+        drop(running);
+        assert!(budget.reserve().await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn credential_admission_rejects_ready_permits_at_or_after_deadline() {
+        for elapsed in [
+            Duration::from_millis(1_999),
+            Duration::from_secs(2),
+            Duration::from_millis(2_001),
+        ] {
+            let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
+            let running = budget.try_reserve().unwrap();
+            let mut queued = Box::pin(budget.reserve());
+            tokio::select! {
+                biased;
+                _ = &mut queued => panic!("a saturated budget must wait"),
+                _ = tokio::task::yield_now() => {}
+            }
+            // Advance while the waiter is not being polled, then make both
+            // the permit and the timer ready before polling it again.
+            tokio::time::advance(elapsed).await;
+            drop(running);
+            let result = queued.await;
+            if elapsed < Duration::from_secs(2) {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(AuthError::CredentialWorkUnavailable)));
+            }
+            drop(result);
+            assert_eq!(budget.waiting.available_permits(), 1);
+            assert_eq!(budget.running.available_permits(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_request_keeps_running_credential_slot_until_worker_exits() {
+        let budget = Arc::new(CredentialWorkBudget::new(1, 1, Duration::from_secs(2)));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let worker_budget = Arc::clone(&budget);
+        let request = tokio::spawn(async move {
+            worker_budget
+                .run(move || {
+                    started_tx
+                        .send(())
+                        .expect("request must observe worker start");
+                    release_rx.recv().expect("release blocking worker");
+                    Ok(())
+                })
+                .await
+        });
+        started_rx.await.expect("blocking worker started");
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(matches!(
+            budget.try_reserve(),
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
+        release_tx.send(()).unwrap();
+        let released = budget.reserve().await.expect("worker released its slot");
+        assert_eq!(budget.running.available_permits(), 0);
+        drop(released);
+        assert_eq!(budget.running.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn credential_worker_failure_releases_admission() {
+        let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
+        let failure = budget
+            .run(|| -> Result<()> { panic!("fixture worker panic") })
+            .await;
+        assert!(matches!(failure, Err(AuthError::Internal(_))));
+        assert!(budget.try_reserve().is_ok());
+    }
 
     #[test]
     fn refresh_token_256_bit_entropy() {
@@ -254,6 +521,88 @@ mod tests {
             .expect("weak hash")
             .to_string();
         assert!(password_hash_needs_rehash(&hash));
+        assert!(verify_password("correct horse battery staple", &hash).unwrap());
+    }
+
+    // Syntactically valid PHC fixtures; the dummy digest is not a credential.
+    // Probe the admission boundary directly so a regression cannot allocate
+    // gigabytes or execute billions of iterations in the test process.
+    fn cost_fixture(memory_kib: u32, iterations: u32, lanes: u32) -> String {
+        format!(
+            "$argon2id$v=19$m={memory_kib},t={iterations},p={lanes}$c29tZXNhbHQ${}",
+            "A".repeat(43),
+        )
+    }
+
+    #[test]
+    fn verification_cost_admission_covers_individual_and_combined_limits() {
+        for (m, t, p) in [
+            (64 * 1024, 4, 4),
+            (32 * 1024, 6, 1),
+            (
+                Params::DEFAULT_M_COST,
+                Params::DEFAULT_T_COST,
+                Params::DEFAULT_P_COST,
+            ),
+        ] {
+            assert!(parse_bounded_password_hash(&cost_fixture(m, t, p)).is_some());
+        }
+
+        for (m, t, p) in [
+            (64 * 1024 + 1, 1, 1),
+            (8, 7, 1),
+            (64, 1, 5),
+            (64 * 1024, 5, 1),
+            (u32::MAX, 1, 1),
+            (8, u32::MAX, 1),
+        ] {
+            let hash = cost_fixture(m, t, p);
+            assert!(
+                PasswordHash::new(&hash).is_ok(),
+                "fixture must be valid PHC"
+            );
+            assert!(parse_bounded_password_hash(&hash).is_none());
+            assert!(password_hash_needs_rehash(&hash));
+        }
+
+        // Exercise the real public verifier with a small, out-of-budget
+        // iteration count (not the extreme memory/CPU fixtures above).
+        assert!(!verify_password("candidate", &cost_fixture(8, 7, 1)).unwrap());
+    }
+
+    #[test]
+    fn incomplete_unsupported_and_oversized_phc_use_the_same_admission_gate() {
+        let missing_digest = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ";
+        let unsupported_version = cost_fixture(8, 1, 1).replace("v=19", "v=20");
+        let unsupported_algorithm = cost_fixture(8, 1, 1).replace("argon2id", "other");
+        let oversized = "x".repeat(MAX_PASSWORD_HASH_LENGTH_BYTES + 1);
+
+        for hash in [
+            missing_digest,
+            &unsupported_version,
+            &unsupported_algorithm,
+            &oversized,
+        ] {
+            assert!(parse_bounded_password_hash(hash).is_none());
+            assert!(!verify_password("candidate", hash).unwrap());
+            assert!(password_hash_needs_rehash(hash));
+        }
+    }
+
+    #[test]
+    fn bounded_legacy_argon2_versions_remain_verifiable_and_upgradeable() {
+        use argon2::{Algorithm, Version};
+        for algorithm in [Algorithm::Argon2i, Algorithm::Argon2d, Algorithm::Argon2id] {
+            let argon = Argon2::new(
+                algorithm,
+                Version::V0x10,
+                Params::new(32, 1, 1, None).expect("legacy params"),
+            );
+            let hash = argon.hash_password(b"legacy password").unwrap().to_string();
+            assert!(verify_password("legacy password", &hash).unwrap());
+            assert!(!verify_password("wrong", &hash).unwrap());
+            assert!(password_hash_needs_rehash(&hash));
+        }
     }
 
     #[test]

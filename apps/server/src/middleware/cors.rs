@@ -108,9 +108,7 @@ pub fn resolve_cors_allowed_origins_from_env() -> Option<Vec<String>> {
     resolve_cors_allowed_origins(None)
 }
 
-fn explicit_cors_origins_from_env(
-    value: Result<String, std::env::VarError>,
-) -> Option<String> {
+fn explicit_cors_origins_from_env(value: Result<String, std::env::VarError>) -> Option<String> {
     match value {
         Ok(value) => Some(value),
         Err(std::env::VarError::NotPresent) => None,
@@ -123,8 +121,7 @@ fn explicit_cors_origins_from_env(
 pub(crate) fn resolve_cors_allowed_origins(
     settings_origins: Option<Vec<String>>,
 ) -> Option<Vec<String>> {
-    let explicit =
-        explicit_cors_origins_from_env(std::env::var("RUSTOK_CORS_ALLOWED_ORIGINS"));
+    let explicit = explicit_cors_origins_from_env(std::env::var("RUSTOK_CORS_ALLOWED_ORIGINS"));
     let host = std::env::var("RUSTOK_HOST")
         .or_else(|_| std::env::var("APP_HOST"))
         .ok();
@@ -612,9 +609,9 @@ mod tests {
 
     #[test]
     fn non_unicode_explicit_cors_policy_fails_closed_instead_of_using_dev_defaults() {
-        let explicit = explicit_cors_origins_from_env(Err(
-            std::env::VarError::NotUnicode(std::ffi::OsString::from("invalid")),
-        ));
+        let explicit = explicit_cors_origins_from_env(Err(std::env::VarError::NotUnicode(
+            std::ffi::OsString::from("invalid"),
+        )));
         assert_eq!(explicit.as_deref(), Some(""));
         assert_eq!(
             cors_origins_from_configuration(

@@ -857,7 +857,10 @@ mod tests {
             scopes: Vec::new(),
             grant_type: "direct".to_string(),
             access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            rbac_epoch: 0,
+            static_authority_revision: None,
             oauth_credential: None,
+            module_policy_authority: None,
         };
 
         assert!(

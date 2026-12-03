@@ -315,7 +315,7 @@ async fn run_semantic_poison_proof(
         1,
     )?;
 
-    drop(first_group);
+    first_group.shutdown().await?;
     first_transport.shutdown().await?;
     drop(first_transport);
 
@@ -458,9 +458,12 @@ async fn run_semantic_poison_proof(
     }
     .await;
 
-    drop(restarted_group);
+    let close_group = restarted_group.shutdown().await;
+    let close_probe = dlq_cursor.shutdown().await;
     let shutdown = restarted_transport.shutdown().await;
     let scenario = restarted_proof?;
+    close_group?;
+    close_probe?;
     shutdown?;
     Ok(scenario)
 }
@@ -768,6 +771,7 @@ fn external_iggy_config(scope: &str) -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name(scope),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

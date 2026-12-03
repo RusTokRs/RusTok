@@ -51,6 +51,11 @@ missing. It did not protect the two GET fast paths.
    provided by the mandatory form/POST boundary, not by changing cookie
    SameSite semantics.
 
+## Sources of truth and ownership
+
+Auth owns confirmation and code issuance. Registered OAuth app, direct-session and consent
+records supply current authority.
+
 ## Invariants
 
 - Cookie-authenticated GET never inserts an authorization-code row and never
@@ -77,6 +82,26 @@ missing. It did not protect the two GET fast paths.
 - Delegated OAuth and service principals remain unable to authorize or
   consent.
 
+## Non-goals
+
+This decision leaves existing cookie transport and the explicit non-ambient bearer admission
+path in place.
+
+## Data, transaction, and concurrency boundary
+
+The POST verifies confirmation and rechecks current consent and validity under the OAuth
+code-issuance transaction.
+
+## Context dimensions
+
+Bind tenant, user, direct session, client, redirect URI, effective scopes, state and PKCE
+challenge.
+
+## Events and projections
+
+The rendered confirmation form projects requested scope. Only the owner transaction creates code
+and consent records.
+
 ## Failure semantics
 
 - Missing or invalid browser-session credentials render the existing
@@ -86,6 +111,16 @@ missing. It did not protect the two GET fast paths.
 - Consent lookup or persistence failures return a sanitized `server_error`.
 - Code issuance continues to use the transactional app/user/consent fences
   defined by the OAuth token lifecycle owner.
+
+## Migration and cutover
+
+Deploy the current purpose-bound confirmation issuer and verifier together. Earlier outstanding
+forms require a fresh GET.
+
+## Alternatives considered
+
+Changing cookie SameSite alone would break legitimate navigation and would not express user
+confirmation. Keep confirmation mandatory before ambient-cookie effects.
 
 ## Verification
 

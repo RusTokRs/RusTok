@@ -60,7 +60,11 @@ impl CommandCapabilityRequirement {
             EditorCommand::StyleRule { .. } => self.insert(EditorCapability::Styles),
             EditorCommand::Theme { .. } => self.insert(EditorCapability::Styles),
             EditorCommand::Page { command } => match command {
-                PageCommand::Patch { .. } => self.insert(EditorCapability::Properties),
+                PageCommand::Patch { patch, .. } => {
+                    if !patch.fields.is_empty() || !patch.remove_fields.is_empty() {
+                        self.insert(EditorCapability::Properties);
+                    }
+                }
                 PageCommand::Add { .. } | PageCommand::Remove { .. } | PageCommand::Move { .. } => {
                     self.insert(EditorCapability::Edit)
                 }
@@ -83,10 +87,8 @@ impl CommandCapabilityRequirement {
             || !patch.remove_attributes.is_empty()
             || !patch.fields.is_empty()
             || !patch.remove_fields.is_empty();
-        let changes_styles = patch.style.is_some()
-            || patch.replace_style
-            || patch.clear_style
-            || !patch.remove_style_properties.is_empty();
+        let changes_styles =
+            patch.style.is_some() || patch.clear_style || !patch.remove_style_properties.is_empty();
         if changes_properties {
             self.insert(EditorCapability::Properties);
         }
@@ -142,7 +144,10 @@ mod tests {
             EditorCommand::Page {
                 command: PageCommand::Patch {
                     locator: PageLocator::by_id("home"),
-                    patch: PagePatch::default(),
+                    patch: PagePatch {
+                        fields: Map::from_iter([("name".to_string(), json!("Home"))]),
+                        ..PagePatch::default()
+                    },
                 },
             },
         ]);
@@ -218,9 +223,25 @@ mod tests {
             component_id: "hero".to_string(),
             patch: ComponentPatch::default(),
         });
+        let empty_page_patch = CommandCapabilityRequirement::for_command(&EditorCommand::Page {
+            command: PageCommand::Patch {
+                locator: PageLocator::by_id("home"),
+                patch: PagePatch::default(),
+            },
+        });
+        let replace_style_without_value =
+            CommandCapabilityRequirement::for_command(&EditorCommand::Patch {
+                component_id: "hero".to_string(),
+                patch: ComponentPatch {
+                    replace_style: true,
+                    ..ComponentPatch::default()
+                },
+            });
 
         assert!(empty_batch.is_empty());
         assert!(empty_patch.is_empty());
+        assert!(empty_page_patch.is_empty());
+        assert!(replace_style_without_value.is_empty());
     }
 
     #[test]

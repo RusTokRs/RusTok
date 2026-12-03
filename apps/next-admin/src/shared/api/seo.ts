@@ -205,6 +205,8 @@ export function formatSeoReplayErrorMessage(error: unknown): string {
 }
 
 export interface SeoApiOptions {
+  tenantId?: string | null;
+  expectedSessionId?: string | null;
   token?: string | null;
   tenantSlug?: string | null;
   graphqlUrl?: string;
@@ -1037,7 +1039,7 @@ export async function fetchSeoIndexDeliveryStatus(
     variables,
     options.token,
     options.tenantSlug,
-    { graphqlUrl: options.graphqlUrl }
+    { graphqlUrl: options.graphqlUrl, tenantId: options.tenantId, expectedSessionId: options.expectedSessionId }
   );
 
   return data.seoIndexDeliveryStatus;
@@ -1082,7 +1084,7 @@ export async function runSeoIndexRepairReplay(
     },
     options.token,
     options.tenantSlug,
-    { graphqlUrl: options.graphqlUrl }
+    { graphqlUrl: options.graphqlUrl, tenantId: options.tenantId, expectedSessionId: options.expectedSessionId }
   );
 
   return data.runSeoIndexRepairReplay;

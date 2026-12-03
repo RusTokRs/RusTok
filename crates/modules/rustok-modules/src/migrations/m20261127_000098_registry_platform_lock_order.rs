@@ -57,12 +57,14 @@ impl MigrationTrait for Migration {
             "CREATE TRIGGER registry_release_platform_fence
              BEFORE INSERT OR UPDATE OR DELETE ON registry_module_releases
              FOR EACH ROW EXECUTE FUNCTION registry_release_guard_platform_fence()",
-        ).await?;
+        )
+        .await?;
         db.execute_unprepared(
             "CREATE TRIGGER registry_release_no_truncate
              BEFORE TRUNCATE ON registry_module_releases
              FOR EACH STATEMENT EXECUTE FUNCTION registry_release_guard_platform_fence()",
-        ).await?;
+        )
+        .await?;
 
         // The AFTER trigger now only advances the exact permanent witness.
         // It cannot acquire the earlier platform fence; no witness is reset.
@@ -95,7 +97,9 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         if SupportedBackend::new(manager.get_database_backend())? == SupportedBackend::Postgres {
-            return Err(DbErr::Migration("registry platform lock order cannot be downgraded safely".into()));
+            return Err(DbErr::Migration(
+                "registry platform lock order cannot be downgraded safely".into(),
+            ));
         }
         Ok(())
     }
@@ -104,34 +108,46 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ArtifactRegistryExecutionAuthority, ArtifactReleaseRef, ModuleInstallationScope};
     use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend, TransactionTrait};
     use std::time::Duration;
     use uuid::Uuid;
-    use crate::{ArtifactRegistryExecutionAuthority, ArtifactReleaseRef, ModuleInstallationScope};
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     async fn require_busy(tx: DatabaseTransaction, sql: &str) {
         let result = tokio::time::timeout(Duration::from_secs(3), tx.execute_unprepared(sql))
-            .await.expect("a late registry fence must fail instead of waiting")
+            .await
+            .expect("a late registry fence must fail instead of waiting")
             .expect_err("unfenced registry mutation must fail while the gate is owned");
-        assert!(result.to_string().contains("Registry release platform fence busy"), "{result}");
+        assert!(
+            result
+                .to_string()
+                .contains("Registry release platform fence busy"),
+            "{result}"
+        );
         tx.rollback().await.unwrap();
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_registry_platform_gate_rejects_late_writer_without_waiting() {
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("registry_lock_order_{}", Uuid::new_v4().simple());
         let slug = format!("sample_{}", Uuid::new_v4().simple());
         let fresh_slug = format!("fresh_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = transaction(&db, &schema).await;
         setup.execute_unprepared(
             "CREATE TABLE module_artifact_activation_locks (
@@ -142,39 +158,74 @@ mod tests {
                 status TEXT NOT NULL, checksum_sha256 TEXT, metadata TEXT, UNIQUE (slug, version));"
         ).await.unwrap();
         super::super::m20261127_000096_registry_release_authority::Migration
-            .up(&SchemaManager::new(&setup)).await.unwrap();
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.execute_unprepared(&format!(
             "INSERT INTO registry_module_releases VALUES ('release-1', '{slug}', '1.0.0', 'active', '{}', NULL)",
             "a".repeat(64)
         )).await.unwrap();
         let release = ArtifactReleaseRef {
-            slug: slug.clone(), version: "1.0.0".into(), digest: format!("sha256:{}", "a".repeat(64)),
+            slug: slug.clone(),
+            version: "1.0.0".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
         };
-        let proof = ArtifactRegistryExecutionAuthority::load_on(&setup, &release).await.unwrap();
+        let proof = ArtifactRegistryExecutionAuthority::load_on(&setup, &release)
+            .await
+            .unwrap();
         setup.commit().await.unwrap();
 
         let effect = transaction(&db, &schema).await;
         proof.require_current_on(&effect).await.unwrap();
         // Direct SQL cannot block under a release-row lock and leave the
         // canonical writer waiting for that row while it holds the gate.
-        require_busy(transaction(&db, &schema).await, "UPDATE registry_module_releases SET status = 'yanked'").await;
-        require_busy(transaction(&db, &schema).await, "DELETE FROM registry_module_releases").await;
+        require_busy(
+            transaction(&db, &schema).await,
+            "UPDATE registry_module_releases SET status = 'yanked'",
+        )
+        .await;
+        require_busy(
+            transaction(&db, &schema).await,
+            "DELETE FROM registry_module_releases",
+        )
+        .await;
         // Metadata still follows the fence but must not advance the witness.
-        require_busy(transaction(&db, &schema).await, "UPDATE registry_module_releases SET metadata = 'changed'").await;
-        effect.execute_unprepared("UPDATE registry_module_releases SET metadata = 'canonical'").await.unwrap();
+        require_busy(
+            transaction(&db, &schema).await,
+            "UPDATE registry_module_releases SET metadata = 'changed'",
+        )
+        .await;
+        effect
+            .execute_unprepared("UPDATE registry_module_releases SET metadata = 'canonical'")
+            .await
+            .unwrap();
         proof.require_current_on(&effect).await.unwrap();
         effect.commit().await.unwrap();
 
         // No durable fence row exists for this slug until the holder commits.
         let first = transaction(&db, &schema).await;
-        crate::installation::acquire_artifact_activation_lock(&first, &ModuleInstallationScope::Platform, &fresh_slug).await.unwrap();
-        let insert = format!("INSERT INTO registry_module_releases VALUES ('release-2', '{fresh_slug}', '1.0.0', 'active', '{}', NULL)", "b".repeat(64));
+        crate::installation::acquire_artifact_activation_lock(
+            &first,
+            &ModuleInstallationScope::Platform,
+            &fresh_slug,
+        )
+        .await
+        .unwrap();
+        let insert = format!(
+            "INSERT INTO registry_module_releases VALUES ('release-2', '{fresh_slug}', '1.0.0', 'active', '{}', NULL)",
+            "b".repeat(64)
+        );
         require_busy(transaction(&db, &schema).await, &insert).await;
         first.rollback().await.unwrap();
         let writer = transaction(&db, &schema).await;
         writer.execute_unprepared(&insert).await.unwrap();
-        writer.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked' WHERE id = 'release-1'").await.unwrap();
+        writer
+            .execute_unprepared(
+                "UPDATE registry_module_releases SET status = 'yanked' WHERE id = 'release-1'",
+            )
+            .await
+            .unwrap();
         // Canonical admission waits for an already-admitted direct writer,
         // then observes its committed witness rather than an old snapshot.
         let worker_db = db.clone();
@@ -188,18 +239,40 @@ mod tests {
             result
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut worker).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut worker)
+                .await
+                .is_err()
+        );
         writer.commit().await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_secs(5), worker).await.unwrap().unwrap().is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), worker)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_err()
+        );
 
         let truncate = transaction(&db, &schema).await;
-        let error = truncate.execute_unprepared("TRUNCATE registry_module_releases").await.unwrap_err();
-        assert!(error.to_string().contains("Registry releases cannot be truncated"), "{error}");
+        let error = truncate
+            .execute_unprepared("TRUNCATE registry_module_releases")
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Registry releases cannot be truncated"),
+            "{error}"
+        );
         truncate.rollback().await.unwrap();
         let check = transaction(&db, &schema).await;
-        let current = ArtifactRegistryExecutionAuthority::load_on(&check, &release).await.unwrap();
+        let current = ArtifactRegistryExecutionAuthority::load_on(&check, &release)
+            .await
+            .unwrap();
         current.require_current_on(&check).await.unwrap();
         check.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

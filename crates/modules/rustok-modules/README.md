@@ -2,6 +2,23 @@
 
 See [CRATE_API.md](CRATE_API.md) for the formal public API surface, capability bindings, and minimum contract set.
 
+
+Permission registration and serving selection (source only): the installer
+now sends empty declarations to the RBAC admission/projection port as well.
+A successful zero-key registration is `registered`; legacy `not_required`
+remains a no-grants serving baseline and is not a seal witness. Fresh
+activation and direct-predecessor rollback re-read the target's durable
+permission registration under the serving fence and compare the observed
+status in the activation CAS. Pending or contradictory permission-bearing
+targets are rejected. Migration `m20261201_000224_require_sealed_permission_registration` conservatively resets old
+`registered` acknowledgements to `pending`; drain old writers and replay
+the original immutable admission commands to re-register from their stored
+descriptors. Existing active selections, grants, revisions and receipts are
+not rewritten. The status is still an owner-port acknowledgement, not
+independent proof of grant continuity. Actual stable grant carry and rollback
+reconciliation remain unimplemented; no old grant rows are copied by this
+change. Regression execution is pending.
+
 ## Purpose
 
 `rustok-modules` is the mandatory Core owner of module artifact, marketplace,
@@ -287,8 +304,21 @@ Auth/RBAC and cross-owner FK order is not certified.
 Security-state operations now acquire platform slug and (for quarantine/revoke)
 the exclusive security epoch before reserving a new operation receipt. Exact
 replay still requires current host authorization, but does not advance or
-lock the epoch. The PostgreSQL lock-order regression is authored, unrun;
+lock the epoch. PostgreSQL reserves the epoch relation in ROW EXCLUSIVE NOWAIT
+for advancing writers and ROW SHARE NOWAIT for commit readers before the row
+lock; this prevents late relation-mode upgrades while preserving normal epoch
+row serialization. The PostgreSQL lock-order regression is authored, unrun;
 global deadlock freedom is not established.
+
+Migration 000106 adds a PostgreSQL nonwaiting transaction advisory gate for
+each global artifact-security receipt UUID, including ordinary INSERT,
+UPDATE and DELETE. New reservations take the receipt relation write mode
+with NOWAIT after the epoch (if needed); replay reads take ACCESS SHARE
+NOWAIT without taking the epoch. A busy key aborts the statement (55P03);
+roll back the entire owner transaction before retrying. SQLite keeps its
+serialized writer. This does not protect arbitrary explicit tuple locks,
+privileged DDL or other receipt tables. Drain old writers for cutover;
+source contention regressions are authored, not executed.
 
 Registry continuity witness migration 000101 protects permanent identities and
 strict integer successors from direct SQL resets or deletion (including SQLite
@@ -298,10 +328,46 @@ witnesses, so implicit deletes cannot bypass the continuity trigger or destroy
 receipts. PostgreSQL release triggers fail rather than wait for contended
 activation/witness relation locks or an existing witness row. This is a DML
 integrity fence, not protection against privileged DDL or database restoration.
-Source regressions are unrun.
+Migration `m20261201_000218_require_registry_witness_effect` requires actual platform
+fence birth and registry witness advancement to succeed in the same statement
+as a release change. PostgreSQL verifies the returned successor and rejects
+active RLS on the fence/witness tables; SQLite verifies affected witness rows
+and required row existence. Missing live release witnesses block cutover;
+no historical repair or reseeding is attempted. Source regressions are unrun.
+
+Migration `m20261201_000220_fence_all_activation_scopes` closes late PostgreSQL activation relation/row waits and
+raw tenant fence birth/update outside the platform slug gate. Canonical
+advisory serialization remains blocking, but the eventual UPSERT relation
+and existing tuple are reserved with NOWAIT and incomplete RLS visibility
+denies. Roll back the entire transaction on contention; drain old writers
+for rollout. SQLite unchanged. Source regression unrun.
 
 Security epoch migration 000102 protects the existing singleton from ordinary
 SQL deletion, replacement, reset, skipped successors and metadata-only changes.
 Exact no-op updates remain legal for SQLite writer admission. The baseline is
 validated, not recreated; privileged DDL and restore are outside the fence.
 SQLite and opt-in PostgreSQL regressions are authored, unrun.
+
+### Lifecycle cursor continuity integrity
+
+The tenant `module.lifecycle` cursor is durable security authority, not
+disposable consumer progress. The Modules migration prevents ordinary DML
+from deleting, replacing, moving or resetting that cursor, including SQLite
+implicit REPLACE deletes through rowid or alternate UUID representations.
+New lifecycle cursors start at zero with no digest; existing legacy
+sequence-zero digests are preserved. An advance requires the exact next
+integer sequence and a different valid digest. Exact no-op writes remain
+legal. PostgreSQL TRUNCATE is rejected for the cursor table because it would
+bypass per-row history; other consumers retain normal row mutation semantics.
+Install with old writers drained, validate existing rows and reject
+inconsistent identity/sequence evidence rather than reconstruct history.
+Lifecycle cursors persist even after tenant removal; do not reuse tenant IDs.
+The owner cursor remains the source of truth. No new generation table.
+This does not couple direct tenant_modules edits to the cursor or prove that
+a manually supplied successor digest describes the current policy; the
+existing content observation remains necessary. Privileged DDL, restores
+and pre-cutover lost history are not covered. Source regressions unrun.
+
+### Exact durable security epoch advancement
+
+Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.

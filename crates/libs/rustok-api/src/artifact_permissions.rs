@@ -53,8 +53,9 @@ pub fn compute_canonical_authorization_fingerprint(
 
 /// Request to admit immutable, inert release permission definitions.
 ///
-/// Admission persists definitions keyed strictly by `(release_digest, module_slug, permission_key)`
-/// without requiring an installation ID or scope binding.
+/// Admission seals one immutable module and complete permission key set per release digest,
+/// including an explicit empty set, without requiring an installation ID or scope binding.
+/// Re-admission must match exactly; localized copy remains independently updateable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleasePermissionAdmissionRequest {
     pub module_slug: String,
@@ -91,7 +92,9 @@ pub struct PermissionContinuityEvaluationRequest {
     pub expected_rbac_epoch: u64,
 }
 
-/// Bound continuity receipt certifying authorization fingerprint and epoch compatibility.
+/// Bound continuity preview receipt for admitted vocabulary and epoch compatibility.
+/// Approval is an observation, not a grant or transaction-spanning revocation fence.
+/// The transition owner must revalidate under its conflict fence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactPermissionContinuityReceipt {
     pub scope: ArtifactPermissionScope,
@@ -119,7 +122,9 @@ pub trait ArtifactPermissionRegistrationPort: Send + Sync {
         request: ScopedPermissionProjectionRequest,
     ) -> Result<(), PortError>;
 
-    /// Evaluates continuity across releases, computing permission diffs and authorization fingerprint.
+    /// Evaluates continuity against admitted release definitions and the durable RBAC epoch.
+    /// Both releases require a complete admission witness, including zero-key releases.
+    /// Receipt digests are versioned by domain; regenerate older previews before carry.
     async fn evaluate_permission_continuity(
         &self,
         request: PermissionContinuityEvaluationRequest,

@@ -32,7 +32,17 @@ with host samples. The read must finish within one monotonic second; the
 database time must lie within the host wall interval plus/minus 500 ms.
 An out-of-window timestamp latches the authority fault; an inconclusive
 slow sample refuses the operation without claiming a detected clock jump.
-Both host samples must pass the lifetime clock guard. The same rules apply
+Both host samples must pass the lifetime clock guard. Checked JWT authority
+loads and application timestamp SQL reads also enforce the remaining original
+one-second deadline while awaiting the observation, rather than only
+rejecting a late result. An expired deadline never starts a fresh read.
+Timeout is inconclusive, not itself proof of a clock jump; the post-wait
+local clock check still applies. If a checked witnessed read is cancelled
+during an uncertain commit, its existing commit-outcome guard fences the
+witness. Caller-side cancellation does not certify server-side SQL
+cancellation or bound unrelated domain transaction phases or emergency raw
+revocation. Time-sensitive JWT CAS and application clock observation
+budgets are defined below. The same clock validation rules apply
 to operational observation. A grant response is checked again before local
 installation. CAS predicates, registry and conservative drain semantics
 remain unchanged: a delayed mutation based on a previously valid sample
@@ -55,6 +65,12 @@ incident. Do not use a clock fault as a reason to remove outstanding grants.
 
 The live runtime serializes credential-admission clock samples and latches any
 observed backward wall step, even within the lease's one-second tolerance.
+The managed crypto gate samples this high-water mark before and after
+each signing or verification operation, including failed verification.
+All four JWT decoders corroborate before and after verification and use
+the post-verification credential sample for claim lifetime and retirement.
+Fixed configurations retain wall-clock admission without a managed lease.
+Source regressions are authored, not executed.
 OAuth token exchange uses the shared gate at initial admission, after async
 reads, before one-shot mutations and commit, and at response creation. Refresh
 recovery and replay classification use the same samples. Access extraction
@@ -98,7 +114,14 @@ earlier of the first host/DB observations minus two seconds. A later observation
 cannot move the cutoff forward; a detected rollback or inconclusive sample
 aborts the transaction. The CLI retains the same 30-day session history as the
 worker; the OAuth family and code windows remain unchanged. This needs no JWT
-signing material. A process restart with coherently incorrect host and DB time
+signing material. Session cleanup eligibility uses the earlier sliding, explicit
+absolute and original birth-cap deadline, but recent revocation or rotation
+evidence postpones removal until it is strictly older than the same fixed
+cutoff. SQLite normalizes date offsets and retains invalid evidence.
+PostgreSQL requires complete parent/history visibility and re-evaluates
+eligibility after exact row fences. This does not authorize direct SQL
+deletes or restrict explicit parent cascades.
+A process restart with coherently incorrect host and DB time
 remains outside the guarantee; do not run manual cleanup during a clock incident.
 
 ## Durable application admission extension (2026-11-26)
@@ -117,6 +140,18 @@ local sticky guard. A host below the persisted host floor is refused
 without permanently latching a merely slower replica. Strict ordering
 may reduce availability with skewed replicas; never lower either floor
 to recover availability.
+
+Migration `m20261201_000001_preserve_auth_application_clock` enforces the application
+singleton and nondecreasing host/database floors at the SQL boundary.
+The upgrade retains valid existing values, refuses invalid or missing state
+and does not seed a new row. Ordinary DELETE, INSERT, PostgreSQL TRUNCATE,
+SQLite REPLACE and any decrease (including a decrease of only one floor)
+are rejected. An unchanged update is allowed for SQLite writer reservation
+and same-millisecond samples. Direct forward-only changes are not a supported
+clock writer and can deny availability. This migration protects the
+application database only; the manually provisioned SQLite sidecar requires
+separate operator protection. It does not detect privileged DDL or a restored
+backup. Source regressions authored, unrun.
 
 In-domain checks read the floor before corroboration without taking the
 global writer lock. They must not open a nested pooled transaction or
@@ -142,7 +177,8 @@ independent JWT authority schema), confirm synchronized host and primary
 time, then deploy current readers/writers. Never reset or restore the
 floor for incident recovery. Correct clocks and wait until both floors
 are reached; restart a locally latched process only after remediation.
-Schema down is only for disposable verification. Source tests for
+The original schema down is only for disposable verification; the later
+floor-integrity migration refuses downgrade. Source tests for
 persisted samples, business rollback, guard recreation, and missing
 state are authored, not executed.
 
@@ -159,9 +195,20 @@ rows persists its newly observed floor through the same clock-only commit
 path, without advancing the ledger revision. The checkpoint field belongs
 to the independent witness, not to the restored authority row. Clock-only
 writes retain the ledger revision; domain CAS mutations still advance it.
-Time-sensitive mutations recheck time after both locks and carry the
-nondecreasing floor into the next authenticated checkpoint. An unconfirmed
-witness clock write uses the existing cancellation/commit outcome guard.
+Time-sensitive mutations have their own original one-second monotonic
+budget before either pool or singleton lock is acquired. The fresh sample
+after both locks is validated against that original start, and the budget
+covers CAS execution, checkpoint writes and both commits. The original
+sample is checked again before the state-changing witness commit; a late
+or timed-out result cannot authorize publication. A zero-row CAS still
+persists checked clock evidence without advancing the ledger revision.
+An unconfirmed witness clock or domain write uses the existing
+cancellation/commit outcome guard; a timeout before commit does not by
+itself establish corruption, and a confirmed but late result does not undo
+durable state. Unwitnessed development CAS uses the same caller deadline
+without an independent commit witness. These are caller-side deadlines,
+not server-side SQL cancellation guarantees. The exhausted-pool regression
+covers both authority and witness and is authored, unrun.
 Raw emergency revocation neither checks expiry nor changes the floor;
 offline ledger recovery preserves it exactly.
 
@@ -202,8 +249,19 @@ late observations during a domain transaction without rolling them back with
 that transaction. The writer's fresh millisecond host timestamp is the
 decision timestamp, not the prior domain sample or a later unpersisted wall
 reading. A bounded commit interval and the live credential gate are still
-required. A failed or cancelled clock commit trips the process-local sticky
-clock guard; no unknown commit outcome authorizes a domain decision.
+required. The complete application observation has a single original
+one-second monotonic budget, beginning before source-floor reads, pool
+acquisition and singleton locking. Source and writer samples, binding and
+durability validation, floor writes and independent commit all consume this
+budget. The same outer limit covers admission-only and unmanaged read-only
+observations. The deadline does not change lock order or restart after a
+lock is obtained; a late ready result is refused. Pre-commit cancellation
+does not by itself establish a clock fault. A failed or cancelled clock
+commit trips the process-local sticky clock guard; no unknown commit
+outcome authorizes a domain decision. Cancellation is a caller-side bound
+and does not certify server-side SQL cancellation. Source regressions
+cover pre-commit timeout, uncertain commit cancellation and exhausted
+application-pool recovery; they remain unrun.
 
 The PostgreSQL primary identity comparison is pinned to the startup sample
 for the process; a changed identity refuses admission and fences the local
@@ -289,6 +347,51 @@ During recovery correct independent clocks first and allow at least the
 conservative lease window to elapse on a reliable external clock before
 restarting an affected cluster. The [independent JWT authority](2026-11-25-jwt-independent-authority.md) removes the application DB from the production JWT authority path. Rollback of that independent store remains separate.
 
+## Sources of truth and ownership
+
+Auth owns the application clock and the independent authority clock evidence. Request paths
+consume admitted observations. They do not substitute local wall time for owner state.
+
+## Invariants
+
+A lease is current only while every required deadline admits the operation. Once faulted,
+authority requires the documented fresh admission.
+
+## Non-goals
+
+No process or database clock proof can establish trusted elapsed time after privileged
+coordinated rollback of all authorities.
+
+## Data, transaction, and concurrency boundary
+
+Persist the clock observation at the specified independent commit boundary. A failed credential
+transaction must not erase observed regression evidence.
+
+## Context dimensions
+
+Bind local monotonic and wall time, database time, and the credential admission scope. Ordinary
+locale and display timezones do not participate.
+
+## Events and projections
+
+Readiness and fault gauges project clock admission. They do not authorize an operation whose
+deadline or durable observation failed.
+
+## Failure semantics
+
+Clock error or observation regression refuses crypto or credential effects and preserves the
+fault for reconciliation.
+
+## Migration and cutover
+
+Install the documented durable clock migrations and compatible writers before enabling the
+stronger clock checks.
+
+## Alternatives considered
+
+Polling only on a supervisor tick leaves resumed threads unguarded. A clock check inside a
+rolled-back effects transaction can lose the preceding observation.
+
 ## Verification
 
 Source regressions cover forward/backward DB skew, excessive query interval,
@@ -296,3 +399,8 @@ host wall rollback, stopped monotonic time, sticky fault after normalization,
 both lease deadlines, post-crypto fencing and refusal of subsequent
 installation. Run scoped Auth/server checks, promtool and independent-pool
 PostgreSQL/VM clock/suspend fault-injection tests before deployment.
+
+## Consequences
+
+Deliberately discontinuous clocks can interrupt service while operators reconcile trusted time
+and admitted authority.

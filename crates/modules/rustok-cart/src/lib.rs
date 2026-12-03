@@ -42,9 +42,9 @@ pub use checkout_snapshot::{
 pub use dto::{
     AddCartLineItemInput, AddMarketplaceCartLineItemInput, AddMarketplaceCartLineItemResponse,
     CartAdjustmentResponse, CartDeliveryGroupResponse, CartLineFulfillmentRequirement,
-    CartLineItemResponse, CartMarketplaceLineSnapshot, CartResponse, CartShippingOptionSummary,
-    CartShippingSelectionInput, CartStatus, CartTaxLineResponse, CreateCartInput,
-    ListCartMarketplaceLineSnapshotsRequest, MarketplaceCartLineSnapshotInput,
+    CartLineItemBindingSnapshot, CartLineItemResponse, CartMarketplaceLineSnapshot, CartResponse,
+    CartShippingOptionSummary, CartShippingSelectionInput, CartStatus, CartTaxLineResponse,
+    CreateCartInput, ListCartMarketplaceLineSnapshotsRequest, MarketplaceCartLineSnapshotInput,
     ParseFulfillmentRequirementError, SetCartAdjustmentInput, UpdateCartContextInput,
 };
 pub use entities::{

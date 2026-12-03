@@ -1,9 +1,8 @@
 use async_trait::async_trait;
 use rustok_core::events::{DomainEvent, EventEnvelope, EventHandler, HandlerResult};
-use rustok_fulfillment::entities::{fulfillment, provider_operation};
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{PROVIDER_OPERATION_ERROR, PROVIDER_OPERATION_PENDING};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
+use rustok_fulfillment::{FulfillmentError, FulfillmentProviderOperationJournal};
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use super::FulfillmentCreateLabelRecoveryService;
@@ -40,30 +39,13 @@ impl PaidOrderCreateLabelHandler {
             %order_id,
             "dispatching paid order create label operations"
         );
-        let fulfillments = fulfillment::Entity::find()
-            .filter(fulfillment::Column::TenantId.eq(tenant_id))
-            .filter(fulfillment::Column::OrderId.eq(order_id))
-            .all(&self.db)
-            .await?;
-        if fulfillments.is_empty() {
-            return Ok(());
-        }
-
-        let fulfillment_ids = fulfillments
-            .into_iter()
-            .map(|fulfillment| fulfillment.id)
-            .collect::<Vec<_>>();
-        let operations = provider_operation::Entity::find()
-            .filter(provider_operation::Column::TenantId.eq(tenant_id))
-            .filter(provider_operation::Column::FulfillmentId.is_in(fulfillment_ids))
-            .filter(provider_operation::Column::Operation.eq("create_label"))
-            .filter(provider_operation::Column::Status.is_in([
-                PROVIDER_OPERATION_PENDING.to_string(),
-                PROVIDER_OPERATION_ERROR.to_string(),
-            ]))
-            .order_by_asc(provider_operation::Column::CreatedAt)
-            .all(&self.db)
-            .await?;
+        let operations = FulfillmentProviderOperationJournal::new(self.db.clone())
+            .list_pending_create_label_for_order(tenant_id, order_id)
+            .await
+            .map_err(|error| match error {
+                FulfillmentError::Database(db_error) => rustok_core::Error::Database(db_error),
+                other => rustok_core::Error::External(other.to_string()),
+            })?;
         if operations.is_empty() {
             return Ok(());
         }

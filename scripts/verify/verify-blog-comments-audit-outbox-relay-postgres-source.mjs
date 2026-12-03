@@ -114,6 +114,8 @@ for (const marker of [
   'relay_config("blog-audit-relay-after-restart", 3)',
   'relay_config("blog-audit-dlq-before-restart", 2)',
   'relay_config("blog-audit-dlq-after-restart", 2)',
+  "..RelayConfig::default()",
+  "process_scheduled_retry(&restarted_relay).await?",
   "assert_eq!(retrying.status, SysEventStatus::Pending)",
   "assert_eq!(dispatched.status, SysEventStatus::Dispatched)",
   "assert_eq!(failed.status, SysEventStatus::Failed)",
@@ -158,9 +160,8 @@ for (const marker of [
   "pub async fn process_pending_once",
   "SysEventStatus::Failed",
   "retry_count >= self.config.max_attempts",
-  "self.mark_dispatched(model).await?",
-  // The owner API now carries an explicit terminal-failure flag; keep the pin on the real call shape.
-  "self.mark_failed_attempt(model, err, terminal).await",
+  "self.mark_dispatched(model, attempt_id).await?",
+  ".recover_or_settle_attempt(model, Some((attempt_id, err)))",
 ]) need(relay, marker, "Outbox relay owner");
 for (const marker of [
   "publish_contract_once_direct_in_tx_with_envelope_id",

@@ -1,4 +1,9 @@
-import { getTranslations } from '@/shared/lib/i18n';
+'use client';
+
+import { useCallback } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import { useTranslations } from '@rustok/next-fluent/client';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import {
   Card,
@@ -9,28 +14,22 @@ import {
 } from '@/shared/ui/shadcn/card';
 import {
   getCacheHealth,
-  getCacheSettings,
-  type CacheSettingsSnapshot,
-  type GqlOpts
+  getCacheSettings
 } from '../api/cache';
 import { CacheSettingsForm } from '../components/cache-settings-form';
 
-export async function CacheAdminPage(opts: GqlOpts = {}) {
-  const t = await getTranslations('cache');
-  let health = null;
-  let error: string | null = null;
-  let settings: CacheSettingsSnapshot | null = null;
-
-  try {
-    const [h, s] = await Promise.all([
-      getCacheHealth(opts),
-      getCacheSettings(opts)
-    ]);
-    health = h;
-    settings = s;
-  } catch (e) {
-    error = e instanceof Error ? e.message : 'Failed to load cache status';
-  }
+export function CacheAdminPage() {
+  const t = useTranslations('cache');
+  const { graphqlScope: opts } = useDashboardSessionScope();
+  const load = useCallback(async () => {
+    if (!opts) throw new Error('Sign in to continue.');
+    return Promise.all([getCacheHealth(opts), getCacheSettings(opts)]);
+  }, [opts]);
+  const { result } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading cache status…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  if (!opts) return null;
+  const [health, settings] = result.data;
 
   return (
     <div className='space-y-6'>
@@ -41,9 +40,7 @@ export async function CacheAdminPage(opts: GqlOpts = {}) {
             <CardDescription>{t('health.description')}</CardDescription>
           </CardHeader>
           <CardContent className='space-y-2'>
-            {error ? (
-              <p className='text-destructive text-sm'>{error}</p>
-            ) : health ? (
+            {health ? (
               <div className='space-y-3 text-sm'>
                 <div className='flex items-center justify-between'>
                   <span className='text-muted-foreground'>

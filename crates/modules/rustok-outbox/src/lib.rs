@@ -29,26 +29,39 @@
 //!   dispatched events based on tenant or platform retention windows.
 //! - **Module Entry Point**: [`OutboxModule`] exposes canonical module metadata and migrations.
 
+pub mod admission;
+mod attempts;
+mod checkpoints;
+#[cfg(feature = "iggy")]
+mod iggy_module_delivery;
+#[cfg(feature = "iggy")]
+mod iggy_publisher;
 pub mod module;
 pub mod ports;
-pub mod relay;
+mod relay;
 pub mod retention;
 
+#[cfg(feature = "iggy")]
+pub use iggy_module_delivery::IggyModuleDelivery;
+#[cfg(feature = "iggy")]
+pub use iggy_publisher::{IggyBrokerDelivery, IggyRelayPublisher};
 pub use module::OutboxModule;
 pub use ports::{
     OutboxRelayPort, OutboxRelayRunOnceProjection, OutboxRelayRunOnceRequest,
     TransactionalEventWriter, require_outbox_relay_policy,
 };
 pub use relay::{
-    MAX_RELAY_BATCH_SIZE, MAX_RELAY_CONCURRENCY, OutboxRelay, RelayConfig, RelayMetricsSnapshot,
+    BrokerOnlyRecoveryTransport, MAX_RELAY_BATCH_SIZE, MAX_RELAY_CONCURRENCY, OutboxRelay,
+    RelayConfig, RelayMetricsSnapshot, publish_primary_with_checkpoint,
 };
 pub use retention::{
     DEFAULT_OUTBOX_RETENTION_BATCH_SIZE, OutboxPruneReport, OutboxRetention, OutboxRetentionConfig,
 };
+pub use rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE as MAX_OUTBOX_RETENTION_BATCH_SIZE;
 pub use rustok_outbox_storage::{
     ContractEventWriteOnceError, OutboxConsumer, OutboxRootEventWriter, OutboxTransport, SysEvent,
     SysEvents, SysEventsMigration, TransactionalEventBus, entity, idempotency, migration,
-    transactional, transport,
+    replay_audit, transactional, transport,
 };
 
 #[cfg(test)]

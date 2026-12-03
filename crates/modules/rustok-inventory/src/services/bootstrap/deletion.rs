@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use rustok_commerce_foundation::entities::{product, product_variant};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
     FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Select, Statement,
@@ -196,46 +195,13 @@ impl DeletionPlan {
         // its lifecycle caller already holds the parent lock. Inventory's additional parent
         // proof below is deliberately nonlocking, so a direct Inventory caller cannot invert
         // the Product -> Variant order.
-        let variants = current_read(
+        if !rustok_product::services::catalog_references::lock_variants_and_verify_parents_for_deletion_in_tx(
             txn,
-            product_variant::Entity::find()
-                .select_only()
-                .column(product_variant::Column::Id)
-                .column(product_variant::Column::ProductId)
-                .filter(product_variant::Column::TenantId.eq(tenant_id))
-                .filter(product_variant::Column::Id.is_in(variant_ids.iter().copied()))
-                .order_by_asc(product_variant::Column::Id)
-                .limit((MAX_CATALOG_DELETE_VARIANTS + 1) as u64),
+            tenant_id,
+            variant_ids,
         )
-        .into_tuple::<(Uuid, Uuid)>()
-        .all(txn)
-        .await?;
-        if variants.len() != variant_ids.len()
-            || !variants
-                .iter()
-                .zip(variant_ids)
-                .all(|((actual, _), expected)| actual == expected)
-            || variants
-                .iter()
-                .any(|(id, product_id)| id.is_nil() || product_id.is_nil())
+        .await?
         {
-            return Err(CatalogDeletionBlocker::IdentityUnavailable.into());
-        }
-        let parent_ids = variants
-            .iter()
-            .map(|(_, product_id)| *product_id)
-            .collect::<BTreeSet<_>>();
-        let owned_parent_ids = product::Entity::find()
-            .select_only()
-            .column(product::Column::Id)
-            .filter(product::Column::TenantId.eq(tenant_id))
-            .filter(product::Column::Id.is_in(parent_ids.iter().copied()))
-            .order_by_asc(product::Column::Id)
-            .limit((MAX_CATALOG_DELETE_VARIANTS + 1) as u64)
-            .into_tuple::<Uuid>()
-            .all(txn)
-            .await?;
-        if owned_parent_ids != parent_ids.iter().copied().collect::<Vec<_>>() {
             return Err(CatalogDeletionBlocker::IdentityUnavailable.into());
         }
 

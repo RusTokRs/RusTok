@@ -36,7 +36,7 @@ export async function readAttributeLifecycle(
   request: AttributeLifecycleRequest
 ): Promise<AttributeLifecycleWorkspace> {
   if (
-    !opts.token ||
+    (!opts.token && !opts.expectedSessionId) ||
     !isDefinitionId(opts.tenantId) ||
     !opts.tenantSlug ||
     !isDefinitionLocale(locale) ||
@@ -52,7 +52,7 @@ export async function readAttributeLifecycle(
     { tenantId: opts.tenantId, locale, ...request },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, locale }
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
   const value = data.productAttributeLifecycle;
   if (
@@ -79,7 +79,7 @@ export async function readAttributeLifecycle(
 
 /** Caller supplies a frozen command and key. This adapter never mints/normalizes retry identity. */
 export async function updateAttributeDefinition(
-  opts: GqlOpts,
+  opts: GqlOpts & { actorId?: string },
   request: AttributeDefinitionWriteRequest,
   key: string
 ): Promise<ProductWriteOutcome> {
@@ -89,9 +89,10 @@ export async function updateAttributeDefinition(
   });
   if (
     !isAttributeDefinitionRequest(request) ||
-    !opts.token ||
+    (!opts.token && !opts.expectedSessionId) ||
     !opts.tenantSlug ||
     opts.tenantId !== request.scope.tenantId ||
+    (opts.expectedSessionId != null && opts.actorId !== request.scope.actorId) ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
       key
     )
@@ -114,7 +115,7 @@ export async function updateAttributeDefinition(
       },
       opts.token,
       opts.tenantSlug,
-      { tenantId: opts.tenantId, locale: input.locale }
+      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: input.locale }
     );
     const result = data.updateProductAttributeDefinition;
     if (!isAttributeDefinitionResult(result, request.input)) return unknown();

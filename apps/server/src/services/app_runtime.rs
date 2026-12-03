@@ -20,6 +20,9 @@ use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::event_transport_factory::build_event_runtime;
 use crate::services::graphql_schema::init_graphql_schema;
+use crate::services::host_runtime::{
+    initialize_host_runtime_context, initialize_serving_runtime_services,
+};
 use crate::services::marketplace_catalog::{
     LocalManifestMarketplaceProvider, MarketplaceCatalogProvider, MarketplaceCatalogService,
     SharedMarketplaceCatalogService,
@@ -30,6 +33,8 @@ use crate::services::module_event_dispatcher::{
 };
 use crate::services::oauth_app::sync_manifest_managed_apps_for_all_tenants;
 use crate::services::platform_composition::PlatformCompositionService;
+use crate::services::product_catalog_deployment::configure_product_catalog_deployment;
+use crate::services::profile_media_public_image_deployment::configure_profile_media_public_image_deployment;
 use crate::services::server_runtime_context::{ServerRuntimeContext, published_worker_running};
 use rustok_cache::CacheService;
 use rustok_core::ModuleRuntimeExtensions;
@@ -37,7 +42,8 @@ use rustok_core::ModuleRuntimeExtensions;
 pub struct AppRuntimeBootstrap {
     pub deployment_surfaces: DeploymentSurfaceContract,
     pub registry: ModuleRegistry,
-    pub graphql_schema: Arc<AppSchema>,
+    // Non-serving hosts do not compose a GraphQL runtime.
+    pub graphql_schema: Option<Arc<AppSchema>>,
     pub rate_limit_state: PathRateLimitMiddlewareState,
 }
 
@@ -61,7 +67,35 @@ fn validate_compiled_surface_contract(
     Ok(())
 }
 
+/// Standalone application bootstrap also owns the outer lifecycle gate.
+/// Router bootstrap invokes the inner operation under its own phase claim.
 pub async fn bootstrap_app_runtime(
+    runtime_ctx: ServerRuntimeContext,
+    auth_config: AuthConfig,
+) -> Result<AppRuntimeBootstrap> {
+    use crate::services::app_lifecycle::ServerBootstrapInitializationLock;
+    use crate::services::server_bootstrap::{BootstrapAttempt, BootstrapPhase};
+    use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+
+    let stop = StopHandle::ensure(&runtime_ctx);
+    let initialization = ServerBootstrapInitializationLock::ensure(&runtime_ctx);
+    let Some(_guard) = await_worker_startup_or_stop(&stop, initialization.lock()).await else {
+        return Err(Error::Message(
+            "server shutdown started before application runtime bootstrap".to_string(),
+        ));
+    };
+    let attempt = BootstrapAttempt::begin(&runtime_ctx, BootstrapPhase::Runtime)?;
+    let runtime = bootstrap_app_runtime_inner(runtime_ctx, auth_config).await?;
+    if stop.is_stopping() {
+        return Err(Error::Message(
+            "server shutdown started during application runtime bootstrap".to_string(),
+        ));
+    }
+    attempt.complete();
+    Ok(runtime)
+}
+
+pub(super) async fn bootstrap_app_runtime_inner(
     runtime_ctx: ServerRuntimeContext,
     auth_config: AuthConfig,
 ) -> Result<AppRuntimeBootstrap> {
@@ -74,13 +108,6 @@ pub async fn bootstrap_app_runtime(
         ));
     }
     let settings = runtime_ctx.settings().clone();
-    let cache_service = ensure_cache_service(&runtime_ctx);
-
-    // Cache parsed settings so per-request middleware avoids repeated JSON deserialization.
-    runtime_ctx.shared_insert(SharedRustokSettings(Arc::new(settings.clone())));
-
-    init_marketplace_catalog(&runtime_ctx)?;
-
     let manifest = if settings.runtime.is_registry_only() {
         ManifestManager::load().map_err(|error| {
             Error::BadRequest(format!("modules.toml validation failed: {error}"))
@@ -126,6 +153,40 @@ pub async fn bootstrap_app_runtime(
         cfg!(feature = "embed-storefront"),
     )?;
 
+    // Validate the complete manifest before publishing service identities or
+    // opening the storage backend. A rejected manifest is not a partial runtime.
+    let registry = modules::build_registry();
+    ManifestManager::validate(&manifest)
+        .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
+        .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
+    // Both public application entrypoints must honor the same deployment
+    // selections before any provider-dependent host snapshot is constructed.
+    let Some(product_catalog_result) =
+        await_worker_startup_or_stop(&stop, configure_product_catalog_deployment(&runtime_ctx))
+            .await
+    else {
+        return Err(Error::Message(
+            "server shutdown started during product catalog deployment bootstrap".to_string(),
+        ));
+    };
+    product_catalog_result?;
+
+    let Some(profile_media_result) = await_worker_startup_or_stop(
+        &stop,
+        configure_profile_media_public_image_deployment(&runtime_ctx),
+    )
+    .await
+    else {
+        return Err(Error::Message(
+            "server shutdown started during profile media deployment bootstrap".to_string(),
+        ));
+    };
+    profile_media_result?;
+
+    let cache_service = ensure_cache_service(&runtime_ctx);
+    runtime_ctx.shared_insert(SharedRustokSettings(runtime_ctx.settings_arc()));
+    init_marketplace_catalog(&runtime_ctx)?;
+
     if !settings.runtime.is_registry_only() {
         let Some(storage_result) =
             await_worker_startup_or_stop(&stop, init_storage(&runtime_ctx)).await
@@ -137,7 +198,6 @@ pub async fn bootstrap_app_runtime(
         storage_result?;
     }
 
-    let registry = modules::build_registry();
     let runtime_extensions = build_shared_runtime_extensions_with_host_providers(
         &registry,
         &settings,
@@ -152,9 +212,6 @@ pub async fn bootstrap_app_runtime(
             registry.clone(),
         ),
     )));
-    ManifestManager::validate(&manifest)
-        .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
-        .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
     if !settings.runtime.is_registry_only() {
         build_event_runtime(&runtime_ctx).await?;
         runtime_ctx.shared_insert(transactional_event_bus_from_context(&runtime_ctx));
@@ -235,6 +292,10 @@ pub async fn bootstrap_app_runtime(
         // canonical outbox transport as normal bootstrap and early publishers.
         let event_bus = transactional_event_bus_from_context(&runtime_ctx);
         runtime_ctx.shared_get_or_insert(event_bus);
+    } else {
+        // Publish the finalized host capability snapshot before either
+        // module-work registration or GraphQL can capture its providers.
+        initialize_host_runtime_context(&runtime_ctx)?;
     }
 
     initialize_module_work_runtime(&runtime_ctx, &registry, runtime_extensions.as_ref()).await?;
@@ -244,7 +305,12 @@ pub async fn bootstrap_app_runtime(
     // configured limiter instead of permanently composing a fail-open None handle.
     let rate_limits =
         init_rate_limit_layers(&runtime_ctx, &settings, &cache_service, Some(auth_config))?;
-    let graphql_schema = init_graphql_schema(&runtime_ctx)?;
+    let graphql_schema = if settings.runtime.serves_http() {
+        initialize_serving_runtime_services(&runtime_ctx)?;
+        Some(init_graphql_schema(&runtime_ctx)?)
+    } else {
+        None
+    };
     if crate::services::app_lifecycle::StopHandle::ensure(&runtime_ctx).is_stopping() {
         return Err(Error::Message(
             "server shutdown started during application runtime bootstrap".to_string(),
@@ -261,7 +327,7 @@ pub async fn bootstrap_app_runtime(
 
 async fn initialize_module_work_runtime(
     ctx: &ServerRuntimeContext,
-    registry: &ModuleRegistry,
+    _registry: &ModuleRegistry,
     extensions: &ModuleRuntimeExtensions,
 ) -> Result<()> {
     use crate::services::app_lifecycle::{
@@ -319,16 +385,7 @@ async fn initialize_module_work_runtime(
         return Ok(());
     }
 
-    let host = extensions.apply_to_host_runtime(
-        rustok_api::HostRuntimeContext::new(ctx.db_clone())
-            .with_shared_value(transactional_event_bus_from_context(ctx))
-            .with_shared_value(registry.clone()),
-    );
-    let host = if let Some(storage) = ctx.shared_get::<rustok_storage::StorageRuntime>() {
-        host.with_shared_value(storage)
-    } else {
-        host
-    };
+    let host = crate::services::host_runtime::host_runtime_context_from_context(ctx)?;
     let artifact_delivery_tenants: rustok_modules::SharedArtifactDeliveryTenantSource = Arc::new(
         crate::services::artifact_delivery_tenants::ServerArtifactDeliveryTenantSource::new(
             ctx.db_clone(),
@@ -354,14 +411,6 @@ async fn initialize_module_work_runtime(
         };
         ctx.shared_insert(executor.clone());
         host.with_shared_value(executor)
-    } else {
-        host
-    };
-    let host =
-        crate::services::commerce_provider_runtime::attach_commerce_provider_registries(host, ctx)?;
-    #[cfg(feature = "mod-alloy")]
-    let host = if let Some(alloy_runtime) = ctx.shared_get::<alloy::SharedAlloyRuntime>() {
-        host.with_shared_value(alloy_runtime)
     } else {
         host
     };
@@ -446,33 +495,46 @@ async fn init_alloy_runtime(
             return Ok(());
         }
         if ctx.shared_get::<alloy::SharedAlloyRuntime>().is_none() {
-            if std::env::var("RUSTOK_SANDBOX_WORKER_ENDPOINT").is_ok() {
-                let rhai = crate::services::artifact_runtime::sandbox_rhai_executor(ctx).await?;
-                let mut executors = rustok_sandbox::ExecutorRegistry::new();
-                executors.register_isolated_worker(rhai).map_err(|error| {
-                    Error::Message(format!("Alloy isolated Rhai executor failed: {error}"))
-                })?;
-                let sandbox = rustok_sandbox::SandboxRuntime::new(
-                    executors,
-                    Arc::new(rustok_sandbox::CapabilityBrokerRouter::new()),
-                );
-                let draft_runtime = alloy::AlloyDraftRuntime::new(
-                    sandbox,
-                    rustok_sandbox::SandboxPolicy::default(),
-                )
-                .with_imported_draft_policy_provider(
-                    crate::services::registry_governance::alloy_imported_draft_policy_provider_handle(
+            match crate::common::settings::read_optional_environment_value(
+                "RUSTOK_SANDBOX_WORKER_ENDPOINT",
+            )
+            .map_err(|error| Error::Message(error.to_string()))?
+            {
+                Some(endpoint) if !endpoint.trim().is_empty() => {
+                    let rhai =
+                        crate::services::artifact_runtime::sandbox_rhai_executor(ctx).await?;
+                    let mut executors = rustok_sandbox::ExecutorRegistry::new();
+                    executors.register_isolated_worker(rhai).map_err(|error| {
+                        Error::Message(format!("Alloy isolated Rhai executor failed: {error}"))
+                    })?;
+                    let sandbox = rustok_sandbox::SandboxRuntime::new(
+                        executors,
+                        Arc::new(rustok_sandbox::CapabilityBrokerRouter::new()),
+                    );
+                    let draft_runtime = alloy::AlloyDraftRuntime::new(
+                        sandbox,
+                        rustok_sandbox::SandboxPolicy::default(),
+                    )
+                    .with_imported_draft_policy_provider(
+                        crate::services::registry_governance::alloy_imported_draft_policy_provider_handle(
+                            ctx.db_clone(),
+                        ),
+                    );
+                    ctx.shared_insert(alloy::SharedAlloyRuntime(alloy::build_alloy_runtime(
                         ctx.db_clone(),
-                    ),
-                );
-                ctx.shared_insert(alloy::SharedAlloyRuntime(alloy::build_alloy_runtime(
-                    ctx.db_clone(),
-                    draft_runtime,
-                )));
-            } else {
-                tracing::warn!(
-                    "RUSTOK_SANDBOX_WORKER_ENDPOINT is not configured; Alloy scripting runtime disabled"
-                );
+                        draft_runtime,
+                    )));
+                }
+                Some(_) => {
+                    return Err(Error::Message(
+                        "RUSTOK_SANDBOX_WORKER_ENDPOINT must not be empty".to_string(),
+                    ));
+                }
+                None => {
+                    tracing::warn!(
+                        "RUSTOK_SANDBOX_WORKER_ENDPOINT is not configured; Alloy scripting runtime disabled"
+                    );
+                }
             }
         }
         Ok(())
@@ -568,6 +630,17 @@ const AUTH_RATE_LIMIT_PREFIXES: &[&str] = &[
     "/api/auth/reset",
     "/api/auth/verify",
     "/api/auth/invite",
+    // Revocation has a dynamic session ID; protect the entire session-management family.
+    "/api/auth/sessions",
+    // Native credential functions relay to Auth over HTTP. Charge the original
+    // request's IP before dispatch, independently of the relay's own admission.
+    // Keep the read-only current-user function on the general API budget.
+    "/api/fn/auth/sign-in",
+    "/api/fn/auth/sign-up",
+    "/api/fn/auth/sign-out",
+    "/api/fn/auth/refresh-token",
+    "/api/fn/auth/accept-invite",
+    "/api/fn/auth/forgot-password",
     // The credential is supplied in connection_init, after the HTTP middleware runs.
     "/api/graphql/ws",
 ];
@@ -746,6 +819,19 @@ mod tests {
     use rustok_build::DeploymentProfile;
     use rustok_test_utils::db::setup_test_db_with_migrations;
 
+    fn publish_test_host_runtime_context(
+        ctx: &crate::services::server_runtime_context::ServerRuntimeContext,
+        registry: &rustok_core::ModuleRegistry,
+        extensions: &rustok_core::ModuleRuntimeExtensions,
+    ) {
+        let host = extensions.apply_to_host_runtime(
+            rustok_api::HostRuntimeContext::new(ctx.db_clone())
+                .with_shared_value(crate::services::event_bus::transactional_event_bus_from_context(ctx))
+                .with_shared_value(registry.clone()),
+        );
+        ctx.shared_insert(crate::services::host_runtime::SharedHostRuntimeContext(host));
+    }
+
     struct TestModuleWorkRegistration {
         fail: bool,
     }
@@ -813,6 +899,9 @@ mod tests {
             settings.runtime.host_mode = mode;
             let local = settings.runtime.runs_background_workers();
             let ctx = ServerRuntimeContext::new(db.clone(), settings);
+            if local {
+                publish_test_host_runtime_context(&ctx, &registry, &extensions);
+            }
             super::initialize_module_work_runtime(&ctx, &registry, &extensions)
                 .await
                 .unwrap();
@@ -841,7 +930,8 @@ mod tests {
         let mut failing = ModuleWorkRegistrations::default();
         failing.register(Arc::new(TestModuleWorkRegistration { fail: true }));
         extensions.insert(failing);
-        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        publish_test_host_runtime_context(&ctx, &registry, &extensions);
         assert!(
             super::initialize_module_work_runtime(&ctx, &registry, &extensions)
                 .await
@@ -969,17 +1059,14 @@ mod tests {
             db,
             RustokSettings::default(),
         );
+        let registry = rustok_core::ModuleRegistry::new();
         let registration = std::sync::Arc::new(BlockingWorkRegistration::new());
         let mut registrations = rustok_runtime::ModuleWorkRegistrations::default();
         registrations.register(registration.clone());
         let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
         extensions.insert(registrations);
-        (
-            ctx,
-            rustok_core::ModuleRegistry::new(),
-            extensions,
-            registration,
-        )
+        publish_test_host_runtime_context(&ctx, &registry, &extensions);
+        (ctx, registry, extensions, registration)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1393,6 +1480,118 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn native_and_rest_credential_routes_share_original_ip_budget() {
+        use super::*;
+        use axum::{
+            Router,
+            body::Body,
+            extract::ConnectInfo,
+            http::{Method, Request, StatusCode},
+            middleware::from_fn_with_state,
+        };
+        use std::net::SocketAddr;
+        use tower::ServiceExt;
+
+        let mut settings = RustokSettings::default();
+        settings.rate_limit.enabled = true;
+        settings.rate_limit.backend = crate::common::settings::RateLimitBackendKind::Memory;
+        settings.rate_limit.auth_requests_per_minute = 1;
+        settings.rate_limit.auth_burst = 0;
+        settings.rate_limit.requests_per_minute = 10;
+        settings.rate_limit.burst = 0;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let cache = ensure_cache_service(&ctx);
+        let layers = init_rate_limit_layers(&ctx, ctx.settings(), &cache, None)
+            .expect("initialize canonical limiter policies");
+        let app = Router::new()
+            .fallback(|| async { StatusCode::OK })
+            .layer(from_fn_with_state(
+                layers.combined_state,
+                crate::middleware::rate_limit::rate_limit_for_paths,
+            ));
+
+        let request = |method: Method, path: &str, peer: SocketAddr| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            request.extensions_mut().insert(ConnectInfo(peer));
+            request
+        };
+        for (index, path) in [
+            "/api/fn/auth/sign-in",
+            "/api/fn/auth/sign-up",
+            "/api/fn/auth/sign-out",
+            "/api/fn/auth/refresh-token",
+            "/api/fn/auth/accept-invite",
+            "/api/fn/auth/forgot-password",
+            "/api/auth/sessions/revoke-all",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let peer = SocketAddr::from(([192, 0, 2, index as u8 + 1], 12345));
+            let first = app
+                .clone()
+                .oneshot(request(Method::POST, path, peer))
+                .await
+                .unwrap();
+            assert_eq!(first.status(), StatusCode::OK, "{path}");
+            assert_eq!(first.headers()["x-ratelimit-limit"], "1", "{path}");
+
+            let blocked = app
+                .clone()
+                .oneshot(request(
+                    Method::DELETE,
+                    "/api/auth/sessions/550e8400-e29b-41d4-a716-446655440000",
+                    peer,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS, "{path}");
+
+            for unrelated in [
+                "/api/fn/auth/current-user",
+                "/api/fn/auth/sign-in-other",
+                "/api/auth/sessions-other",
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(request(Method::POST, unrelated, peer))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{unrelated}");
+                assert_eq!(response.headers()["x-ratelimit-limit"], "10");
+            }
+        }
+
+        // A direct REST credential attempt must also exhaust the same budget
+        // before a native request reaches its relay.
+        let peer = SocketAddr::from(([192, 0, 2, 100], 12345));
+        assert_eq!(
+            app.clone()
+                .oneshot(request(Method::POST, "/api/auth/login", peer))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            app.oneshot(request(Method::POST, "/api/fn/auth/sign-in", peer))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        let registry = ctx.shared_get::<RateLimitCleanupTaskRegistry>().unwrap();
+        for task in registry.close_and_take_tasks() {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        }
+    }
+
     #[test]
     fn dedicated_oauth_rate_limit_covers_authorization_mutations() {
         for prefix in [
@@ -1477,9 +1676,42 @@ mod tests {
         );
         let auth_config =
             crate::auth::test_auth_config("test-secret-must-be-at-least-32-bytes-long".to_string());
-        let runtime = super::bootstrap_app_runtime(runtime_ctx, auth_config)
+        let runtime = super::bootstrap_app_runtime(runtime_ctx.clone(), auth_config.clone())
             .await
             .expect("registry-only runtime should bootstrap");
+        let extensions = runtime_ctx.module_runtime_extensions();
+        let published_settings = runtime_ctx
+            .shared_get::<super::SharedRustokSettings>()
+            .expect("typed settings published during bootstrap");
+        assert!(std::sync::Arc::ptr_eq(
+            &published_settings.0,
+            &runtime_ctx.settings_arc()
+        ));
+        let error = super::bootstrap_app_runtime(runtime_ctx.clone(), auth_config)
+            .await
+            .err()
+            .expect("repeat runtime bootstrap must be rejected");
+        assert!(error.to_string().contains("fresh runtime context"));
+        assert!(std::sync::Arc::ptr_eq(
+            &extensions,
+            &runtime_ctx.module_runtime_extensions()
+        ));
+        assert!(runtime.graphql_schema.is_none());
+        assert!(!runtime_ctx.shared_contains::<crate::graphql::SharedGraphqlSchema>());
+        assert!(!runtime_ctx.shared_contains::<
+            crate::services::field_definition_cache::FieldDefinitionCacheInvalidationHandle,
+        >());
+        assert!(!runtime_ctx.shared_contains::<
+            crate::services::field_definition_cache::FieldDefinitionCacheGenerationReconciliationHandle,
+        >());
+        assert!(super::init_graphql_schema(&runtime_ctx).is_err());
+        let flex_worker = crate::services::app_lifecycle::runtime_worker_snapshots(&runtime_ctx)
+            .into_iter()
+            .find(|worker| worker.name == "field_definition_cache_generation")
+            .expect("canonical Flex worker inventory entry");
+        assert!(!flex_worker.required);
+        assert!(flex_worker.finished.is_none());
+        crate::services::app_lifecycle::shutdown_runtime_workers(&runtime_ctx).await;
 
         assert_eq!(
             runtime.deployment_surfaces.profile,

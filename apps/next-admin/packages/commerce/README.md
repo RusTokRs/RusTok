@@ -10,5 +10,5 @@ Next.js admin UI package for the `rustok-commerce` module.
   - **Cart Promotions**: Interactive promotion simulator, preview calculation, and direct cart application (`CartPromotionsTemplate`).
   - **Order Changes**: Workflow management for order returns, exchanges, and claim approvals (`OrderChangesTemplate`).
   - **Return Decisions**: Orchestration form for return-only, refund, exchange, and claim resolution paths (`ReturnDecisionsTemplate`).
-- Communicates directly with the RusToK GraphQL API via typed queries and mutations without intermediate server-side proxies.
+- Sends typed queries and mutations through the Next Admin GraphQL gateway, binding each request to the current tenant and expected session.
 - Registers navigation items under the `modulePlugins` group with manager role access guards.

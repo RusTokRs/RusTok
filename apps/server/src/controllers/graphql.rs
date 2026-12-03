@@ -13,7 +13,7 @@ use axum::{
         rejection::JsonRejection,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -29,15 +29,23 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::common::RequestContext;
 use crate::context::{AuthContext, TenantContext};
-use crate::extractors::auth::{
-    OptionalCurrentUser, WebSocketAuthLease, resolve_current_user_from_access_token,
-};
+use crate::extractors::auth::{WebSocketAuthLease, resolve_current_user_from_access_token};
 use crate::graphql::AppSchema;
 use crate::graphql::persisted::is_cataloged_admin_hash;
+use crate::middleware::auth_context::AdmittedHttpRbacScope;
+use crate::middleware::rate_limit::{
+    RateLimitCheckError, RateLimiter, SharedApiRateLimiter, TRUSTED_CLIENT_IP_HEADER,
+    rate_limit_ip_key,
+};
 use crate::middleware::tenant;
-use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+use crate::services::rbac_request_scope::{
+    OwnedRbacRequestScope, RbacRequestScope, ensure_http_graphql_scope_binding,
+    with_owned_rbac_scope, with_rbac_request_scope,
+};
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
+use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
 use rustok_core::ModuleRegistry;
+use rustok_web::CspNonce;
 
 const WS_CLOSE_UNAUTHORIZED: u16 = 4401;
 const WS_AUTHORITY_CHANGED_REASON: &str = "authorization changed; reconnect required";
@@ -51,6 +59,7 @@ const WS_CONNECTION_INIT_TIMEOUT_REASON: &str = "Connection initialisation timeo
 const WS_MAX_ACTIVE_OPERATIONS: usize = 32;
 const WS_MAX_OPERATION_ID_LEN: usize = 128;
 const WS_AUTH_REVALIDATION_INTERVAL: Duration = Duration::from_secs(30);
+const WS_CHANNEL_GENERATION_TIMEOUT: Duration = Duration::from_secs(2);
 const WS_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const WS_CLOSE_DUPLICATE_OPERATION: u16 = 4409;
 const WS_CLOSE_TOO_MANY_OPERATIONS: u16 = 4429;
@@ -58,6 +67,8 @@ const WS_CLOSE_INVALID_OPERATION: u16 = 4400;
 const WS_DUPLICATE_OPERATION_REASON: &str = "Subscriber for this operation id already exists";
 const WS_TOO_MANY_OPERATIONS_REASON: &str = "Too many active GraphQL operations";
 const WS_INVALID_OPERATION_REASON: &str = "Invalid GraphQL operation id";
+const WS_RATE_LIMIT_REASON: &str = "GraphQL operation rate limit exceeded";
+const WS_RATE_LIMIT_UNAVAILABLE_REASON: &str = "GraphQL operation rate limiter unavailable";
 
 /// Normalize canonical RBAC implications for GraphQL policies that inspect an
 /// immutable permission vector directly.
@@ -94,7 +105,9 @@ async fn graphql_handler(
     Extension(schema): Extension<Arc<AppSchema>>,
     tenant_ctx: TenantContext,
     request_context: RequestContext,
-    OptionalCurrentUser(current_user): OptionalCurrentUser,
+    admitted: Option<Extension<AdmittedHttpRbacScope>>,
+    auth: Option<Extension<AuthContextExtension>>,
+    principal: Option<Extension<AuthPrincipalContextExtension>>,
     OptionalChannel(channel): OptionalChannel,
     headers: HeaderMap,
     json_request: Result<Json<async_graphql::Request>, JsonRejection>,
@@ -104,11 +117,29 @@ async fn graphql_handler(
         Err(rejection) => return graphql_json_rejection_response(rejection),
     };
 
+    let admission = match bind_http_graphql_admission(
+        tenant_ctx.id,
+        headers.contains_key(header::AUTHORIZATION),
+        admitted.map(|Extension(value)| value),
+        auth.map(|Extension(value)| value.0),
+        principal.map(|Extension(value)| value.0),
+    ) {
+        Ok(admission) => admission,
+        Err(status) => {
+            return rustok_web::HttpError::new(
+                status,
+                "graphql_authority_unavailable",
+                "GraphQL request authority is unavailable",
+            )
+            .into_response();
+        }
+    };
+
     let p_hash = persisted_query_hash(&req);
     tracing::debug!(
         tenant_id = %tenant_ctx.id,
         locale = %request_context.locale,
-        user_id = ?current_user.as_ref().map(|u| u.user.id),
+        user_id = ?admission.as_ref().map(|(auth, _, _)| auth.user_id),
         persisted_query_hash = ?p_hash,
         "Handling GraphQL HTTP request"
     );
@@ -135,29 +166,39 @@ async fn graphql_handler(
         request = request.data(channel);
     }
 
-    let rbac_scope = current_user.as_ref().map(|current_user| {
-        RbacRequestScope::authenticated(current_user, current_user.access_token_expires_at)
-    });
-
-    if let Some(current_user) = current_user {
-        let principal_context = AuthPrincipalContext::new(current_user.principal_kind);
-        let auth_ctx = AuthContext {
-            user_id: current_user.user.id,
-            session_id: current_user.session_id,
-            tenant_id: current_user.user.tenant_id,
-            permissions: graphql_permissions(current_user.permissions),
-            client_id: current_user.client_id,
-            scopes: current_user.scopes,
-            grant_type: current_user.grant_type,
-        };
-        request = request.data(auth_ctx).data(principal_context);
-        if let Some(scope) = rbac_scope.as_ref() {
-            request = request.data(scope.clone());
-        }
-    }
-
-    let response = with_rbac_request_scope(rbac_scope, schema.execute(request)).await;
+    let response = if let Some((mut auth, principal, scope)) = admission {
+        auth.permissions = graphql_permissions(auth.permissions);
+        request = request.data(auth).data(principal).data(scope);
+        // Keep the original middleware task-local state, including its
+        // terminal invalidation bit and original credential ceiling.
+        schema.execute(request).await
+    } else {
+        with_rbac_request_scope(None, schema.execute(request)).await
+    };
     graphql_http_response(response)
+}
+
+fn bind_http_graphql_admission(
+    tenant_id: uuid::Uuid,
+    presented_credentials: bool,
+    admitted: Option<AdmittedHttpRbacScope>,
+    auth: Option<AuthContext>,
+    principal: Option<AuthPrincipalContext>,
+) -> Result<Option<(AuthContext, AuthPrincipalContext, RbacRequestScope)>, StatusCode> {
+    match (presented_credentials, admitted, auth, principal) {
+        (false, None, None, None) => Ok(None),
+        (true, Some(AdmittedHttpRbacScope(scope)), Some(auth), Some(principal)) => {
+            if auth.tenant_id != tenant_id || scope.tenant_id != tenant_id {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            ensure_http_graphql_scope_binding(&scope, &auth, principal.kind)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            Ok(Some((auth, principal, scope)))
+        }
+        // A bearer without middleware admission, or a partial/injected
+        // context, must never be treated as anonymous or re-authenticated.
+        _ => Err(StatusCode::UNAUTHORIZED),
+    }
 }
 
 fn graphql_json_rejection_message(status: StatusCode) -> &'static str {
@@ -208,11 +249,57 @@ fn persisted_query_hash(req: &async_graphql::Request) -> Option<&str> {
     (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(hash)
 }
 
-async fn graphql_playground() -> impl axum::response::IntoResponse {
+async fn graphql_playground(csp_nonce: Option<Extension<CspNonce>>) -> Response {
+    if crate::common::settings::is_production_security_mode() {
+        return graphql_playground_status_response(StatusCode::NOT_FOUND);
+    }
+
+    let Some(Extension(nonce)) = csp_nonce else {
+        tracing::error!("GraphQL Playground request is missing its CSP nonce");
+        return graphql_playground_status_response(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+
     tracing::debug!("Handling GraphQL playground HTML request");
-    axum::response::Html(async_graphql::http::playground_source(
-        GraphQLPlaygroundConfig::new("/api/graphql").subscription_endpoint("/api/graphql/ws"),
-    ))
+    let source = async_graphql::http::playground_source(
+        GraphQLPlaygroundConfig::new(GRAPHQL_HTTP_PATH).subscription_endpoint(GRAPHQL_WS_PATH),
+    );
+    let Some(html) = nonce_graphql_playground_html(&source, nonce.as_str()) else {
+        tracing::error!(
+            "GraphQL Playground template changed; refusing to serve HTML without a nonce"
+        );
+        return graphql_playground_status_response(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+
+    let mut response = axum::response::Html(html).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn graphql_playground_status_response(status: StatusCode) -> Response {
+    let mut response = status.into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn nonce_graphql_playground_html(source: &str, nonce: &str) -> Option<String> {
+    const INLINE_SCRIPT_TAG: &str = "<script type=\"text/javascript\">";
+
+    // The pinned async-graphql Playground template has one inline bootstrap
+    // script and one external CDN script. Fail closed if an upgrade changes it.
+    if source.matches("<script").count() != 2 || source.matches(INLINE_SCRIPT_TAG).count() != 1 {
+        return None;
+    }
+
+    let nonce_script_tag = format!("<script type=\"text/javascript\" nonce=\"{}\">", nonce);
+    Some(
+        source
+            .replace(INLINE_SCRIPT_TAG, nonce_script_tag.as_str())
+            .replace("//cdn.jsdelivr.net/", "https://cdn.jsdelivr.net/"),
+    )
 }
 
 async fn graphql_schema_sdl(Extension(schema): Extension<Arc<AppSchema>>) -> impl IntoResponse {
@@ -263,8 +350,31 @@ async fn graphql_ws_handler(
     let headers = request.headers().clone();
     let query = request.uri().query().map(str::to_owned);
     let peer_ip = crate::common::peer_ip_from_extensions(request.extensions());
+    // Resolve the limiter before issuing 101. An enabled ingress policy must
+    // not silently disappear because runtime composition omitted its handle.
+    let rate_limiter = runtime_ctx
+        .shared_get::<SharedApiRateLimiter>()
+        .map(|shared| shared.0);
+    if runtime_ctx.settings().rate_limit.enabled && rate_limiter.is_none() {
+        rustok_telemetry::metrics::record_rate_limit_backend_unavailable("api");
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let operation_budget = WsOperationBudget {
+        limiter: rate_limiter,
+        key: rate_limit_ip_key(
+            &headers,
+            peer_ip,
+            &runtime_ctx.settings().runtime.request_trust,
+        ),
+    };
 
-    ws.on_upgrade(move |socket| {
+    let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
+    let Some(admission) = shutdown.admit_websocket() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+
+    ws.on_upgrade(move |socket| async move {
+        let _admission = admission;
         handle_graphql_ws(
             socket,
             schema,
@@ -275,7 +385,9 @@ async fn graphql_ws_handler(
             headers,
             query,
             peer_ip,
+            operation_budget,
         )
+        .await;
     })
 }
 
@@ -289,15 +401,18 @@ async fn handle_graphql_ws(
     headers: HeaderMap,
     query: Option<String>,
     peer_ip: Option<IpAddr>,
+    operation_budget: WsOperationBudget,
 ) {
+    let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
     let (mut sink, mut source) = socket.split();
     let (incoming_tx, incoming_rx) =
         tokio::sync::mpsc::channel::<String>(WS_INCOMING_QUEUE_CAPACITY);
-    let auth_lease = Arc::new(OnceLock::<WebSocketAuthLease>::new());
+    let auth_lease = Arc::new(OnceLock::<WsConnectionLease>::new());
     let connection_init_received = Arc::new(OnceLock::<()>::new());
     let operations = Arc::new(std::sync::Mutex::new(WsOperationTracker::default()));
     let (close_tx, mut close_rx) = tokio::sync::mpsc::channel::<WsCloseReason>(1);
     let _close_tx_keepalive = close_tx.clone();
+    let budget_close_tx = close_tx.clone();
 
     let schema_for_stream = schema.as_ref().clone();
     let runtime_ctx_for_init = runtime_ctx.clone();
@@ -346,11 +461,20 @@ async fn handle_graphql_ws(
                 Err(_) => break,
             };
 
+            // Charge each attempted operation before it reaches the
+            // protocol engine or the bounded admission queue. Reconnecting,
+            // changing operation IDs or cancelling cannot refund a charge.
+            if let Err(reason) = operation_budget.admit(&text).await {
+                let _ = budget_close_tx.try_send(reason);
+                break;
+            }
             if incoming_tx.send(text).await.is_err() {
                 break;
             }
         }
     });
+
+    let _forwarder_guard = WsForwarderAbortGuard(forward_incoming.abort_handle());
 
     // The timeout covers receipt of the init message, not tenant/auth/locale validation after
     // the callback starts. `connection_init_received` is set at callback entry so a slow but
@@ -359,110 +483,135 @@ async fn handle_graphql_ws(
     let mut auth_revalidation = tokio::time::interval(WS_AUTH_REVALIDATION_INTERVAL);
     auth_revalidation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    loop {
-        let scope_before_poll = match auth_lease.get() {
-            Some(lease) => match lease.revalidate(&auth_runtime).await {
-                Ok(scope) => Some(scope),
-                Err(_) => {
-                    close_ws_for_auth_change_observed(&mut sink).await;
+    // Shutdown interrupts pending protocol work just like peer disconnect.
+    let stopping = tokio::select! {
+        biased;
+        _ = shutdown.wait() => true,
+        _ = async {
+            loop {
+                let scope_before_poll = match auth_lease.get() {
+                    Some(lease) => match lease.revalidate(&auth_runtime).await {
+                        Ok(()) => Some(&lease.scope),
+                        Err(_) => {
+                            close_ws_for_auth_change_observed(&mut sink).await;
+                            break;
+                        }
+                    },
+                    None => None,
+                };
+
+                let next_message = tokio::select! {
+                    timed_out = connection_init_timed_out(
+                        connection_init_deadline.as_mut(), &connection_init_received,
+                    ), if auth_lease.get().is_none() && connection_init_received.get().is_none() =>
+                    {
+                        // The init callback may have started while this select was pending.
+                        // Guards are evaluated only when select starts, so check again.
+                        if !timed_out {
+                            continue;
+                        }
+                        close_ws_observed(
+                            &mut sink,
+                            WS_CONNECTION_INIT_TIMEOUT_CLOSE,
+                            WS_CONNECTION_INIT_TIMEOUT_REASON,
+                        )
+                        .await;
+                        break;
+                    }
+                    _ = async {
+                        if let Some(lease) = auth_lease.get() {
+                            tokio::time::sleep(lease.remaining()).await;
+                        }
+                    }, if auth_lease.get().is_some() => {
+                        close_ws_for_auth_change_observed(&mut sink).await;
+                        break;
+                    }
+                    reason = close_rx.recv() => {
+                        if let Some(reason) = reason {
+                            close_ws_observed(&mut sink, reason.code, reason.message).await;
+                        }
+                        break;
+                    }
+                    _ = auth_revalidation.tick(), if auth_lease.get().is_some() => {
+                        if let Some(lease) = auth_lease.get()
+                            && lease.revalidate(&auth_runtime).await.is_err()
+                        {
+                            close_ws_for_auth_change_observed(&mut sink).await;
+                            break;
+                        }
+                        continue;
+                    }
+                    message = with_owned_rbac_scope(scope_before_poll, graphql_stream.next()) => message,
+                };
+                // Admission may reject an input while the protocol engine also has a
+                // ready output. Prioritize the close over that output.
+                if let Ok(reason) = close_rx.try_recv() {
+                    close_ws_observed(&mut sink, reason.code, reason.message).await;
                     break;
                 }
-            },
-            None => None,
-        };
+                let Some(message) = next_message else {
+                    break;
+                };
 
-        let next_message = tokio::select! {
-            timed_out = connection_init_timed_out(
-                connection_init_deadline.as_mut(), &connection_init_received,
-            ), if auth_lease.get().is_none() && connection_init_received.get().is_none() =>
-            {
-                // The init callback may have started while this select was pending.
-                // Guards are evaluated only when select starts, so check again.
-                if !timed_out {
-                    continue;
-                }
-                close_ws_observed(
-                    &mut sink,
-                    WS_CONNECTION_INIT_TIMEOUT_CLOSE,
-                    WS_CONNECTION_INIT_TIMEOUT_REASON,
-                )
-                .await;
-                break;
-            }
-            _ = async {
-                if let Some(lease) = auth_lease.get() {
-                    tokio::time::sleep(lease.remaining()).await;
-                }
-            }, if auth_lease.get().is_some() => {
-                close_ws_for_auth_change_observed(&mut sink).await;
-                break;
-            }
-            reason = close_rx.recv() => {
-                if let Some(reason) = reason {
-                    close_ws_observed(&mut sink, reason.code, reason.message).await;
-                }
-                break;
-            }
-            _ = auth_revalidation.tick(), if auth_lease.get().is_some() => {
                 if let Some(lease) = auth_lease.get()
                     && lease.revalidate(&auth_runtime).await.is_err()
                 {
                     close_ws_for_auth_change_observed(&mut sink).await;
                     break;
                 }
-                continue;
-            }
-            message = with_rbac_request_scope(scope_before_poll, graphql_stream.next()) => message,
-        };
-        // Admission may reject an input while the protocol engine also has a
-        // ready output. Prioritize the close over that output.
-        if let Ok(reason) = close_rx.try_recv() {
-            close_ws_observed(&mut sink, reason.code, reason.message).await;
-            break;
-        }
-        let Some(message) = next_message else {
-            break;
-        };
 
-        if let Some(lease) = auth_lease.get()
-            && lease.revalidate(&auth_runtime).await.is_err()
-        {
-            close_ws_for_auth_change_observed(&mut sink).await;
-            break;
-        }
+                let message = match message {
+                    WsMessage::Text(text) => {
+                        if !ws_should_forward_text(
+                            protocol,
+                            &text,
+                            &mut operations
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        ) {
+                            continue;
+                        }
+                        Message::Text(text.into())
+                    }
+                    WsMessage::Close(code, reason) => Message::Close(Some(CloseFrame {
+                        code,
+                        reason: reason.into(),
+                    })),
+                };
 
-        let message = match message {
-            WsMessage::Text(text) => {
-                if !ws_should_forward_text(
-                    protocol,
-                    &text,
-                    &mut operations
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                ) {
-                    continue;
+                if let Some(lease) = auth_lease.get()
+                    && lease.ensure_local_authority(&auth_runtime).is_err()
+                {
+                    close_ws_for_auth_change_observed(&mut sink).await;
+                    break;
                 }
-                Message::Text(text.into())
+                let remaining = auth_lease.get().map(WsConnectionLease::remaining);
+                if !send_ws_message(&mut sink, message, remaining).await {
+                    break;
+                }
             }
-            WsMessage::Close(code, reason) => Message::Close(Some(CloseFrame {
-                code,
-                reason: reason.into(),
-            })),
-        };
-
-        if let Some(lease) = auth_lease.get()
-            && lease.ensure_local_authority(&auth_runtime).is_err()
-        {
-            close_ws_for_auth_change_observed(&mut sink).await;
-            break;
-        }
-        let remaining = auth_lease.get().map(WebSocketAuthLease::remaining);
-        if !send_ws_message(&mut sink, message, remaining).await {
-            break;
-        }
+        } => false,
+    };
+    // Close admission immediately, before potentially slow close-frame
+    // delivery or inbound-task cleanup. Captures share this validity state.
+    if let Some(lease) = auth_lease.get() {
+        lease.scope.invalidate();
+    }
+    drop(graphql_stream);
+    if stopping {
+        close_ws_observed(&mut sink, 1001, "server shutting down").await;
     }
 
     abort_and_join_incoming_forwarder(forward_incoming).await;
+}
+
+/// Cancellation or unwind must not detach the connection's inbound task.
+struct WsForwarderAbortGuard(tokio::task::AbortHandle);
+
+impl Drop for WsForwarderAbortGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 async fn abort_and_join_incoming_forwarder(task: tokio::task::JoinHandle<()>) {
@@ -577,6 +726,54 @@ where
 struct WsCloseReason {
     code: u16,
     message: &'static str,
+}
+
+/// The upgrade spends the Auth IP budget; subsequent operation starts
+/// spend the shared API IP-only budget. Do not partition the connection
+/// budget by selectors or credentials embedded in protocol messages.
+struct WsOperationBudget {
+    limiter: Option<Arc<RateLimiter>>,
+    key: String,
+}
+
+impl WsOperationBudget {
+    async fn admit(&self, text: &str) -> Result<(), WsCloseReason> {
+        let Some(limiter) = self.limiter.as_ref() else {
+            return Ok(());
+        };
+        if !limiter.enabled() {
+            return Ok(());
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+            // The protocol engine owns malformed-message handling.
+            return Ok(());
+        };
+        if !matches!(
+            value.get("type").and_then(serde_json::Value::as_str),
+            Some("start" | "subscribe")
+        ) {
+            return Ok(());
+        }
+        match limiter.check_rate_limit(&self.key).await {
+            Ok(_) => Ok(()),
+            Err(RateLimitCheckError::Exceeded(_)) => {
+                rustok_telemetry::metrics::record_rate_limit_exceeded(limiter.namespace());
+                Err(WsCloseReason {
+                    code: WS_CLOSE_TOO_MANY_OPERATIONS,
+                    message: WS_RATE_LIMIT_REASON,
+                })
+            }
+            Err(RateLimitCheckError::BackendUnavailable(_)) => {
+                rustok_telemetry::metrics::record_rate_limit_backend_unavailable(
+                    limiter.namespace(),
+                );
+                Err(WsCloseReason {
+                    code: 1011,
+                    message: WS_RATE_LIMIT_UNAVAILABLE_REASON,
+                })
+            }
+        }
+    }
 }
 
 /// Admits operations only as the protocol engine consumes the bounded input
@@ -748,6 +945,107 @@ fn ws_server_terminal_id(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Keep authorization and the durable channel snapshot in one publication.
+struct WsConnectionLease {
+    auth: WebSocketAuthLease,
+    channel_generation: u64,
+    scope: OwnedRbacRequestScope,
+}
+
+impl WsConnectionLease {
+    fn remaining(&self) -> Duration {
+        if self.scope.is_valid() {
+            self.auth.remaining()
+        } else {
+            Duration::ZERO
+        }
+    }
+
+    fn ensure_local_authority(&self, auth_runtime: &ServerAuthRuntime) -> Result<(), ()> {
+        if !self.scope.is_valid()
+            || self.auth.ensure_local_authority(auth_runtime).is_err()
+            || !self.scope.is_valid()
+        {
+            self.scope.invalidate();
+            return Err(());
+        }
+        Ok(())
+    }
+
+    async fn revalidate(&self, auth_runtime: &ServerAuthRuntime) -> Result<(), ()> {
+        let result = async {
+            if !self.scope.is_valid() {
+                return Err(());
+            }
+            let observed = self.auth.revalidate(auth_runtime).await.map_err(|_| ())?;
+            if !self.scope.matches_valid(&observed) {
+                return Err(());
+            }
+            require_ws_channel_generation(
+                auth_runtime.runtime_ctx().db(),
+                self.channel_generation,
+                self.remaining(),
+            )
+            .await?;
+            // A slow generation lookup cannot extend the credential lifetime
+            // or revive locally revoked authority.
+            self.ensure_local_authority(auth_runtime)
+        }
+        .await;
+        if result.is_err() {
+            self.scope.invalidate();
+        }
+        result
+    }
+}
+
+async fn require_ws_channel_generation(
+    db: &sea_orm::DatabaseConnection,
+    expected: u64,
+    remaining: Duration,
+) -> Result<(), ()> {
+    let budget = remaining.min(WS_CHANNEL_GENERATION_TIMEOUT);
+    if budget.is_zero() {
+        return Err(());
+    }
+    let generation = tokio::time::timeout(
+        budget,
+        rustok_channel::read_resolution_invalidation_generation(db),
+    )
+    .await
+    .map_err(|_| ())?
+    .map_err(|_| ())?;
+    if generation != expected {
+        return Err(());
+    }
+    Ok(())
+}
+
+/// Build the minimal request-header context consumed by GraphQL security extensions.
+///
+/// HTTP GraphQL requests carry the ingress header map. WebSocket operations do not,
+/// so preserve only the client IP resolved by the same trusted-proxy policy used by
+/// the WebSocket operation budget. Never copy raw handshake headers (credentials,
+/// cookies or retry proofs) into every operation's GraphQL context.
+fn auth_graphql_rate_limit_headers(rate_limit_key: &str) -> HeaderMap {
+    let Some(raw_ip) = rate_limit_key.strip_prefix("ip:") else {
+        return HeaderMap::new();
+    };
+    if raw_ip == "unknown" {
+        return HeaderMap::new();
+    }
+    let Ok(ip) = raw_ip.parse::<IpAddr>() else {
+        return HeaderMap::new();
+    };
+    let Ok(value) = HeaderValue::try_from(ip.to_string()) else {
+        return HeaderMap::new();
+    };
+
+    let mut headers = HeaderMap::new();
+    headers.insert(HeaderName::from_static(TRUSTED_CLIENT_IP_HEADER), value);
+    headers
+}
+
 async fn build_ws_connection_data(
     runtime_ctx: ServerRuntimeContext,
     auth_runtime: ServerAuthRuntime,
@@ -755,7 +1053,7 @@ async fn build_ws_connection_data(
     headers: HeaderMap,
     query: Option<String>,
     peer_ip: Option<IpAddr>,
-    auth_lease: Arc<OnceLock<WebSocketAuthLease>>,
+    auth_lease: Arc<OnceLock<WsConnectionLease>>,
     payload: serde_json::Value,
 ) -> async_graphql::Result<Data> {
     let payload: GraphqlWsInitPayload = serde_json::from_value(payload)
@@ -804,13 +1102,17 @@ async fn build_ws_connection_data(
             async_graphql::Error::new("Channel resolution failed")
         }
     })?;
-    let channel =
-        crate::middleware::channel::resolve_channel_context_for_facts(&runtime_ctx, channel_facts)
+    let (channel, channel_generation) =
+        crate::middleware::channel::resolve_durable_channel_context(&runtime_ctx, channel_facts)
             .await
             .map_err(|_| async_graphql::Error::new("Channel resolution failed"))?;
     ensure_ws_channel_tenant(channel.as_ref(), tenant_ctx.id)?;
 
-    let lease = WebSocketAuthLease::new(access_token, &current_user);
+    let lease = WsConnectionLease {
+        auth: WebSocketAuthLease::new(access_token, &current_user),
+        channel_generation,
+        scope: OwnedRbacRequestScope::new(request_scope.clone()),
+    };
     lease
         .ensure_local_authority(&auth_runtime)
         .map_err(|_| async_graphql::Error::new("WebSocket credential is no longer admissible"))?;
@@ -840,6 +1142,12 @@ async fn build_ws_connection_data(
         correlation_id: uuid::Uuid::new_v4().to_string(),
     };
     let mut data = Data::default();
+    let auth_rate_limit_key = rate_limit_ip_key(
+        &headers,
+        peer_ip,
+        &runtime_ctx.settings().runtime.request_trust,
+    );
+    data.insert(auth_graphql_rate_limit_headers(&auth_rate_limit_key));
     data.insert(runtime_ctx.db_clone());
     data.insert(runtime_ctx);
     data.insert(registry);
@@ -946,6 +1254,7 @@ async fn resolve_ws_locale(
 }
 
 const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
+const GRAPHQL_WS_PATH: &str = "/api/graphql/ws";
 
 pub fn router() -> crate::routes::ServerRouter {
     axum::Router::new()
@@ -960,21 +1269,157 @@ pub fn router() -> crate::routes::ServerRouter {
 #[cfg(test)]
 mod tests {
     use super::{
-        GRAPHQL_HTTP_PATH, WS_CONNECTION_INIT_TIMEOUT, WS_CONNECTION_INIT_TIMEOUT_CLOSE,
-        WS_CONNECTION_INIT_TIMEOUT_REASON, WS_INCOMING_QUEUE_CAPACITY, WS_MAX_FRAME_SIZE,
-        WS_MAX_MESSAGE_SIZE, graphql_http_response, graphql_permissions,
+        CspNonce, GRAPHQL_HTTP_PATH, GraphQLPlaygroundConfig, WS_CONNECTION_INIT_TIMEOUT,
+        WS_CONNECTION_INIT_TIMEOUT_CLOSE, WS_CONNECTION_INIT_TIMEOUT_REASON,
+        WS_INCOMING_QUEUE_CAPACITY, WS_MAX_FRAME_SIZE, WS_MAX_MESSAGE_SIZE, graphql_http_response,
+        graphql_permissions, graphql_playground, nonce_graphql_playground_html,
     };
     use crate::{
-        common::settings::RustokSettings, middleware::tenant,
+        common::settings::{RequestTrustSettings, RustokSettings}, middleware::tenant,
         services::server_runtime_context::ServerRuntimeContext,
     };
     use async_graphql::http::WebSocketProtocols;
-    use axum::http::{HeaderMap, StatusCode, header};
+    use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+    use std::net::IpAddr;
     use rustok_api::{Permission, Resource};
     use rustok_cache::CacheService;
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use sea_orm::{ActiveModelTrait, Set};
     use serial_test::serial;
+
+    #[test]
+    fn websocket_auth_rate_limit_context_uses_only_the_resolved_client_ip() {
+        let mut handshake_headers = HeaderMap::new();
+        // A caller-supplied copy of the internal header must not become authority.
+        handshake_headers.insert(
+            super::TRUSTED_CLIENT_IP_HEADER,
+            HeaderValue::from_static("198.51.100.66"),
+        );
+        let rate_limit_key = super::rate_limit_ip_key(
+            &handshake_headers,
+            Some(IpAddr::from([203, 0, 113, 7])),
+            &RequestTrustSettings::default(),
+        );
+
+        let auth_headers = super::auth_graphql_rate_limit_headers(&rate_limit_key);
+        assert_eq!(auth_headers.len(), 1);
+        assert_eq!(
+            auth_headers
+                .get(super::TRUSTED_CLIENT_IP_HEADER)
+                .and_then(|value| value.to_str().ok()),
+            Some("203.0.113.7")
+        );
+        assert!(
+            super::auth_graphql_rate_limit_headers("ip:unknown").is_empty(),
+            "an unresolved client identity must retain the explicit unknown bucket"
+        );
+    }
+
+    #[test]
+    fn graphql_http_admission_rejects_missing_or_partial_authority() {
+        let tenant = uuid::Uuid::new_v4();
+        let auth = super::AuthContext {
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            tenant_id: tenant,
+            permissions: vec![Permission::USERS_READ],
+            client_id: None,
+            scopes: vec![],
+            grant_type: "direct".into(),
+        };
+        let principal = super::AuthPrincipalContext::new(rustok_api::AuthPrincipalKind::DirectUser);
+        assert!(
+            super::bind_http_graphql_admission(tenant, false, None, None, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            super::bind_http_graphql_admission(tenant, true, None, None, None).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            super::bind_http_graphql_admission(
+                tenant,
+                false,
+                None,
+                Some(auth.clone()),
+                Some(principal),
+            )
+            .unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        let scope = super::RbacRequestScope::new(
+            tenant,
+            auth.user_id,
+            auth.permissions.clone(),
+            rustok_core::UserRole::Admin,
+        );
+        assert_eq!(
+            super::bind_http_graphql_admission(
+                uuid::Uuid::new_v4(),
+                true,
+                Some(super::AdmittedHttpRbacScope(scope)),
+                Some(auth),
+                Some(principal),
+            )
+            .unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn graphql_playground_html_nonces_inline_bootstrap_and_uses_https_cdn() {
+        let source = async_graphql::http::playground_source(
+            GraphQLPlaygroundConfig::new(GRAPHQL_HTTP_PATH)
+                .subscription_endpoint("/api/graphql/ws"),
+        );
+        let html = nonce_graphql_playground_html(&source, "test-nonce")
+            .expect("known async-graphql Playground template");
+
+        assert_eq!(
+            html.matches("<script type=\"text/javascript\" nonce=\"test-nonce\">")
+                .count(),
+            1
+        );
+        assert!(!html.contains("<script type=\"text/javascript\">"));
+        assert!(!html.contains("//cdn.jsdelivr.net/"));
+        assert!(html.contains("https://cdn.jsdelivr.net/"));
+        assert!(html.contains("https://fonts.googleapis.com"));
+    }
+
+    #[test]
+    fn graphql_playground_template_changes_fail_closed() {
+        assert!(nonce_graphql_playground_html("<html></html>", "test-nonce").is_none());
+    }
+
+    #[tokio::test]
+    async fn graphql_playground_is_dev_only_no_store_and_requires_nonce() {
+        if crate::common::settings::is_production_security_mode() {
+            let response = graphql_playground(None).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::CACHE_CONTROL)
+                    .and_then(|value| value.to_str().ok()),
+                Some("no-store")
+            );
+            return;
+        }
+
+        let missing_nonce = graphql_playground(None).await;
+        assert_eq!(missing_nonce.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let response = graphql_playground(Some(axum::Extension(CspNonce::generate()))).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("no-store")
+        );
+    }
 
     #[test]
     fn persisted_query_telemetry_accepts_only_sha256_hex_identifiers() {
@@ -1019,6 +1464,115 @@ mod tests {
                 .all(|protocol| protocol.parse::<WebSocketProtocols>().is_ok()),
             "all advertised GraphQL websocket protocols must be parseable"
         );
+    }
+
+    #[tokio::test]
+    async fn websocket_generation_revalidation_rejects_drift_and_missing_authority() {
+        use sea_orm::ConnectionTrait;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE channel_resolution_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL)",
+        ).await.unwrap();
+        db.execute_unprepared(
+            "INSERT INTO channel_resolution_invalidation_state (scope, generation) VALUES ('resolution', 7)",
+        ).await.unwrap();
+        let budget = std::time::Duration::from_secs(2);
+        assert!(
+            super::require_ws_channel_generation(&db, 7, budget)
+                .await
+                .is_ok()
+        );
+        assert!(
+            super::require_ws_channel_generation(&db, 7, std::time::Duration::ZERO)
+                .await
+                .is_err()
+        );
+        db.execute_unprepared("UPDATE channel_resolution_invalidation_state SET generation = 9")
+            .await
+            .unwrap();
+        assert!(
+            super::require_ws_channel_generation(&db, 7, budget)
+                .await
+                .is_err()
+        );
+        assert!(
+            super::require_ws_channel_generation(&db, 9, budget)
+                .await
+                .is_ok()
+        );
+        db.execute_unprepared("DELETE FROM channel_resolution_invalidation_state")
+            .await
+            .unwrap();
+        assert!(
+            super::require_ws_channel_generation(&db, 9, budget)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn websocket_operations_share_ip_budget_across_connections_and_protocols() {
+        use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter};
+        use std::sync::Arc;
+        let limiter = Arc::new(RateLimiter::new_with_namespace(
+            RateLimitConfig::new(3, 60),
+            "api",
+        ));
+        let key = "ip:192.0.2.1".to_string();
+        let first = super::WsOperationBudget {
+            limiter: Some(limiter.clone()),
+            key: key.clone(),
+        };
+        let second = super::WsOperationBudget {
+            limiter: Some(limiter.clone()),
+            key: key.clone(),
+        };
+
+        // One ordinary IP-only HTTP API request consumes the same counter.
+        limiter.check_rate_limit(&key).await.unwrap();
+        first
+            .admit(r#"{"type":"subscribe","id":"a"}"#)
+            .await
+            .unwrap();
+        first
+            .admit(r#"{"type":"complete","id":"a"}"#)
+            .await
+            .unwrap();
+        second.admit(r#"{"type":"start","id":"b"}"#).await.unwrap();
+        let denied = second
+            .admit(r#"{"type":"subscribe","id":"c"}"#)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, super::WS_CLOSE_TOO_MANY_OPERATIONS);
+        assert_eq!(denied.message, super::WS_RATE_LIMIT_REASON);
+        first.admit(r#"{"type":"stop","id":"b"}"#).await.unwrap();
+        first.admit(r#"{"type":"ping"}"#).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn websocket_operation_budget_ignores_spoofed_identity_and_honors_disabled_policy() {
+        use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter, rate_limit_ip_key};
+        use std::sync::Arc;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-rustok-trusted-client-ip", "203.0.113.1".parse().unwrap());
+        headers.insert("x-forwarded-for", "203.0.113.2".parse().unwrap());
+        let key = rate_limit_ip_key(
+            &headers,
+            Some("192.0.2.1".parse().unwrap()),
+            &Default::default(),
+        );
+        assert_eq!(key, "ip:192.0.2.1");
+        let budget = super::WsOperationBudget {
+            limiter: Some(Arc::new(RateLimiter::new_with_namespace(
+                RateLimitConfig::disabled(),
+                "api",
+            ))),
+            key,
+        };
+        for _ in 0..4 {
+            budget.admit(r#"{"type":"start","id":"a"}"#).await.unwrap();
+        }
     }
 
     #[test]
@@ -1959,14 +2513,33 @@ mod incoming_forwarder_shutdown_tests {
     async fn aborting_incoming_forwarder_waits_for_task_drop() {
         let dropped = Arc::new(AtomicBool::new(false));
         let task_dropped = Arc::clone(&dropped);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _drop_signal = SetOnDrop(task_dropped);
+            started_tx.send(()).expect("forwarder started");
             std::future::pending::<()>().await;
         });
+        started_rx.await.expect("forwarder was polled");
 
         super::abort_and_join_incoming_forwarder(task).await;
 
         assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn dropping_connection_guard_aborts_incoming_forwarder() {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            started_tx.send(()).expect("forwarder started");
+            std::future::pending::<()>().await;
+        });
+        started_rx.await.expect("forwarder was polled");
+        drop(super::WsForwarderAbortGuard(task.abort_handle()));
+        let error = tokio::time::timeout(std::time::Duration::from_secs(1), task)
+            .await
+            .expect("forwarder stopped")
+            .expect_err("forwarder was aborted");
+        assert!(error.is_cancelled());
     }
 
     #[test]

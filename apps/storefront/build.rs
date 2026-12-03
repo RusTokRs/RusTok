@@ -79,7 +79,7 @@ struct StorefrontUiEntry {
     slug: String,
     crate_ident: String,
     component_name: String,
-    slot: StorefrontSlot,
+    slot: Option<StorefrontSlot>,
     route_segment: String,
     page_title: String,
     full_width: bool,
@@ -228,7 +228,11 @@ fn generate_storefront_module_codegen() -> Result<(), Box<dyn Error>> {
             slug: slug.clone(),
             crate_ident: leptos_crate.replace('-', "_"),
             component_name: format!("{}View", pascal_case(&slug)),
-            slot: storefront_slot_from_manifest(storefront_ui.slot.as_deref())?,
+            slot: storefront_ui
+                .slot
+                .as_deref()
+                .map(|slot| storefront_slot_from_manifest(Some(slot)))
+                .transpose()?,
             route_segment: storefront_ui.route_segment.unwrap_or_else(|| slug.clone()),
             page_title: storefront_ui.page_title.unwrap_or(name),
             full_width: storefront_ui.full_width.unwrap_or(false),
@@ -305,15 +309,17 @@ fn render_storefront_codegen(entries: &[StorefrontUiEntry]) -> String {
     out.push_str("use crate::modules::{register_component, register_page, StorefrontComponentRegistration, StorefrontPageRegistration, StorefrontSlot};\n\n");
     out.push_str("pub fn register_generated_components() {\n");
     for (index, entry) in entries.iter().enumerate() {
-        out.push_str(&format!(
+        if let Some(slot) = entry.slot {
+            out.push_str(&format!(
             "    register_component(StorefrontComponentRegistration {{ id: \"{slug}-slot\", module_slug: Some(\"{slug}\"), slot: {slot_expr}, order: {order}, render: {fn_name} }});\n",
             slug = entry.slug,
-            slot_expr = storefront_slot_expr(entry.slot),
+            slot_expr = storefront_slot_expr(slot),
             order = 100 + index,
             fn_name = storefront_render_fn_name(&entry.slug),
         ));
+        }
         out.push_str(&format!(
-            "    register_page(StorefrontPageRegistration {{ module_slug: \"{slug}\", route_segment: \"{route_segment}\", title: \"{title}\", full_width: {full_width}, render: {fn_name} }});\n",
+            "    register_page(StorefrontPageRegistration {{ module_slug: \"{slug}\", route_segment: \"{route_segment}\", title: {title:?}, full_width: {full_width}, render: {fn_name} }});\n",
             slug = entry.slug,
             route_segment = entry.route_segment,
             title = entry.page_title,

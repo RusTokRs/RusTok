@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use rustok_core::generate_id;
-use rustok_payment::entities::provider_event;
+use rustok_payment::PaymentProviderEventSnapshot;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, sea_query::Expr,
@@ -55,7 +55,7 @@ impl MarketplaceReversalAdaptationFailureJournal {
 
     pub async fn record_failure(
         &self,
-        event: &provider_event::Model,
+        event: &PaymentProviderEventSnapshot,
         error_code: impl Into<String>,
         error_message: impl Into<String>,
         retryable: bool,

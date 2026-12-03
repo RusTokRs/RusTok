@@ -56,6 +56,7 @@ pub struct UpdateEventDeliveryConfigurationPayload {
 pub struct IggyConnectorConfigurationPayload {
     pub active_mode: String,
     pub desired_mode: String,
+    pub bundled_supported: bool,
     pub bundled_available: bool,
     pub external_addresses: Vec<String>,
     pub external_username: String,
@@ -74,6 +75,7 @@ impl From<IggyConnectorConfigurationSnapshot> for IggyConnectorConfigurationPayl
         Self {
             active_mode: value.active_mode,
             desired_mode: value.desired_mode,
+            bundled_supported: value.bundled_supported,
             bundled_available: value.bundled_available,
             external_addresses: value.external_addresses,
             external_username: value.external_username,

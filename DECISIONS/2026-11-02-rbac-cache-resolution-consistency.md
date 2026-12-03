@@ -35,9 +35,10 @@ are derived state. `apps/server` owns its cache adapter and transport mapping.
 ### Allowed states
 
 A cache hit validated against a coherent persisted relation observation and
-a still-current local token, or a relation read accepted by the adapter's
-conditional publication, can be returned. Store failure or exhausted generation
-checks produce an error.
+a still-current local token, or a relation read accepted by conditional
+publication and subsequently confirmed against persisted authority with a
+still-current local token, can be returned. Store failure or exhausted
+validation attempts produce an error.
 The nil-identity fast path retains its existing empty-denial behavior.
 
 ### Forbidden states
@@ -67,21 +68,36 @@ DML, or make a previously admitted request snapshot current.
 
 The production Moka adapter retains an immutable pair of normalized grants
 and the owner static actor revision, in addition to its local epoch token.
-On a miss, sample the revision before the grant read and check it again after
-conditional publication, then recheck the local epoch. A change retries the
+On a miss, sample the revision before the grant read and validate both the
+original grant set and revision coherently after conditional publication, then
+recheck the local epoch. Equal counters with different grants (for example,
+a database replacement) reject the attempt. A change retries the
 entire bounded attempt; a failed DB observation propagates as a store error.
 An entry from an unconfirmed attempt remains only a candidate: subsequent
 hits must validate both its exact persisted vocabulary and revision.
 
-Bound hits compare both using one SQL statement and the shared owner revision
-decoder. Equal grants after membership/grant ABA are a miss. Unknown subjects
-and legacy cache entries have no reusable revision and retain exact validation.
+Bound hits and fills compare both using one SQL statement and the shared owner
+revision decoder. If raw vocabulary differs but the revision matches, a second
+single-statement observation compares typed grants and the same revision using
+the canonical parser; a change in representation alone is not a grant change. Equal grants after membership/grant ABA are a miss. Unknown subjects have no reusable revision. In an opted-in cache, an unbound
+nonempty candidate is a miss even when the exact grant set would match; an
+unbound empty hit requires absent subject evidence and exact empty-grant
+validation in one coherent owner observation. The same proof is mandatory
+after publishing an empty unbound fill. Separate observations cannot establish
+that the subject was absent when the grant graph was read; stores without a
+coherent absence implementation must reject the candidate. Non-opted-in
+adapters retain legacy exact validation.
 In a revision-aware fill, a missing subject revision cannot witness nonempty
 grants: subject creation/deletion or tenant movement may occur between two
 absent observations. Retry before publishing any such contradictory read;
 exhaustion remains an unavailable error. Stable absence can publish empty
-grants. Legacy adapters that do not opt in retain the existing contract. Include
-revision heap allocation in the bounded Moka entry weight.
+grants. Adapters that do not opt in confirm exact typed grant-set equivalence
+after conditional publication, then recheck the local token. An accepted
+cache fill alone cannot witness persisted authority. Raw spelling mismatches
+also fall back to a coherent typed read on the unbound path. Default cache
+tokens still cannot detect local invalidation or grant-equivalent ABA; the
+fresh observation is not a later commit-time fence. Include revision heap
+allocation in the bounded Moka entry weight.
 
 Do not replace exact-set validation with revision equality alone: privileged
 restore/replacement of the underlying database can reproduce counters with
@@ -94,8 +110,8 @@ misses incur two revision observations. Source regressions are unrun.
 No schema or persistence migration is required. The generation comparison is a
 local cache check, not a database transaction or a fleet-wide fence. The
 SeaORM hit check compares raw vocabulary pairs by symmetric set difference;
-different spellings fall back to the typed reader. Each hit requires one
-database statement, and a mismatch incurs a fresh typed read. Existing bounded
+different spellings fall back to the typed reader. Canonical hits require one
+database statement; a raw mismatch may require a second coherent typed read. Existing bounded
 retries remain; a failed attempt's relation read is discarded.
 
 ## Context dimensions

@@ -8,6 +8,7 @@
 //! deployment); cross-origin API bases cannot persist the cookie and
 //! should use the SSR (native) transport instead.
 
+use rustok_graphql::TENANT_HEADER;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -104,8 +105,18 @@ fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, Au
     Ok(endpoint)
 }
 
-static HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
-    std::sync::LazyLock::new(reqwest::Client::new);
+// Native reqwest follows redirects by default, including credential-bearing
+// POST bodies on 307/308. Reject redirects before forwarding anything.
+#[cfg(not(target_arch = "wasm32"))]
+static HTTP_CLIENT: std::sync::LazyLock<Result<reqwest::Client, reqwest::Error>> =
+    std::sync::LazyLock::new(|| reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build());
+
+#[cfg(not(target_arch = "wasm32"))]
+fn http_client() -> Result<&'static reqwest::Client, AuthError> {
+    HTTP_CLIENT.as_ref().map_err(|_| AuthError::Network)
+}
 
 async fn post_session(
     path: &str,
@@ -136,10 +147,10 @@ async fn request_session<T: serde::de::DeserializeOwned>(
     is_login: bool,
     expected_session_id: Option<&str>,
 ) -> Result<T, AuthError> {
-    let mut request = HTTP_CLIENT
+    let mut request = http_client()?
         .post(endpoint.clone())
         .timeout(std::time::Duration::from_secs(10))
-        .header("X-Tenant-ID", tenant);
+        .header(TENANT_HEADER, tenant);
     if session_request {
         request = request.header("x-rustok-session-request", "1");
     }
@@ -150,7 +161,7 @@ async fn request_session<T: serde::de::DeserializeOwned>(
         request = request.json(&body);
     }
     let response = request.send().await.map_err(|_| AuthError::Network)?;
-    if response.url() != &endpoint {
+    if response.status().is_redirection() || response.url() != &endpoint {
         return Err(AuthError::Network);
     }
     if !response.status().is_success() {
@@ -173,7 +184,7 @@ async fn request_session<T: serde::de::DeserializeOwned>(
     let window = web_sys::window().ok_or(AuthError::Network)?;
     let headers = web_sys::Headers::new().map_err(|_| AuthError::Network)?;
     headers
-        .set("X-Tenant-ID", tenant)
+        .set(TENANT_HEADER, tenant)
         .map_err(|_| AuthError::Network)?;
     if session_request {
         headers
@@ -230,7 +241,7 @@ pub(super) async fn sign_in_cookie(
         "/api/auth/session/login",
         &tenant,
         Some(json!({ "email": email, "password": password })),
-        false,
+        true,
         true,
         None,
     )
@@ -248,7 +259,7 @@ pub(super) async fn sign_up_cookie(
         "/api/auth/session/register",
         &tenant,
         Some(json!({ "email": email, "password": password, "name": name })),
-        false,
+        true,
         false,
         None,
     )
@@ -308,24 +319,29 @@ pub(super) async fn accept_invite_direct(
     name: Option<String>,
     tenant: String,
 ) -> Result<String, AuthError> {
-    let response = HTTP_CLIENT
-        .post(format!("{}/api/auth/invite/accept", get_api_url()))
-        .header("X-Tenant-ID", tenant)
-        .json(&json!({
+    let endpoint = reqwest::Url::parse(&format!(
+        "{}/api/auth/invite/accept", get_api_url().trim_end_matches('/')
+    )).map_err(|_| AuthError::Network)?;
+    if !matches!(endpoint.scheme(), "http" | "https")
+        || !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+        || !endpoint.path().ends_with("/api/auth/invite/accept")
+    {
+        return Err(AuthError::Network);
+    }
+    // Use the same nonredirecting transport as session requests. On wasm
+    // this also enforces SameOrigin and rejects redirects before forwarding.
+    let payload: AcceptInviteResponse = request_session(
+        endpoint, &tenant,
+        Some(json!({
             "token": invite_token,
             "password": password,
             "name": name,
-        }))
-        .send()
-        .await
-        .map_err(|_| AuthError::Network)?;
-    if !response.status().is_success() {
-        return Err(AuthError::from_status(response.status().as_u16(), false));
-    }
-    let payload = response
-        .json::<AcceptInviteResponse>()
-        .await
-        .map_err(|_| AuthError::Network)?;
+        })),
+        false, false, None,
+    ).await?;
     Ok(payload.email)
 }
 
@@ -398,7 +414,7 @@ mod tests {
         assert_eq!(sign_out_cookie_at(&url, "shop".into(), None).await, Ok(()));
         let request = request.await.unwrap().to_ascii_lowercase();
         assert!(request.starts_with("post /api/auth/session/logout http/1.1\r\n"));
-        assert!(request.contains("\r\nx-tenant-id: shop\r\n"));
+        assert!(request.contains("\r\nx-tenant-slug: shop\r\n"));
         assert!(request.contains("\r\nx-rustok-session-request: 1\r\n"));
 
         for (status, body) in [
@@ -472,19 +488,18 @@ mod tests {
 
     #[tokio::test]
     async fn direct_cookie_logout_does_not_accept_a_redirected_ok() {
-        let (target, target_request) = mock_api("200 OK", r#"{"status":"ok"}"#, "").await;
-        let headers = format!("location: {target}/another-endpoint\r\n");
-        let (url, request) = mock_api("302 Found", "", &headers).await;
-        assert_eq!(
-            sign_out_cookie_at(&url, "shop".into(), None).await,
-            Err(AuthError::Network)
-        );
-        assert!(request.await.unwrap().starts_with("POST "));
-        assert!(
-            target_request
-                .await
-                .unwrap()
-                .starts_with("GET /another-endpoint ")
-        );
+        for status in ["302 Found", "307 Temporary Redirect", "308 Permanent Redirect"] {
+            let (target, mut target_request) = mock_api("200 OK", r#"{"status":"ok"}"#, "").await;
+            let headers = format!("location: {target}/another-endpoint\r\n");
+            let (url, request) = mock_api(status, "", &headers).await;
+            assert_eq!(
+                sign_out_cookie_at(&url, "shop".into(), None).await,
+                Err(AuthError::Network)
+            );
+            assert!(request.await.unwrap().starts_with("POST "));
+            assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut target_request)
+                .await.is_err(), "redirect target must receive no request");
+            target_request.abort();
+        }
     }
 }

@@ -26,6 +26,16 @@ impl MigrationSource for RbacModule {
             Box::new(crate::m20261127_000013_preserve_rbac_identity_witnesses::Migration),
             Box::new(crate::m20261127_000016_fence_artifact_catalog_parents::Migration),
             Box::new(crate::m20261127_000017_couple_artifact_grant_generation::Migration),
+            Box::new(crate::m20261127_000206_preserve_artifact_operation_witnesses::Migration),
+            Box::new(crate::m20261127_000207_couple_static_relation_generation::Migration),
+            Box::new(crate::m20261127_000208_fence_static_relation_rowids::Migration),
+            Box::new(crate::m20261128_000004_fence_rbac_static_parent_cascades::Migration),
+            Box::new(crate::m20261201_000216_fence_static_revision_write_modes::Migration),
+            Box::new(crate::m20261201_000222_seal_artifact_release_vocabulary::Migration),
+            Box::new(crate::m20261201_000233_verify_relation_generation_successor::Migration),
+            Box::new(crate::m20261201_000241_verify_static_relation_revision_successors::Migration),
+            Box::new(crate::m20261201_000242_verify_role_identity_revision_successor::Migration),
+            Box::new(crate::m20261201_000243_guard_static_parent_identity::Migration),
         ]
     }
 }
