@@ -494,3 +494,41 @@ plural = { NUMBER($n, maximumFractionDigits: -0) ->
         ));
     }
 }
+
+#[test]
+fn vendored_fluent_plural_resolution_reports_invalid_operands_without_panicking() {
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue};
+
+    const SOURCE: &str = "items = { $count ->\\n    [one] one\\n   *[other] other\\n}\\n";
+    let resource = FluentResource::try_new(SOURCE.to_string()).expect("valid resource");
+    let mut bundle: FluentBundle<FluentResource> =
+        FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(&resource).expect("resource registration");
+    let message = bundle.get_message("items").expect("message");
+    let pattern = message.value().expect("message value");
+
+    for number in [
+        FluentNumber::new(1e-30, FluentNumberOptions::default()),
+        FluentNumber::new(
+            1.0,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(usize::MAX),
+                ..Default::default()
+            },
+        ),
+    ] {
+        let mut args = FluentArgs::new();
+        args.set("count", FluentValue::Number(number));
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                FluentError::ResolverError(ResolverError::InvalidNumber)
+            )),
+            "invalid plural operands must produce a typed resolver error"
+        );
+    }
+}
