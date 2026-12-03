@@ -223,7 +223,9 @@ impl UpdateProductInput {
     /// Lifecycle-only writes (`status`) are repeatable state transitions; every other field is an
     /// editorial change and therefore needs the predecessor revision of the document that was read.
     pub fn changes_document(&self) -> bool {
-        !self.attribute_values.is_empty()
+        self.attribute_values
+            .iter()
+            .any(|batch| !batch.patches.is_empty())
             || self.translations.is_some()
             || self.brands.is_some()
             || self.tags.is_some()
@@ -364,7 +366,9 @@ pub struct PriceResponse {
 #[cfg(test)]
 mod tests {
     use super::{
-        CreateProductInput, CreateVariantInput, ProductTranslationInput, VariantAxisInput,
+        CreateProductInput, CreateVariantInput, ProductAttributeValueBatch,
+        ProductAttributeValuePatch, ProductAttributeValuePatchValue, ProductTranslationInput,
+        UpdateProductInput, VariantAxisInput,
     };
     use crate::dto::{MAX_PRODUCT_VARIANTS, MAX_VARIANT_AXES};
     use serde_json::json;
@@ -465,6 +469,32 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn empty_attribute_locale_batches_do_not_count_as_product_document_changes() {
+        let empty = UpdateProductInput {
+            attribute_values: vec![ProductAttributeValueBatch {
+                locale: "en".to_owned(),
+                patches: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        assert!(!empty.changes_document());
+        assert!(!empty.missing_expected_revision());
+
+        let changed = UpdateProductInput {
+            attribute_values: vec![ProductAttributeValueBatch {
+                locale: "en".to_owned(),
+                patches: vec![ProductAttributeValuePatch {
+                    attribute_id: Uuid::new_v4(),
+                    value: ProductAttributeValuePatchValue::Clear,
+                }],
+            }],
+            ..Default::default()
+        };
+        assert!(changed.changes_document());
+        assert!(changed.missing_expected_revision());
     }
 
     #[test]
