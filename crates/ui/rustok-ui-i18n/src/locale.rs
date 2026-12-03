@@ -240,30 +240,71 @@ fn push_locale_candidate_internal(candidates: &mut Vec<String>, locale: Option<&
 }
 
 fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIdentifier) {
+    // Keep literal unknown-marker keys first, then treat Zzzz/ZZ as absent
+    // for fallback inference just as the Dart locale owner does.
     push_langid_candidate(candidates, &langid);
+    let mut removed_unknown_marker = false;
+    if langid
+        .script
+        .as_ref()
+        .is_some_and(|script| script.to_string() == "Zzzz")
+    {
+        langid.script = None;
+        removed_unknown_marker = true;
+    }
+    if langid
+        .region
+        .as_ref()
+        .is_some_and(|region| region.to_string() == "ZZ")
+    {
+        langid.region = None;
+        removed_unknown_marker = true;
+    }
+    if removed_unknown_marker {
+        push_langid_candidate(candidates, &langid);
+    }
+
+    // A region has a likely script even when it agrees with the language's
+    // default (for example en-GB -> en-Latn-GB). Keep this branch symmetric:
+    // scriptless requests may find explicit-script catalogs, and an explicit
+    // script that matches the region may find its scriptless equivalent.
+    let regional_script = langid
+        .region
+        .as_ref()
+        .and_then(|_| regional_script_branch(&langid));
+
+    push_regional_equivalent(candidates, &langid, regional_script.as_ref());
 
     if langid.variants().next().is_some() {
         langid.clear_variants();
         push_langid_candidate(candidates, &langid);
+        push_regional_equivalent(candidates, &langid, regional_script.as_ref());
     }
 
-    // A region often determines the writing system (for example zh-TW and
-    // sr-RS). Add that CLDR-backed branch without inventing a region for a plain
-    // language request such as `en`.
-    let inferred = if langid.script.is_none() && langid.region.is_some() {
-        infer_script(&langid)
-    } else {
-        None
-    };
-    if let Some(inferred) = &inferred {
-        push_langid_candidate(candidates, inferred);
-    }
     if langid.region.is_some() {
-        push_cldr_regional_parents(candidates, &langid);
+        // Parent-locale data is keyed by the CLDR-equivalent regional spelling.
+        // If the authored script is the region's likely script, use that
+        // scriptless spelling for parent lookup (e.g. en-Latn-GB -> en-GB).
+        let mut parent_locale = langid.clone();
+        if langid.script.is_some()
+            && langid.script
+                == regional_script
+                    .as_ref()
+                    .and_then(|locale| locale.script.clone())
+        {
+            parent_locale.script = None;
+        }
+        push_cldr_regional_parents(candidates, &parent_locale);
     }
-    if let Some(mut script_parent) = inferred {
+
+    let mut script_parent = if langid.script.is_some() {
+        Some(langid.clone())
+    } else {
+        regional_script
+    };
+    if let Some(script_parent) = script_parent.as_mut() {
         script_parent.region = None;
-        push_langid_candidate(candidates, &script_parent);
+        push_langid_candidate(candidates, script_parent);
     }
 
     if langid.region.is_some() {
@@ -274,6 +315,47 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
     if langid.script.is_some() {
         langid.script = None;
         push_langid_candidate(candidates, &langid);
+    }
+}
+
+// Returns the likely script for this language/region pair without allowing
+// maximization to replace an unknown language with an unrelated likely one.
+fn regional_script_branch(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
+    let expander = LocaleExpander::new_extended();
+    let mut regional = langid
+        .to_string()
+        .parse::<icu_locale::LanguageIdentifier>()
+        .ok()?;
+    let original_language = regional.language;
+    regional.script = None;
+    regional.variants.clear();
+    expander.maximize(&mut regional);
+
+    if regional.language != original_language || regional.script.is_none() {
+        return None;
+    }
+    regional.to_string().parse().ok()
+}
+
+// Adds only an equivalent spelling: an explicit script may be removed only
+// when it is the script CLDR assigns to the same region.
+fn push_regional_equivalent(
+    candidates: &mut Vec<String>,
+    langid: &LanguageIdentifier,
+    regional_script: Option<&LanguageIdentifier>,
+) {
+    let Some(regional_script) = regional_script else {
+        return;
+    };
+
+    if langid.script.is_none() {
+        let mut equivalent = langid.clone();
+        equivalent.script = regional_script.script.clone();
+        push_langid_candidate(candidates, &equivalent);
+    } else if langid.script == regional_script.script {
+        let mut equivalent = langid.clone();
+        equivalent.script = None;
+        push_langid_candidate(candidates, &equivalent);
     }
 }
 
@@ -323,9 +405,9 @@ fn infer_script(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
     expander.maximize(&mut regional);
     expander.maximize(&mut language);
 
-    // Add an inferred branch only when the region changes the language's usual
-    // script. This keeps common chains compact (`ru-RU` -> `ru`) while fixing
-    // genuinely ambiguous cases such as `zh-TW` (Hant vs the default Hans).
+    // Regional script branches for ordinary requests are handled separately.
+    // Here, add a branch only when a CLDR regional parent changes the language's
+    // usual script, avoiding redundant script-qualified parent candidates.
     if regional.language != original_language
         || regional.script.is_none()
         || regional.script == language.script

@@ -24,15 +24,37 @@ fn strip_bidi_isolates(value: &str) -> String {
 fn locale_fallback_matrix_preserves_language_script_region_and_variant_levels() {
     assert_eq!(
         locale_candidates(Some("zh-Hant-TW"), "en-GB"),
-        vec!["zh-Hant-TW", "zh-Hant", "zh", "en-GB", "en-001", "en"]
+        vec![
+            "zh-Hant-TW",
+            "zh-TW",
+            "zh-Hant",
+            "zh",
+            "en-GB",
+            "en-Latn-GB",
+            "en-001",
+            "en-Latn",
+            "en",
+        ]
     );
     assert_eq!(
         locale_candidates(Some("zh-Hans-CN"), "en"),
-        vec!["zh-Hans-CN", "zh-Hans", "zh", "en"]
+        vec!["zh-Hans-CN", "zh-CN", "zh-Hans", "zh", "en"]
     );
     assert_eq!(
         locale_candidates(Some("de-DE-1901"), "en-GB"),
-        vec!["de-DE-1901", "de-DE", "de", "en-GB", "en-001", "en"]
+        vec![
+            "de-DE-1901",
+            "de-Latn-DE-1901",
+            "de-DE",
+            "de-Latn-DE",
+            "de-Latn",
+            "de",
+            "en-GB",
+            "en-Latn-GB",
+            "en-001",
+            "en-Latn",
+            "en",
+        ]
     );
 }
 

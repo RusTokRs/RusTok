@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::default::Default;
 use std::str::FromStr;
 
-use intl_pluralrules::operands::PluralOperands;
+use icu_plurals::{PluralOperands, RawPluralOperands};
 
 use crate::args::FluentArgs;
 use crate::resolver::MAX_FORMATTED_BYTES;
@@ -248,34 +248,57 @@ impl TryFrom<&FluentNumber> for PluralOperands {
             return Err("Fluent number is outside the supported plural operand range");
         }
 
-        let rendered = input.value.to_string();
-        if rendered
-            .split_once('.')
-            .is_some_and(|(_, fraction)| fraction.len() > MAX_PLURAL_FRACTION_DIGITS)
-        {
+        let rendered = input.value.abs().to_string();
+        let (integer, visible_fraction) =
+            rendered.split_once('.').unwrap_or((&rendered, ""));
+        if visible_fraction.len() > MAX_PLURAL_FRACTION_DIGITS {
             return Err("Fluent number has too many visible fraction digits");
         }
 
-        let mut operands = PluralOperands::try_from(rendered.as_str())?;
+        let mut fraction = visible_fraction.to_owned();
         if let Some(minimum_fraction_digits) = input.options.minimum_fraction_digits {
             if minimum_fraction_digits > MAX_PLURAL_FRACTION_DIGITS {
                 return Err("Fluent number has too many minimum fraction digits");
             }
-            if minimum_fraction_digits > operands.v {
-                let exponent = u32::try_from(minimum_fraction_digits - operands.v)
-                    .map_err(|_| "Fluent number fraction scale is out of range")?;
-                let factor = 10_u64
-                    .checked_pow(exponent)
-                    .ok_or("Fluent number fraction scale overflows plural operands")?;
-                operands.f = operands
-                    .f
-                    .checked_mul(factor)
-                    .ok_or("Fluent number fraction operand overflows u64")?;
-                operands.v = minimum_fraction_digits;
+            if minimum_fraction_digits > fraction.len() {
+                let padding = minimum_fraction_digits - fraction.len();
+                fraction
+                    .try_reserve(padding)
+                    .map_err(|_| "Fluent number fraction allocation failed")?;
+                fraction.extend(std::iter::repeat('0').take(padding));
             }
         }
 
-        Ok(operands)
+        let integer = integer
+            .parse::<u64>()
+            .map_err(|_| "Fluent number integer operand is out of range")?;
+        let trimmed_fraction = fraction.trim_end_matches('0');
+        let fraction_operand = if fraction.is_empty() {
+            0
+        } else {
+            fraction
+                .parse::<u64>()
+                .map_err(|_| "Fluent number fraction operand is out of range")?
+        };
+        let trimmed_operand = if trimmed_fraction.is_empty() {
+            0
+        } else {
+            trimmed_fraction
+                .parse::<u64>()
+                .map_err(|_| "Fluent number trimmed fraction operand is out of range")?
+        };
+
+        // ICU4X's stable FixedDecimal conversion retains 18 fraction digits.
+        // The pinned 2.2.0 raw adapter preserves Fluent's established 19-digit
+        // bound without rounding or silently dropping the final digit.
+        Ok(PluralOperands::from(RawPluralOperands {
+            i: integer,
+            v: fraction.len(),
+            w: trimmed_fraction.len(),
+            f: fraction_operand,
+            t: trimmed_operand,
+            c: 0,
+        }))
     }
 }
 
@@ -288,7 +311,7 @@ mod tests {
     use super::{FluentNumber, FluentNumberOptions};
     use crate::types::FluentValue;
     use crate::{FluentBundle, FluentResource};
-    use intl_pluralrules::operands::PluralOperands;
+    use icu_plurals::{PluralOperands, RawPluralOperands};
 
     #[test]
     fn value_from_copy_ref() {
@@ -330,7 +353,18 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(PluralOperands::try_from(&supported_padding).unwrap().v, 19);
+        let operands =
+            RawPluralOperands::from(PluralOperands::try_from(&supported_padding).unwrap());
+        assert_eq!(operands.v, 19);
+
+        let nineteenth_fraction_digit =
+            FluentNumber::new(1e-19, FluentNumberOptions::default());
+        let operands = RawPluralOperands::from(
+            PluralOperands::try_from(&nineteenth_fraction_digit).unwrap(),
+        );
+        assert_eq!(operands.v, 19);
+        assert_eq!(operands.f, 1);
+        assert_eq!(operands.t, 1);
     }
 
     #[test]

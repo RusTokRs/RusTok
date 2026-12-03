@@ -28,7 +28,7 @@ The crate is structured into focused domain modules:
 - Return the canonical source locale on provenance-aware lookup paths, so callers can observe parent/default fallback without duplicating resolver logic.
 - Validate message IDs against Fluent's ASCII identifier grammar (with documented dotted aliases) and reject Unicode control characters before lookup.
 - Accept arbitrary well-formed Unicode locale requests, canonicalize deprecated CLDR aliases, and safely project formatting/private-use extensions onto extension-free Fluent catalog identities.
-- Apply a structured platform UI fallback chain (exact locale -> variants removed as one layer -> CLDR-inferred script for region-disambiguated languages -> region -> script -> language -> default locale -> `"en"` -> fallback string) without depending on Leptos, Dioxus, Next.js, or host routing.
+- Apply a structured platform UI fallback chain (exact locale -> CLDR-equivalent regional spelling -> all variants removed as one layer with the same equivalence -> same-language regional parents -> likely-script parent -> region/script/language parents -> default locale -> `"en"` -> fallback string) without depending on Leptos, Dioxus, Next.js, or host routing.
 - Expose CLDR writing direction instead of forcing hosts to maintain incomplete RTL language lists.
 - Parse bounded `Accept-Language` field values once with exact thousandth q-values, stable ordering, wildcard/exclusion representation, and full-vs-catalog locale projections.
 - Provide strict startup preparation (`UiMessages::prepare`) and fail-soft initialization diagnostics without rebuilding the lazy catalog.
@@ -50,12 +50,17 @@ create duplicate message catalogs. They are canonicalized through the same alias
 modern spellings cannot silently become separate identities. Both request and declaration parsing
 reject repeated base variant subtags (case-insensitively) before parser deduplication; malformed
 declarations cannot reserve a valid catalog identity. Variant-shaped extension payloads remain
-subject to extension grammar, not base-variant uniqueness. Region-only requests whose region changes
-the language's likely writing system receive a CLDR-backed script branch, for example
-`zh-TW-u-ca-chinese -> zh-TW -> zh-Hant-TW -> zh-Hant -> zh`.
-Same-language regional parents from compiled CLDR data precede generic parents
-(`es-MX -> es-419 -> es`, `en-GB -> en-001 -> en`). Cross-language ICU data
+subject to extension grammar, not base-variant uniqueness. Region-qualified requests gain their
+CLDR likely-script spelling even when it matches the language default
+(`ru-RU -> ru-Cyrl-RU -> ru-Cyrl -> ru`). An explicit script is projected to its
+scriptless regional equivalent only when CLDR assigns that same script to the region
+(`en-Latn-GB -> en-GB -> en-001 -> en-Latn -> en`); conflicting scripts are never
+discarded (`az-Latn-IR` does not fall back through `az-IR`). Same-language regional
+parents from compiled CLDR data precede generic parents
+(`es-MX -> es-Latn-MX -> es-419 -> es-Latn -> es`). Cross-language ICU data
 inheritance is excluded from product message lookup; host defaults remain separate.
+Unknown `Zzzz` script and `ZZ` region markers retain exact catalog priority but are
+treated as absent for later fallback inference (`pa-Zzzz-PK -> pa-PK -> pa-Arab-PK`).
 
 The engine is not limited to English and Russian. The no-argument module macro remains a compatibility
 shortcut for the current two-file modules; new multilingual modules can declare any checked-in set with
@@ -345,3 +350,11 @@ function/term calls, argument evaluation, variant scans and attribute scans
 consume steps. Exhaustion returns `ResolutionLimitExceeded` via the existing
 `FormattingFailed` facade diagnostic. Arbitrary callback execution time and
 individual operation cost are not bounded by this counter.
+
+Plural category selection for Fluent cardinal and ordinal selectors now uses the
+same ICU4X 2.2.0 / CLDR 48.2.1 data generation as the locale and decimal stack.
+The vendored Fluent adapter preserves its 19-visible-fraction-digit operand
+contract through a private, version-pinned ICU4X raw-operands bridge; unsupported
+plural locales continue to use English rules rather than the generic `und`
+fallback. Arabic six-category cardinal and English ordinal behavior are covered
+by integration regressions.

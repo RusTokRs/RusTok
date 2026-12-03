@@ -29,15 +29,16 @@ fn ui_messages_implements_send_and_sync() {
 
 #[test]
 fn locale_candidates_fallback_order_matches_specification() {
-    // 1. Regional locale falls back to language base, then default, then "en"
+    // 1. Regional requests include the CLDR likely-script branch before
+    // regional parents and generic language fallback.
     let ru_ru = locale_candidates(Some("ru-RU"), "en");
-    assert_eq!(ru_ru, vec!["ru-RU", "ru", "en"]);
+    assert_eq!(ru_ru, vec!["ru-RU", "ru-Cyrl-RU", "ru-Cyrl", "ru", "en"]);
 
     let ru_by = locale_candidates(Some("ru-BY"), "en");
-    assert_eq!(ru_by, vec!["ru-BY", "ru", "en"]);
+    assert_eq!(ru_by, vec!["ru-BY", "ru-Cyrl-BY", "ru-Cyrl", "ru", "en"]);
 
     let es_mx = locale_candidates(Some("es-MX"), "en");
-    assert_eq!(es_mx, vec!["es-MX", "es-419", "es", "en"]);
+    assert_eq!(es_mx, vec!["es-MX", "es-Latn-MX", "es-419", "es-Latn", "es", "en"]);
 
     // 2. Base language locale
     let ru = locale_candidates(Some("ru"), "en");
@@ -45,7 +46,7 @@ fn locale_candidates_fallback_order_matches_specification() {
 
     // 3. Default locale and English
     let en_us = locale_candidates(Some("en-US"), "en");
-    assert_eq!(en_us, vec!["en-US", "en"]);
+    assert_eq!(en_us, vec!["en-US", "en-Latn-US", "en-Latn", "en"]);
 
     let en = locale_candidates(Some("en"), "en");
     assert_eq!(en, vec!["en"]);
@@ -56,7 +57,7 @@ fn locale_candidates_fallback_order_matches_specification() {
 
     // 5. Underscore-separated locale normalized
     let ru_under = locale_candidates(Some("ru_RU"), "en");
-    assert_eq!(ru_under, vec!["ru-RU", "ru", "en"]);
+    assert_eq!(ru_under, vec!["ru-RU", "ru-Cyrl-RU", "ru-Cyrl", "ru", "en"]);
 }
 
 #[test]

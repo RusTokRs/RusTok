@@ -10,7 +10,7 @@ fn test_lib_contract_send_sync() {
 #[test]
 fn test_lib_contract_locale_candidates() {
     let candidates = locale_candidates(Some("ru-RU"), "en");
-    assert_eq!(candidates, vec!["ru-RU", "ru", "en"]);
+    assert_eq!(candidates, vec!["ru-RU", "ru-Cyrl-RU", "ru-Cyrl", "ru", "en"]);
 
     let empty = locale_candidates(None, "en");
     assert_eq!(empty, vec!["en"]);

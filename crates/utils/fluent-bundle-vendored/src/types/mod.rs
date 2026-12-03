@@ -22,7 +22,7 @@ use std::borrow::{Borrow, Cow};
 use std::fmt;
 use std::str::FromStr;
 
-use intl_pluralrules::{PluralCategory, PluralRuleType};
+use icu_plurals::{PluralCategory, PluralOperands};
 
 use crate::memoizer::MemoizerKind;
 use crate::resolver::{ResolverError, Scope};
@@ -199,26 +199,19 @@ impl<'source> FluentValue<'source> {
             // Keep FluentValue/FluentNumber PartialEq unchanged for callers.
             (FluentValue::Number(a), FluentValue::Number(b)) => Ok(a.value == b.value),
             (FluentValue::String(a), FluentValue::Number(b)) => {
-                let cat = match a.as_ref() {
-                    "zero" => PluralCategory::ZERO,
-                    "one" => PluralCategory::ONE,
-                    "two" => PluralCategory::TWO,
-                    "few" => PluralCategory::FEW,
-                    "many" => PluralCategory::MANY,
-                    "other" => PluralCategory::OTHER,
-                    _ => return Ok(false),
+                let Some(category) = PluralCategory::get_for_cldr_string(a.as_ref()) else {
+                    return Ok(false);
                 };
-                let r#type = match b.options.r#type {
-                    FluentNumberType::Cardinal => PluralRuleType::CARDINAL,
-                    FluentNumberType::Ordinal => PluralRuleType::ORDINAL,
-                };
+                let operands =
+                    PluralOperands::try_from(b).map_err(|_| ResolverError::InvalidNumber)?;
                 let result = scope
                     .bundle
                     .intls
-                    .with_try_get_threadsafe::<PluralRules, _, _>((r#type,), |pr| pr.0.select(b));
+                    .with_try_get_threadsafe::<PluralRules, _, _>((b.options.r#type,), |pr| {
+                        pr.0.category_for(operands)
+                    });
                 match result {
-                    Ok(Ok(category)) => Ok(category == cat),
-                    Ok(Err(_)) => Err(ResolverError::InvalidNumber),
+                    Ok(actual) => Ok(actual == category),
                     Err(_) => Err(ResolverError::PluralRulesUnavailable),
                 }
             }
