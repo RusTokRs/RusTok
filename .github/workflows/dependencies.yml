@@ -44,7 +44,7 @@ jobs:
           rm -rf "$CARGO_HOME/advisory-dbs" || true
           rm -rf "$CARGO_HOME"/advisory-db-empty-* || true
         shell: bash
-      - uses: EmbarkStudios/cargo-deny-action@70f81531115945ba6eb6b941ec9d39d063438eb9
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:
           command: check
           arguments: --all-features
