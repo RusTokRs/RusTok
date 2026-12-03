@@ -377,6 +377,7 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
                     email: plan.admin.email.clone(),
                     name: "Super Admin".to_string(),
                     password: password.to_string(),
+                    email_verified: true,
                 },
             )
             .await
@@ -452,6 +453,7 @@ impl SeedPrincipalPort for SeaOrmInstallerBootstrapPorts<'_> {
                     email: request.email,
                     name: request.name,
                     password: request.password,
+                    email_verified: role != rustok_core::UserRole::Customer,
                 },
             )
             .await
@@ -616,6 +618,7 @@ async fn ensure_user(
             email: request.email,
             name: request.name,
             password: request.password,
+            email_verified: false,
         })
         .await?;
     Ok(SeedUser {
