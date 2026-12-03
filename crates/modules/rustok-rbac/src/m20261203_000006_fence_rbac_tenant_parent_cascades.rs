@@ -391,19 +391,20 @@ mod tests {
         assert!(db.execute_unprepared("DELETE FROM roles WHERE id = 'r'").await.is_err());
         assert!(db.execute_unprepared("DELETE FROM tenants WHERE id = 't'").await.is_err());
         db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = 't'; DELETE FROM tenants WHERE id = 't';").await.unwrap();
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) FROM users").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) FROM roles").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) FROM user_roles").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) FROM role_permissions").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) FROM rbac_artifact_role_permission_operations").await, 1);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) FROM rbac_artifact_operation_witnesses").await, 1);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM users").await, 0);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles").await, 0);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM user_roles").await, 0);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM role_permissions").await, 0);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM rbac_artifact_role_permission_operations").await, 1);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM rbac_artifact_operation_witnesses").await, 1);
     }
 
     async fn value_sqlite(db: &DatabaseConnection, sql: &str) -> i64 {
         db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite, sql.to_owned()))
-            .await.unwrap().unwrap().try_get("", "count").unwrap_or_else(|_| {
-                // SELECT COUNT(*) without an alias is exposed as the first column.
-                0
-            })
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "count")
+            .unwrap()
     }
 }
