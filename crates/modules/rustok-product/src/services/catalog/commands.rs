@@ -697,8 +697,8 @@ impl CatalogService {
             sync_product_brands_in_tx(&txn, tenant_id, product_id, &input.brands).await?;
         }
 
-        let schema = ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone());
-        let attributes_changed = schema
+        let attributes_changed = self
+            .schema_service()
             .apply_product_attribute_batches_in_tx(
                 &txn,
                 tenant_id,
@@ -1168,15 +1168,15 @@ impl CatalogService {
             sync_product_brands_in_tx(&txn, tenant_id, product_id, brand_inputs).await?;
         }
 
-        let attributes_changed =
-            ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone())
-                .apply_product_attribute_batches_in_tx(
-                    &txn,
-                    tenant_id,
-                    product_id,
-                    &input.attribute_values,
-                )
-                .await?;
+        let attributes_changed = self
+            .schema_service()
+            .apply_product_attribute_batches_in_tx(
+                &txn,
+                tenant_id,
+                product_id,
+                &input.attribute_values,
+            )
+            .await?;
         if attributes_changed {
             txn.publish_in_tx(
                 tenant_id,
