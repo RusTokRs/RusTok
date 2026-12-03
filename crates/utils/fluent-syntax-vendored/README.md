@@ -69,3 +69,9 @@ Both parser modes accept signed numeric literals in named arguments, including
 term references and variable references in that position are rejected. Numeric
 function-specific bounds are checked by the owning catalog validator rather
 than by the syntax parser.
+
+Call arguments require comma separators (including across lines); a trailing
+comma is accepted. Named argument values are restricted to string and numeric
+literals, including signed numbers. Bare message references, attribute
+references and nested function calls cannot bypass the literal-only grammar.
+Both full and runtime parsers enforce these rules.

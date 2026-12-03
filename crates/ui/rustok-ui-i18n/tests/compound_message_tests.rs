@@ -1090,3 +1090,49 @@ fn negative_named_term_parameters_resolve_across_catalog_modes() {
         assert_eq!(strip_bidi_isolates(&result.unwrap()), "-2.5");
     }
 }
+
+#[test]
+fn malformed_call_arguments_fail_catalog_and_schema_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, build_fluent_catalog_report, try_build_fluent_catalog};
+
+    for source in [
+        "value = { NUMBER($n minimumFractionDigits: 2) }\n",
+        "-term = { $n }\nother = Other\nvalue = { -term(n: other) }\n",
+        "-term = { $n }\nother = Other\n    .label = Label\nvalue = { -term(n: other.label) }\n",
+        "-term = { $n }\nvalue = { -term(n: NUMBER(2)) }\n",
+        "-term = { $a } { $b }\nvalue = { -term(a: 1 b: 2) }\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::FluentParse { .. })
+        ), "{source}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::FluentParse { .. })
+        ), "{source}");
+        assert!(matches!(
+            try_build_fluent_catalog(&[("en", source)]),
+            Err(BundleBuildError::FluentParse { .. })
+        ), "{source}");
+        let report = build_fluent_catalog_report(&[("en", source)]);
+        assert!(report.catalog().is_empty());
+        assert!(matches!(report.diagnostics(), [BundleBuildError::FluentParse { .. }]));
+    }
+}
+
+#[test]
+fn correctly_separated_literal_arguments_and_trailing_commas_remain_valid() {
+    const SOURCE: &str = r#"
+-term = { $a } { $b }
+value = { -term(a: "Label", b: -2.5,) }
+number = { NUMBER(1,
+    minimumFractionDigits: 2,) }
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().expect("valid comma-delimited literal arguments");
+    assert_eq!(
+        strip_bidi_isolates(&prepared.try_format(Some("en"), "value", None).unwrap()),
+        "Label -2.5"
+    );
+    assert_eq!(prepared.try_format(Some("en"), "number", None).unwrap(), "1.00");
+}

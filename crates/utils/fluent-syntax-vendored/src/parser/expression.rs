@@ -135,7 +135,7 @@ where
                 let id = self.get_identifier()?;
                 Ok(ast::InlineExpression::VariableReference { id })
             }
-            Some(b) if b.is_ascii_alphabetic() => {
+            Some(b) if !only_literal && b.is_ascii_alphabetic() => {
                 self.ptr += 1;
                 let id = self.get_identifier_unchecked();
                 let arguments = self.get_call_arguments()?;
@@ -231,7 +231,11 @@ where
             }
 
             self.skip_blank();
-            self.take_byte_if(b',');
+            if self.is_current_byte(b')') {
+                break;
+            }
+            // Whitespace is not an argument separator. Keep trailing commas.
+            self.expect_byte(b',')?;
             self.skip_blank();
         }
 
@@ -261,6 +265,32 @@ mod tests {
             "value = { -term(n: $n) }\n",
             "value = { -term(n: -) }\n",
             "value = { -term(n: -2.) }\n",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+            assert!(parse_runtime(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn call_arguments_require_commas_and_literal_named_values() {
+        for source in [
+            "value = { NUMBER($n, minimumFractionDigits: 2,) }\n",
+            "value = { -term(first: \"x\", second: -2.5) }\n",
+            "value = { FUNCTION(other, INNER(),) }\n",
+            "value = { FUNCTION() }\n",
+            "value = { FUNCTION(1,\n    2) }\n",
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+            assert!(parse_runtime(source).is_ok(), "{source}");
+        }
+        for source in [
+            "value = { NUMBER($n minimumFractionDigits: 2) }\n",
+            "value = { FUNCTION(1 2) }\n",
+            "value = { FUNCTION(1,, 2) }\n",
+            "value = { -term(first: \"x\" second: 2) }\n",
+            "value = { -term(n: other) }\n",
+            "value = { -term(n: other.label) }\n",
+            "value = { -term(n: NUMBER(2)) }\n",
         ] {
             assert!(parse(source).is_err(), "{source}");
             assert!(parse_runtime(source).is_err(), "{source}");
