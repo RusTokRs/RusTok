@@ -5,6 +5,7 @@ use rustok_core::{Error, Result};
 use rustok_iggy_connector::TopicDurability;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value};
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 
 use crate::producer::event_topic;
 use crate::{ConsumedContractEvent, IggyTransport, PersistentContractConsumerGroup};
@@ -45,7 +46,9 @@ impl IggyModuleConsumer {
             ));
         }
         if !rustok_events::event_schemas().any(|schema| event_topic(schema.event_type) == topic) {
-            return Err(Error::Validation("invalid Iggy module consumer topic".into()));
+            return Err(Error::Validation(
+                "invalid Iggy module consumer topic".into(),
+            ));
         }
         if broker.config().topology.consumer_offset_durability != TopicDurability::Persisted {
             return Err(Error::Validation(
@@ -75,9 +78,41 @@ impl IggyModuleConsumer {
         let Some(event) = self.group.receive().await? else {
             return Ok(false);
         };
-        self.complete(&event).await?;
-        self.group.acknowledge(&event).await?;
+        self.deliver(&event).await?;
         Ok(true)
+    }
+
+    /// Listens for shutdown while receiving. After an effect is admitted,
+    /// finish its durable completion and cursor acknowledgement before closing.
+    /// A delivery received during shutdown is left for its next owner.
+    pub async fn run(self, mut stop: watch::Receiver<bool>) -> Result<()> {
+        let result = async {
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|stopped| *stopped) => break,
+                    event = self.group.receive() => event?,
+                };
+                if stop.has_changed().is_err() || *stop.borrow() {
+                    break;
+                }
+                let event = event
+                    .ok_or_else(|| Error::External("Iggy module delivery stream ended".into()))?;
+                self.deliver(&event).await?;
+            }
+            Ok(())
+        }
+        .await;
+        let closed = self.shutdown().await;
+        if let (Err(_), Err(error)) = (&result, &closed) {
+            tracing::error!(topic = self.topic, %error, "Could not close failed Iggy consumer");
+        }
+        result.and(closed)
+    }
+
+    async fn deliver(&self, event: &ConsumedContractEvent) -> Result<()> {
+        self.complete(event).await?;
+        self.group.acknowledge(event).await
     }
 
     pub async fn shutdown(&self) -> Result<()> {

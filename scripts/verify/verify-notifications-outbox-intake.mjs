@@ -129,19 +129,21 @@ for (const marker of [
   "NotificationOutboxIntakeReceiptPort",
   "acknowledge_outbox_event_in_transaction",
   "terminal_outbox_event_ids_after",
-  "acknowledge_existing_outbox_event",
+  "pub struct NotificationEventIntake",
+  "pg_try_advisory_xact_lock",
 ]) {
   requireText(owner, marker, `Notifications outbox intake owner is missing ${marker}`);
 }
+const directIntake = owner.slice(owner.indexOf("pub async fn process_event("));
+requireOrder(
+  directIntake,
+  ["self.begin_event(event_id).await?", ".process_in_transaction(&txn, identity,", "txn.commit().await?"],
+  "delivered event intake must commit the owner outcome before returning",
+);
 requireOrder(
   owner,
-  [
-    "let txn = self.db.begin().await?",
-    "source_inbox::Entity::insert",
-    "intake_receipt::Entity::insert",
-    "txn.commit().await?",
-  ],
-  "source inbox and receipt must commit through one owner transaction",
+  ["source_inbox::Entity::insert", "intake_receipt::Entity::insert"],
+  "accepted receipts must point to the owner inbox",
 );
 reject(
   owner,
@@ -165,7 +167,9 @@ for (const marker of [
   "RUSTOK_NOTIFICATIONS_OUTBOX_INTAKE_ENABLED",
   "runs_background_workers()",
   "StopHandle",
-  "OutboxConsumer::register_required_event_types",
+  ".register_required_event_types(",
+  "with_notification_event_intake",
+  ".process_event(",
   "with_receipt_port",
   "terminal_outbox_event_ids_after",
   "acknowledge_existing",
@@ -187,7 +191,7 @@ requireOrder(
 for (const marker of [
   "NotificationOutboxEnvelopeDecoder",
   "NotificationOutboxIntakeOutcome",
-  "module.migrations().len(), 5",
+  "NotificationEventIntake",
 ]) {
   requireText(library, marker, `Notifications facade is missing ${marker}`);
 }
@@ -195,6 +199,7 @@ reject(manifest, /rustok-events|rustok-outbox|rustok-api\.workspace/, "owner man
 
 for (const marker of [
   "terminal_intake_receipt_and_outbox_ack_commit_atomically",
+  "delivered_events_share_owner_receipts_without_an_outbox_table",
   "test_outbox_consumer_receipts",
   "accepted_and_permanent_invalid_envelopes_leave_no_head_of_line_blocker",
   "assert_eq!(first.accepted, 31)",

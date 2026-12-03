@@ -666,7 +666,7 @@ Follow the shared database and i18n contracts:
 - localizable display text lives in translation/body tables;
 - migrations are module-owned and exported through the standard migration source;
 - cross-module migration ordering is explicit through dependency descriptors;
-- events use typed payloads and transactional outbox when write consistency matters.
+- events use registered typed payloads and the host-selected transactional Events publisher when write consistency matters.
 
 Do not store canonical state only in audit JSON, display labels or transport-specific
 payloads.

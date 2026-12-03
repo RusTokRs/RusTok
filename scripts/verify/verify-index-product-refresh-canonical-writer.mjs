@@ -34,7 +34,10 @@ const writer = requireMarkers(writerPath, [
   'publish_locale_once_in_transaction',
   'publish_variant_once_in_transaction',
   'event.product_index_refresh_target() != expected',
-  'load_product_root_actor(',
+  'load_refresh_cause_actor(',
+  'FROM product_index_refresh_causes WHERE root_event_id = $1',
+  'None if self.legacy_outbox_causes',
+  'load_legacy_product_root_actor(',
   'SysEvents::find_by_id(root_event_id)',
   'let envelope: EventEnvelope = serde_json::from_value(stored.payload)',
   '.validate_registered_schema()',
@@ -48,7 +51,8 @@ const writer = requireMarkers(writerPath, [
   'DomainEvent::ProductDeleted',
   'root_product_id != product_id',
   'Ok(envelope.actor_id)',
-  'publish_contract_once_direct_in_tx_with_envelope_id_and_causation',
+  'ContractEventEnvelope::new_with_envelope_id_and_causation(',
+  '.publish_contract_once_in_tx(transaction, envelope)',
   'record.refresh_id()',
   'record.root_event_id()',
   'record.tenant_id()',
@@ -93,7 +97,7 @@ requireMarkers('crates/modules/rustok-product/src/lib.rs', [
 ]);
 
 const cargo = read('crates/modules/rustok-product/Cargo.toml');
-for (const dependency of ['rustok-events.workspace = true', 'rustok-outbox.workspace = true']) {
+for (const dependency of ['rustok-events.workspace = true', 'rustok-outbox-storage.workspace = true']) {
   if (!cargo.includes(dependency)) fail(`rustok-product is missing ${dependency}`);
 }
 if (cargo.includes('rustok-index')) {
@@ -101,22 +105,15 @@ if (cargo.includes('rustok-index')) {
 }
 
 requireMarkers('crates/modules/rustok-product/docs/index-refresh-canonical-writer.md', [
-  'Status: `source_complete_typed_family_and_relay_pending`',
-  '`refresh_id`, reserved as the canonical typed envelope',
-  '`root_event_id`, the exact Product lifecycle predecessor',
+  '`m20261203_000051_create_product_index_refresh_causes`',
   '`ProductIndexRefreshContract` extends the sealed',
-  '`ProductIndexRefreshPublicationError::ContractMismatch`',
-  '`ProductIndexRefreshPublicationError::CausationMismatch`',
-  'reads `root_event_id` from canonical',
-  'the root payload Product identity to match the ledger Product identity',
+  '`ContractMismatch`',
+  '`CausationMismatch`',
   'id = correlation_id = refresh_id',
   'causation_id = root_event_id',
-  'actor_id = validated root envelope actor',
-  'global `OutboxRelay`',
-  'does not mutate the append-only Product refresh ledgers',
-  'does not write Index tables',
-  'change the event registry, transport schema or committed digests',
-  'No tests, Node verifiers, Cargo checks',
+  'actor_id = actor recorded with the root event',
+  'exact old `sys_events` envelope',
+  'requires Product-owned evidence',
 ]);
 
 console.log('[verify-index-product-refresh-canonical-writer] Product refresh canonical writer contract verified');

@@ -9,9 +9,8 @@ Product owns two append-only Index refresh ledgers:
 - localized Product identities;
 - ProductVariant identities with their parent Product.
 
-The canonical writer validates one ledger row and its exact causal Product root envelope before
-writing a sealed typed contract to `sys_events`. This slice retains one bounded durable relay step
-around that writer without starting a background worker.
+The canonical writer validates one ledger row and its Product-owned causal evidence before
+publishing a sealed contract through Events. The relay step processes one row per call.
 
 The previously blocked typed-family boundary is now source-ready through
 `ProductIndexRefreshEvent` plus `CanonicalProductIndexRefreshEventFactory`. The generated digest for
@@ -29,7 +28,7 @@ The cursor:
 - cannot change tenant or stream identity;
 - cannot be deleted;
 - is locked with `FOR UPDATE` before publication;
-- advances only in the same transaction as the canonical outbox write.
+- advances only in the same transaction as the canonical Events write.
 
 The table is Product-owned. It is not an Iggy consumer cursor and does not replace the global
 outbox relay lifecycle.
@@ -51,7 +50,7 @@ Each explicit call:
 6. asks `ProductIndexRefreshEventFactory` to build the sealed Product event;
 7. invokes `ProductIndexRefreshCanonicalWriter`;
 8. advances the cursor with an expected-value fence;
-9. commits the typed outbox envelope and cursor together.
+9. commits the event handoff and cursor together.
 
 The ledger is append-only, so reading the candidate before locking the cursor does not permit the
 candidate facts to change. A concurrent append after an idle observation is handled by the next
@@ -62,12 +61,12 @@ explicit step.
 For a published row:
 
 ```text
-outbox envelope id = outbox correlation id = ledger refresh_id
-outbox causation id = ledger root_event_id
+envelope id = correlation id = ledger refresh_id
+causation id = ledger root_event_id
 relay cursor = ledger sequence_no
 ```
 
-A crash before commit retains neither the outbox write nor cursor movement. A crash after commit
+A crash before commit retains neither the event handoff nor cursor movement. A crash after commit
 retains both. Exact write-once admission remains an additional fail-closed guard, not a substitute
 for the transactional cursor.
 
@@ -103,8 +102,10 @@ The relay step does not:
 - expose a public repair transport;
 - alter the concrete-repair evidence gate.
 
-Delivery after commit remains owned by the global `OutboxRelay`. Product and ProductVariant broker
-consumption still requires route registration plus a concrete commit-before-ack worker.
+Delivery after commit belongs to the selected Events profile. The standalone
+daemon currently runs the Outbox writer and supports draining pre-migration rows.
+`ProductIndexRefreshRelayStep::with_event_bus` selects a publisher that requires
+Product-owned causal evidence.
 
 ## Wire-contract admission
 
@@ -130,5 +131,5 @@ cargo check -p rustok-product --all-targets
 git diff --check
 ```
 
-No tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows or
-CI were executed by the implementation agent on this source branch.
+The [canonical writer contract](index-refresh-canonical-writer.md) defines the
+causal evidence migration and legacy drain behavior.

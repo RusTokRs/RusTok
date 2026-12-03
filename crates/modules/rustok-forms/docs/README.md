@@ -15,12 +15,12 @@
 - Own the form submission schema (`form_submissions`), intake validation, rate limits, and spam classification.
 - Support Page Builder and storefront forms pointing to canonical action URLs.
 - Expose typed triage transitions (`new -> read|handled|spam`).
-- Delegate email sending to `rustok-email` and event publication to `rustok-outbox`.
+- Delegate email sending to `rustok-email` and event publication to the shared Events writer.
 
 ## Integration
 
 - Integration with `rustok-page-builder` via standard `actionUrl` contract.
-- Integration with `rustok-outbox` for transactional domain events.
+- The host supplies the transactional Events writer to HTTP and GraphQL.
 - Integration with `rustok-email` for transactional notification dispatches.
 - Transport facade exposing REST endpoints in Axum and GraphQL schemas.
 

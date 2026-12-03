@@ -210,12 +210,20 @@ Contract tests cover public event-contract use cases.
    Move the remaining owner-transaction entrypoints, including static
    write-once calls, behind the selected Events writer. Replace remaining domain
    reads of Outbox state with owner data. Replace unconditional module
-   dependencies on Outbox with the requirements of the selected profile. Compose the
-   standalone publisher and consumer with host lifecycle and readiness.
-   Bind the replication connection to the admitted database and slot
-   generation. Drain the old route, verify retention and cursor continuity,
-   and activate the writer, publisher, and consumer together. Verify both
-   profiles through normal application entrypoints.
+   dependencies on Outbox with the requirements of the selected profile. The
+   publisher and consumer support a host stop signal, checkpointing admitted
+   work and closing their cursors. Register them in Events startup and readiness
+   for the standalone profile before exposing that profile in the settings UI.
+   The journal verifies the replication connection against the writer database
+   and the slot position during startup. A durable checkpoint covers slot
+   continuity across publisher stops and is written before WAL feedback. The
+   first publisher binds its admitted broker to the checkpoint. Transactional
+   heartbeats advance WAL during idle periods. Wire explicit checkpoint
+   initialization into cutover. The
+   Outbox preflight verifies that the old relay and consumer obligations can
+   stop. Drain the old route, verify
+   retention and cursor continuity, and activate the writer, publisher, and
+   consumer together. Verify both profiles through normal application entrypoints.
 
    The shared transactional publisher now lives in `rustok-core::events`,
    and Order publishes through it without a production crate dependency on
@@ -223,13 +231,25 @@ Contract tests cover public event-contract use cases.
    The host selects the delivery runtime before providers capture the writer.
    Standalone Flex, the Flex field-definition registry, and static module
    settings mutations use the selected writer.
+   Reactions GraphQL and the mounted Taxonomy translation provider use the
+   host-selected publisher. RBAC artifact permission assignments use its
+   publisher port and the module has no required Outbox dependency.
+   Messenger HTTP, WebSocket and GraphQL sends use the host-selected publisher.
+   The module has no required Outbox dependency.
    Flex validates values in the owner operation. The field-definition cache
    reconciles against its database generation, while the event invalidates
    it promptly. Translation change cursors read Flex's owner journal.
    Verify deployment subscriptions before making any Flex event optional.
-   Move Notifications intake from Outbox rows to the selected delivery path.
-   Product Index refresh also needs a transport-independent proof of its
-   exact parent event and actor.
+   Notifications accepts delivered root and sealed events through an owner
+   intake that needs no Outbox source rows. The Iggy delivery decorator shares
+   receipt identity with the current Outbox worker. Select the decorator with
+   the standalone runtime after draining Outbox obligations.
+   Messenger currently keys intake by conversation while treating the message
+   ID as a revision. Preserve old receipts and give each message its own
+   source identity before switching Notifications to standalone Iggy.
+   Product Index refresh records the exact causal event and actor in Product,
+   and its relay can publish through the selected writer. The standalone
+   Product daemon still uses Outbox and can drain pre-migration rows.
    Forum reply publishers now guard approval on the owner row inside their
    transaction. Retire their old Outbox-specific trigger with the route
    cutover.

@@ -27,14 +27,14 @@ It links seller organizations to master product variants while enforcing commerc
 
 - **RusToK Module Registration**: Implements `RusToKModule` with slug `"marketplace_listing"`, declaring dependencies on `"marketplace_seller"` and `"product"`, and registering permissions for listing creation, reads, updates, listing, management, publishing, and moderation.
 - **Migration Source**: Implements `MigrationSource` registering database schema migrations for listing headers, versioned terms, command receipts, and audit events.
-- **Transactional Outbox Integration**: Publishes listing lifecycle events (`MarketplaceListingCreated`, `MarketplaceListingTermsUpdated`, `MarketplaceListingSubmitted`, `MarketplaceListingReviewed`, `MarketplaceListingSuspended`, `MarketplaceListingReactivated`, `MarketplaceListingArchived`).
+- **Transactional Events**: Publishes listing lifecycle events (`MarketplaceListingCreated`, `MarketplaceListingTermsUpdated`, `MarketplaceListingSubmitted`, `MarketplaceListingReviewed`, `MarketplaceListingSuspended`, `MarketplaceListingReactivated`, `MarketplaceListingArchived`).
 
 ## Domain Collaborations
 
 - **`rustok-marketplace-seller`**: Consumes `MarketplaceSellerReadPort` to ensure sellers exist and are active prior to listing creation or activation.
 - **`rustok-product`**: Consumes `ProductCatalogReadPort` to validate product and variant references.
 - **`rustok-marketplace`**: Provides eligibility projections and listing details for multi-seller order workflows.
-- **`rustok-outbox`**: Emits listing domain events atomically with persistence mutations.
+- **Events** publishes listing domain events atomically with persistence mutations.
 
 ## Minimum Contract Set
 

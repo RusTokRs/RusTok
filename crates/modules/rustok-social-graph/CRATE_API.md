@@ -35,7 +35,7 @@
 ## Domain Collaborations
 
 - **`rustok-profiles` / `rustok-users`**: Consumers of relation and privacy states.
-- **`rustok-outbox` / `rustok-events`**: Emits `social_graph.relation.state_changed` events via transactional outbox.
+- **Events** defines `social_graph.relation.state_changed`. The current indexing worker consumes the Iggy stream from the Outbox → Iggy profile.
 - **`rustok-index`**: Index projection and schema registration target.
 - **`rustok-iggy`**: Durable event relay and consumer positioning.
 
@@ -295,7 +295,7 @@ receipt, broker, or lag state.
   query runtime consumption.
 - optional `rustok-iggy`: persistent typed cursor, exact payload retention, DLQ publication,
   acknowledgement, and read-only position observation.
-- `rustok-outbox`: transactional event bus.
+- `rustok-outbox`: current SQL delivery and receipt integration.
 - `sha2`: deterministic receipt-bound UUIDv8 derivation.
 
 ## Common mistakes
@@ -340,7 +340,7 @@ receipt, broker, or lag state.
 
 ### Events / Outbox Side Effects
 
-- Emits `social_graph.relation.state_changed` v1 via transactional outbox.
+- Publishes `social_graph.relation.state_changed` v1 with the owner transaction.
 - Payloads contain relation ID, source/target IDs, kind, active status, and monotonic revision.
 
 ### Errors / Failure Codes

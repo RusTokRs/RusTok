@@ -112,15 +112,16 @@ for (const marker of [
   'type VariantEvent: ProductIndexRefreshContract;',
   'self.factory.locale_event(&record)',
   'self.factory.variant_event(&record)',
-  'ProductIndexRefreshCanonicalWriter::publish_locale_once_in_transaction',
-  'ProductIndexRefreshCanonicalWriter::publish_variant_once_in_transaction',
+  '.publish_locale_once_in_transaction(&transaction, &record, event)',
+  '.publish_variant_once_in_transaction(&transaction, &record, event)',
 ]) need(productRelay, marker, 'durable relay binding');
 
 const productWriter = read(productWriterPath);
 for (const marker of [
   'record.refresh_id()',
   'record.root_event_id()',
-  'publish_contract_once_direct_in_tx_with_envelope_id_and_causation',
+  'ContractEventEnvelope::new_with_envelope_id_and_causation(',
+  '.publish_contract_once_in_tx(transaction, envelope)',
   'ProductIndexRefreshContractTarget::Locale',
   'ProductIndexRefreshContractTarget::Variant',
 ]) need(productWriter, marker, 'canonical Product writer');

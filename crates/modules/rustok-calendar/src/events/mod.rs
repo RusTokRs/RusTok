@@ -8,10 +8,9 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-//! Transactional Outbox domain events for calendar.
+//! Local domain event descriptors for calendar.
 //!
-//! All state mutations emit typed events through `rustok-outbox` for
-//! asynchronous distribution, cache invalidation, and CQRS projection updates.
+//! Transactional publication through the platform Events writer is pending.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

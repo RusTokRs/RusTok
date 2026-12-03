@@ -12,9 +12,6 @@ recommended_admin_surfaces = ["leptos-admin"]
 category = "communication"
 tags = ["notifications", "inbox", "delivery"]
 
-[dependencies]
-outbox = { version_req = ">=0.1.0" }
-
 [crate]
 entry_type = "NotificationsModule"
 

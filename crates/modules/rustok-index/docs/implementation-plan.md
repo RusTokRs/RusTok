@@ -1,5 +1,11 @@
 # Implementation plan for `rustok-index`
 
+The active materialized read work is [M7](#m7---first-vertical-slice), with outstanding
+M5/M6 delivery and recovery evidence. Start with the Product category parity case in
+[Query Graph delivery](#query-graph-delivery). The investigation and owner parity
+work fit the existing Index decision. Multi-strategy execution awaits the
+[proposed ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md).
+
 ## Selected Inventory consumption and neutral replay work (2026-11-02; source only)
 
 Ordinary downstream development, not audit advancement. Distribution now authors the native
@@ -199,6 +205,8 @@ they do not move storage ownership into Index or server.
 
 ## Target architecture
 
+The following path describes materialized execution under the accepted decision.
+
 ```text
 source modules
     -> IndexSchemaSourceCatalog / IndexSourceCatalog / IndexMutation
@@ -270,6 +278,196 @@ Forbidden in Index core: source-domain dependencies, ranking/search libraries, a
 second database stack, unvalidated JSON-only public queries, unbounded rebuild ID
 collection, direct source-table reads, source-owned writes to Index tables, and
 destructive partition cutover without retained evidence and rollback proof.
+
+## Query Graph delivery
+
+**Status on 2026-12-03.** Design proposed, implementation pending. This is the
+delivery sequence within M7–M11. The [proposal](../../../../DECISIONS/2026-12-03-index-query-graph.md)
+owns the proposed execution rules. The [accepted engine decision](../../../../DECISIONS/2026-07-23-index-engine-rewrite.md)
+and [owner read boundary](../../../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
+govern current work. Resolve the proposal before introducing strategy selection or
+replacing the M9 scope. Record results here as each consumer qualifies.
+
+### Source map and gaps
+
+Inspection used the working tree based on `71f13ffeaee2f2f9a742692dcaebaf22ad410702`.
+GitNexus at `c7f032b` located the server composition caller. Its upstream walk of
+`materialize_postgres_index_query_runtime` reported medium impact and no mapped
+processes. The graph was stale. Current source and `cargo metadata --no-deps`
+confirmed the boundaries below. These are static findings. Runtime equivalence,
+cost and deployment readiness require separate evidence.
+
+| Boundary | Current path and consequence |
+| --- | --- |
+| Logical links | [SchemaRegistry](../src/application/registry.rs) resolves paths. The [planner](../src/application/planner.rs) already records cardinality, paths, fingerprints and nested projections. Reuse these definitions. |
+| Execution | [Server composition](../../../../apps/server/src/services/mod.rs) installs the [PostgreSQL runtime](../src/infrastructure/postgres/query_runtime.rs) from the immutable schema registry. [SharedIndexQueryRuntime](../src/application/query_runtime.rs) delegates ordinary and localized queries to one port. Its executable plan targets Index storage. |
+| Registration | [Distribution](../../rustok-distribution/src/lib.rs) selects Channel, localized sources and feature-dependent Product and Inventory bridges. [Product admission](../../rustok-distribution/src/product_index/query_admission.rs) composes owner freshness and target availability. Registration, successful replay and permission to serve a particular page are separate checks. |
+| Dependencies | Direct Cargo dependents in this checkout are Server, Distribution, Social Graph, migrations, Index admin and benchmarks, including optional edges. Keep Product, Pricing, Inventory and other owner implementations out of Index core. Inspect generated bindings as well as manifest edges. |
+| Product entry | [Leptos native](../../rustok-product/storefront/src/transport/catalog_list_native.rs) and [Commerce GraphQL](../../rustok-commerce/src/graphql/product_catalog.rs) reach [ProductCatalogReadPort](../../rustok-product/ports/src/ports.rs). [Leptos headless](../../rustok-product/storefront/src/transport/graphql_adapter.rs) and [Next storefront](../../../../apps/next-frontend/packages/rustok-product/src/api/products.ts) use GraphQL. Facets have a separate operation. |
+| Parity gap | [Product](../../rustok-product/src/services/catalog/queries.rs) expands the live Taxonomy subtree and treats missing categories as empty. The [shadow adapter](../../rustok-distribution/src/product_index/storefront_shadow.rs) compares one primary category ID. Its [executor](../../rustok-distribution/src/product_index/storefront_shadow_executor.rs) compares identities, count and next-page presence. These helpers are [test-only](../../rustok-distribution/src/product_index/mod.rs). |
+| Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) rejects linked paths. [Aggregate ordering](../src/application/aggregate_ordering.rs) rejects cursor continuation. A localized, price-sorted variant query needs all three issues resolved or a narrower admitted shape. |
+| Other consumers | [Social Graph](../../rustok-social-graph/src/index_privacy_shadow.rs) compares privacy reads while returning the owner decision. The [localized bridge](../../rustok-distribution/src/localized_record_index/mod.rs) activates on registration, including [scaffolded owners](../../../../xtask/src/scaffold/backend.rs). Its [remote reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) rechecks candidates and tracks inspected positions. Preserve its continuation semantics. |
+
+### First change under the current decision
+
+- [ ] Add a Product/Distribution parity fixture with a parent, a child, a sibling,
+      deleted and unknown categories, and a product assigned only to the child.
+      Request the parent. Assert inclusion, sibling exclusion, exact total, ordering,
+      facets and an empty result for missing categories. Repeat after reparenting.
+- [ ] Reuse Product's Taxonomy resolution through an owner contract. Handle an empty
+      subtree explicitly. For an expansion beyond the predicate budget, keep the
+      complete owner path. Never truncate IDs. Compare the entire
+      [StorefrontProductList](../../rustok-product/ports/src/types.rs) including locale
+      fallback, handles, tags, media, currency and price. Verify the separate facet result.
+- [ ] Record the owner consistency contract. Product currently counts and fetches in
+      separate statements. Test concurrent publish, category move and channel revocation.
+      Where a single snapshot is required, fix the owner read or prove a revision fence
+      before treating it as the comparison baseline.
+- [ ] Keep title search direct until the [localized comparison](m7-product-storefront-localized-query-architecture.md)
+      covers the current owner predicate. Test case folding, literal percent, underscore,
+      exclamation mark, backslash, multibyte text and maximum escaped length across locales.
+      Update the retained collation fixture and storefront guards against the owner query.
+      The current parity guard expects the obsolete raw wildcard pattern. Preserve generic
+      pattern matching for callers requesting it explicitly.
+- [ ] Restore the aggregate query verification run. At inspection,
+      `verify-index-query-contract.mjs` stopped in the drift confirmation guard because
+      it matched a single-line absence registry lookup now formatted across lines.
+      Verify the lookup and optional binding independently of whitespace, then rerun
+      the full guard chain and record any further failures.
+
+Exit with a reproducible regression, corrected shadow result or explicit exclusion,
+and the mounted path still serving the owner. Retain the [M7 gates](m7-product-storefront-parity-gate.md).
+
+### M7 after acceptance — select one catalog read
+
+1. [ ] **Describe the operation.** Start with `list_filtered_published_products`,
+   a trusted channel, published products, one requested locale plus fallback, existing
+   timestamp order and a bounded first page. Keep category, text, attribute, deeper
+   page and other shapes direct until each passes. Document supported fields,
+   visibility, response completeness, freshness and latency limits per deployment.
+   Preserve owner-valid requests, including channel-less reads and offsets above 10,000.
+2. [ ] **Separate logical validation from storage.** Trace [query types](../src/domain/query.rs),
+   schema validation, planning, admissions, reference evaluation and both cursor codecs.
+   Reuse typed fields, link paths and budgets. Keep physical aliases, SQL bindings,
+   replay and persisted readiness local to strategies that need them. Derive capability
+   descriptors from selected owner contracts. Test a direct-only binding with zero
+   materialized sources, duplicate registration, missing targets and ambiguous paths.
+3. [ ] **Select direct or materialized execution.** In Index, validate trusted scope,
+   then eliminate unsupported plans before comparing cost. Unit-test the decision table
+   below. Preserve the original Product port outside the routed operation so shadow,
+   replay and rollback cannot call the router recursively. Adapt the existing
+   `IndexQueryPort` for materialized execution. Keep existing query callers working.
+4. [ ] **Bind the real callers.** Distribution maps owner requests and responses.
+   Compose through host runtime extensions. Check both [native lookup](../../rustok-product/storefront/src/transport/native_server_adapter.rs)
+   and [GraphQL lookup](../../rustok-commerce/src/graphql_runtime.rs), including paths
+   that can reconstruct an in-process provider. Prove that a selected remote owner
+   cannot silently become a local one. Preserve remaining deadlines and trace scope.
+   Verify embedded and gRPC requests through their normal entry points.
+5. [ ] **Qualify one shape.** Move only the needed tested adapter logic into production
+   with the actual consumer. Budget the comparison separately, return the owner response
+   during observation, and distinguish concurrent source changes from semantic mismatches.
+   Require the [release evidence](#release-evidence-and-withdrawal) before switching.
+   Update the owner-native source guards when the mounted behavior actually changes.
+
+| Condition | Expected decision |
+| --- | --- |
+| Owner alone covers request within budget | Direct by default |
+| Complete admitted replicated result has demonstrated benefit | Materialized for the qualified shape and topology |
+| Missing coverage, stale schema or unsupported shape before selection | Direct only if it satisfies the entire contract, otherwise typed unavailable or unsupported |
+| Missing authorization, disabled source or invalid scope | Apply owner denial or validation semantics across all plans |
+| Timeout, partial batch or lost evidence during execution | Fail the request according to the contract. Preserve the owner response during observation |
+| Incompatible continuation after policy, plan or schema change | Reject continuation and require restart |
+
+### M8 after acceptance — preserve combinations and test other strategies
+
+- [ ] **Bind predicates to one child.** Extend [FilterExpr](../src/domain/query.rs)
+      with an explicit scoped existential over a declared many link. Preserve independent
+      `And` semantics. Carry the child scope through validation, depth/node budgets,
+      fingerprints, [reference evaluation](../src/application/reference.rs), SQL,
+      linked admission, count, projections and aggregate order. Test nested scopes,
+      negation, empty children, nulls, duplicate links and hidden targets. For red/41
+      and blue/42 the scoped red/42 query returns zero. Add red/42 and expect one
+      product. A cheaper unmatched variant cannot determine its matching minimum price.
+- [ ] **Integrate locale and pagination.** Prove one identity per product across
+      translations and links, requested/fallback display versus any-locale title match,
+      wildcard and collation equivalence, exact decimal/null order and stable ties.
+      Add aggregate keyset continuation only with reference and PostgreSQL parity.
+      Until then reject that combination. Test old tokens and scope changes explicitly.
+- [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
+      Channel. Add effective display prices, sellable availability, category membership,
+      brand or selected Flex attributes only as the operation needs them. Owners
+      define region, currency, quantity, stock scope, availability and price validity
+      windows. Cover temporal expiry even without writes. Follow the
+      [axis invalidation decision](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md)
+      and [Inventory delivery contract](../../rustok-distribution/docs/inventory-index.md).
+      Keep final quoting, reservations and payment with the corresponding owners.
+- [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
+      selection as the first comparison if owner contracts expose all needed predicates.
+      Distribution binds owner-published projections and parameter values. Prove a
+      common read snapshot, matching database identity, linked admission, count and
+      order under concurrent updates. Reject an undeclared join even in a monolith.
+      Retain the simpler plan if measurements show no benefit.
+- [ ] **Qualify federation on independent stores.** Start with display-only tag
+      hydration for a fixed Product page. Batch by tenant, locale and IDs, deduplicate,
+      preserve order and account for missing IDs. Bound chunks, concurrency, bytes,
+      retries and the total deadline. Test partial failure and cancellation. Push
+      selection into a complete bounded owner operation or use admitted materialization
+      when foreign fields affect membership or ordering. Test mixed deployments too.
+- [ ] **Gate marketplace separately.** Require a named buyer operation and audience
+      contract. [Listing](../../rustok-marketplace-listing/src/service.rs) owns approval,
+      terms and eligibility. Its [administrative API](../../rustok-marketplace-listing/src/graphql.rs)
+      cannot establish public visibility. Require bounded bulk eligibility, distinct
+      owner failures and a stable listing identity across seller, variant, market and
+      channel. Test competing offers, suspension and term changes. Keep selection of a
+      winning offer with the business owner.
+
+### M9 after acceptance — admit extensions by use case
+
+For each candidate record the consuming route, owner, root identity, linked predicates,
+required order, exactness, authority, permissible lag, observed bottleneck and cheapest
+correct plan. Require an invalidation, deletion and rebuild path before materialization.
+
+| Candidate | Default and trigger for reconsideration |
+| --- | --- |
+| Blog, Forum, Pages, Content, Docs | Keep local lists and batch display data. Consider a shared chronological browse only with a real consumer, shared publication rules and global pagination. Ranked discovery stays with [Search](../../rustok-search/README.md). |
+| Taxonomy, Flex, Translation, SEO, media | Expose the specific subtree, typed attribute or localized field needed for selection. Keep ordinary rendering, attachments, routes and metadata with owners. Test schema removal and locale withdrawal. |
+| Party, Deal, Tasks, orders and billing | Use owner details and bounded enrichment. Consider a cross-owner work queue only when global filtering or sorting and an explicit freshness budget justify it. |
+| Social Graph, groups, moderation, RBAC and private communications | Keep live policy and membership decisions authoritative. A projection may supply candidates under current owner admission. Preserve the privacy comparison path. |
+| Generated localized modules | Exercise the [scaffold fixture](../../../../xtask/src/scaffold/matrix/index_fixture.rs.in), embedded and remote public browse, exact locale withdrawal and disabled discovery. Preserve independent Search refresh and audience checks. |
+
+Exit with one justified extension using registration alone, or record why expansion
+is deferred. A demonstration fixture can prove extensibility without enabling a source.
+
+### Release evidence and withdrawal
+
+- [ ] **Correctness per operation and topology.** Compare direct, applicable joined,
+      federated and materialized results on identical fixtures. Record unsupported
+      combinations. Require zero unexplained differences in IDs, full DTOs, errors,
+      exact totals, facets, all page boundaries and continuation behavior. Include
+      tenant isolation, locale and channel changes, permission withdrawal, nulls,
+      empty sets, tied order, maximum bounds and partially deployed capabilities.
+- [ ] **Delivery and recovery.** Exercise initial coverage, duplicate and out-of-order
+      delivery, retained deletes, recreate, replay interruption, stale links, schema
+      promotion, drift repair and restart. A freshness predicate that drops old rows
+      also needs proof that newly qualifying rows have arrived. Close applicable M5/M6
+      gates. Preserve existing inbox, job and checkpoint identities.
+- [ ] **Cost and operations (M10/M11).** Set budgets before the trial. Record fixture
+      cardinality, update load, p50/p95/p99 latency, SQL plans, batch/RPC counts,
+      bytes, memory, write amplification, rebuild time and lag against direct reads.
+      Expose bounded strategy, reason, mismatch and timeout metrics. Keep actor data,
+      raw filters and tokens out of telemetry. Exercise withdrawal under load.
+- [ ] **Rollout.** Record owner, commit, profile, admitted shapes, freshness limits,
+      evidence and rollback trigger. Observe first, then enable only the proven scope.
+      Withdraw on policy mismatch, unexplained result drift or breached budgets.
+      Rehearse direct restoration, explicit rejection for unsupported shapes and cursor
+      restart. Retain data for recovery. Remove temporary comparison wiring at cutover.
+- [ ] **Verification per change.** Run scoped Index checks and tests, affected owner and
+      Distribution checks with selected features, the architecture dependency guard,
+      Index query and storefront guards, and targeted PostgreSQL/reference comparisons.
+      Verify Leptos native/headless and Next through mounted catalog paths. For changed
+      operator surfaces check both supported clients and document transport gaps.
+      Synchronize ADR status, owner docs, public contracts, fixtures, guards and the
+      registry with observed results. Record skipped executions explicitly.
 
 ## Milestones
 
@@ -589,6 +787,9 @@ open.
 
 Entities: Product, ProductVariant, SalesChannel.
 
+Use the [first parity regression](#first-change-under-the-current-decision) and
+[release evidence](#release-evidence-and-withdrawal) for the storefront checklist.
+
 - [x] Add one locale-required Product scalar schema and bounded PostgreSQL current-state source.
 - [x] Add stable `(product_id, locale)` replay cursor, targeted loads, and one-row lookahead.
 - [x] Add Product-owned monotonic `index_revision` and stable Index-owned event identity.
@@ -604,9 +805,10 @@ Entities: Product, ProductVariant, SalesChannel.
 - [ ] Move one Storefront query to Index.
 - [ ] Prove no source-module filtering fan-out.
 
-Product v1/v2, ProductVariant v1/v2, and SalesChannel v1 schemas are source complete.
-Product v2 links to ProductVariant v2; Product channel visibility remains represented by
-bounded scalar projection until the owner has a durable relational contract. Product,
+The current [Product schema promotion](m7-product-current-schema-promotion.md) uses
+Product routing key 4. Earlier keys describe historical evidence. Follow the
+[channel resolver](m7-product-sales-channel-resolver.md) and
+[convergence contract](m7-product-sales-channel-convergence.md) for relation work. Product,
 translation, ProductVariant, and SalesChannel deletion identities are retained with
 monotonic source versions and replayed through the existing stable sources as generic
 `IndexMutation::Delete` values. Recreated identities must strictly supersede retained
@@ -616,22 +818,17 @@ Product and Channel crates own normalized storage, revisions, and tombstones wit
 depending on Index. `rustok-distribution` owns the selected generic bridges. Index owns
 schema/source/runtime contracts, reconciliation, and mutation persistence. Runtime
 capability presence does not establish persisted schema readiness. Incremental event
-acknowledgement, durable Product-to-SalesChannel links, owner evidence, and consumer
-cutover remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
+delivery and relation convergence still need end-to-end evidence before consumer
+cutover. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
 [`m7-product-tombstone-source.md`](./m7-product-tombstone-source.md), and
 [`m7-sales-channel-source.md`](./m7-sales-channel-source.md).
 
 ### M8 - Commerce scale slice
 
-The 2026-11-01 Inventory investigation first implements an owner-side
-[catalog deletion retention prerequisite](../../rustok-inventory/docs/implementation-plan.md#catalog-deletion-safety-2026-11-01-source-only).
-Its 31 Rust/10 Node definitions remain uncompiled/unrun; no Inventory source/schema/version,
-bootstrap baseline, retained tombstone, selected Distribution bridge or consumer worker is
-chosen or certified. This does not advance M5/M8, audit progress or Product step 8. All native
-set/adjust, reservation, shipment/restore/reconsume, return and Product bootstrap writers still
-need Inventory-owned atomic revision/publication/history coverage. Product revisions are not a
-substitute; empty loads are not absence, and ACK requires exact committed version/schema/key,
-stale fencing and persisted upsert/retained-delete results. Index remains owner-neutral.
+The [selected Inventory bridge](../../rustok-distribution/docs/inventory-index.md)
+now has source and worker code. Verify baseline, owner revisions, retained deletion,
+redelivery and recovery before admitting any stock-dependent query. See the proposed
+[M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
 - [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and
       Marketplace Seller schemas/sources.
@@ -639,6 +836,10 @@ stale fencing and persisted upsert/retained-delete results. Index remains owner-
 - [ ] Add cardinality and load benchmarks.
 
 ### M9 - Content, Flex, and extension schemas
+
+The checklist below records the existing scope pending review. On acceptance replace
+it with [consumer-driven admission](#m9-after-acceptance--admit-extensions-by-use-case).
+Hold bulk enrollment while the scope is under review.
 
 - [ ] Add Content, Pages, Blog, Forum, Taxonomy, SEO, and Flex schemas.
 - [ ] Make Flex use ordinary dynamic schema/source registration.
@@ -738,6 +939,9 @@ node scripts/verify/verify-index-sales-channel-source.mjs
 
 ## Progress log
 
+- 2026-12-03: traced catalog callers, schema registration, query execution and
+  owner admission. Added the proposed Query Graph sequence and identified the
+  category-subtree parity regression. Implementation and runtime evidence remain open.
 - 2026-07-23: completed the destructive reset and generic M1 core.
 - 2026-07-24 through 2026-07-27: completed M2 comparison, archived replacement
   evidence, accepted JSONB, and removed rejected prototypes.

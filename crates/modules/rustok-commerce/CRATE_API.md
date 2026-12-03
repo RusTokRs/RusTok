@@ -27,7 +27,7 @@
 - **`rustok-payment`**: Payment transaction capture, authorization, and refund orchestration.
 - **`rustok-fulfillment`**: Shipping provider integrations, fulfillment label generation, and tracking.
 - **`rustok-customer`**: Customer profiles, saved addresses, and guest checkout resolution.
-- **`rustok-outbox`**: Transactional outbox event publishing for order and checkout domain events.
+- **Events** publishes order and checkout domain events through the composed transactional writer.
 
 ## Primary public types and functions
 
@@ -130,7 +130,7 @@ actual forwarding/client coverage and unexecuted verification gates.
 - Treating `rustok-commerce` as a low-level shared dependency of its own submodules. It is the umbrella/root
   module of the family, not the bottom layer.
 - Changing order status outside the state machine.
-- Bypassing `ValidateEvent` or the transactional outbox when publishing events.
+- Bypassing registered event validation or the transactional Events writer.
 - Moving transport adapters back into `apps/server` instead of extending
   `crates/modules/rustok-commerce/src/graphql/*` or `crates/modules/rustok-commerce/src/controllers/*`.
 
@@ -150,7 +150,7 @@ actual forwarding/client coverage and unexecuted verification gates.
 
 ### Events / Outbox Side Effects
 
-- Domain events must keep using the transactional outbox flow.
+- Owner state and its event commit in the same transaction.
 - Event payloads and event types must remain backward compatible for downstream consumers.
 
 ### Errors / Failure Codes

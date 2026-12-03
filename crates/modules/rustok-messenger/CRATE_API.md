@@ -66,7 +66,7 @@ This inventory describes source entry points. Release readiness, current gaps an
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, permissions, and actor identities.
-- **`rustok-outbox`**: Publishes `MessengerMessageDispatched` domain events inside transactions.
+- **Events** publishes `MessengerMessageDispatched` inside the owner transaction. Hosted HTTP and GraphQL require the selected `TransactionalEventBus`. Standalone adapters can pass their configured publisher via `MessengerService::with_event_bus`. The `MessengerService::new` constructor selects local Outbox.
 - **`rustok-notifications`**: Dispatches notification candidates for room participants excluding senders and muted members.
 
 ## Minimum Contract Set
@@ -90,8 +90,8 @@ This inventory describes source entry points. Release readiness, current gaps an
 - Search query length is limited to 500 characters, message content to 64 KiB, channel title to 255 characters, and locale code to 32 characters.
 - The device registry and encrypted envelopes supply building blocks. A supported E2EE client protocol and durable tenant-scoped key storage remain separate work.
 
-### Events / Outbox Side Effects
-- `MessengerMessageDispatched` published to transactional outbox on every successful message creation.
+### Events
+- `MessengerMessageDispatched` commits with every successful message creation.
 - Realtime adapter calls publish to a process-local WebSocket hub. The optional Iggy dispatcher in this crate does not send a broker message.
 
 ### Errors / Failure Codes

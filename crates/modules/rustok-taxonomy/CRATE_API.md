@@ -16,7 +16,7 @@
 - **Module Slug**: `taxonomy`
 - **Module Name**: `Taxonomy`
 - **Module Kind**: `ModuleKind::Optional`
-- **Module dependencies**: `["outbox"]` for storage migrations and event delivery.
+- **Module dependencies**: `["outbox"]` for the shared owner-operation receipt migrations.
 - **Permissions**:
   - `TAXONOMY_CREATE`
   - `TAXONOMY_READ`
@@ -30,7 +30,7 @@
 
 ## Domain Collaborations
 - **Locale**: Resolves localized terms with the platform helpers in `rustok-api::locale`.
-- **Outbox**: Writes taxonomy lifecycle and translation synchronization events through `rustok_outbox_storage::TransactionalEventBus`.
+- **Events** publishes global Tag reindex requests through the host-selected writer. The embedded translation provider passes that writer to Taxonomy.
 - **SEO & Translation Targets**: Implements targets for hierarchical category SEO and multi-locale term translations.
 - **Downstream Consumers**: `product`, `groups`, `forum`, `blog`, `profiles`, and `comments` use Taxonomy categories, tags, or terms. Distribution composes the Product and Groups native adapters from these Taxonomy owner methods.
 

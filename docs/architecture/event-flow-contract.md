@@ -12,75 +12,73 @@ status: verified
 This document captures the canonical path of a `DomainEvent` in RusToK: from a domain
 operation to updating downstream read-side state.
 
-The [proposed independent Iggy delivery decision](../../DECISIONS/2026-12-03-independent-iggy-event-delivery.md)
-records the planned cutover and its recovery requirements.
+## Canonical path
 
-## Canonical Path
+1. A domain operation changes owner state and records its event in the same
+   database transaction through the host-selected
+   `rustok_core::events::TransactionalEventBus`.
+2. The selected Events profile delivers the committed envelope.
+3. Consumers use stable event identity to apply effects and acknowledge
+   completed work. Projections can lag behind the owner transaction.
 
-1. Domain/service layer performs a business operation.
-2. The write-side state change and outbox write occur in a single transaction.
-3. `rustok-outbox` delivers the event to the transport/runtime layer.
-4. Registered consumers update projections, indexes and other
-   downstream surfaces idempotently.
-5. UI and API read projections subject to delivery lag and consumer convergence; enqueue or
-   relay publication alone is not a read-consistency barrier.
+## Sources of truth
 
-## Sources of Truth
+- `rustok-events` owns typed envelopes, payload schemas and validation.
+- Events selects one delivery profile for the deployment. Domain modules own
+  their business facts and publish through the shared transaction boundary.
+- Outbox owns `sys_events`, retry and local delivery state in its profile.
+- Iggy Connector owns broker selection and readiness. The Iggy profile owns
+  its broker stream, offsets and the PostgreSQL handoff used before broker
+  acceptance. Effect owners retain their durable completion evidence.
 
-- canonical event contracts live in `rustok-events`
-- compatibility re-export may exist in `rustok-core`, but must not
-  replace ownership
-- transactional delivery contract lives in `rustok-outbox`
-- consumer-specific semantics must be reflected in local docs of the publisher and
-  consumer
+## Delivery profiles
 
-## Component Roles
+The [accepted architecture](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
+defines two independent routes.
+
+```mermaid
+flowchart LR
+    MODULES[Domain modules] --> EVENTS[Events]
+    EVENTS --> OUTBOX[Outbox]
+    OUTBOX --> LOCAL[Local handlers]
+    EVENTS --> WAL[PostgreSQL event journal]
+    WAL --> IGGY[Iggy]
+    CONNECTOR[Iggy Connector] --> IGGY
+    BUNDLED[Optional bundled broker] --> CONNECTOR
+    EXTERNAL[External broker connection] --> CONNECTOR
+    IGGY --> CONSUMERS[Acknowledged consumers]
+```
+
+| Target profile | Database | Delivery |
+| --- | --- | --- |
+| Outbox | SQLite or PostgreSQL | Owner transaction writes `sys_events`. The relay awaits local handlers. |
+| Iggy | PostgreSQL with logical WAL | Owner transaction records the event in WAL. A publisher sends committed events to Iggy. Consumers acknowledge completed work. |
+
+In the standalone Iggy path, the publisher saves the highest WAL position
+covered by durable broker acknowledgements. The next startup stops on an
+unrecognized slot or a position beyond that evidence. See the
+[journal contract](../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
+
+The server currently exposes `outbox` and `outbox_iggy`. The second route still
+writes `sys_events`, then sends to Iggy. Standalone Iggy has integration evidence
+in bundled and external modes. Runtime composition, remaining module
+dependencies and cutover of pending deliveries are tracked in the
+[Events implementation plan](../../crates/libs/rustok-events/docs/implementation-plan.md).
+
+The profile applies to the deployment. Operators save the desired profile in
+Events and activate it by a controlled restart. In the Iggy option, the
+connector panel handles local broker enablement or the external endpoint, TLS,
+username and password secret reference. Startup reports an unavailable
+configured broker as an error. See the
+[operator guide](../../apps/server/docs/event-transport.md).
+
+## Component roles
 
 ### Publisher
 
-Publisher:
-
-- owns the semantic meaning of the event
-- defines mandatory payload fields
-- publishes the event through the canonical write path
-
-Publisher must not treat the event bus as its read-model API.
-
-### Outbox/Runtime Layer
-
-`rustok-outbox` is responsible for:
-
-- transactional persistence
-- retry/backoff
-- delivery bookkeeping
-- predictable runtime contract for consumers
-- rejecting root and typed-family envelopes whose metadata, registered schema,
-  or semantic payload validation fails before persistence or relay
-
-`rustok-outbox` remains a `Core` module, not a support utility.
-
-### Global delivery profiles
-
-Business publishers use `rustok_core::events::TransactionalEventBus` and
-`rustok-events` envelopes. The host injects the chosen transport. Outbox and
-Iggy implement the shared publication contract.
-
-The server selects one process-wide delivery profile, never a tenant-specific
-broker setting. `outbox` is the durable single-node default; and
-`outbox_iggy` is the durable high-throughput/multi-process path. Both profiles
-write business state and the outbox record atomically. Only `outbox_iggy`
-depends on Iggy.
-
-The [accepted separate-profile target](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
-uses the PostgreSQL event journal and Iggy without Outbox in the Iggy
-profile. SQLite remains supported by the Outbox profile. The current
-runtime follows the existing write-through-Outbox contract until cutover.
-
-The desired profile is persisted separately from tenant `platform_settings`
-and becomes active after a controlled restart. The runtime does not fall back
-from `outbox_iggy` when Iggy is unavailable; it fails explicitly so
-operators cannot mistake a degraded topology for a healthy one. Deployment
-secrets and Iggy endpoints stay outside the operator profile UI.
+The publisher owns the semantic meaning and required payload fields. It commits
+the event with the business state and exposes owner reads through its own
+contract.
 
 ### Consumer
 
@@ -170,7 +168,7 @@ their owning records.
 
 `rustok-comments` is the canonical owner for comment lifecycle events. It publishes
 `comment.created`, `comment.updated`, `comment.status_changed`, and
-`comment.deleted` through the transactional outbox. `rustok-blog` consumes these
+`comment.deleted` through the supplied transactional Events writer. `rustok-blog` consumes these
 events as an idempotent projection: only active/deleted transitions change
 `comment_count`, while every processed lifecycle event advances the Blog
 public-comment snapshot cursor. The cursor is part of the snapshot identity, so
@@ -282,7 +280,7 @@ awaited under bounded concurrency; unbound/closed/no-handler/capacity/failure pa
 acknowledgement. A Weak bus binding follows the running task's lifecycle and avoids handler/bus
 cycles. Root wire/API shapes remain unchanged. The generic broadcast API stays best-effort; the Outbox
 relay's root path has a separate acknowledged local module-handler boundary, documented below.
-This is not another event bus, in-memory fallback queue or domain publisher; Outbox remains the
+In the deployed Outbox profiles, Outbox remains the
 single durable retry/DLQ owner.
 
 For `outbox`, the relay target awaits required sealed local handlers. In server

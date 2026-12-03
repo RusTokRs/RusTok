@@ -1,4 +1,6 @@
 use chrono::Utc;
+use rustok_core::events::TransactionalEventBus;
+use rustok_outbox_storage::OutboxTransport;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -31,14 +33,26 @@ pub const SYSTEM_ACTOR_UUID: Uuid = Uuid::from_u128(1);
 #[derive(Clone)]
 pub struct MessengerService {
     db: DatabaseConnection,
+    events: TransactionalEventBus,
     snowflake: Arc<SnowflakeGenerator>,
     device_keys: Arc<crate::e2ee::DeviceKeyRegistry>,
 }
 
 impl MessengerService {
+    /// Builds a service for an installation using the local Outbox profile.
     pub fn new(db: DatabaseConnection, worker_id: i64) -> Self {
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        Self::with_event_bus(db, worker_id, events)
+    }
+
+    pub fn with_event_bus(
+        db: DatabaseConnection,
+        worker_id: i64,
+        events: TransactionalEventBus,
+    ) -> Self {
         Self {
             db,
+            events,
             snowflake: Arc::new(SnowflakeGenerator::new(worker_id)),
             device_keys: Arc::new(crate::e2ee::DeviceKeyRegistry::new()),
         }
@@ -593,19 +607,21 @@ impl MessengerService {
             }
         }
 
-        // Emit transactional outbox event for notifications & streaming fanout
-        rustok_outbox::OutboxEventWriter::publish_root_in_tx(
-            &txn,
-            tenant_id,
-            Some(effective_actor_id),
-            rustok_events::DomainEvent::MessengerMessageDispatched {
-                conversation_id: input.conversation_id,
-                message_id,
-                sender_id: effective_actor_id,
-            },
-        )
-        .await
-        .map_err(|e| MessengerError::Internal(format!("Failed to emit outbox event: {e}")))?;
+        self.events
+            .publish_in_tx(
+                &txn,
+                tenant_id,
+                Some(effective_actor_id),
+                rustok_events::DomainEvent::MessengerMessageDispatched {
+                    conversation_id: input.conversation_id,
+                    message_id,
+                    sender_id: effective_actor_id,
+                },
+            )
+            .await
+            .map_err(|error| {
+                MessengerError::Internal(format!("Cannot publish message event: {error}"))
+            })?;
 
         txn.commit().await?;
 

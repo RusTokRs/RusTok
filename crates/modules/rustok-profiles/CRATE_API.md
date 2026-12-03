@@ -25,7 +25,7 @@
 - **Media**: Validates and attaches user profile avatars and header banners (`ProfileMediaPublicImageProvider`). Enforces tenant isolation on assets.
 - **Social Graph**: Queries follower/following counters and follower relationship statuses to enforce `FollowersOnly` profile visibility.
 - **Taxonomy**: Profile interest tags, categorization, and discoverability metadata.
-- **Outbox & Events**: Publishes `ProfileUpdatedEvent` into transactional outbox.
+- **Events** publishes `ProfileUpdated` through the supplied transactional writer.
 - **GraphQL**: Exposes `ProfilesQuery` and `ProfilesMutation` for public storefront profile presentation.
 
 ## Minimum Contract Set

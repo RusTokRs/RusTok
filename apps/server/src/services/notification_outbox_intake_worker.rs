@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, ForumMentionEvent,
 };
@@ -9,7 +10,7 @@ use rustok_notifications::api::{
     NotificationSourceEventRef, NotificationSourceSlug, NotificationTypeKey,
 };
 use rustok_notifications::{
-    DEFAULT_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, NotificationError,
+    DEFAULT_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, NotificationError, NotificationEventIntake,
     NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
     NotificationOutboxIntakeOutcome, NotificationOutboxIntakeReceiptPort,
     NotificationOutboxIntakeWorker, NotificationResult,
@@ -36,6 +37,12 @@ const FORUM_TOPIC_REPLIED: &str = "forum.topic.replied";
 const FORUM_USER_MENTION_ADDED: &str = "forum.mention.user_added";
 const MESSENGER_SOURCE: &str = "messenger";
 const MESSENGER_MESSAGE_DISPATCHED: &str = "messenger.message.dispatched";
+const NOTIFICATION_EVENT_TYPES: [&str; 4] = [
+    FORUM_TOPIC_CREATED,
+    FORUM_TOPIC_REPLIED,
+    FORUM_USER_MENTION_ADDED,
+    MESSENGER_MESSAGE_DISPATCHED,
+];
 static NOTIFICATION_OUTBOX_INTAKE_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Default)]
@@ -46,99 +53,150 @@ impl NotificationOutboxEnvelopeDecoder for ServerNotificationOutboxEnvelopeDecod
         &self,
         record: &NotificationOutboxEnvelopeRecord,
     ) -> NotificationResult<NotificationSourceEventRef> {
-        if let Ok(envelope) =
-            serde_json::from_value::<ContractEventEnvelope>(record.payload.clone())
+        let envelope = match serde_json::from_value::<ContractEventEnvelope>(record.payload.clone())
         {
-            envelope
-                .validate_registered_schema()
-                .map_err(|_| NotificationError::InvalidEvent)?;
-            if envelope.id() != record.outbox_event_id
-                || envelope.event_type() != record.event_type
-                || i16::try_from(envelope.schema_version()).ok() != Some(record.schema_version)
-            {
-                return Err(NotificationError::InvalidEvent);
+            Ok(envelope) => envelope,
+            Err(_) => {
+                let root = serde_json::from_value::<EventEnvelope>(record.payload.clone())?;
+                ContractEventEnvelope::from_root_envelope(root)
+                    .map_err(|_| NotificationError::InvalidEvent)?
             }
-            let tenant_id = envelope.tenant_id();
-            let event_id = envelope.id();
-            return match envelope
-                .into_payload()
-                .map_err(|_| NotificationError::InvalidEvent)?
-            {
-                ContractEventPayload::ForumMention(ForumMentionEvent::UserMentionAdded {
-                    source_revision_id,
-                    ..
-                }) if record.event_type == FORUM_USER_MENTION_ADDED => source_event_ref(
-                    tenant_id,
-                    event_id,
-                    FORUM_SOURCE,
-                    FORUM_USER_MENTION_ADDED,
-                    u64::try_from(source_revision_id)
-                        .map_err(|_| NotificationError::InvalidEvent)?,
-                ),
-                _ => Err(NotificationError::InvalidEvent),
-            };
-        }
-
-        let envelope = serde_json::from_value::<EventEnvelope>(record.payload.clone())?;
-        envelope
-            .validate_registered_schema()
-            .map_err(|_| NotificationError::InvalidEvent)?;
-        if envelope.id != record.outbox_event_id
-            || envelope.event_type != record.event_type
-            || i16::try_from(envelope.schema_version).ok() != Some(record.schema_version)
+        };
+        if envelope.id() != record.outbox_event_id
+            || envelope.event_type() != record.event_type
+            || i16::try_from(envelope.schema_version()).ok() != Some(record.schema_version)
         {
             return Err(NotificationError::InvalidEvent);
         }
-        match envelope.event {
-            DomainEvent::ForumTopicCreated { topic_id, .. }
-                if record.event_type == FORUM_TOPIC_CREATED =>
-            {
-                source_event_ref(
-                    envelope.tenant_id,
-                    topic_id,
-                    FORUM_SOURCE,
-                    FORUM_TOPIC_CREATED,
-                    1,
-                )
-            }
-            // The reply id is the source event identity: one fan-out per reply, and the
-            // provider resolves the topic and the reply's audience from it.
-            DomainEvent::ForumTopicReplied { reply_id, .. }
-                if record.event_type == FORUM_TOPIC_REPLIED =>
-            {
-                source_event_ref(
-                    envelope.tenant_id,
-                    reply_id,
-                    FORUM_SOURCE,
-                    FORUM_TOPIC_REPLIED,
-                    1,
-                )
-            }
-            DomainEvent::MessengerMessageDispatched {
-                conversation_id,
-                message_id,
-                ..
-            } if record.event_type == MESSENGER_MESSAGE_DISPATCHED => source_event_ref(
-                envelope.tenant_id,
-                conversation_id,
-                MESSENGER_SOURCE,
-                MESSENGER_MESSAGE_DISPATCHED,
-                u64::try_from(message_id).map_err(|_| NotificationError::InvalidEvent)?,
-            ),
-            _ => Err(NotificationError::InvalidEvent),
-        }
+        decode_notification_event(&envelope)
     }
 
     fn accepted_event_types(&self) -> Vec<String> {
-        // One list for the decode arms above: the Notifications intake never names
-        // a module event type, and a new Forum notification type reaches intake as
-        // soon as the host decodes it.
-        vec![
-            FORUM_TOPIC_CREATED.to_string(),
-            FORUM_TOPIC_REPLIED.to_string(),
-            FORUM_USER_MENTION_ADDED.to_string(),
-            MESSENGER_MESSAGE_DISPATCHED.to_string(),
-        ]
+        NOTIFICATION_EVENT_TYPES.map(str::to_string).to_vec()
+    }
+}
+
+/// Decode the canonical envelope used by both durable transports.
+fn decode_notification_event(
+    envelope: &ContractEventEnvelope,
+) -> NotificationResult<NotificationSourceEventRef> {
+    let tenant_id = envelope.tenant_id();
+    let event_id = envelope.id();
+    match envelope
+        .payload()
+        .map_err(|_| NotificationError::InvalidEvent)?
+    {
+        ContractEventPayload::Root(DomainEvent::ForumTopicCreated { topic_id, .. }) => {
+            source_event_ref(tenant_id, *topic_id, FORUM_SOURCE, FORUM_TOPIC_CREATED, 1)
+        }
+        // One fan-out per reply. The provider resolves its topic and audience.
+        ContractEventPayload::Root(DomainEvent::ForumTopicReplied { reply_id, .. }) => {
+            source_event_ref(tenant_id, *reply_id, FORUM_SOURCE, FORUM_TOPIC_REPLIED, 1)
+        }
+        ContractEventPayload::ForumMention(ForumMentionEvent::UserMentionAdded {
+            source_revision_id,
+            ..
+        }) => source_event_ref(
+            tenant_id,
+            event_id,
+            FORUM_SOURCE,
+            FORUM_USER_MENTION_ADDED,
+            u64::try_from(*source_revision_id).map_err(|_| NotificationError::InvalidEvent)?,
+        ),
+        ContractEventPayload::Root(DomainEvent::MessengerMessageDispatched {
+            conversation_id,
+            message_id,
+            ..
+        }) => source_event_ref(
+            tenant_id,
+            *conversation_id,
+            MESSENGER_SOURCE,
+            MESSENGER_MESSAGE_DISPATCHED,
+            u64::try_from(*message_id).map_err(|_| NotificationError::InvalidEvent)?,
+        ),
+        _ => Err(NotificationError::InvalidEvent),
+    }
+}
+
+/// Adds durable Notifications intake to the acknowledged Iggy delivery chain.
+/// The consumer commits its broker offset after this transport and subsequent
+/// effects complete. Deployments drain the Outbox intake before selecting this path.
+pub fn with_notification_event_intake(
+    db: sea_orm::DatabaseConnection,
+    downstream: Arc<dyn EventTransport>,
+) -> Arc<dyn EventTransport> {
+    Arc::new(NotificationIntakeTransport {
+        intake: NotificationEventIntake::new(db),
+        downstream,
+    })
+}
+
+struct NotificationIntakeTransport {
+    intake: NotificationEventIntake,
+    downstream: Arc<dyn EventTransport>,
+}
+
+#[async_trait::async_trait]
+impl EventTransport for NotificationIntakeTransport {
+    async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
+        if NOTIFICATION_EVENT_TYPES.contains(&envelope.event_type.as_str()) {
+            let canonical = ContractEventEnvelope::from_root_envelope(envelope.clone())
+                .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+            self.accept(&canonical).await?;
+        }
+        self.downstream.publish(envelope).await
+    }
+
+    async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
+        if NOTIFICATION_EVENT_TYPES.contains(&envelope.event_type()) {
+            self.accept(&envelope).await?;
+        }
+        self.downstream.publish_contract(envelope).await
+    }
+
+    fn reliability_level(&self) -> ReliabilityLevel {
+        self.downstream.reliability_level()
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl NotificationIntakeTransport {
+    async fn accept(&self, envelope: &ContractEventEnvelope) -> rustok_core::Result<()> {
+        let event_id = envelope.id();
+        let event_type = envelope.event_type();
+        let schema_version = i16::try_from(envelope.schema_version()).map_err(|_| {
+            rustok_core::Error::Validation("notification schema version exceeds SMALLINT".into())
+        })?;
+        let outcome = self
+            .intake
+            .process_event(
+                event_id,
+                event_type,
+                schema_version,
+                decode_notification_event(envelope),
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    %event_id,
+                    %event_type,
+                    error_code = error.stable_code(),
+                    "Notification event intake failed"
+                );
+                rustok_core::Error::External(error.stable_code().to_owned())
+            })?;
+        if let NotificationOutboxIntakeOutcome::Rejected(rejection) = outcome {
+            tracing::warn!(
+                %event_id,
+                %event_type,
+                error_code = %rejection.error_code,
+                "Notification event was quarantined"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -471,13 +529,14 @@ mod tests {
 
     use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, ForumMentionEvent};
     use rustok_notifications::{
-        NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
+        NotificationError, NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
     };
     use uuid::Uuid;
 
     use super::{
         FORUM_TOPIC_CREATED, FORUM_TOPIC_REPLIED, FORUM_USER_MENTION_ADDED,
         MESSENGER_MESSAGE_DISPATCHED, MESSENGER_SOURCE, ServerNotificationOutboxEnvelopeDecoder,
+        decode_notification_event,
     };
 
     #[test]
@@ -608,7 +667,7 @@ mod tests {
             outbox_event_id: msg_event.id,
             event_type: msg_event.event_type.clone(),
             schema_version: i16::try_from(msg_event.schema_version).expect("schema fits"),
-            payload: serde_json::to_value(msg_event).expect("payload serializes"),
+            payload: serde_json::to_value(&msg_event).expect("payload serializes"),
         };
 
         let decoded = ServerNotificationOutboxEnvelopeDecoder
@@ -619,5 +678,27 @@ mod tests {
         assert_eq!(decoded.source().as_str(), MESSENGER_SOURCE);
         assert_eq!(decoded.event_type().as_str(), MESSENGER_MESSAGE_DISPATCHED);
         assert_eq!(decoded.source_revision(), 42);
+
+        let broker_envelope = ContractEventEnvelope::from_root_envelope(msg_event).unwrap();
+        let sealed = NotificationOutboxEnvelopeRecord {
+            payload: serde_json::to_value(broker_envelope.clone()).unwrap(),
+            ..record
+        };
+        let sealed_event = ServerNotificationOutboxEnvelopeDecoder
+            .decode(&sealed)
+            .unwrap();
+        assert_eq!(sealed_event, decoded);
+        assert_eq!(
+            decode_notification_event(&broker_envelope).unwrap(),
+            decoded
+        );
+        let mismatched_id = NotificationOutboxEnvelopeRecord {
+            outbox_event_id: Uuid::new_v4(),
+            ..sealed
+        };
+        assert!(matches!(
+            ServerNotificationOutboxEnvelopeDecoder.decode(&mismatched_id),
+            Err(NotificationError::InvalidEvent)
+        ));
     }
 }

@@ -88,7 +88,7 @@ method.
 - Inspection fails closed when known-state counts do not equal total or an expired-publishing count exceeds publishing.
 
 ### Events / Outbox Side Effects
-- Domain publication still uses the transactional outbox/transport contract.
+- Domain modules publish through Events. The connector manages the bundled or external broker connection.
 - The poison receipt store performs no publish, subscribe, DLQ routing, offset commit, or acknowledgement operation.
 - Aggregate inspection performs one read-only query and has no claim, release, publish, acknowledge, repair, retention, or deletion side effect.
 - A consumer may acknowledge only after it has persisted or recognized a terminal result and completed any required external publication.

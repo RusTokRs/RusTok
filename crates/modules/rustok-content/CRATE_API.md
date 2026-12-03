@@ -27,7 +27,7 @@
 - **`rustok-blog`**: Bridges blog post entity lifecycle with cross-domain content transformation.
 - **`rustok-forum`**: Bridges forum topic and post entities with orchestration conversion flows.
 - **`rustok-comments`**: Re-attaches or converts comment threads during topic and post transformation.
-- **`rustok-outbox` / `rustok-events`**: Publishes orchestration audit events and domain conversion notifications.
+- **Events** carries orchestration audit facts and domain conversion notifications.
 
 ## Primary Public Types
 

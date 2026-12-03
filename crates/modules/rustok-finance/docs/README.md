@@ -5,12 +5,12 @@ The `finance` module provides canonical Operational Finance & Cash Desks domain 
 
 ## Responsibility Zone
 - Sovereign domain model and persistence for finance
-- Typed events published to the transactional outbox
+- Domain event descriptors for future transactional publication through Events
 - RBAC permissions guard: `finance:read`, `finance:write`, `finance:admin`
 
 ## Integration
 - Core runtime registration in `apps/server` via `RusToKModule`
-- Event bus subscription and emission via `rustok-outbox`
+- Delivery will use the platform Events profile once the module wires its event descriptors
 - Full-text search discovery projection via `rustok-core`
 - Client surfaces in `admin/` and `storefront/`
 

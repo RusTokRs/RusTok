@@ -590,13 +590,13 @@ fn retention_age_predicate(
 
 /// Returns the correlated predicate shared by the retention candidate scan
 /// and the final delete, so a stale candidate cannot bypass a consumer hold.
-fn no_open_dispatch_attempt_predicate() -> Expr {
+pub(crate) fn no_open_dispatch_attempt_predicate() -> Expr {
     Expr::cust(
         "NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')",
     )
 }
 
-fn required_consumers_acknowledged_predicate(
+pub(crate) fn required_consumers_acknowledged_predicate(
     backend: DatabaseBackend,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Expr {

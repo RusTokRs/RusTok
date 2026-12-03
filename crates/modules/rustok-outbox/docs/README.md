@@ -116,6 +116,19 @@ activation runs in the server after the module listeners start. Operators
 provide cross-process quiescence for the first transition. Later starts
 check the stored boundary against the live group and leave its progress intact.
 
+Before retiring the relay for standalone Iggy, stop the Outbox publishers,
+let the old relay and consumers finish, then stop them and run the PostgreSQL
+preflight with `RUSTOK_OUTBOX_DATABASE_URL` set:
+
+```sh
+rustok-outbox-service --check-drained
+```
+
+It reports a blocking event if any fresh or retried event, failed event, open
+dispatch, unsettled broker cursor, or required consumer acknowledgement remains.
+Delivered history can stay in the database. The check leaves the queue and
+profile unchanged. Keep the old publishers quiescent through activation.
+
 The ignored `prepared_cutover_resumes_after_broker_commit_and_sql_failure`
 regression requires a dedicated Iggy endpoint in
 `RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS`. It defaults to SQLite and also accepts

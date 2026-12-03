@@ -14,7 +14,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - tenant and tenant-module entities/DTOs/read services;
 - public tenant CRUD, module-state projections and tenant settings contract;
 - schema guard for tenant settings (object JSON + depth/key/payload limits);
-- mandatory transactional outbox publication of tenant lifecycle and locale-policy
+- transactional publication of tenant lifecycle and locale-policy
   events from every owner mutation, including installer/bootstrap tenant creation;
 - concurrent-idempotent `ensure_tenant`: a losing unique-slug insert re-reads and
   returns the committed tenant instead of leaking a DB error to installer/bootstrap;
@@ -44,7 +44,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
   projection, not a snapshot or authorization decision. Activation behind the
   cursor is observed on the next sweep; administrative offset pagination is unchanged.
 - tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, and installer provisioning/verification uses slug projection before create-candidate decisions and verify step;
-- outbox relay/dispatch infrastructure remains a host/runtime concern, but `rustok-tenant` always inserts each owner lifecycle event through `OutboxEventWriter::publish_root_in_tx` before the state transaction commits;
+- Events owns delivery selection. The current Tenant writer still inserts lifecycle events through `OutboxEventWriter::publish_root_in_tx` before commit; this path remains part of the profile migration;
 - `TenantService::new` is the only service constructor; lifecycle publication cannot be disabled by omitted host wiring;
 - installer/bootstrap callers delegate tenant creation to `ensure_tenant`; its owner-side replay keeps independent provisioning calls idempotent without host-local retries;
 - tenant admin read paths must go through tenant-scoped RBAC checks (`tenants:(read|list|manage)` + `modules:(read|list|manage)`) and remain synchronized with server adapters;

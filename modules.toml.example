@@ -36,7 +36,7 @@ search = { crate = "rustok-search", source = "path", path = "crates/modules/rust
 outbox = { crate = "rustok-outbox", source = "path", path = "crates/modules/rustok-outbox", required = true }
 events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true, depends_on = ["outbox"] }
 tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
-rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true, depends_on = ["outbox"] }
+rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
 
 # Domain modules (optional)
 content = { crate = "rustok-content", source = "path", path = "crates/modules/rustok-content" }
@@ -68,7 +68,7 @@ accounting = { crate = "rustok-accounting", source = "path", path = "crates/modu
 moderation = { crate = "rustok-moderation", source = "path", path = "crates/modules/rustok-moderation" }
 blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "outbox", "taxonomy", "channel"] }
 forum = { crate = "rustok-forum", source = "path", path = "crates/modules/rustok-forum", depends_on = ["content", "media", "taxonomy"] }
-notifications = { crate = "rustok-notifications", source = "path", path = "crates/modules/rustok-notifications", depends_on = ["outbox"] }
+notifications = { crate = "rustok-notifications", source = "path", path = "crates/modules/rustok-notifications" }
 newsletter = { crate = "rustok-newsletter", source = "path", path = "crates/modules/rustok-newsletter", depends_on = ["email", "outbox"] }
 comments = { crate = "rustok-comments", source = "path", path = "crates/modules/rustok-comments" }
 pages = { crate = "rustok-pages", source = "path", path = "crates/modules/rustok-pages", depends_on = ["content", "outbox", "page_builder"] }
@@ -83,7 +83,7 @@ translation = { crate = "rustok-translation", source = "path", path = "crates/mo
 alloy = { crate = "alloy", source = "path", path = "crates/modules/alloy" }
 flex = { crate = "flex", source = "path", path = "crates/modules/flex" }
 docs = { crate = "rustok-docs", source = "path", path = "crates/modules/rustok-docs", depends_on = ["outbox", "flex"] }
-messenger = { crate = "rustok-messenger", source = "path", path = "crates/modules/rustok-messenger", depends_on = ["outbox"] }
+messenger = { crate = "rustok-messenger", source = "path", path = "crates/modules/rustok-messenger" }
 party = { crate = "rustok-party", source = "path", path = "crates/modules/rustok-party", depends_on = ["outbox"] }
 deal = { crate = "rustok-deal", source = "path", path = "crates/modules/rustok-deal", depends_on = ["outbox"] }
 billing = { crate = "rustok-billing", source = "path", path = "crates/modules/rustok-billing", depends_on = ["outbox"] }

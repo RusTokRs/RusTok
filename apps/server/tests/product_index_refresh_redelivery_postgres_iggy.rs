@@ -12,12 +12,17 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rustok_core::{MigrationSource, ModuleRegistry, events::EventTransport};
-use rustok_events::{ContractEventEnvelope, ProductIndexRefreshEvent};
+use rustok_core::{
+    MigrationSource, ModuleRegistry,
+    events::{EventTransport, TransactionalEventBus},
+};
+use rustok_events::{ContractEventEnvelope, DomainEvent, ProductIndexRefreshEvent};
 use rustok_iggy::{
     ConsumedContractEvent, ExternalConfig, IggyConfig, IggyMode, IggyTransport,
     PersistentContractConsumerGroup, PersistentContractDelivery, SerializationFormat,
     TopologyConfig,
+    migrations::{EventEvidenceMigration, JournalCheckpointMigration},
+    postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
 use rustok_index::{
     EntityKey, EntityName, IndexModule, IndexMutation, IndexMutationAcknowledgeFailure,
@@ -29,15 +34,22 @@ use rustok_index::{
     materialize_index_mutation_event_registry, materialize_index_source_registry,
     materialize_postgres_index_sources,
 };
+use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_product::{
-    ProductSalesChannelIndexRelationStore,
-    services::{bind_channel_observation, channel_identity_selector, load_product_visibility},
+    ProductIndexRefreshRelayError, ProductIndexRefreshRelayStep,
+    ProductIndexRefreshRelayStepOutcome, ProductSalesChannelIndexRelationStore,
+    services::{
+        CanonicalProductIndexRefreshEventFactory, bind_channel_observation,
+        catalog_references::record_catalog_base_price_change_in_tx, channel_identity_selector,
+        load_product_visibility,
+    },
 };
 use rustok_server::services::product_index_refresh_worker::product_index_refresh_delivery_from_envelope;
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    Statement, TransactionTrait,
 };
-use sea_orm_migration::SchemaManager;
+use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -198,6 +210,207 @@ async fn product_refresh_redelivery_uses_real_postgres_and_iggy_adapters() -> Te
     run_ack_failure_redelivery(&database_url, &iggy).await?;
     run_behind_source_redelivery(&database_url, &iggy).await?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database with logical WAL"]
+async fn product_refresh_uses_the_iggy_journal_without_outbox() -> TestResult<()> {
+    let database_url =
+        postgres_database_url()?.ok_or_else(|| invalid_data("missing PostgreSQL URL"))?;
+    let database = TestDatabase::setup(&database_url, "journal_publication").await?;
+    let slot = format!("refresh_{}", Uuid::new_v4().simple());
+    let result = async {
+        let db = &database.migration;
+        EventEvidenceMigration.up(&SchemaManager::new(db)).await?;
+        JournalCheckpointMigration.up(&SchemaManager::new(db)).await?;
+        let root_event_id = Uuid::new_v4();
+        let refresh_id = Uuid::new_v4();
+        let actor_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO product_index_locale_refresh_ledger
+                (refresh_id, root_event_id, tenant_id, product_id, locale, source_version)
+             VALUES ($1, $2, $3, $4, 'en', 1)",
+            [refresh_id.into(), root_event_id.into(), TENANT_ID.into(), PRODUCT_ID.into()],
+        ))
+        .await?;
+
+        let journal = PostgresEventJournal::new(&slot)?;
+        let transport = Arc::new(PostgresJournalTransport::new(db.clone(), journal)?);
+        let events = TransactionalEventBus::new(transport.clone());
+        let relay = ProductIndexRefreshRelayStep::with_event_bus(
+            db.clone(),
+            CanonicalProductIndexRefreshEventFactory,
+            events.clone(),
+        );
+        assert_eq!(
+            relay.publish_next_locale(TENANT_ID).await,
+            Err(ProductIndexRefreshRelayError::CausationMismatch)
+        );
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO product_index_refresh_causes
+                (root_event_id, tenant_id, product_id, actor_id)
+             VALUES ($1, $2, $3, $4)",
+            [root_event_id.into(), TENANT_ID.into(), PRODUCT_ID.into(), actor_id.into()],
+        ))
+        .await?;
+        assert_eq!(
+            relay.publish_next_locale(TENANT_ID).await,
+            Err(ProductIndexRefreshRelayError::Unavailable)
+        );
+        db.execute_unprepared(&format!("CREATE PUBLICATION {slot}")).await?;
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_catalog.pg_create_logical_replication_slot($1::text::name, 'pgoutput')",
+            [slot.as_str().into()],
+        ))
+        .await?;
+        transport.initialize_checkpoint(&slot).await?;
+
+        let ProductIndexRefreshRelayStepOutcome::Published { sequence_no, refresh_id: published } =
+            relay.publish_next_locale(TENANT_ID).await?
+        else {
+            return Err(invalid_data("refresh did not commit").into());
+        };
+        assert_eq!(published, refresh_id);
+        assert_eq!(
+            relay.publish_next_locale(TENANT_ID).await?,
+            ProductIndexRefreshRelayStepOutcome::Idle { last_sequence_no: sequence_no }
+        );
+
+        let pricing = db.begin().await?;
+        let price_event_id = events
+            .publish_in_tx_with_envelope_id(
+                &pricing,
+                TENANT_ID,
+                Some(actor_id),
+                DomainEvent::PriceUpdated {
+                    product_id: PRODUCT_ID,
+                    variant_id: VARIANT_ID,
+                    currency: "USD".to_string(),
+                    old_amount: Some(100),
+                    new_amount: 200,
+                },
+            )
+            .await?;
+        record_catalog_base_price_change_in_tx(
+            &pricing, TENANT_ID, PRODUCT_ID, VARIANT_ID, price_event_id, Some(actor_id),
+        )
+        .await?;
+        pricing.commit().await?;
+        let ProductIndexRefreshRelayStepOutcome::Published { refresh_id: variant_refresh_id, .. } =
+            relay.publish_next_variant(TENANT_ID).await?
+        else {
+            return Err(invalid_data("variant refresh did not commit").into());
+        };
+        assert!(
+            db.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT to_regclass('sys_events') IS NULL AS absent",
+            ))
+            .await?
+            .ok_or_else(|| invalid_data("Outbox presence query returned no row"))?
+            .try_get::<bool>("", "absent")?
+        );
+        let messages = db.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT encode(data, 'escape') AS data
+             FROM pg_catalog.pg_logical_slot_peek_binary_changes(
+                 $1::text::name, NULL, NULL, 'proto_version', '1', 'publication_names', $1::text, 'messages', 'true')",
+            [slot.as_str().into()],
+        )).await?;
+        let messages = messages
+            .into_iter()
+            .map(|row| row.try_get::<String>("", "data"))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (event_type, exact_ids) in [
+            ("product.index.locale_refresh_requested", [refresh_id, root_event_id, actor_id]),
+            ("product.index.variant_refresh_requested", [variant_refresh_id, price_event_id, actor_id]),
+        ] {
+            let ids = exact_ids.map(|id| id.to_string());
+            assert!(
+                messages.iter().any(|data| {
+                    data.contains(event_type) && ids.iter().all(|id| data.contains(id))
+                }),
+                "expected {event_type} in the journal with its exact causal identity"
+            );
+        }
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    }.await;
+    let cleanup = database
+        .control
+        .execute_unprepared(&format!(
+            "SELECT pg_catalog.pg_drop_replication_slot(slot_name)
+         FROM pg_catalog.pg_replication_slots WHERE slot_name = '{slot}';
+         DROP PUBLICATION IF EXISTS {slot};"
+        ))
+        .await;
+    let close = database.cleanup().await;
+    result?;
+    cleanup?;
+    close
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database"]
+async fn product_refresh_drains_legacy_outbox_rows() -> TestResult<()> {
+    let database_url =
+        postgres_database_url()?.ok_or_else(|| invalid_data("missing PostgreSQL URL"))?;
+    let database = TestDatabase::setup(&database_url, "legacy_outbox").await?;
+    let result = async {
+        let db = &database.migration;
+        SysEventsMigration.up(&SchemaManager::new(db)).await?;
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let actor_id = Uuid::new_v4();
+        let refresh_id = Uuid::new_v4();
+        let txn = db.begin().await?;
+        let root_event_id = events
+            .publish_in_tx_with_envelope_id(
+                &txn,
+                TENANT_ID,
+                Some(actor_id),
+                DomainEvent::ProductAttributeValuesChanged {
+                    product_id: PRODUCT_ID,
+                },
+            )
+            .await?;
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO product_index_locale_refresh_ledger
+                (refresh_id, root_event_id, tenant_id, product_id, locale, source_version)
+             VALUES ($1, $2, $3, $4, 'en', 1)",
+            [
+                refresh_id.into(),
+                root_event_id.into(),
+                TENANT_ID.into(),
+                PRODUCT_ID.into(),
+            ],
+        ))
+        .await?;
+        txn.commit().await?;
+
+        let relay =
+            ProductIndexRefreshRelayStep::new(db.clone(), CanonicalProductIndexRefreshEventFactory);
+        assert!(matches!(
+            relay.publish_next_locale(TENANT_ID).await?,
+            ProductIndexRefreshRelayStepOutcome::Published { refresh_id: published, .. }
+                if published == refresh_id
+        ));
+        let row = SysEvents::find_by_id(refresh_id)
+            .one(db)
+            .await?
+            .ok_or_else(|| invalid_data("derived event missing from Outbox"))?;
+        let envelope: ContractEventEnvelope = serde_json::from_value(row.payload)?;
+        assert_eq!(envelope.correlation_id(), refresh_id);
+        assert_eq!(envelope.causation_id(), Some(root_event_id));
+        assert_eq!(envelope.actor_id(), Some(actor_id));
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    }
+    .await;
+    let close = database.cleanup().await;
+    result?;
+    close
 }
 
 async fn run_ack_failure_redelivery(

@@ -23,7 +23,7 @@ impl RusToKModule for EventsModule {
     }
 
     fn description(&self) -> &'static str {
-        "Platform event contracts, delivery profile control, and transport orchestration."
+        "Deployment-wide event delivery profiles and Iggy connection setup."
     }
 
     fn version(&self) -> &'static str {

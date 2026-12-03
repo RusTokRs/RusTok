@@ -121,7 +121,7 @@ machine-translation orchestration.
   actor-bound durable idempotency receipts, and reject disabled locales. Reads
   expose stale policy plus its current CAS revision so an operator can rebase
   it safely.
-- Requires the Core transactional outbox for content-free, typed workflow
+- Uses the host-selected Events writer for content-free, typed workflow
   events. A workflow state transition and its event always share one database
   transaction.
 - Uses owner-declared permissions and revisions in addition to Translation

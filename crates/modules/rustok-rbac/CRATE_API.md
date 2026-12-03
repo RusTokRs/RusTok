@@ -4,7 +4,7 @@
 `bootstrap`, `catalog`, `consistency`, `dto`, `error`, `graphql`, `module`, `ports`, `presentation`, `services`.
 
 ## Platform Capability Bindings
-- **Core Module Registration**: Exposes `RbacModule` implementing `RusToKModule` (slug `"rbac"`, kind `ModuleKind::Core`, dependencies `["outbox"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `RbacModule` implementing `RusToKModule` (slug `"rbac"`, kind `ModuleKind::Core`) and `MigrationSource`.
 - **Runtime Extensions**: Registers `SharedTenantRbacCatalog` providing built-in role selection metadata and the canonical advertised static `Permission::CATALOG`; neither is live grant authority.
 - **Permission Decision Port**:
   - `RbacPermissionDecisionPort` (`rbac.permission_decision.v1`): Transport-neutral permission decision evaluator (`check_permissions`).
@@ -52,7 +52,7 @@
 ## Domain Collaborations
 - **Core Platform Contract**: Reuses canonical `Permission` vocabulary from `rustok-api` and `rustok-core`.
 - **Database Migrations**: Applies migration history for RBAC relation tenant integrity, invalidation state, artifact permission catalogs, permanent complete release admission seals, and localized presentations.
-- **Transactional Outbox**: Cooperates with `rustok-outbox` for role mutation events and invalidation broadcasts.
+- **Events** carries typed role and artifact permission facts where the host wires publication. RBAC owns the mutation and cache generation.
 
 ## Primary Public Types and Signatures
 - `pub struct RbacModule`
@@ -86,7 +86,7 @@
 - Permission invalidation: Role mutations must advance the permission invalidation generation before commit.
 
 ### Events / Outbox Side Effects
-- Where composed, role assignment lifecycle events use the canonical outbox.
+- Where composed, role assignment lifecycle events use the host event publisher.
   GraphQL role-grant replacements commit the durable invalidation generation but
   do not currently emit a transactional outbox event for the grant edit.
 

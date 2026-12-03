@@ -234,6 +234,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [`rustok-index` documentation](../crates/modules/rustok-index/docs/README.md) — generic schema/query core, accepted JSONB storage model, M3 migration foundation, atomic mutation persistence, and live implementation plan
 - [ADR: Index PostgreSQL storage model](../DECISIONS/2026-07-24-index-storage-layout.md) — evidence-backed JSONB entity envelope, independent links, source-version rules, and migration/rollback strategy
 - [ADR: Distribution Index owner read contracts](../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md) — owner-defined PostgreSQL read projections composed by Distribution
+- [Proposed ADR for Query Graph inside Index](../DECISIONS/2026-12-03-index-query-graph.md) and [delivery plan](../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery) — select a read strategy for each supported operation and deployment, starting with the Product catalog
 - [Hybrid Installer ADR](../DECISIONS/2026-04-26-hybrid-installer-architecture.md) — installer-core/CLI/web wizard layering, PostgreSQL production policy, explicit separation of build composition, schema composition and tenant enablement
 - [Axum Runtime and Operations CLI Boundary](../DECISIONS/2026-07-02-axum-runtime-and-ops-cli-boundary.md)
 - [ADR: Installer Topology Composition Identity](../DECISIONS/2026-07-12-installer-topology-composition-identity.md) — operator-selected portable instance placement, trusted distribution identity, installer topology ownership, and one role-bundle deployment request without per-role release heads
@@ -247,7 +248,8 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [ADR: Media and Search Extraction Boundaries](../DECISIONS/2026-07-16-media-search-extraction-boundaries.md) — proposed whole-module remote pilots; existing adapters do not establish complete isolated deployment, and search connectors remain inside `rustok-search`
 - [Channels](./architecture/channels.md)
 - [DataLoader](./architecture/dataloader.md)
-- [Event Flow Contract](./architecture/event-flow-contract.md)
+- [Event Flow Contract](./architecture/event-flow-contract.md) — Events publication, Outbox and Iggy profiles, and the current cutover status.
+- [Event delivery operator guide](../apps/server/docs/event-transport.md) — admin settings, broker modes, restart and retention.
 - [Matryoshka / Composition Model](./architecture/matryoshka.md)
 - [Performance Baseline](./architecture/performance-baseline.md)
 

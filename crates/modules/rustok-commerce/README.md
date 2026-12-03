@@ -100,7 +100,7 @@ unrun regressions, not SQL/runtime certification or completion of Product step 8
   customer, product, region, pricing, inventory, order, payment, and fulfillment submodules of the ecommerce family.
 - Depends on `rustok-api` for shared auth/tenant/request GraphQL+HTTP adapter contracts.
 - Depends on `rustok-channel` for platform-level channel bindings and request-aware storefront visibility rules.
-- Depends on `rustok-outbox` and `rustok-events` for transactional domain-event publishing.
+- Publishes domain events through the host-selected Events writer. Existing checkout paths still use shared Outbox infrastructure.
 - Used by `apps/server` through thin GraphQL/REST shims and route composition.
 - `apps/admin` consumes `rustok-commerce-admin` through manifest-driven `build.rs` code generation, with a module-owned commerce control room mounted under `/modules/commerce` for shipping-profile operations.
 - `apps/admin` also consumes `rustok-fulfillment-admin` through the same manifest-driven composition path, with shipping-option CRUD and lifecycle now owned by the fulfillment module.

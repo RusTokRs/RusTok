@@ -124,6 +124,9 @@ watermark, not a complete raw-DML change feed.
 
 ## GraphQL role-grant invalidation
 
+Artifact permission assignments publish sealed audit events on the owner
+transaction through the Events publisher supplied by the host.
+
 A supplied `updateRole.permissions` replacement advances the durable RBAC
 permission generation in the same transaction as the grant write. After commit,
 a generation-aware host callback supports cache clearing and best-effort fan-out;

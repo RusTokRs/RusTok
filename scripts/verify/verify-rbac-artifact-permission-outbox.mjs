@@ -57,10 +57,10 @@ const content = Object.fromEntries(
 );
 
 const manifestMarker =
-  'rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true, depends_on = ["outbox"] }';
-requireMarker(content.modules, manifestMarker, `${paths.modules}: RBAC Core module must declare Outbox dependency`);
-requireMarker(content.modulesExample, manifestMarker, `${paths.modulesExample}: example topology must mirror the RBAC Outbox dependency`);
-requireMarker(content.moduleManifest, 'outbox = { version_req = ">=0.1.0" }', `${paths.moduleManifest}: Outbox module dependency missing`);
+  'rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }';
+requireMarker(content.modules, manifestMarker, `${paths.modules}: RBAC Core module must use the host-selected publisher`);
+requireMarker(content.modulesExample, manifestMarker, `${paths.modulesExample}: example topology must mirror the RBAC module`);
+forbidMarker(content.moduleManifest, 'outbox = { version_req = ">=0.1.0" }', `${paths.moduleManifest}: RBAC owner must receive delivery through its publisher port`);
 forbidMarker(content.cargo, "rustok-outbox.workspace = true", `${paths.cargo}: RBAC owner must depend on its publisher port, not the concrete Outbox crate`);
 
 for (const marker of [
@@ -95,10 +95,7 @@ for (const marker of [
   "ArtifactPermissionEventPublisher",
 ]) requireMarker(content.rbacLib, marker, `${paths.rbacLib}: runtime contract missing ${marker}`);
 
-for (const marker of [
-  "fn dependencies(&self) -> &[&'static str]",
-  '&["outbox"]',
-]) requireMarker(content.rbacModule, marker, `${paths.rbacModule}: runtime contract missing ${marker}`);
+forbidMarker(content.rbacModule, '&["outbox"]', `\${paths.rbacModule}: RBAC runtime must use the host-selected publisher`);
 
 for (const marker of [
   "pub enum ArtifactPermissionAssignmentScope",
@@ -172,7 +169,7 @@ for (const marker of [
   "scope: input.scope.into()",
   "installation_id: input.installation_id",
   "permission_key: input.permission_key",
-  "TransactionalOutboxArtifactPermissionEventPublisher",
+  "TransactionalArtifactPermissionEventPublisher",
   ".publish_contract_in_tx(",
   "transactional_event_bus_from_context",
   "request_scope_maps_without_accepting_a_tenant_identifier",

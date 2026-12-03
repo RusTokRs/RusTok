@@ -8,17 +8,15 @@ Provides sovereign Counterparty & Legal Entities domain capability for RusToK.
 ## Responsibility Zone
 - Domain entities, state invariants and business rules for party
 - Storage and transactional boundaries for party operations
-- Emits transactional domain events via `rustok-outbox`
 - Authorized via `rustok-api` permissions
 
 ## Entry points
 - `PartyModule` implementing `RusToKModule`
 - Domain services in `services`
-- Transactional Outbox events in `events`
+- Domain event descriptors in `events`. Publication through Events is pending.
 - Capability integration seams in `integrations`
 
 ## Interactions
-- Emits transactional domain events via `rustok-outbox`
 - Search index projections via `rustok-core` search integration
 - Multi-language translation targets via `rustok-translation-targets`
 

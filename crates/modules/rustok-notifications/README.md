@@ -4,7 +4,7 @@
 
 `rustok-notifications` owns inbox state, recipient preferences, bounded fanout,
 grouping, digests, retention, and delivery-attempt lifecycle. The implemented
-pipeline now covers durable outbox intake, source materialization, bounded
+pipeline now covers durable event intake, source materialization, bounded
 audience expansion, recipient policy, one idempotent in-app notification, exact
 open-time authorization, bounded authorized inbox listing, exact
 seen/read/mark-unread/archive state APIs, exact unread counting, bounded
@@ -62,7 +62,7 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 ## Public entry points
 
 - `NotificationsModule` / `NotificationsService`;
-- `NotificationOutboxEnvelopeDecoder` / `NotificationOutboxIntakeWorker`;
+- `NotificationEventIntake` for delivered events and `NotificationOutboxIntakeWorker` for the current Outbox profile;
 - `NotificationFanoutService` / `NotificationFanoutWorker`;
 - `NotificationFanoutPolicyDeferral`;
 - `NotificationCandidateService` / `NotificationCandidateWorker`;
@@ -99,7 +99,7 @@ The owner exposes seven ordered PostgreSQL/SQLite migrations:
 6. `m20260726_000015_populate_notification_group_keys`;
 7. `m20260726_000016_add_notification_group_summary_index`.
 
-Accepted outbox envelopes receive a durable receipt linked to the semantic source
+Accepted envelopes receive a durable receipt linked to the semantic source
 inbox row. Permanently invalid envelopes receive an owner-local quarantine row;
 retryable failures receive no terminal record. Accepted and rejected outcomes are
 mutually exclusive. The schema stores no source-private payload, rendered HTML,

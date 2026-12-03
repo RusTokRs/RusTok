@@ -28,7 +28,7 @@
 - **`rustok-reactions`**: Pluggable engagement provider based on the `forum.useReactions` setting.
 - **`rustok-moderation`**: Subject adapter integration for automated and manual topic/reply moderation.
 - **`rustok-notifications`**: Domain event notifications for user mentions and subscription digests.
-- **`rustok-outbox`**: Transactional outbox event publishing for forum events.
+- **Events** supplies the publisher for normal Forum mutations. Some moderation and projection helpers still call Outbox directly.
 
 ## Topic feed selection
 
@@ -432,7 +432,7 @@ Publishes forum domain events through the outbox pipeline:
 - `forum.mention.user_added` — once for each newly added resolved user target
 - `forum.mention.audience_added` — once for each newly added typed audience target
 
-Legacy Forum lifecycle events remain root `DomainEvent` variants. Mention events use the sealed `ForumMentionEvent` typed family in `rustok-events`. Forum publishes to the transactional outbox and never invokes Notifications synchronously.
+Legacy Forum lifecycle events remain root `DomainEvent` variants. Mention events use the sealed `ForumMentionEvent` typed family in `rustok-events`. Forum publishes through Events and retains direct Outbox writes in selected moderation and projection helpers and never invokes Notifications synchronously.
 
 ## Owner Service Boundary
 - Public topic and reply workflows use the root `TopicService` and `ReplyService` facade exports.
@@ -525,7 +525,7 @@ Legacy Forum lifecycle events remain root `DomainEvent` variants. Mention events
 - Public topic/reply access is restricted to explicit owner facades; persistence modules and owner implementations are not part of the external contract.
 
 ### Events / Outbox Side Effects
-- If the module publishes domain events, publication must go through the transactional outbox/transport contract without local workarounds.
+- If the module publishes domain events, publication must go through the transactional Events contract without local workarounds.
 - Event payload and event-type format must remain backward-compatible for cross-module consumers.
 - `forum.mention.user_added` and `forum.mention.audience_added` are emitted only for targets added by a newly persisted relation revision.
 - Quote-only replacement and preserved body edits emit nothing for unchanged mentions and never call Notifications synchronously.

@@ -61,10 +61,10 @@ Accounting entries must never be trapped inside feature silos (such as marketpla
 
 ### 3.3 Dual-Layer Communication: Compiled Rust Handlers vs Auxiliary No-Code Automation
 1. **Core Domain Paths (Compiled Rust):**
-   - High-integrity transactions (e.g. `WaybillDispatched` $\to$ `Inventory` deduction $\to$ `Accounting` posting) are executed strictly by **statically typed, compiled Rust handlers** subscribing to the Transactional Outbox (`sys_events`).
-   - These paths are atomic, idempotent, fully testable with pure Rust unit tests, and never depend on runtime scripting.
+   - High-integrity transactions (e.g. `WaybillDispatched` $\to$ `Inventory` deduction $\to$ `Accounting` posting) are executed strictly by **statically typed, compiled Rust handlers** consuming committed Events deliveries.
+   - Each owner commits its write and event atomically. Cross-module handlers apply their effects idempotently and can be tested without runtime scripting.
 2. **Auxiliary No-Code Automation (`rustok-workflow` — n8n Analogue):**
-   - Listens to domain facts emitted to `sys_events` (`DealWon`, `InvoiceIssued`, `PaymentReceived`, `WaybillDispatched`).
+   - Consumes domain facts through the selected Events profile (`DealWon`, `InvoiceIssued`, `PaymentReceived`, `WaybillDispatched`).
    - Enables business operators to visually configure custom notifications (Telegram, Slack, Email), external CRM sync, webhook calls, and cron schedules without touching code or redeploying the backend.
    - Failure of a no-code workflow **never** rolls back or blocks core financial or inventory operations.
 
@@ -149,9 +149,7 @@ graph TD
         Workflow["rustok-workflow (n8n Analogue)<br/>(User-defined triggers, notifications, external webhooks)"]
     end
 
-    subgraph Outbox_Bus ["Transactional Outbox (sys_events)"]
-        EventBus["sys_events (Reliable Domain Events)"]
-    end
+    EventBus["Events delivery profile"]
 
     %% Master Data Links
     Party --> Deal

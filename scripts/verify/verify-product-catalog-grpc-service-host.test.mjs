@@ -48,7 +48,7 @@ tonic = { workspace = true, optional = true, features = ["tls-ring"] }`,
   const schemaPreflight = options.missingSchemaPreflight
     ? ""
     : `SysEvents entities::{Product, ProductVariant} EntityTrait
-REQUIRED_SCHEMA_TABLES: [&str; 4] = ["products", "product_variants", "sys_events", "product_attached_localized_values"]
+REQUIRED_SCHEMA_TABLES: [&str; 5] = ["products", "product_variants", "sys_events", "product_attached_localized_values", "product_index_refresh_causes"]
 async fn verify_required_schema(database: &DatabaseConnection)
 Product::find() ProductVariant::find() SysEvents::find()
 schema_preflight_error("products") schema_preflight_error("product_variants") schema_preflight_error("sys_events") schema_preflight_error("product_attached_localized_values")

@@ -52,12 +52,12 @@ writer remains authoritative:
 id = correlation_id = refresh_id
 causation_id = root_event_id
 tenant_id = ledger tenant_id
-actor_id = validated Product root envelope actor
+actor_id = actor recorded with the root event
 ```
 
-The writer re-reads the causal root from `sys_events`, validates its registered Product lifecycle envelope and
-requires the same tenant/Product before publishing. A payload cannot substitute a different identity or causal
-predecessor.
+The writer uses Product-owned causal evidence captured with the root event and
+requires the same tenant and Product before publishing. The [canonical writer
+contract](index-refresh-canonical-writer.md) covers legacy Outbox drain behavior.
 
 ## Product factory
 
@@ -67,7 +67,7 @@ sealed `rustok-events::ProductIndexRefreshEvent` variants.
 
 `ProductIndexRefreshContract` is implemented for that family inside `rustok-product`; its target projection is the
 same fact set the canonical writer already compares against each ledger row. The relay still publishes at most one
-row per explicit call and advances its durable cursor in the same transaction as the write-once outbox envelope.
+row per explicit call and advances its durable cursor in the same transaction as the write-once Events handoff.
 
 No new loop, scheduler, retry owner, broker consumer, acknowledgement path or Index mutation route is introduced.
 

@@ -784,6 +784,10 @@ export type AppMessageKey =
   | 'events.transport.outbox'
   | 'events-transport-outboxIggy'
   | 'events.transport.outboxIggy'
+  | 'events-transport-outboxIggyRoute'
+  | 'events.transport.outboxIggyRoute'
+  | 'events-transport-outboxRoute'
+  | 'events.transport.outboxRoute'
   | 'events-transport-restartRequired'
   | 'events.transport.restartRequired'
   | 'iggy-active-mode'
@@ -3399,6 +3403,10 @@ export interface AppMessageArgs {
   'events.transport.outbox'?: Record<string, never>;
   'events-transport-outbox'?: Record<string, never>;
   'events.transport.outboxIggy'?: Record<string, never>;
+  'events-transport-outboxIggyRoute'?: Record<string, never>;
+  'events.transport.outboxIggyRoute'?: Record<string, never>;
+  'events-transport-outboxRoute'?: Record<string, never>;
+  'events.transport.outboxRoute'?: Record<string, never>;
   'events-transport-outboxIggy'?: Record<string, never>;
   'events.transport.restartRequired'?: Record<string, never>;
   'events-transport-restartRequired'?: Record<string, never>;

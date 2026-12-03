@@ -1,5 +1,9 @@
 # apps/next-admin/packages/events / CRATE_API
 
+The selector displays the available routes as **Outbox** and **Outbox → Iggy**.
+The Iggy Connector panel owns bundled or external mode selection. Standalone
+Iggy via the PostgreSQL event journal is pending the server cutover.
+
 ## Purpose
 
 `@rustok/events-admin` (`apps/next-admin/packages/events`) is the Next.js administration UI package for the `rustok-events` platform subsystem. It provides operational visibility into event delivery queues (transactional outbox and DLQ) and dynamic transport profile selection between standard outbox and Iggy streaming broker.
@@ -15,9 +19,9 @@
 ## Public Surface
 
 - `eventsNavItems`: Navigation configuration for the Next.js admin sidebar under Infrastructure (`access: { role: 'admin' }`).
-- `EventsPage`: Server-rendered async container fetching status and configuration snapshots.
+- `EventsPage`: Client container fetching status and configuration with the authenticated dashboard scope.
 - `EventsForm`: Interactive client component managing profile selection, connector panel composition, and status presentation.
-- `isRestartRequired`, `canSaveProfile`, `formatSaveOutcomeKey`: Pure business logic functions for evaluating profile transitions and restart requirements.
+- `deliveryProfile`, `isRestartRequired`, `canSaveProfile`, `formatSaveOutcomeKey`: Pure business logic functions for evaluating profile transitions and restart requirements.
 - `EVENTS_STATUS_QUERY`, `EVENT_DELIVERY_CONFIGURATION_QUERY`, `UPDATE_EVENT_DELIVERY_CONFIGURATION_MUTATION`: Exported GraphQL documents.
 - `getEventsStatus(opts)`: Fetches outbox queue depths and transport availability.
 - `getEventDeliveryConfiguration(opts)`: Fetches active and desired event delivery profiles.
@@ -26,7 +30,7 @@
 
 ## Invariants & Guarantees
 
-1. **GraphQL Contract Hygiene:** All queries and mutations match backend `rustok-events` schema definitions with exact field selection.
+1. **GraphQL Contract Hygiene:** All queries and mutations match the server Events GraphQL schema with exact field selection.
 2. **Iggy Connector Prerequisite:** Operators can select `outbox_iggy` to open the panel. Saving requires a ready connection for the selected mode.
 3. **Admin Guard:** Navigation and operational controls strictly require the `admin` role (`access: { role: 'admin' }`).
 4. **Zero Domain Logic in UI:** State transition logic and prerequisite checks live in framework-agnostic `events-model.ts` covered by unit tests.

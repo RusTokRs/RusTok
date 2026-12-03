@@ -36,10 +36,6 @@ impl RusToKModule for MessengerModule {
         env!("CARGO_PKG_VERSION")
     }
 
-    fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
-    }
-
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::CONVERSATIONS_CREATE,
@@ -92,7 +88,7 @@ mod tests {
         assert_eq!(module.slug(), "messenger");
         assert_eq!(module.name(), "Messenger & Team Chat");
         assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
-        assert_eq!(module.dependencies(), &["outbox"]);
+        assert!(module.dependencies().is_empty());
     }
 
     #[test]

@@ -4,12 +4,13 @@ use axum::{
     routing::{delete, get, patch, post, put},
 };
 use rustok_api::HostRuntimeContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::services::MessengerService;
+use crate::{error::MessengerError, services::MessengerService};
 
 pub mod realtime;
 pub mod rest;
@@ -35,19 +36,27 @@ impl MessengerHttpRuntime {
         }
     }
 
-    pub fn from_host(runtime: &HostRuntimeContext) -> Self {
+    pub fn from_host(runtime: &HostRuntimeContext) -> Result<Self, MessengerError> {
+        let events = runtime
+            .shared_get::<TransactionalEventBus>()
+            .ok_or_else(|| {
+                MessengerError::Internal(
+                    "Messenger HTTP requires the host event publisher".to_string(),
+                )
+            })?;
         let device_keys = runtime
             .shared_get::<Arc<crate::e2ee::DeviceKeyRegistry>>()
             .unwrap_or_else(|| Arc::new(crate::e2ee::DeviceKeyRegistry::new()));
         let room_hub = runtime
             .shared_get::<Arc<MessengerRoomHub>>()
             .unwrap_or_else(|| Arc::new(MessengerRoomHub::new()));
-        let service = MessengerService::new(runtime.db_clone(), 1).with_device_keys(device_keys);
-        Self {
+        let service = MessengerService::with_event_bus(runtime.db_clone(), 1, events)
+            .with_device_keys(device_keys);
+        Ok(Self {
             db: runtime.db_clone(),
             service,
             room_hub,
-        }
+        })
     }
 }
 
@@ -179,6 +188,6 @@ pub fn router(runtime: MessengerHttpRuntime) -> Router {
 pub fn axum_router(
     host_runtime: &HostRuntimeContext,
 ) -> Result<Router, crate::error::MessengerError> {
-    let runtime = MessengerHttpRuntime::from_host(host_runtime);
+    let runtime = MessengerHttpRuntime::from_host(host_runtime)?;
     Ok(router(runtime))
 }

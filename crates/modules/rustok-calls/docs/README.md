@@ -5,12 +5,12 @@ The `calls` module provides canonical WebRTC Calls & Conferencing domain functio
 
 ## Responsibility Zone
 - Sovereign domain model and persistence for calls
-- Typed events published to the transactional outbox
+- Domain event descriptors for future transactional publication through Events
 - RBAC permissions guard: `calls:read`, `calls:write`, `calls:admin`
 
 ## Integration
 - Core runtime registration in `apps/server` via `RusToKModule`
-- Event bus subscription and emission via `rustok-outbox`
+- Delivery will use the platform Events profile once the module wires its event descriptors
 - Full-text search discovery projection via `rustok-core`
 - Client surfaces in `admin/` and `storefront/`
 

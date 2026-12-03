@@ -17,7 +17,7 @@ RusToK Marketplace Family.
 - Own draft, review, publish, suspend, reactivate, and archive transitions.
 - Persist command receipts atomically with owner writes, immutable internal
   timeline events, sealed external contract events, and typed response snapshots.
-- Publish external listing events through the transactional outbox without
+- Publish external listing events through the supplied Events writer without
   exposing moderation prose, arbitrary owner metadata, or imported legacy snapshots.
 - Receive the owner `TransactionalEventBus` from host composition; command and receipt
   executors never construct their own event transport.
@@ -64,7 +64,7 @@ The module consumes `MarketplaceSellerReadPort`, `ProductCatalogReadPort`, and a
 injected `TransactionalEventBus`. It owns no seller or product entities and declares
 no cross-module database foreign keys. `rustok-marketplace` consumes its read
 projections through a typed port. External consumers receive sealed listing lifecycle
-contracts through the transactional outbox and refresh owner state through
+contracts through Events and refresh owner state through
 `MarketplaceListingReadPort`.
 
 See [CRATE_API.md](CRATE_API.md) for public contracts, invariants, and capability bindings.

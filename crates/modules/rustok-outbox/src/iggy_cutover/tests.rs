@@ -1,11 +1,12 @@
 use std::{any::Any, sync::Arc, time::Duration};
 
-use rustok_core::events::{EventTransport, ReliabilityLevel};
-use rustok_events::{DomainEvent, EventEnvelope};
+use rustok_core::events::{EventTransport, MemoryTransport, ReliabilityLevel};
+use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope};
 use rustok_iggy::{
     IggyConfig, IggyMode, IggyTransport,
     config::{ExternalConfig, TopologyConfig},
 };
+use rustok_outbox_storage::consumers::ConsumerPositionScope;
 use sea_orm::Database;
 use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
 
@@ -94,7 +95,107 @@ async fn drain_allows_unbound_events_and_blocks_pinned_retry_and_dlq() {
         .to_string();
     assert!(error.contains(&event.id.to_string()) && error.contains("failed status"));
     txn.rollback().await.unwrap();
+    let standalone = IggyCutover::verify_standalone_drain(&db)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(standalone.contains(&event.id.to_string()) && standalone.contains("failed status"));
     assert!(record::Entity::find().one(&db).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn standalone_drain_checks_pending_events_and_consumer_settlement() -> Result<()> {
+    let db = database("sqlite::memory:").await;
+    check_standalone_drain(db).await
+}
+
+#[tokio::test]
+#[ignore = "requires an empty PostgreSQL database at RUSTOK_OUTBOX_CUTOVER_TEST_DATABASE_URL"]
+async fn standalone_drain_checks_pending_events_and_consumer_settlement_postgres() -> Result<()> {
+    let url = std::env::var("RUSTOK_OUTBOX_CUTOVER_TEST_DATABASE_URL").unwrap();
+    let db = database(&url).await;
+    let writer = db.begin().await?;
+    writer
+        .execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE")
+        .await?;
+    let error = IggyCutover::verify_standalone_drain(&db)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("could not obtain lock"), "{error}");
+    writer.rollback().await?;
+    check_standalone_drain(db).await
+}
+
+async fn check_standalone_drain(db: DatabaseConnection) -> Result<()> {
+    const ROUTE: &str = "test-drain-route";
+    const HANDLER: &str = "test-drain.handlers";
+    const CURSOR: &str = "test-drain.cursor";
+
+    IggyCutover::verify_standalone_drain(&db).await?;
+    let event = event();
+    OutboxTransport::new(db.clone())
+        .publish(event.clone())
+        .await?;
+    let pending = IggyCutover::verify_standalone_drain(&db)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(pending.contains(&event.id.to_string()) && pending.contains("pending status"));
+
+    let consumer = OutboxConsumer::new(db.clone());
+    consumer
+        .register_route_obligations(&[HANDLER, CURSOR], &[event.event_type.clone()], ROUTE)
+        .await?;
+    consumer
+        .register_route_obligations(&["other.cursor"], &[event.event_type.clone()], "old-route")
+        .await?;
+    consumer
+        .register_required_event_types("other.unscoped", &[event.event_type.clone()])
+        .await?;
+    let local = Arc::new(MemoryTransport::default());
+    let mut received = local.event_bus().subscribe();
+    let relay = OutboxRelay::new(db.clone(), local).with_delivery_route(ROUTE);
+    assert_eq!(relay.process_pending_once(None).await?, 1);
+    assert_eq!(received.try_recv().unwrap().id, event.id);
+    let pending = IggyCutover::verify_standalone_drain(&db)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        pending.contains(&event.id.to_string())
+            && pending.contains("missing required consumer acknowledgement")
+    );
+
+    let envelope = ContractEventEnvelope::from_root_envelope(event).unwrap();
+    let source = crate::SysEvents::find_by_id(envelope.id())
+        .one(&db)
+        .await?
+        .unwrap();
+    let scope = ConsumerPositionScope::new(HANDLER, CURSOR, ROUTE, "domain")?;
+    assert!(
+        consumer
+            .prepare_position(&scope, &source, 1, 0, &envelope)
+            .await?
+    );
+    let pending = IggyCutover::verify_standalone_drain(&db)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(pending.contains(&source.id.to_string()) && pending.contains("unsettled Iggy cursor"));
+    consumer.settle_position(&scope, &source, 1, 0).await?;
+    assert!(IggyCutover::verify_standalone_drain(&db).await.is_err());
+    consumer
+        .acknowledge_existing("other.unscoped", source.id)
+        .await?;
+    IggyCutover::verify_standalone_drain(&db).await?;
+    assert!(
+        crate::SysEvents::find_by_id(source.id)
+            .one(&db)
+            .await?
+            .is_some()
+    );
+    Ok(())
 }
 
 #[tokio::test]

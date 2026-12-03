@@ -2,7 +2,7 @@
 slug = "events"
 name = "Events"
 version = "0.1.0"
-description = "Platform event contracts, delivery profile control, and transport orchestration."
+description = "Deployment-wide event delivery profiles and Iggy connection setup."
 ownership = "first_party"
 trust_level = "core"
 ui_classification = "admin_only"

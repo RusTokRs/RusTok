@@ -8,7 +8,7 @@ export const eventsNavItems: NavItem[] = [
     isActive: false,
     items: [
       {
-        title: 'Events & Outbox',
+        title: 'Events',
         url: '/dashboard/events'
       }
     ],

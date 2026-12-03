@@ -30,14 +30,14 @@ It maintains tenant-scoped seller profiles, membership roles, and localized disp
 - **RusToK Module Interface**: Implements `RusToKModule` with slug `"marketplace_seller"`, registering permissions for seller creation, reads, updates, deletion, listing, and management.
 - **Migration Source**: Implements `MigrationSource` registering database schema migrations for seller tables, member rosters, receipts, events, and translations.
 - **Translation Provider Binding**: Registers `MarketplaceSellerTranslationTargetProvider` for the `marketplace_seller/seller_presentation` target.
-- **Transactional Outbox Integration**: Emits lifecycle domain events (`MarketplaceSellerCreated`, `MarketplaceSellerProfileUpdated`, `MarketplaceSellerOnboardingSubmitted`, `MarketplaceSellerOnboardingReviewed`, `MarketplaceSellerSuspended`, `MarketplaceSellerReactivated`, `MarketplaceSellerMemberAdded`, `MarketplaceSellerMemberUpdated`).
+- **Transactional Events**: Emits lifecycle domain events (`MarketplaceSellerCreated`, `MarketplaceSellerProfileUpdated`, `MarketplaceSellerOnboardingSubmitted`, `MarketplaceSellerOnboardingReviewed`, `MarketplaceSellerSuspended`, `MarketplaceSellerReactivated`, `MarketplaceSellerMemberAdded`, `MarketplaceSellerMemberUpdated`).
 
 ## Domain Collaborations
 
 - **`rustok-marketplace`**: Orchestrates marketplace flows and queries seller details and membership.
 - **`rustok-marketplace-listing`**: Validates seller existence and active state before approving product listings.
 - **`rustok-translation`**: Integrates for exact-locale translation export and import via the neutral target provider.
-- **`rustok-outbox`**: Publishes seller domain events atomically with persistence mutations.
+- **Events** defines the seller publication boundary. Seller command and translation adapters currently use an Outbox writer.
 
 ## Minimum Contract Set
 

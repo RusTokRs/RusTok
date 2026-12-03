@@ -311,6 +311,7 @@ async fn verify_standalone_refresh(
         "m20260909_000025_add_product_image_translation_change_journal",
         "m20261116_000043_order_product_index_refresh_ledger_commits",
         "m20261202_000050_enforce_product_channel_visibility",
+        "m20261203_000051_create_product_index_refresh_causes",
     ] {
         migrations
             .iter()

@@ -26,7 +26,7 @@
 - Provides `CheckoutFulfillmentExecutionPort` for checkout pipeline fulfillment initialization.
 - Exposes `FulfillmentProviderRegistry` and `FulfillmentProvider` SPI for pluggable carrier integrations.
 - Integrates with `rustok-translation-targets` for localized shipping option copy.
-- Publishes transactional fulfillment lifecycle events through `rustok-outbox`.
+- Uses shared SQL command receipts for selected owner operations.
 - Admin Leptos package in `admin/` (`rustok-fulfillment-admin`) and storefront package in `storefront/` (`rustok-fulfillment-storefront`).
 
 ## Minimum Contract Set
@@ -52,7 +52,7 @@
 ### Events / Outbox Side Effects
 - Emits `FulfillmentCreated`, `FulfillmentShipped`, `FulfillmentDelivered`, `FulfillmentCancelled` domain events.
 - Emits `ShippingOptionCreated`, `ShippingOptionUpdated`, `ShippingOptionDeactivated` events.
-- Staged in transactional outbox.
+- Publication of Fulfillment lifecycle facts through Events is pending.
 
 ### Errors / Failure Codes
 - `FulfillmentError::Validation`: input validation errors (negative quantities, invalid currency).

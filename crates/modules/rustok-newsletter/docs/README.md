@@ -40,7 +40,7 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 ### Dependencies
 
 - `rustok-email` — transport (`EmailDeliveryPort`)
-- `rustok-outbox` — transactional event publishing
+- Events — planned transactional publication of subscriber and campaign facts
 - `rustok-newsletter-api` — cross-boundary contracts
 
 ## Database Schema
@@ -194,7 +194,7 @@ src/
 ## Integration
 
 - Uses `EmailDeliveryPort` from `rustok-email` for email delivery transport.
-- Uses `rustok-outbox` for transactional domain events.
+- Subscriber and campaign publication through the shared Events writer remains pending.
 - Consumes content from `rustok-blog`, `rustok-forum`, and `rustok-commerce` via typed `NewsletterContentProvider` port.
 
 ## Verification

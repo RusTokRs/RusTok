@@ -5,7 +5,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Statement,
     TransactionTrait, Value,
     sea_query::{LockBehavior, LockType, OnConflict},
 };
@@ -195,7 +195,7 @@ pub struct NotificationOutboxIntakePage {
 
 #[derive(Clone)]
 pub struct NotificationOutboxIntakeWorker {
-    db: DatabaseConnection,
+    intake: NotificationEventIntake,
     decoder: Arc<dyn NotificationOutboxEnvelopeDecoder>,
     batch_size: usize,
     receipt_port: Option<ReceiptPortBinding>,
@@ -226,7 +226,7 @@ impl NotificationOutboxIntakeWorker {
             )));
         }
         Ok(Self {
-            db,
+            intake: NotificationEventIntake::new(db),
             decoder,
             batch_size,
             receipt_port: None,
@@ -305,24 +305,24 @@ impl NotificationOutboxIntakeWorker {
         // SQLite orders its stored timestamp text. Do not round-trip it
         // through chrono, which can change the offset/format and skip ties.
         // PostgreSQL uses the native timestamp value for its comparison.
-        let rows: Vec<(Uuid, Value)> = if self.db.get_database_backend() == DatabaseBackend::Sqlite
-        {
-            select
-                .into_tuple::<(Uuid, String)>()
-                .all(&self.db)
-                .await?
-                .into_iter()
-                .map(|(id, created_at)| (id, created_at.into()))
-                .collect()
-        } else {
-            select
-                .into_tuple::<(Uuid, DateTime<Utc>)>()
-                .all(&self.db)
-                .await?
-                .into_iter()
-                .map(|(id, created_at)| (id, created_at.into()))
-                .collect()
-        };
+        let rows: Vec<(Uuid, Value)> =
+            if self.intake.db.get_database_backend() == DatabaseBackend::Sqlite {
+                select
+                    .into_tuple::<(Uuid, String)>()
+                    .all(&self.intake.db)
+                    .await?
+                    .into_iter()
+                    .map(|(id, created_at)| (id, created_at.into()))
+                    .collect()
+            } else {
+                select
+                    .into_tuple::<(Uuid, DateTime<Utc>)>()
+                    .all(&self.intake.db)
+                    .await?
+                    .into_iter()
+                    .map(|(id, created_at)| (id, created_at.into()))
+                    .collect()
+            };
         let next_cursor = if rows.len() == self.batch_size {
             rows.last()
                 .map(|(id, created_at)| NotificationOutboxIntakeCursor {
@@ -365,14 +365,14 @@ impl NotificationOutboxIntakeWorker {
             .order_by_asc(intake_receipt::Column::OutboxEventId)
             .limit(limit as u64)
             .into_tuple::<Uuid>()
-            .all(&self.db)
+            .all(&self.intake.db)
             .await?;
         ids.extend(
             rejected
                 .order_by_asc(intake_rejection::Column::OutboxEventId)
                 .limit(limit as u64)
                 .into_tuple::<Uuid>()
-                .all(&self.db)
+                .all(&self.intake.db)
                 .await?,
         );
         ids.sort_unstable();
@@ -390,97 +390,34 @@ impl NotificationOutboxIntakeWorker {
                 "outbox event id cannot be nil".to_string(),
             ));
         }
-        let txn = self.db.begin().await?;
-        // Serialize the mutually exclusive terminal outcomes before either
-        // receipt lookup. This is the same source row fenced by retention
-        // and generic ACK. NOWAIT avoids holding owner locks on contention.
+        let txn = self.intake.begin_event(outbox_event_id).await?;
         let query = outbox_event::Entity::find_by_id(outbox_event_id);
-        let row = match txn.get_database_backend() {
-            DatabaseBackend::Postgres => {
-                txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-                query.lock_with_behavior(LockType::Update, LockBehavior::Nowait).one(&txn).await?
-            }
-            DatabaseBackend::Sqlite => {
-                // Reserve SQLite's writer before establishing a read snapshot.
-                txn.execute_unprepared("UPDATE notification_outbox_intake_receipts SET event_type = event_type WHERE 1 = 0").await?;
-                query.one(&txn).await?
-            }
-            _ => return Err(NotificationError::Database(sea_orm::DbErr::Custom(
-                "unsupported notification outbox intake database".into(),
-            ))),
-        }.ok_or(NotificationError::InvalidEvent)?;
+        // Retention and Outbox acknowledgement still share this source-row fence.
+        let row = if txn.get_database_backend() == DatabaseBackend::Postgres {
+            query
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .one(&txn)
+                .await?
+        } else {
+            query.one(&txn).await?
+        }
+        .ok_or(NotificationError::InvalidEvent)?;
+        let envelope = envelope_record(&row);
         let claims = self.decoder.accepted_event_types();
-        if !claims.is_empty()
-            && !claims
-                .iter()
-                .any(|event_type| event_type == &row.event_type)
-        {
+        if !claims.is_empty() && !claims.contains(&row.event_type) {
             return Err(NotificationError::SourceIdentityConflict);
         }
-        let envelope = envelope_record(&row);
-        let accepted = intake_receipt::Entity::find_by_id(outbox_event_id)
-            .one(&txn)
-            .await?;
-        let rejected = intake_rejection::Entity::find_by_id(outbox_event_id)
-            .one(&txn)
-            .await?;
-        let outcome = match (accepted, rejected) {
-            (Some(_), Some(_)) => return Err(NotificationError::SourceIdentityConflict),
-            (Some(existing), None) => {
-                let source_event = self
-                    .decoder
-                    .decode(&envelope)
-                    .map_err(|_| NotificationError::SourceIdentityConflict)?;
-                if source_event.event_type().as_str() != row.event_type.as_str() {
-                    return Err(NotificationError::SourceIdentityConflict);
-                }
-                ensure_receipt_identity(&existing, outbox_event_id, &source_event)?;
-                NotificationOutboxIntakeOutcome::Accepted(intake_result(existing, true))
-            }
-            (None, Some(existing)) => {
-                ensure_rejection_matches_outbox(&existing, &row)?;
-                NotificationOutboxIntakeOutcome::Rejected(rejection_result(existing, true))
-            }
-            (None, None) => {
-                match self.decoder.decode(&envelope) {
-                    Ok(source_event) => {
-                        // A decoder cannot silently acknowledge a different
-                        // event type under the source UUID, even without an
-                        // attached generic receipt port.
-                        if source_event.event_type().as_str() != row.event_type.as_str() {
-                            return Err(NotificationError::SourceIdentityConflict);
-                        }
-                        // Preserve the outer source fence if acceptance fails
-                        // permanently after a partial owner write.
-                        let acceptance = txn.begin().await?;
-                        match self
-                            .accept_decoded(&acceptance, outbox_event_id, source_event)
-                            .await
-                        {
-                            Ok(result) => {
-                                acceptance.commit().await?;
-                                NotificationOutboxIntakeOutcome::Accepted(result)
-                            }
-                            Err(error) => {
-                                acceptance.rollback().await?;
-                                if error.is_retryable() {
-                                    return Err(error);
-                                }
-                                self.persist_rejection(&txn, &row, &error).await?
-                            }
-                        }
-                    }
-                    Err(error) if error.is_retryable() => return Err(error),
-                    Err(error) => self.persist_rejection(&txn, &row, &error).await?,
-                }
-            }
+        let identity = IntakeEventIdentity {
+            id: outbox_event_id,
+            event_type: &row.event_type,
+            schema_version: row.schema_version,
         };
-        self.acknowledge_outbox_event_in_transaction(
-            &txn,
-            outbox_event_id,
-            row.event_type.as_str(),
-        )
-        .await?;
+        let outcome = self
+            .intake
+            .process_in_transaction(&txn, identity, || self.decoder.decode(&envelope))
+            .await?;
+        self.acknowledge_outbox_event_in_transaction(&txn, outbox_event_id, &row.event_type)
+            .await?;
         txn.commit().await?;
         Ok(outcome)
     }
@@ -515,6 +452,173 @@ impl NotificationOutboxIntakeWorker {
             }
         }
         Ok(result)
+    }
+
+    async fn acknowledge_outbox_event_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        outbox_event_id: Uuid,
+        event_type: &str,
+    ) -> NotificationResult<()> {
+        if let Some(binding) = &self.receipt_port {
+            binding
+                .port
+                .acknowledge_in_transaction(
+                    transaction,
+                    &binding.consumer_key,
+                    outbox_event_id,
+                    event_type,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// Persists the Notifications inbox and terminal intake evidence for a delivered envelope.
+/// The caller acknowledges its transport after this transaction commits.
+#[derive(Clone)]
+pub struct NotificationEventIntake {
+    db: DatabaseConnection,
+}
+
+#[derive(Clone, Copy)]
+struct IntakeEventIdentity<'a> {
+    id: Uuid,
+    event_type: &'a str,
+    schema_version: i16,
+}
+
+impl NotificationEventIntake {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+
+    /// Accepts an event claimed by the caller's subscription. Decode failures
+    /// enter the same terminal or retryable handling as accepted source facts.
+    pub async fn process_event(
+        &self,
+        event_id: Uuid,
+        event_type: &str,
+        schema_version: i16,
+        decoded: NotificationResult<NotificationSourceEventRef>,
+    ) -> NotificationResult<NotificationOutboxIntakeOutcome> {
+        let txn = self.begin_event(event_id).await?;
+        let identity = IntakeEventIdentity {
+            id: event_id,
+            event_type,
+            schema_version,
+        };
+        let outcome = self
+            .process_in_transaction(&txn, identity, || decoded)
+            .await?;
+        txn.commit().await?;
+        Ok(outcome)
+    }
+
+    async fn begin_event(&self, event_id: Uuid) -> NotificationResult<DatabaseTransaction> {
+        if event_id.is_nil() {
+            return Err(NotificationError::InvalidEvent);
+        }
+        let txn = self.db.begin().await?;
+        match txn.get_database_backend() {
+            DatabaseBackend::Postgres => {
+                txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    .await?;
+                // Acquire the same event lock as the terminal outcome triggers, before reading.
+                let lock = txn
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DatabaseBackend::Postgres,
+                        "SELECT pg_catalog.pg_try_advisory_xact_lock(
+                            pg_catalog.hashtextextended($1::uuid::text, 0)
+                         ) AS acquired",
+                        [event_id.into()],
+                    ))
+                    .await?
+                    .ok_or(NotificationError::LeaseUnavailable)?;
+                if !lock.try_get::<bool>("", "acquired")? {
+                    return Err(NotificationError::LeaseUnavailable);
+                }
+            }
+            DatabaseBackend::Sqlite => {
+                // Reserve the SQLite writer before reading either terminal table.
+                txn.execute_unprepared(
+                    "UPDATE notification_outbox_intake_receipts SET event_type = event_type WHERE 1 = 0",
+                )
+                .await?;
+            }
+            _ => {
+                return Err(NotificationError::Database(sea_orm::DbErr::Custom(
+                    "unsupported notification intake database".into(),
+                )));
+            }
+        }
+        Ok(txn)
+    }
+
+    async fn process_in_transaction(
+        &self,
+        txn: &DatabaseTransaction,
+        identity: IntakeEventIdentity<'_>,
+        decode: impl FnOnce() -> NotificationResult<NotificationSourceEventRef>,
+    ) -> NotificationResult<NotificationOutboxIntakeOutcome> {
+        let outbox_event_id = identity.id;
+        let accepted = intake_receipt::Entity::find_by_id(outbox_event_id)
+            .one(txn)
+            .await?;
+        let rejected = intake_rejection::Entity::find_by_id(outbox_event_id)
+            .one(txn)
+            .await?;
+        let outcome = match (accepted, rejected) {
+            (Some(_), Some(_)) => return Err(NotificationError::SourceIdentityConflict),
+            (Some(existing), None) => {
+                let source_event =
+                    decode().map_err(|_| NotificationError::SourceIdentityConflict)?;
+                if source_event.event_type().as_str() != identity.event_type {
+                    return Err(NotificationError::SourceIdentityConflict);
+                }
+                ensure_receipt_identity(&existing, outbox_event_id, &source_event)?;
+                NotificationOutboxIntakeOutcome::Accepted(intake_result(existing, true))
+            }
+            (None, Some(existing)) => {
+                ensure_rejection_matches_event(&existing, identity)?;
+                NotificationOutboxIntakeOutcome::Rejected(rejection_result(existing, true))
+            }
+            (None, None) => {
+                match decode() {
+                    Ok(source_event) => {
+                        // A decoder cannot silently acknowledge a different
+                        // event type under the source UUID, even without an
+                        // attached generic receipt port.
+                        if source_event.event_type().as_str() != identity.event_type {
+                            return Err(NotificationError::SourceIdentityConflict);
+                        }
+                        // Preserve the outer source fence if acceptance fails
+                        // permanently after a partial owner write.
+                        let acceptance = txn.begin().await?;
+                        match self
+                            .accept_decoded(&acceptance, outbox_event_id, source_event)
+                            .await
+                        {
+                            Ok(result) => {
+                                acceptance.commit().await?;
+                                NotificationOutboxIntakeOutcome::Accepted(result)
+                            }
+                            Err(error) => {
+                                acceptance.rollback().await?;
+                                if error.is_retryable() {
+                                    return Err(error);
+                                }
+                                self.persist_rejection(txn, identity, &error).await?
+                            }
+                        }
+                    }
+                    Err(error) if error.is_retryable() => return Err(error),
+                    Err(error) => self.persist_rejection(txn, identity, &error).await?,
+                }
+            }
+        };
+        Ok(outcome)
     }
 
     // Called only under the source fence, after both terminal lookups.
@@ -595,14 +699,14 @@ impl NotificationOutboxIntakeWorker {
     async fn persist_rejection(
         &self,
         txn: &DatabaseTransaction,
-        row: &outbox_event::Model,
+        identity: IntakeEventIdentity<'_>,
         error: &NotificationError,
     ) -> NotificationResult<NotificationOutboxIntakeOutcome> {
         debug_assert!(!error.is_retryable());
         intake_rejection::Entity::insert(intake_rejection::ActiveModel {
-            outbox_event_id: Set(row.id),
-            event_type: Set(row.event_type.clone()),
-            schema_version: Set(row.schema_version),
+            outbox_event_id: Set(identity.id),
+            event_type: Set(identity.event_type.to_owned()),
+            schema_version: Set(identity.schema_version),
             error_code: Set(error.stable_code().to_string()),
             created_at: Set(now()),
         })
@@ -614,34 +718,14 @@ impl NotificationOutboxIntakeWorker {
         .exec_without_returning(txn)
         .await?;
 
-        let rejection = intake_rejection::Entity::find_by_id(row.id)
+        let rejection = intake_rejection::Entity::find_by_id(identity.id)
             .one(txn)
             .await?
             .ok_or(NotificationError::InvalidEvent)?;
-        ensure_rejection_matches_outbox(&rejection, row)?;
+        ensure_rejection_matches_event(&rejection, identity)?;
         Ok(NotificationOutboxIntakeOutcome::Rejected(rejection_result(
             rejection, false,
         )))
-    }
-
-    async fn acknowledge_outbox_event_in_transaction(
-        &self,
-        transaction: &DatabaseTransaction,
-        outbox_event_id: Uuid,
-        event_type: &str,
-    ) -> NotificationResult<()> {
-        if let Some(binding) = &self.receipt_port {
-            binding
-                .port
-                .acknowledge_in_transaction(
-                    transaction,
-                    &binding.consumer_key,
-                    outbox_event_id,
-                    event_type,
-                )
-                .await?;
-        }
-        Ok(())
     }
 }
 
@@ -690,13 +774,13 @@ fn ensure_receipt_identity(
     Ok(())
 }
 
-fn ensure_rejection_matches_outbox(
+fn ensure_rejection_matches_event(
     rejection: &intake_rejection::Model,
-    row: &outbox_event::Model,
+    identity: IntakeEventIdentity<'_>,
 ) -> NotificationResult<()> {
-    if rejection.outbox_event_id != row.id
-        || rejection.event_type != row.event_type
-        || rejection.schema_version != row.schema_version
+    if rejection.outbox_event_id != identity.id
+        || rejection.event_type != identity.event_type
+        || rejection.schema_version != identity.schema_version
     {
         return Err(NotificationError::SourceIdentityConflict);
     }

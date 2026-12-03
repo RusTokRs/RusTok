@@ -162,19 +162,17 @@ GitNexus graph-specific requirements apply only when a usable MCP service or loc
 RusToK is edited concurrently by multiple agents and contributors.
 Stale-branch assumptions are therefore a correctness risk.
 
-- Start a task from the current main unless the user explicitly assigns another base.
+- For ordinary fixes, use the current working branch unless the user requests a different branch or base.
 - Record the base SHA used for the task.
-- Work only on the assigned task branch. Do not mutate another agent's branch.
-- Before opening or updating a PR after substantial work, refresh main and compare base..main.
-- Before merge, refresh main again and inspect changes that landed after the recorded base.
+- Before opening or updating a PR after substantial work, refresh `main` and compare the recorded base with `main`.
+- Before merge, refresh `main` again and inspect changes that landed after the recorded base.
 - If concurrent changes touch the same owner, schema, migration chain, public contract, event contract, generated surface, or files in the task boundary, re-read and reconcile them before proceeding.
 - If concurrent changes are independent and do not change the affected contract, do not create meaningless churn merely to make every file identical to the latest main.
-- Never resurrect an older branch model after main has established a newer canonical contract.
+- Never resurrect an older branch model after `main` has established a newer canonical contract.
 - Never force-update shared branches or rewrite another contributor's published history.
 - Merge conflict resolution must preserve the current canonical architecture, not mechanically preserve both sides.
 
 A PR description SHOULD record the relevant base SHA when concurrent platform work is active.
-
 
 ### 3.1 Parallel agent execution for complex work
 
@@ -728,7 +726,7 @@ All automated agents MUST follow the complete repository governance above and ad
 
 1. Read docs/index.md before repository work.
 2. Read local AI_AGENT_RULES.md before frontend modifications.
-3. Use the current main as the normal starting point and follow the multi-agent concurrency protocol.
+3. Follow the branch and integration rules in §3.
 4. Do not create a new documentation file when an existing canonical document is suitable.
 5. Do not modify another agent's branch.
 6. Do not bypass hooks, policy checks, or verification by editing generated outputs only.

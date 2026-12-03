@@ -11,7 +11,7 @@
 ## Domain Collaborations
 - Form submission intake, abuse controls, and lead triage inbox for content surfaces.
 - Receives submissions from pages created with page-builder via public endpoints `POST /api/forms/{form_id}/submit` and `POST /api/forms/{form_id}/submit/form`.
-- Emits unified contract event `forms.submission.received` v1 to transactional outbox.
+- Publishes `forms.submission.received` v1 through the host-selected Events writer in the submission transaction.
 - Optional transactional email notification via `rustok-email` (`TransactionalEmailSender`).
 ## Public surface
 

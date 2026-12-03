@@ -21,14 +21,15 @@ runtime state separately because this adapter has no host runtime context.
 
 ## Admin delivery settings
 
-Events owns the global **Outbox / Iggy** selector in both admin clients. The
-**Iggy** selection embeds the Iggy Connector settings panel for choosing and
+Events owns the global delivery profile selector in both admin clients. The
+currently available **Outbox → Iggy** selection embeds the Iggy Connector settings panel for choosing and
 configuring a local or external connection. The connector owns that panel and
-checks readiness before the Iggy profile can be saved.
+checks readiness before that profile can be saved.
 
-Outbox storage remains required in both profiles to commit events with their
-business transactions. The choice determines how those events are delivered
-after commit.
+The current server offers **Outbox** and **Outbox → Iggy**. The accepted
+standalone Iggy profile uses a PostgreSQL journal and Iggy without an Outbox
+queue. The [event flow contract](../../../../docs/architecture/event-flow-contract.md)
+records the delivery routes and cutover status.
 
 ## Verification
 

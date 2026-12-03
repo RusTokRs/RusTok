@@ -79,7 +79,7 @@ result. SEO resolution and editorial reads use the same underlying service.
 - **`rustok-reactions`**: Provides reaction subject metadata and reaction availability checks.
 - **`rustok-seo-targets`**: Resolves post and category SEO targets and metadata.
 - **`rustok-channel`**: Channel module binding and public post visibility allowlists.
-- **`rustok-outbox`**: Transactional outbox event publishing for post lifecycle changes.
+- **Events** supplies the publisher for post lifecycle changes. The orchestration and tag relation helpers still contain direct Outbox writes.
 
 ## Replayable post creation
 
@@ -448,7 +448,7 @@ The Comments projection contract is
 - Multi-tenant boundary invariants (tenant/resource isolation, auth context) are considered a mandatory part of the contract.
 
 ### Events / Outbox Side Effects
-- If the module publishes domain events, publication must go through the transactional outbox/transport contract without local workarounds.
+- If the module publishes domain events, publication must go through the transactional Events contract without local workarounds.
 - Event payload and event-type format must remain backward-compatible for cross-module consumers.
 
 ### Errors / Failure Codes

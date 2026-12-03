@@ -17,6 +17,7 @@ import { compileFunction } from 'node:vm';
 import {
   isRestartRequired,
   canSaveProfile,
+  deliveryProfile,
   formatSaveOutcomeKey
 } from './components/events-model.ts';
 
@@ -66,8 +67,14 @@ test('eventsNavItems specifies admin access and correct dashboard route', () => 
   assert.equal(root.title, 'Infrastructure');
   assert.deepEqual(root.access, { role: 'admin' });
   assert.equal(root.items.length, 1);
-  assert.equal(root.items[0].title, 'Events & Outbox');
+  assert.equal(root.items[0].title, 'Events');
   assert.equal(root.items[0].url, '/dashboard/events');
+});
+
+test('delivery profiles expose the routes available in the running server', () => {
+  assert.equal(deliveryProfile('outbox').route, 'transport.outboxRoute');
+  assert.equal(deliveryProfile('outbox_iggy').route, 'transport.outboxIggyRoute');
+  assert.equal(deliveryProfile('iggy'), undefined);
 });
 
 test('isRestartRequired correctly evaluates profile drift and server flag', () => {

@@ -13,7 +13,7 @@
 - Core lifecycle integration with `rustok-core::module::RusToKModule`.
 
 ## Domain Collaborations
-- Registers runtime hooks alongside `rustok-outbox`.
+- Registers the Events capability and delegates profile assembly to the host.
 - Binds with platform event brokers and event dispatchers.
 
 ## Minimum Contract Set
@@ -23,11 +23,11 @@
 
 ### Domain Invariants
 - Module kind is `ModuleKind::Core`.
-- Declares explicit dependency on `outbox`.
+- The current manifest requires Outbox for both executable profiles.
 - Health status defers concrete readiness checks to server event runtime.
 
 ### Events / Outbox Side Effects
-- Enables platform event pipeline and transactional outbox dispatching.
+- Provides operator configuration for transactional event delivery.
 
 ### Errors / Failure Codes
 - Lifecycle errors propagated via `rustok_core::Result`.

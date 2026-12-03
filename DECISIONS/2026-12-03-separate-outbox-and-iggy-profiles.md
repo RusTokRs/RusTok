@@ -91,6 +91,15 @@ durable broker acceptance of every routed event through that committed
 transaction. A partial send or crash can replay a transaction. Publishers and
 handlers must retain and verify the original identity and scope on replay.
 
+During initial cutover, record the idle slot's identity and initial position.
+Persist the furthest position authorized by broker acceptance before sending
+WAL feedback. A checkpoint can cover a batch of complete transactions. A
+restart with PostgreSQL feedback behind that checkpoint can replay safely, but
+a slot ahead of the checkpoint is incompatible and cannot admit new events.
+Bind the checkpoint to the admitted broker route before forwarding the first
+event. During idle periods, use a PostgreSQL heartbeat transaction to advance
+past unrelated WAL in replication order.
+
 ## Context dimensions
 
 The profile, broker readiness, and transition are deployment-wide and subject
@@ -116,6 +125,8 @@ actionable status.
 ## Migration and cutover
 
 Drain old publications and consumer obligations under their pinned route.
+The standalone Outbox drain preflight checks fresh pending rows, failed rows,
+unfinished broker positions, open attempts, and required acknowledgements.
 Preserve recoverable failures and replay evidence. Switch the publisher
 generation and selected profile under controlled quiescence. Prove that
 only the admitted writer accepts new events and that a restart resumes the
@@ -137,14 +148,34 @@ while retaining their host-owned selection and independent handler semantics.
 
 ## Verification
 
-- The PostgreSQL journal adapter has an opt-in test with PostgreSQL 18.6
-  and Iggy 0.10. It covers root and typed events without an Outbox table,
-  rollback, a missing slot, and a partially published transaction that
-  leaves the confirmed WAL position unchanged.
+- The PostgreSQL journal integration suite ran against PostgreSQL 18.6 and
+  Iggy 0.10 in both connector modes. Both tests cover root and typed events
+  without an Outbox table, rollback, a missing slot, and a partially published
+  transaction that leaves the confirmed WAL position unchanged. Startup
+  rejects a replication connection to another database, a publication that
+  includes a table, and a second reader of the same slot. The bundled case
+  also checks the connector closes the broker listener at shutdown. Both
+  modes exercise batched confirmation, publisher restart, and rejection of a
+  replacement slot with the same name and an unproved WAL position. Both
+  reject a different broker stream and confirm idle WAL progress without
+  publishing a heartbeat to Iggy. Graceful stop checkpoints a partially
+  filled publication batch and lets an admitted handler complete before
+  closing its cursor.
+- The standalone Outbox server integration test verified transactional
+  rollback, delivery of a committed event to its module handler, and
+  acknowledged completion on SQLite with no Iggy transport.
+- The standalone drain preflight passed on SQLite and PostgreSQL. It refused
+  pending events, missing consumer acknowledgements and unsettled broker
+  positions. The PostgreSQL case also rejected a concurrent writer lock.
 - A standalone module consumer test covers a failed handler that leaves the
   broker offset pending, then processes the event after reopening. Durable
   completion evidence prevents the same wire event from repeating effects
   when redelivered at a later offset.
+- The server Notifications fixture exercised a PostgreSQL owner transaction,
+  the standalone publisher, real bundled and external Iggy, and the
+  Notifications intake decorator, with no `sys_events` table. It covered
+  rollback, an unacknowledged delivery on downstream failure, retry without
+  another inbox row, a typed event, and worker shutdown before broker close.
 - Exercise the normal application publishing entrypoints in both profiles.
   Use the same typed events and verify local effects with Iggy stopped,
   plus broker effects with no Outbox writer, relay, or source rows.

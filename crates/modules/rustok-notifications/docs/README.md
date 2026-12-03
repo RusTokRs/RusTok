@@ -88,7 +88,22 @@ maintainer verification gate.
 
 ## Runtime pipeline
 
-### Durable outbox intake
+### Durable event intake
+
+The host decodes registered notification source events from root and sealed
+envelopes. `NotificationEventIntake` commits an accepted inbox reference and
+receipt, or a permanent rejection, using only Notifications tables. The
+acknowledged Iggy module consumer can compose this intake before the remaining
+effects. It commits the broker offset after the chain succeeds. A retry of the
+same event reuses the owner receipt even if a subsequent effect or the offset
+commit failed. PostgreSQL serializes terminal decisions on the existing
+event-identity lock in both delivery paths.
+
+The current server profile still uses the Outbox intake worker. That adapter
+verifies the Outbox row and includes the Outbox acknowledgement in the
+owner transaction. Both paths share the same owner tables and event identities.
+For compatibility the receipt tables and their delivered-event ID column retain
+their Outbox names.
 
 `NotificationOutboxIntakeWorker` selects supported committed `sys_events` rows in
 stable `created_at/id` order, 32 by default and 64 maximum. Accepted receipts and
@@ -98,7 +113,7 @@ successful selections (including pages with retryable failures), preserves it
 on selection errors, and wraps at the end of the scan. No retryable event is
 acknowledged or excluded durably; restart begins from the oldest pending row.
 SQLite retains the stored timestamp representation for exact tie handling.
-The loop is default-off behind `RUSTOK_NOTIFICATIONS_OUTBOX_INTAKE_ENABLED`. When enabled, the server registers the decoder's supported event types in the generic Outbox consumer ledger before starting retention. A neutral receipt port writes the Outbox acknowledgement in the same transaction as an accepted receipt or permanent rejection; retryable failures do not acknowledge. Startup backfills prior terminal receipts before retention begins. The Notifications owner never imports Outbox or queries relay-owned tables.
+The loop is default-off behind `RUSTOK_NOTIFICATIONS_OUTBOX_INTAKE_ENABLED`. When enabled, the server registers the decoder's supported event types in the generic Outbox consumer ledger before starting retention. A neutral receipt port writes the Outbox acknowledgement in the same transaction as an accepted receipt or permanent rejection; retryable failures do not acknowledge. Startup backfills prior terminal receipts before retention begins. The standalone intake uses only the owner inbox, receipts and rejections.
 
 ### Durable source fanout
 

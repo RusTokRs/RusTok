@@ -227,13 +227,13 @@ touching the Notifications owner.
   - `NotificationInboxListService`, `NotificationInboxOpenService`, `NotificationInboxUnreadCountService`.
   - Grouping and reconciliation services: `NotificationInboxGroupListService`, `NotificationInboxGroupStateService`, `NotificationInboxReconcileService`.
 - **Worker & Intake Fleet**:
-  - `NotificationOutboxIntakeWorker`: Intake decoder consuming transactional outbox events.
+  - `NotificationEventIntake`: Accepts delivered events and commits owner receipts. `NotificationOutboxIntakeWorker` is the current Outbox reader and acknowledgement adapter.
   - `NotificationFanoutWorker`: Fan-out engine materializing recipients.
   - `NotificationCandidateWorker`: Preference and channel delivery evaluation engine.
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, permissions, and actor identities.
-- **`rustok-outbox`**: Consumes published domain events and writes delivery receipts.
+- **Events** supplies published domain events. Notifications owns the accepted or rejected outcome. The Outbox adapter also acknowledges in the Outbox consumer ledger.
 - **`rustok-notifications-api`**: Discovers neutral source providers and defines cross-boundary contracts.
 
 ## Minimum Contract Set

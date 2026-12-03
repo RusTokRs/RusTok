@@ -15,7 +15,7 @@ use crate::{
         catalog_schema_service::ProductCatalogSchemaService,
         index_refresh::{
             product_locale_refresh_target, record_product_locale_refreshes_in_tx,
-            record_product_variant_refreshes_in_tx,
+            record_product_variant_refreshes_in_tx, record_refresh_cause_in_tx,
         },
     },
 };
@@ -490,6 +490,15 @@ impl ProductWriteTransaction {
         }
 
         if let Some(product_id) = product_locale_id {
+            record_refresh_cause_in_tx(
+                self.active_transaction(),
+                root_event_id,
+                tenant_id,
+                product_id,
+                None,
+                actor_id,
+            )
+            .await?;
             // Capture the exact post-command Product source state. Any source/ledger failure rolls
             // back both the owner mutation and its event publication.
             // The same atomic boundary includes both refresh ledgers:

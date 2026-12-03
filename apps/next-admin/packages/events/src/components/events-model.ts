@@ -1,3 +1,20 @@
+export const deliveryProfiles = [
+  {
+    value: 'outbox',
+    label: 'transport.outbox',
+    route: 'transport.outboxRoute'
+  },
+  {
+    value: 'outbox_iggy',
+    label: 'transport.outboxIggy',
+    route: 'transport.outboxIggyRoute'
+  }
+] as const;
+
+export function deliveryProfile(profile: string) {
+  return deliveryProfiles.find((option) => option.value === profile);
+}
+
 export function isRestartRequired(
   selectedProfile: string,
   activeProfile: string,

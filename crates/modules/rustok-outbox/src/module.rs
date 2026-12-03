@@ -55,7 +55,7 @@ impl RusToKModule for OutboxModule {
     }
 
     fn description(&self) -> &'static str {
-        "Transactional event persistence, relay, retry, DLQ, and delivered-event retention."
+        "Database-backed event queue, relay, retries, and delivered-event retention."
     }
 
     fn version(&self) -> &'static str {

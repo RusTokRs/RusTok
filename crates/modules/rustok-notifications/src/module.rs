@@ -41,10 +41,6 @@ impl RusToKModule for NotificationsModule {
         ModuleKind::Optional
     }
 
-    fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
-    }
-
     fn register_runtime_extensions(
         &self,
         extensions: &mut ModuleRuntimeExtensions,
@@ -99,7 +95,7 @@ mod tests {
         assert_eq!(module.slug(), "notifications");
         assert_eq!(module.name(), "Notifications");
         assert_eq!(module.kind(), ModuleKind::Optional);
-        assert_eq!(module.dependencies(), &["outbox"]);
+        assert!(module.dependencies().is_empty());
         assert_eq!(module.health().await, HealthStatus::Healthy);
         assert_eq!(module.migrations().len(), 7);
         assert_eq!(module.migration_dependencies().len(), 7);

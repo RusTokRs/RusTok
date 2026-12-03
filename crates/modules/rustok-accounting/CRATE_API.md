@@ -18,7 +18,7 @@
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, call policies, and errors.
-- **Outbox**: Emits audit and ledger events (`ACCOUNTING_EVENT_ACCOUNT_CREATED`, `ACCOUNTING_EVENT_ACCOUNT_UPDATED`, `ACCOUNTING_EVENT_TRANSACTION_POSTED`) through `rustok-outbox`.
+- **Events**: Defines audit and ledger facts (`ACCOUNTING_EVENT_ACCOUNT_CREATED`, `ACCOUNTING_EVENT_ACCOUNT_UPDATED`, `ACCOUNTING_EVENT_TRANSACTION_POSTED`).
 - **Commerce & Marketplace Modules**: Downstream financial modules (Billing, Marketplace Payouts, Wallet, Orders) depend on accounting ports to register balanced financial movements without direct table writes.
 
 ## Primary Public Types and Signatures
@@ -64,9 +64,9 @@
 - Integer precision: No floating point arithmetic (`#![deny(clippy::float_arithmetic)]`).
 
 ### Events / Outbox Side Effects
-- Successful account creation schedules `AccountCreatedEvent` via `rustok-outbox`.
-- Successful account update schedules `AccountUpdatedEvent` via `rustok-outbox`.
-- Successful journal posting schedules `JournalTransactionPostedEvent` via `rustok-outbox`.
+- `AccountCreatedEvent` describes account creation.
+- `AccountUpdatedEvent` describes account updates.
+- `JournalTransactionPostedEvent` describes a posted journal transaction. Publication through Events is pending.
 
 ### Errors / Failure Codes
 - `AccountingError::UnbalancedTransaction` — debits and credits do not balance.

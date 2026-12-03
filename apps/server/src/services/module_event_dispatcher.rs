@@ -556,7 +556,10 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             owner_registry
         };
         let provider = rustok_taxonomy::TaxonomyTranslationTargetProvider::with_owner_registry(
-            Arc::new(rustok_taxonomy::TaxonomyService::new(db.clone())),
+            Arc::new(rustok_taxonomy::TaxonomyService::with_event_bus(
+                db.clone(),
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+            )),
             owner_registry,
         );
         rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)

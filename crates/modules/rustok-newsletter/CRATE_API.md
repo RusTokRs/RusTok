@@ -20,7 +20,7 @@
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context and errors.
 - **`rustok-email`**: Transports confirmation emails, unsubscribe notices, and batched newsletter deliveries.
-- **`rustok-outbox`**: Emits transactional outbox events on subscriber status and campaign progression.
+- **Events**: Subscriber and campaign event publication is pending.
 
 ## Minimum Contract Set
 
@@ -38,9 +38,9 @@
 - Email format & uniqueness: Emails must be valid format and unique per tenant. Duplicate active subscriptions return conflict / idempotent existing ID.
 
 ### Events / Outbox Side Effects
-- Subscription confirmation emits `SubscriberConfirmed` event through `rustok-outbox`.
-- Unsubscription emits `SubscriberUnsubscribed` event through `rustok-outbox`.
-- Campaign dispatch progression emits campaign lifecycle events through `rustok-outbox`.
+- Planned subscriber confirmation fact: `SubscriberConfirmed`.
+- Planned unsubscription fact: `SubscriberUnsubscribed`.
+- Campaign progression currently uses owner state and Email integration.
 
 ### Errors / Failure Codes
 - `NewsletterError::SubscriberNotFound` — subscriber ID or token does not exist.

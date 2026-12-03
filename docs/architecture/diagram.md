@@ -141,9 +141,8 @@ flowchart TD
     SERVER --> SERVER_FN["Leptos #[server] functions"]
     SERVER --> HEALTH["health / metrics / ops"]
 
-    REGISTRY --> OUTBOX["transactional outbox"]
-    OUTBOX --> EVENTS["event flow"]
-    EVENTS --> INDEX["read-side / indexing"]
+    REGISTRY --> EVENTS["Events publication contract"]
+    EVENTS --> INDEX["delivery to read-side consumers"]
 ```
 
 ## UI Composition

@@ -43,7 +43,7 @@
 - integrates with `rustok-finance` for bank account and cash register settlements;
 - integrates with `rustok-billing` for customer invoices, revenue recognition, and receivable tracking;
 - integrates with `rustok-inventory` for inventory movement and COGS calculations;
-- integrates with `rustok-outbox` for reliable, transactional event publishing.
+- uses the platform Events contract for transactional publication integration.
 
 ## Verification
 

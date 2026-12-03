@@ -119,7 +119,7 @@ fn module_manifest_and_metadata_contract() {
     let module = MessengerModule;
     assert_eq!(module.slug(), "messenger");
     assert_eq!(module.name(), "Messenger & Team Chat");
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
     assert!(!module.permissions().is_empty());
 }
 
@@ -702,22 +702,21 @@ fn e2ee_device_registry_nil_uuid_protections() {
 
 #[tokio::test]
 async fn system_message_dispatch_bypasses_membership() {
+    use rustok_core::events::TransactionalEventBus;
     use rustok_messenger::domain::{ConversationType, MessageType};
     use rustok_messenger::dto::{CreateConversationInput, SendMessageInput};
+    use rustok_messenger::entities::{Conversation, Message};
     use rustok_messenger::services::MessengerService;
-    use rustok_outbox::SysEventsMigration;
-    use sea_orm::Database;
+    use rustok_outbox_storage::{OutboxTransport, SysEvents, SysEventsMigration};
+    use sea_orm::{Database, EntityTrait, PaginatorTrait};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
+    use std::sync::Arc;
 
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("in-memory sqlite must connect");
 
     let manager = SchemaManager::new(&db);
-    SysEventsMigration
-        .up(&manager)
-        .await
-        .expect("outbox migration must succeed");
     for migration in rustok_messenger::migrations::migrations() {
         migration
             .up(&manager)
@@ -725,7 +724,8 @@ async fn system_message_dispatch_bypasses_membership() {
             .expect("migration must succeed");
     }
 
-    let service = MessengerService::new(db, 1);
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = MessengerService::with_event_bus(db.clone(), 1, events);
     let tenant_id = Uuid::now_v7();
     let creator_id = Uuid::now_v7();
     let member_id = Uuid::now_v7();
@@ -768,21 +768,37 @@ async fn system_message_dispatch_bypasses_membership() {
         .await;
     assert!(denied.is_err());
 
+    let system_input = SendMessageInput {
+        conversation_id: conv.id,
+        message_type: Some(MessageType::System),
+        content: "Payment received successfully".into(),
+        blocks_json: None,
+        reply_to_id: None,
+        is_encrypted: None,
+        encryption_algo: None,
+    };
+
+    let error = service
+        .send_message(tenant_id, non_member_id, system_input.clone())
+        .await
+        .expect_err("an unavailable event publisher must abort the send");
+    assert!(error.to_string().contains("Cannot publish message event"));
+    assert_eq!(Message::find().count(&db).await.unwrap(), 0);
+    let unchanged = Conversation::find_by_id(conv.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged.last_message_id, None);
+
+    SysEventsMigration
+        .up(&manager)
+        .await
+        .expect("outbox migration must succeed");
+
     // Automated system message from non-member MUST SUCCEED
     let system_msg = service
-        .send_message(
-            tenant_id,
-            non_member_id,
-            SendMessageInput {
-                conversation_id: conv.id,
-                message_type: Some(MessageType::System),
-                content: "Payment received successfully".into(),
-                blocks_json: None,
-                reply_to_id: None,
-                is_encrypted: None,
-                encryption_algo: None,
-            },
-        )
+        .send_message(tenant_id, non_member_id, system_input)
         .await
         .expect("system message from service actor must succeed");
 
@@ -811,6 +827,13 @@ async fn system_message_dispatch_bypasses_membership() {
     assert_eq!(
         nil_actor_system_msg.sender_id,
         rustok_messenger::services::SYSTEM_ACTOR_UUID
+    );
+    let published = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(published.len(), 2);
+    assert!(
+        published
+            .iter()
+            .all(|row| row.event_type == "messenger.message.dispatched")
     );
 }
 

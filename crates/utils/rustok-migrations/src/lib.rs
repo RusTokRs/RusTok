@@ -183,6 +183,7 @@ mod composition {
         "m20261126_000048_bump_product_revision_for_variant_membership",
         "m20261126_000049_fix_variant_combination_identity_revision_updates",
         "m20261202_000050_enforce_product_channel_visibility",
+        "m20261203_000051_create_product_index_refresh_causes",
     ];
 
     /// Returns whether a named migration is part of the portable SQLite unit-test schema.
@@ -692,6 +693,7 @@ mod composition {
             m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
         all.push(Box::new(rustok_iggy::migrations::EventEvidenceMigration));
+        all.push(Box::new(rustok_iggy::migrations::JournalCheckpointMigration));
         all
     }
 
@@ -750,6 +752,7 @@ mod composition {
                 "m20261126_000048_bump_product_revision_for_variant_membership",
                 "m20261126_000049_fix_variant_combination_identity_revision_updates",
                 "m20261202_000050_enforce_product_channel_visibility",
+                "m20261203_000051_create_product_index_refresh_causes",
             ] {
                 assert!(
                     !sqlite_names.contains(migration_name),

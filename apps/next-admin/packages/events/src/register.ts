@@ -4,6 +4,6 @@ import { eventsNavItems } from './nav';
 
 registerAdminModule({
   id: 'events',
-  name: 'Events & Outbox',
+  name: 'Events',
   navItems: eventsNavItems
 });

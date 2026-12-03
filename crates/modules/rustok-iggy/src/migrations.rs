@@ -83,3 +83,62 @@ impl MigrationTrait for EventEvidenceMigration {
         Ok(())
     }
 }
+
+/// The durable acknowledgement boundary for the deployment's PostgreSQL journal.
+pub struct JournalCheckpointMigration;
+
+impl MigrationName for JournalCheckpointMigration {
+    fn name(&self) -> &str {
+        "m20261203_000006_create_iggy_journal_checkpoint"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalCheckpointMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "CREATE TABLE iggy_journal_checkpoint (
+                    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+                    slot_name name NOT NULL,
+                    system_id text NOT NULL,
+                    database_oid oid NOT NULL,
+                    publication_oid oid NOT NULL,
+                    broker_route varchar(64) CHECK (broker_route ~ '^[0-9a-f]{64}$'),
+                    initial_lsn pg_lsn NOT NULL CHECK (initial_lsn > '0/0'),
+                    admitted_lsn pg_lsn NOT NULL CHECK (admitted_lsn >= initial_lsn)
+                );",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "LOCK TABLE iggy_journal_checkpoint IN ACCESS EXCLUSIVE MODE;
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM iggy_journal_checkpoint) THEN
+                        RAISE EXCEPTION 'Retain the Iggy journal checkpoint during rollback';
+                    END IF;
+                END;
+                $$;
+                DROP TABLE iggy_journal_checkpoint;",
+            )
+            .await?;
+        Ok(())
+    }
+}

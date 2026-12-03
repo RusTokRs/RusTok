@@ -6,7 +6,7 @@ use rustok_notifications::api::{
 };
 use rustok_notifications::entities::source_inbox;
 use rustok_notifications::{
-    MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, NotificationError,
+    MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, NotificationError, NotificationEventIntake,
     NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
     NotificationOutboxIntakeOutcome, NotificationOutboxIntakeReceiptPort,
     NotificationOutboxIntakeWorker, NotificationResult, NotificationsModule,
@@ -259,12 +259,80 @@ async fn terminal_outcome_replay_is_serialized_and_conflicting_legacy_pair_fails
     assert_eq!(first.source_inbox_id, second.source_inbox_id);
     assert_eq!(source_inbox::Entity::find().count(&db).await.unwrap(), 1);
     // Emulate contradictory state from a pre-fence deployment.
+    db.execute_unprepared(
+        "DROP TRIGGER notification_outbox_intake_rejection_terminal_guard_insert",
+    )
+    .await
+    .unwrap();
     db.execute_unprepared(&format!(
         "INSERT INTO notification_outbox_intake_rejections (outbox_event_id,event_type,schema_version,error_code,created_at) VALUES (X'{}','{EVENT_TYPE}',1,'NOTIFICATION_SOURCE_EVENT_INVALID','2026-07-23T12:00:00Z')",
         event_id.simple()
     )).await.unwrap();
     let error = worker.process_outbox_event(event_id).await.unwrap_err();
     assert_eq!(error.stable_code(), "NOTIFICATION_SOURCE_IDENTITY_CONFLICT");
+}
+
+#[tokio::test]
+async fn delivered_events_share_owner_receipts_without_an_outbox_table() {
+    let db = setup().await;
+    let tenant_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8).unwrap();
+    let intake = NotificationEventIntake::new(db.clone());
+    let event_id = Uuid::new_v4();
+    let source_event_id = Uuid::new_v4();
+    let payload = serde_json::json!({
+        "tenant_id": tenant_id, "source_event_id": source_event_id, "source_revision": 1,
+    });
+    let decoded = || {
+        FakeDecoder.decode(&NotificationOutboxEnvelopeRecord {
+            outbox_event_id: event_id,
+            event_type: EVENT_TYPE.to_owned(),
+            schema_version: 1,
+            payload: payload.clone(),
+        })
+    };
+    insert_outbox_event(&db, event_id, 1, payload.clone(), 1).await;
+    let first = worker.process_outbox_event(event_id).await.unwrap();
+    db.execute_unprepared("DROP TABLE sys_events")
+        .await
+        .unwrap();
+    let replay = intake
+        .process_event(event_id, EVENT_TYPE, 1, decoded())
+        .await
+        .unwrap();
+    assert!(matches!(
+        (first, replay),
+        (NotificationOutboxIntakeOutcome::Accepted(first), NotificationOutboxIntakeOutcome::Accepted(replay))
+            if !first.replayed && replay.replayed && first.source_inbox_id == replay.source_inbox_id
+    ));
+
+    let rejected_id = Uuid::new_v4();
+    let retry = intake
+        .process_event(
+            rejected_id,
+            EVENT_TYPE,
+            1,
+            Err(NotificationError::SourceUnavailable),
+        )
+        .await;
+    assert!(matches!(retry, Err(NotificationError::SourceUnavailable)));
+    for replayed in [false, true] {
+        let result = intake
+            .process_event(
+                rejected_id,
+                EVENT_TYPE,
+                1,
+                Err(NotificationError::InvalidEvent),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(result, NotificationOutboxIntakeOutcome::Rejected(rejection)
+            if rejection.replayed == replayed && rejection.error_code == "NOTIFICATION_SOURCE_EVENT_INVALID")
+        );
+    }
+    assert_eq!(source_inbox::Entity::find().count(&db).await.unwrap(), 1);
 }
 
 #[tokio::test]

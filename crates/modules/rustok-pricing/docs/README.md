@@ -23,6 +23,9 @@ amount that cannot be represented exactly aborts ordinary authoring, rather
 than emitting a fabricated amount or claiming absence. Both writers validate
 the persisted successor currency, amount and compare-at against the authored
 values before publishing and use the saved row's scope for the catalog revision.
+For base-price changes, Pricing passes the published event ID and actor to
+Product in the same transaction. Product records the exact variant cause for
+Index refresh publication through Events.
 Earlier writes in a failed batch roll back with its events. Historical invalid
 amounts need explicit reconciliation; ordinary authoring does not repair them
 by falsifying event history. Calculated discount rounding and the retained

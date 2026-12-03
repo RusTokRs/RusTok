@@ -118,11 +118,14 @@ The basic write/read scheme of the platform:
 1. Request arrives at the host/runtime layer.
 2. Tenant/auth/RBAC policy is applied before calling domain logic.
 3. The module performs a write-side operation.
-4. Cross-module events are published through a transactional outbox.
+4. Cross-module events use the deployment-selected Events publisher in the owner transaction.
 5. Read-side and indexing are updated through an event-driven flow.
 6. UI and APIs read consistent read models and transport surfaces.
 
-`rustok-outbox` is considered a `Core` platform module, not just a support crate.
+`rustok-outbox` is a required core module for the current server profiles.
+The standalone Iggy design assigns event delivery to the Iggy runtime. The
+Outbox runtime remains necessary for its own profile and for draining work
+already accepted on the Outbox route.
 
 ## Core Architectural Guarantees
 
@@ -140,10 +143,12 @@ RusToK enforces strict system-wide invariants across all layers:
   $$\text{Effective Permissions} = \text{Subject Permissions} \cap \text{Agent Principal Permissions}$$
 - This guarantees zero privilege escalation: an AI agent can never execute an operation that the initiating user is not explicitly authorized to perform.
 
-### 3. Transactional Outbox, Event Replay, and Idempotent Read Models
+### 3. Event Delivery, Replay, and Idempotent Read Models
 
-- Entity mutations and cross-module `DomainEvent` records are written to `sys_events` within the same atomic database transaction (`outbox`).
-- High-throughput setups use native Iggy event streaming (`outbox_iggy`) with append-only event logs and stream replay capabilities.
+- Outbox atomically records events in `sys_events` and delivers to local handlers.
+- The accepted Iggy route records events in PostgreSQL logical WAL and delivers
+  through a bundled or external broker. The current `outbox_iggy` route still
+  publishes from Outbox. See the [event flow contract](./event-flow-contract.md).
 - Read projections (`rustok-index`) enforce checksummed keyset pagination (`CursorCodec`) and deterministic idempotency across process restarts.
 
 ### 4. Dual Database Isolation (PostgreSQL + Turso / libSQL)

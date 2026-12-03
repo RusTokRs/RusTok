@@ -823,6 +823,7 @@ impl PricingService {
                 variant_product_id,
                 variant_id,
                 price_event_id,
+                actor_id,
             )
             .await?;
         }
@@ -993,6 +994,7 @@ impl PricingService {
                 variant_product_id,
                 variant_id,
                 price_event_id,
+                actor_id,
             )
             .await?;
         }
@@ -1053,6 +1055,7 @@ async fn record_catalog_price_revision(
     product_id: Uuid,
     variant_id: Uuid,
     price_event_id: Uuid,
+    actor_id: Uuid,
 ) -> CommerceResult<()> {
     rustok_product::services::catalog_references::record_catalog_base_price_change_in_tx(
         txn,
@@ -1060,6 +1063,7 @@ async fn record_catalog_price_revision(
         product_id,
         variant_id,
         price_event_id,
+        Some(actor_id),
     )
     .await
     .map_err(|error| match error {

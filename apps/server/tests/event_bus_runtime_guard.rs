@@ -18,6 +18,296 @@ use sea_orm::{EntityTrait, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use uuid::Uuid;
 
+#[cfg(feature = "mod-notifications")]
+#[tokio::test]
+#[ignore = "requires a fresh PostgreSQL database and an isolated Iggy broker"]
+async fn iggy_delivers_notification_intake_without_outbox()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use std::num::NonZeroUsize;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use rustok_core::{
+        MigrationSource,
+        events::{TransactionalEventBus, TransactionalEventWriter},
+    };
+    use rustok_events::{ContractEventEnvelope, ForumMentionEvent};
+    use rustok_iggy::{
+        BundledConfig, ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
+        migrations::{EventEvidenceMigration, JournalCheckpointMigration},
+        module_consumer::IggyModuleConsumer,
+        postgres_journal::{PostgresEventJournal, PostgresJournalTransport, ReplicationConfig},
+    };
+    use rustok_notifications::{NotificationsModule, entities::source_inbox};
+    use rustok_server::services::{
+        app_lifecycle::StopHandle,
+        notification_outbox_intake_worker::with_notification_event_intake,
+    };
+    use sea_orm::{ConnectionTrait, DbBackend, PaginatorTrait, Statement};
+
+    const GROUP: &str = "notifications-runtime-guard";
+    const TOPIC: &str = "domain";
+    const SLOT: &str = "notification_runtime_journal";
+    let db =
+        sea_orm::Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    db.execute_unprepared(
+        "CREATE TABLE tenants (id UUID PRIMARY KEY);
+         CREATE TABLE users (
+             id UUID PRIMARY KEY,
+             tenant_id UUID NOT NULL REFERENCES tenants(id),
+             UNIQUE (tenant_id, id)
+         )",
+    )
+    .await?;
+    let schema = SchemaManager::new(&db);
+    for migration in NotificationsModule.migrations() {
+        migration.up(&schema).await?;
+    }
+    EventEvidenceMigration.up(&schema).await?;
+    JournalCheckpointMigration.up(&schema).await?;
+    db.execute_unprepared("CREATE PUBLICATION notification_runtime_journal")
+        .await?;
+    db.execute_unprepared(
+        "SELECT pg_catalog.pg_create_logical_replication_slot('notification_runtime_journal', 'pgoutput')",
+    ).await?;
+    let database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS database",
+        ))
+        .await?
+        .ok_or("expected the writer database name")?
+        .try_get("", "database")?;
+    let mut replication = ReplicationConfig::new(
+        std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST")?,
+        std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER")?,
+        std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD").unwrap_or_default(),
+        database,
+        SLOT,
+        SLOT,
+    );
+    replication.port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT")?.parse()?;
+    let journal = Arc::new(PostgresJournalTransport::new(
+        db.clone(),
+        PostgresEventJournal::new(SLOT)?,
+    )?);
+    journal.initialize_checkpoint(SLOT).await?;
+    let events = TransactionalEventBus::new(journal.clone());
+
+    let mut config = IggyConfig {
+        topology: TopologyConfig {
+            stream_name: format!("notify-{}", Uuid::new_v4().simple()),
+            domain_partitions: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    match std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_EXECUTABLE") {
+        Ok(executable) => {
+            config.mode = IggyMode::Bundled;
+            config.bundled = BundledConfig {
+                executable,
+                data_dir: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_DATA_DIR")?,
+                tcp_port: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_TCP_PORT")?.parse()?,
+                http_port: 0,
+                environment: [
+                    ("IGGY_QUIC_ENABLED".into(), "false".into()),
+                    ("IGGY_WEBSOCKET_ENABLED".into(), "false".into()),
+                ]
+                .into(),
+                ..Default::default()
+            };
+        }
+        Err(std::env::VarError::NotPresent) => {
+            config.mode = IggyMode::External;
+            config.external = ExternalConfig {
+                addresses: vec![std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?],
+                ..Default::default()
+            };
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    let broker = Arc::new(IggyTransport::new(config).await?);
+    let stop = StopHandle::new().0;
+    let mut publisher_task = None;
+    let unavailable = Arc::new(AtomicBool::new(true));
+    let listeners = EventBus::new();
+    let mut dispatcher = EventDispatcher::new(listeners.clone());
+    let fail = unavailable.clone();
+    dispatcher.register(HandlerBuilder::new(
+        "notification downstream probe",
+        |event: &DomainEvent| matches!(event, DomainEvent::ForumTopicCreated { .. }),
+        move |_envelope: EventEnvelope| {
+            let fail = fail.clone();
+            async move {
+                if fail.load(Ordering::SeqCst) {
+                    return Err(rustok_core::Error::External(
+                        "downstream unavailable".into(),
+                    ));
+                }
+                Ok(())
+            }
+        },
+    ));
+    let dispatcher = dispatcher.start_with_contract_delivery()?;
+    let result = async {
+        let tenant_id = Uuid::new_v4();
+        let topic_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenants(id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await?;
+        let event = EventEnvelope::new(
+            tenant_id,
+            None,
+            DomainEvent::ForumTopicCreated {
+                topic_id,
+                category_id: Uuid::new_v4(),
+                author_id: None,
+                locale: "ru".to_string(),
+            },
+        );
+        let id = event.id;
+        let open = || {
+            IggyModuleConsumer::open(
+                db.clone(),
+                &broker,
+                GROUP,
+                TOPIC,
+                listeners.clone(),
+                |target| with_notification_event_intake(db.clone(), target),
+            )
+        };
+        let mut consumer = open().await?;
+        let publisher = journal.open_publisher(replication, broker.clone()).await?;
+        publisher_task = Some(tokio::spawn(publisher.run(
+            NonZeroUsize::new(16).unwrap(),
+            Duration::from_millis(40),
+            stop.subscribe(),
+        )));
+        let rolled_back = db.begin().await?;
+        let mut cancelled = event.clone();
+        cancelled.id = Uuid::new_v4();
+        cancelled.event = DomainEvent::ForumTopicCreated {
+            topic_id: Uuid::new_v4(),
+            category_id: Uuid::new_v4(),
+            author_id: None,
+            locale: "ru".to_owned(),
+        };
+        events.write_event(&rolled_back, cancelled).await?;
+        rolled_back.rollback().await?;
+        let txn = db.begin().await?;
+        events.write_event(&txn, event).await?;
+        txn.commit().await?;
+        assert!(
+            tokio::time::timeout(Duration::from_secs(10), consumer.process_next())
+                .await?
+                .is_err()
+        );
+        assert!(
+            broker
+                .committed_group_offsets(GROUP, TOPIC)
+                .await?
+                .is_empty()
+        );
+        let inbox_before = source_inbox::Entity::find()
+            .one(&db)
+            .await?
+            .expect("intake committed");
+        assert_eq!(inbox_before.source_event_id, topic_id);
+        consumer.shutdown().await?;
+
+        unavailable.store(false, Ordering::SeqCst);
+        let mut consumer = open().await?;
+        assert!(tokio::time::timeout(Duration::from_secs(10), consumer.process_next()).await??);
+        assert!(
+            !broker
+                .committed_group_offsets(GROUP, TOPIC)
+                .await?
+                .is_empty()
+        );
+        assert_eq!(source_inbox::Entity::find().count(&db).await?, 1);
+        let inbox_after = source_inbox::Entity::find()
+            .one(&db)
+            .await?
+            .expect("same inbox row");
+        assert_eq!(inbox_after.id, inbox_before.id);
+        assert!(
+            db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT to_regclass('sys_events') IS NULL AND EXISTS (
+                     SELECT 1 FROM notification_outbox_intake_receipts
+                     WHERE outbox_event_id = $1
+                 ) AS proved",
+                [id.into()],
+            ))
+            .await?
+            .expect("verification query")
+            .try_get::<bool>("", "proved")?
+        );
+        let mention = ContractEventEnvelope::new(
+            tenant_id,
+            None,
+            ForumMentionEvent::UserMentionAdded {
+                source_kind: "topic".to_string(),
+                source_id: topic_id,
+                source_revision_id: 2,
+                source_locale: "ru".to_string(),
+                mentioned_user_id: Uuid::new_v4(),
+            },
+        )?;
+        let txn = db.begin().await?;
+        let mention_id = mention.id();
+        assert_eq!(
+            events.publish_contract_once_in_tx(&txn, mention).await,
+            Ok(mention_id)
+        );
+        txn.commit().await?;
+        let mut worker = tokio::spawn(consumer.run(stop.subscribe()));
+        let processed = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if broker.committed_group_offsets(GROUP, TOPIC).await?.get(&1) == Some(&1) {
+                    assert_eq!(source_inbox::Entity::find().count(&db).await?, 2);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+        })
+        .await;
+        stop.stop().await;
+        let stopped = tokio::time::timeout(Duration::from_secs(5), &mut worker).await;
+        if stopped.is_err() {
+            worker.abort();
+        }
+        stopped???;
+        processed??;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    }
+    .await;
+    stop.stop().await;
+    let published = match publisher_task {
+        Some(mut task) => match tokio::time::timeout(Duration::from_secs(5), &mut task).await {
+            Ok(Ok(result)) => result.map_err(Box::<dyn std::error::Error + Send + Sync>::from),
+            Ok(Err(error)) => Err(error.into()),
+            Err(error) => {
+                task.abort();
+                Err(error.into())
+            }
+        },
+        None => Ok(()),
+    };
+    let shutdown = broker.shutdown().await;
+    let stopped = dispatcher.stop().await;
+    result?;
+    published?;
+    shutdown?;
+    stopped?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
     let db = match std::env::var("RUSTOK_OUTBOX_PROFILE_TEST_DATABASE_URL") {

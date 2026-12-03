@@ -29,7 +29,7 @@
 
 - **`rustok-moderation`**: Implements `ModerationSubjectCommandPort` for group membership sanctions and suspensions.
 - **`rustok-notifications`**: Dispatches invitation and membership events.
-- **`rustok-outbox` / `rustok-events`**: Emits domain events (`group.created`, `group.membership.suspended`, etc.) through transactional outbox.
+- **Owner-operation receipts** use the shared SQL receipt infrastructure for moderation. Platform event publication is a separate integration.
 - **`rustok-media`**: Associates group avatar and cover images with tenant asset isolation.
 
 ## Minimum Contract Set

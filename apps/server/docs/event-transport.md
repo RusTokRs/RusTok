@@ -16,33 +16,37 @@ not replace it during bootstrap retries.
 
 ## Profiles
 
-| Profile | Delivery path | Intended use |
-| --- | --- | --- |
-| `outbox` | transactional database outbox → process-local listeners | lightweight single-node production deployments, including stores |
-| `outbox_iggy` | transactional database outbox → Iggy → local listeners | high-throughput or multi-process production deployments |
+| Available profile | Delivery path |
+| --- | --- |
+| `outbox` | Events → database Outbox → local handlers |
+| `outbox_iggy` | Events → database Outbox → Iggy → consumers |
 
-`outbox` is fully independent of Iggy. It is the production default for
-a single server process and retains retries, backoff, DLQ handling, and
-transactional event persistence.
+Outbox is the default and runs without an Iggy broker. The server fails startup
+if its selected broker route cannot initialize.
 
-There is no direct-Iggy profile and no relay fallback. If `outbox_iggy` cannot
-initialize Iggy, startup fails with an actionable error instead of silently
-delivering events locally.
+The [accepted standalone Iggy profile](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
+uses Events → PostgreSQL logical WAL → Iggy → acknowledged consumers. Its
+journal and consumers have isolated integration evidence. The standalone route
+will become selectable after host composition, module dependency migration and
+the controlled drain of pending Outbox deliveries. Its first activation needs
+an idle PostgreSQL slot and a durable initial checkpoint. Subsequent startups
+verify the existing slot against the saved checkpoint. See the
+[journal startup contract](../../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
 
 ## Operator workflow
 
-1. Open the global Events and Outbox operator screen.
-2. Select `outbox` or `outbox_iggy`.
-3. If `outbox_iggy` is selected, the server validates its deployment Iggy
-   configuration. When it is absent or invalid, the UI shows a configuration
-   dialog and the API rejects the change.
-4. Save the desired profile and restart the server through the deployment's
-   normal controlled-restart mechanism.
-5. Confirm the active profile and relay health on the same screen or through
-   `eventsStatus`.
+1. Open **Events** in the administration interface.
+2. Select **Outbox** or **Outbox → Iggy**.
+3. For **Outbox → Iggy**, use the embedded Iggy Connector panel. Enable the
+   optional bundled Iggy when its artifact is installed, or enter the external
+   broker address and port, username, TLS settings and password secret reference.
+   Check and save external connection settings before saving the profile.
+4. Save the desired profile and perform a controlled server restart.
+5. Confirm the active profile in Events. The queue counts returned by
+   `eventsStatus` describe Outbox rows.
 
-The screen never accepts Iggy passwords or endpoints. Those are deployment
-secrets and remain in the server configuration or secret store.
+The connector accepts a resolver and key for the password. It resolves the
+password inside the server process.
 
 ## Deployment configuration
 
@@ -78,13 +82,14 @@ Windows must use an external Iggy deployment. See the
 
 ## Runtime path
 
-1. A module writes its business state and outbox event in one transaction.
-2. `rustok-outbox` claims and retries pending records.
-3. The selected relay target receives the event.
-4. Local module listeners acknowledge completion of every matching handler
-   before the relay marks the outbox row dispatched. If local projection fails
-   after Iggy accepts the event, the relay retries the same envelope; remote
-   consumers must therefore be idempotent.
+Business modules publish through `TransactionalEventBus`. In the two current
+profiles the server writes the event to Outbox with the owner transaction.
+
+- In `outbox`, the relay awaits registered local handlers before completing the
+  Outbox row.
+- In `outbox_iggy`, the relay records Iggy acceptance. The independent broker
+  consumer awaits local effects and records its completion separately. A
+  handler failure leaves the broker delivery pending for retry.
 
 Settings and runtime locations:
 
@@ -99,24 +104,17 @@ Settings and runtime locations:
 
 ## Retention boundary
 
-The generic outbox retention worker prunes delivered `sys_events` rows older
-than its retention window (30 days by default). The optional notification outbox
-intake independently scans supported `sys_events` rows until it records an
-intake receipt or permanent rejection; generic outbox retention does not consult
-those notification-owned receipts.
+Outbox retention removes eligible delivered rows outside its configured window
+(30 days by default). Consumers register their required event types and write
+acknowledgements in the generic Outbox ledger. The Notifications Outbox worker
+registers its requirements and backfills terminal receipts before retention
+starts. Its inbox or rejection and Outbox acknowledgement commit together.
 
-Consequently, when notification intake is enabled, it must keep up within the
-outbox retention window. A prolonged intake outage or backlog can allow a
-previously dispatched event to be pruned before notification intake sees it.
-The current retention contract protects relay delivery, not every downstream
-consumer that reads the outbox table directly. Do not assume notification
-intake has an unbounded replay window.
-
-A stronger guarantee requires a cross-owner retention contract, such as a
-consumer watermark or retention hold owned by the outbox/notification modules.
-The server must not query notification-owned tables directly to emulate that
-contract. Until then, keep intake healthy and configure the retention window
-above the maximum expected intake outage.
+Standalone Iggy uses broker offsets and durable completion evidence. Before
+switching, drain work on the route that originally accepted it, including
+delivery obligations and recoverable failures. The Outbox service's
+[`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)
+also rejects fresh pending events and reports an event blocking the transition.
 
 ## Module-owned listeners
 

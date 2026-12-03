@@ -22,8 +22,7 @@ RusToK's owner module for team messaging, direct messages, channels, and convers
 ## Interactions
 
 - **`rustok-api`:** Supplies permission constants (`MESSAGES_READ`, `CONVERSATIONS_WRITE`, etc.) and canonical contexts.
-- **`rustok-core`:** Provides module extension contracts, `RusToKModule`, and migration traits.
-- **`rustok-outbox`:** Transactional publication of message creation references. Notifications uses its Messenger source provider to resolve those references.
+- **`rustok-core`:** Provides module extension contracts, migration traits, and the transactional Events publisher selected by the host. Notifications uses its Messenger source provider to resolve published message references.
 
 ## Readiness
 

@@ -7,6 +7,12 @@ Status: `budgeted_timeout_evidence_source_complete_execution_pending`.
 Mounted Storefront remains owner-native and continues to execute
 `CatalogService::list_published_products_with_query`. No Index traffic switch is part of this state.
 
+The Distribution shadow adapter and comparator are compiled under `cfg(test)`.
+The adapter uses one category equality while Product includes live descendants.
+Matching identities, count and next-page presence alone cannot establish complete
+card parity. Track the [category regression and full comparison](implementation-plan.md#first-change-under-the-current-decision)
+before admitting a serving shape. Eligibility below refers to comparison.
+
 Current-key Storefront core/EAV/collation PostgreSQL packets and retained Product packets remain source-only;
 maintainer execution/admission is not claimed.
 
@@ -91,9 +97,11 @@ implementation agent and does not claim a real tenant promotion.
 
 ## Search/collation/EAV source state
 
-Product owns the 1022-byte effective Storefront title-search bound compatible with generic 1024-byte
-`TextLike`. The retained collation packet observes actual owner/default `LIKE` against Index `COLLATE "C"` and
-remains execution/admission pending.
+Product bounds the input at 1022 bytes and applies case folding and literal substring
+escaping. The shadow builds a raw wildcard pattern. Escaping can expand a valid input
+beyond the generic 1024-byte pattern limit. The retained default-versus-`C` collation
+comparison alone cannot prove these semantics. Keep title search on Product pending
+the [updated comparison](implementation-plan.md#first-change-under-the-current-decision).
 
 Product-owned EAV resolution supplies neutral typed term expressions; missing option identities remain
 bind-free `Never`. Current Product Index remains one 15-field schema on routing key `4`.
@@ -104,7 +112,7 @@ bind-free `Never`. Current Product Index remains one 15-field schema on routing 
    behavior for the selected runtime profile.
 2. Maintainer-execute/admit the Product key4 promotion/restart PostgreSQL packet.
 3. Maintainer execution/review of Storefront core/EAV/collation and actualized retained Product packets.
-4. Collation admission per deployment: any owner/default-vs-`C` mismatch keeps eligible cutover closed.
+4. Verify literal matching, case folding and collation on each deployment. Exclude mismatched shapes.
 5. Stale locale/readiness/admission/restart evidence outside the focused promotion packet remains maintainer-run.
 6. Any serving router must preserve channel-less/deep-page owner-native branches and traffic switch remains last.
 

@@ -5,11 +5,15 @@ use rustok_events::event_schemas;
 use rustok_iggy::{IggyCutoverBoundary, producer::event_topic};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, ExprTrait, QueryFilter, Set, Statement, TransactionTrait,
+    EntityTrait, ExprTrait, IsolationLevel, QueryFilter, QuerySelect, Set, Statement,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
-use crate::IggyBrokerDelivery;
+use crate::retention::{
+    no_open_dispatch_attempt_predicate, required_consumers_acknowledged_predicate,
+};
+use crate::{IggyBrokerDelivery, entity};
 
 #[cfg(test)]
 mod tests;
@@ -146,6 +150,85 @@ impl<'a> IggyCutover<'a> {
     /// broker deliveries whose required effects still depend on its group.
     pub async fn verify_local_resume(db: &DatabaseConnection) -> Result<()> {
         Self::verify_other_consumer_routes_drained(db, None).await
+    }
+
+    /// Checks whether the existing Outbox can stop delivering. The caller owns
+    /// cross-process quiescence before and after this read-only preflight.
+    pub async fn verify_standalone_drain(db: &DatabaseConnection) -> Result<()> {
+        let backend = db.get_database_backend();
+        let txn = match backend {
+            DatabaseBackend::Postgres => {
+                let txn = db
+                    .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                    .await?;
+                txn.execute_unprepared(
+                    "LOCK TABLE sys_event_consumers, sys_events, outbox_delivery_checkpoints,
+                                outbox_dispatch_attempts, sys_event_consumer_receipts,
+                                outbox_consumer_positions IN SHARE MODE NOWAIT",
+                )
+                .await?;
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
+                )
+                .await?;
+                txn
+            }
+            DatabaseBackend::Sqlite => db.begin().await?,
+            _ => {
+                return Err(Error::Validation(
+                    "unsupported Outbox drain database".into(),
+                ));
+            }
+        };
+
+        // A fresh, unrouted pending row may remain when changing the relay
+        // target, but it would be stranded when the relay itself stops.
+        let unresolved = txn
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT id, status FROM sys_events WHERE status IN ('pending', 'failed') LIMIT 1",
+            ))
+            .await?;
+        if let Some(row) = unresolved {
+            let id = row.try_get::<Uuid>("", "id")?;
+            let status = row.try_get::<String>("", "status")?;
+            return Err(Error::Validation(format!(
+                "Outbox drain blocked by event {id} in {status} status"
+            )));
+        }
+
+        let unsettled = txn
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT outbox_event_id FROM outbox_consumer_positions LIMIT 1",
+            ))
+            .await?;
+        if let Some(row) = unsettled {
+            let id = row.try_get::<Uuid>("", "outbox_event_id")?;
+            return Err(Error::Validation(format!(
+                "Outbox drain blocked by unsettled Iggy cursor for event {id}"
+            )));
+        }
+
+        let now = rustok_outbox_storage::database_now(&txn).await?;
+        let blocked = entity::Entity::find()
+            .select_only()
+            .column(entity::Column::Id)
+            .filter(
+                no_open_dispatch_attempt_predicate()
+                    .not()
+                    .or(required_consumers_acknowledged_predicate(backend, now).not()),
+            )
+            .into_tuple::<Uuid>()
+            .one(&txn)
+            .await?;
+        if let Some(id) = blocked {
+            return Err(Error::Validation(format!(
+                "Outbox drain blocked by an open dispatch attempt or missing required consumer acknowledgement for event {id}"
+            )));
+        }
+        txn.commit().await?;
+        Ok(())
     }
 
     async fn verify_other_consumer_routes_drained(

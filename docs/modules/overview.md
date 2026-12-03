@@ -67,7 +67,7 @@ It is important to distinguish:
 | `outbox` | `rustok-outbox` | — |
 | `events` | `rustok-events-module` | `outbox` |
 | `tenant` | `rustok-tenant` | — |
-| `rbac` | `rustok-rbac` | `outbox` |
+| `rbac` | `rustok-rbac` | — |
 
 ### Optional
 
@@ -102,7 +102,7 @@ It is important to distinguish:
 | `moderation` | `rustok-moderation` | — |
 | `blog` | `rustok-blog` | `content`, `outbox`, `taxonomy`, `channel` |
 | `forum` | `rustok-forum` | `content`, `media`, `taxonomy` |
-| `notifications` | `rustok-notifications` | `outbox` |
+| `notifications` | `rustok-notifications` | — |
 | `newsletter` | `rustok-newsletter` | `email`, `outbox` |
 | `comments` | `rustok-comments` | — |
 | `pages` | `rustok-pages` | `content`, `outbox`, `page_builder` |
@@ -117,7 +117,7 @@ It is important to distinguish:
 | `alloy` | `alloy` | — |
 | `flex` | `flex` | — |
 | `docs` | `rustok-docs` | `outbox`, `flex` |
-| `messenger` | `rustok-messenger` | `outbox` |
+| `messenger` | `rustok-messenger` | — |
 | `party` | `rustok-party` | `outbox` |
 | `deal` | `rustok-deal` | `outbox` |
 | `billing` | `rustok-billing` | `outbox` |

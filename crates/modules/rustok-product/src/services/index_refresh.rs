@@ -315,12 +315,51 @@ pub(crate) fn product_locale_refresh_target(event: &DomainEvent) -> Option<Uuid>
     }
 }
 
+/// Records the scope and actor of an event published in this transaction.
+pub(super) async fn record_refresh_cause_in_tx(
+    txn: &DatabaseTransaction,
+    root_event_id: Uuid,
+    tenant_id: Uuid,
+    product_id: Uuid,
+    variant_id: Option<Uuid>,
+    actor_id: Option<Uuid>,
+) -> CommerceResult<()> {
+    if txn.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+    validate_refresh_identity(
+        tenant_id,
+        product_id,
+        root_event_id,
+        "Product Index refresh cause",
+    )?;
+    let inserted = txn
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO product_index_refresh_causes
+                (root_event_id, tenant_id, product_id, variant_id, actor_id)
+             VALUES ($1, $2, $3, $4, $5)",
+            [
+                root_event_id.into(),
+                tenant_id.into(),
+                product_id.into(),
+                variant_id.into(),
+                actor_id.filter(|id| !id.is_nil()).into(),
+            ],
+        ))
+        .await?;
+    if inserted.rows_affected() != 1 {
+        return Err(CommerceError::Database(sea_orm::DbErr::Custom(
+            "Product Index refresh cause was not recorded".into(),
+        )));
+    }
+    Ok(())
+}
+
 /// Captures the canonical live and retained-delete state after one Product owner command.
 ///
-/// Live locales use the final trigger-owned `products.index_revision`. Deleted locales use their
-/// exact retained tombstone revision. Historical tombstones may be emitted again by a later Product
-/// event; that is safe because the eventual Index worker applies source-version monotonicity while
-/// the per-row `refresh_id` preserves delivery deduplication.
+/// Live locales use the final trigger-owned Product revision. Deleted locales use their retained
+/// tombstone revision. The Index worker enforces source-version monotonicity on repeated delivery.
 pub(crate) async fn record_product_locale_refreshes_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,

@@ -10,7 +10,7 @@ use rustok_events::{
 };
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    migrations::EventEvidenceMigration,
+    migrations::{EventEvidenceMigration, JournalCheckpointMigration},
     module_consumer::IggyModuleConsumer,
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
@@ -20,12 +20,14 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use std::{
     error::Error,
+    num::NonZeroUsize,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
+use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -34,10 +36,14 @@ type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 async fn journal_writer_rejects_sqlite() -> TestResult<()> {
     let db = Database::connect("sqlite::memory:").await?;
     EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
+    JournalCheckpointMigration
+        .up(&SchemaManager::new(&db))
+        .await?;
     assert!(
         db.query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
-            "SELECT 1 FROM sqlite_master WHERE name = 'iggy_event_publications'",
+            "SELECT 1 FROM sqlite_master
+             WHERE name IN ('iggy_event_publications', 'iggy_journal_checkpoint')",
         ))
         .await?
         .is_none()
@@ -72,6 +78,10 @@ async fn committed_journal_messages_reach_bundled_iggy_without_outbox() -> TestR
     use rustok_iggy::BundledConfig;
 
     let tcp_port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_TCP_PORT")?.parse()?;
+    let address = ("127.0.0.1", tcp_port);
+    // Prove this endpoint is free. Otherwise a connector could authenticate
+    // against an unrelated process while its own child is still starting.
+    drop(std::net::TcpListener::bind(address)?);
     check_journal_delivery(IggyConfig {
         mode: IggyMode::Bundled,
         bundled: BundledConfig {
@@ -94,10 +104,19 @@ async fn committed_journal_messages_reach_bundled_iggy_without_outbox() -> TestR
         ..Default::default()
     })
     .await?;
-    assert!(
-        std::net::TcpStream::connect(("127.0.0.1", tcp_port)).is_err(),
-        "bundled connector must stop its broker"
-    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match tokio::net::TcpStream::connect(address).await {
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+                Ok(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+            }
+        }
+    })
+    .await
+    .map_err(|_| "bundled connector left its broker listening")??;
     Ok(())
 }
 
@@ -138,6 +157,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
     assert_eq!(broker.config().mode, mode);
     let result = async {
         EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
+        JournalCheckpointMigration.up(&SchemaManager::new(&db)).await?;
         let missing_slot = db.begin().await?;
         let no_retention = journal
             .append_root(&missing_slot, product_updated(Uuid::new_v4()))
@@ -154,15 +174,53 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         .await?;
         assert_outbox_absent(&db).await?;
         let initial = position(&db, &slot).await?;
-        let publisher = journal
+        let transport = Arc::new(PostgresJournalTransport::new(db.clone(), journal.clone())?);
+        let uninitialized = transport
+            .open_publisher(replication.clone(), broker.clone())
+            .await;
+        assert!(matches!(uninitialized, Err(rustok_core::Error::Validation(message))
+            if message.contains("outside its initialized checkpoint")));
+        transport.initialize_checkpoint(&publication).await?;
+        assert!(transport.initialize_checkpoint(&publication).await.is_err());
+        let rollback = db.begin().await?;
+        let refused = JournalCheckpointMigration
+            .down(&SchemaManager::new(&rollback))
+            .await
+            .expect_err("migration must preserve the active journal checkpoint");
+        assert!(refused.to_string().contains("Retain the Iggy journal checkpoint"));
+        rollback.rollback().await?;
+        let mut wrong_database = replication.clone();
+        wrong_database.database = "template1".into();
+        let mismatch = transport
+            .open_publisher(wrong_database, broker.clone())
+            .await;
+        assert!(matches!(mismatch, Err(rustok_core::Error::Validation(message))
+            if message.contains("different database")));
+        assert_eq!(position(&db, &slot).await?, initial);
+
+        db.execute_unprepared(&format!("ALTER PUBLICATION {publication} ADD TABLE {orders}"))
+            .await?;
+        let table_publication = transport
+            .open_publisher(replication.clone(), broker.clone())
+            .await;
+        assert!(matches!(table_publication, Err(rustok_core::Error::Validation(message))
+            if message.contains("empty publication")));
+        db.execute_unprepared(&format!("ALTER PUBLICATION {publication} DROP TABLE {orders}"))
+            .await?;
+
+        let publisher = transport
             .open_publisher(replication.clone(), broker.clone())
             .await?;
+        let duplicate_reader = transport
+            .open_publisher(replication.clone(), broker.clone())
+            .await;
+        assert!(matches!(duplicate_reader, Err(rustok_core::Error::External(message))
+            if message.contains("already has a reader")));
         let consumer = broker
             .open_persistent_contract_consumer_group("journal-fixture", "domain")
             .await?;
 
         let tenant = Uuid::new_v4();
-        let transport = Arc::new(PostgresJournalTransport::new(db.clone(), journal.clone())?);
         let events = TransactionalEventBus::new(transport.clone());
         let rolled_back = db.begin().await?;
         events
@@ -200,17 +258,23 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         let conflict = transport.publish(conflicting_root).await;
         assert!(matches!(conflict, Err(rustok_core::Error::Validation(message))
             if message.contains("conflicts with an existing identity")));
+        let next = product_updated(tenant);
+        transport.publish(next.clone()).await?;
 
-        let publisher =
-            tokio::time::timeout(Duration::from_secs(12), publisher.forward_transaction())
-                .await??;
-        for expected in [root.id, typed.id()] {
+        let publisher = tokio::time::timeout(
+            Duration::from_secs(12),
+            publisher.forward_batch(NonZeroUsize::new(2).unwrap(), Duration::from_secs(3)),
+        )
+        .await??;
+        let first_checkpoint = checkpoint_position(&db).await?;
+        assert!(first_checkpoint > initial);
+        for expected in [root.id, typed.id(), next.id] {
             let message = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
                 .await??
                 .ok_or("expected event from PostgreSQL journal")?;
             assert_eq!(message.envelope.id(), expected);
             assert_eq!(message.envelope.tenant_id(), tenant);
-            if expected == root.id {
+            if expected == root.id || expected == next.id {
                 assert!(matches!(
                     message.envelope.payload()?,
                     ContractEventPayload::Root(DomainEvent::ProductUpdated { .. })
@@ -220,26 +284,80 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
             }
             consumer.acknowledge(&message).await?;
         }
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if position(&db, &slot).await? > initial {
-                    return Ok::<(), Box<dyn Error + Send + Sync>>(());
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await??;
+        wait_for_position(&db, &slot, first_checkpoint).await?;
+        db.execute_unprepared(&format!("INSERT INTO {orders} VALUES ('{}')", Uuid::new_v4()))
+            .await?;
+        let publisher = tokio::time::timeout(Duration::from_secs(18), publisher.forward_transaction())
+            .await??;
+        let idle_checkpoint = checkpoint_position(&db).await?;
+        assert!(idle_checkpoint > first_checkpoint);
+        wait_for_position(&db, &slot, idle_checkpoint).await?;
         assert_outbox_absent(&db).await?;
         publisher.shutdown().await?;
+        let mut replacement_config = broker.config().clone();
+        replacement_config.mode = IggyMode::External;
+        replacement_config.topology.stream_name = format!("other-journal-{fixture}");
+        let replacement = Arc::new(IggyTransport::new(replacement_config).await?);
+        let wrong_route = transport.open_publisher(replication.clone(), replacement.clone()).await;
+        replacement.shutdown().await?;
+        assert!(matches!(wrong_route, Err(rustok_core::Error::Validation(message))
+            if message.contains("broker route differs from the saved journal checkpoint")));
+        assert_eq!(position(&db, &slot).await?, idle_checkpoint);
         check_module_consumer(&db, &broker, root.clone()).await?;
+        check_module_consumer_shutdown(&db, &broker).await?;
         let duplicate = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
             .await??
             .ok_or("expected replay fixture message")?;
         assert_eq!(duplicate.envelope.id(), root.id);
         consumer.acknowledge(&duplicate).await?;
 
-        let before_failed_batch = position(&db, &slot).await?;
-        let publisher = journal.open_publisher(replication, broker.clone()).await?;
+        let publisher = transport.open_publisher(replication.clone(), broker.clone()).await?;
+        let last = product_updated(tenant);
+        transport.publish(last.clone()).await?;
+        let publisher = tokio::time::timeout(
+            Duration::from_secs(5),
+            publisher.forward_batch(NonZeroUsize::new(2).unwrap(), Duration::from_millis(40)),
+        )
+        .await??;
+        let last_message = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
+            .await??
+            .ok_or("expected the transaction flushed by the batch deadline")?;
+        assert_eq!(last_message.envelope.id(), last.id);
+        consumer.acknowledge(&last_message).await?;
+        let before_shutdown = checkpoint_position(&db).await?;
+        assert!(before_shutdown > idle_checkpoint);
+        wait_for_position(&db, &slot, before_shutdown).await?;
+
+        // One accepted transaction leaves the next batch below its size limit.
+        // Host shutdown must checkpoint it immediately and release the slot.
+        let accepted = product_updated(tenant);
+        transport.publish(accepted.clone()).await?;
+        let (stop, stopped) = watch::channel(false);
+        let task = tokio::spawn(publisher.run(NonZeroUsize::new(8).unwrap(), Duration::from_secs(60), stopped));
+        let message = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
+            .await??
+            .ok_or("expected publication before graceful shutdown")?;
+        assert_eq!(message.envelope.id(), accepted.id);
+        stop.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(5), task).await???;
+        consumer.acknowledge(&message).await?;
+        let admitted = checkpoint_position(&db).await?;
+        assert!(admitted > before_shutdown);
+        let confirmed_after_shutdown = position(&db, &slot).await?;
+        assert!(confirmed_after_shutdown <= admitted);
+        let mut publisher = transport.open_publisher(replication.clone(), broker.clone()).await?;
+        if confirmed_after_shutdown < admitted {
+            // The replication client may close before its periodic feedback.
+            // Reopen from the slot and handle that permitted replay explicitly.
+            publisher = tokio::time::timeout(Duration::from_secs(5), publisher.forward_transaction()).await??;
+            let replay = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
+                .await??
+                .ok_or("expected replay after stopping before WAL feedback")?;
+            assert_eq!(replay.envelope.id(), accepted.id);
+            consumer.acknowledge(&replay).await?;
+        }
+        wait_for_position(&db, &slot, admitted).await?;
+
         let partial = product_updated(tenant);
         let batch = db.begin().await?;
         journal.append_root(&batch, partial.clone()).await?;
@@ -256,9 +374,25 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
             .await??
             .ok_or("expected first event in partial transaction")?;
         assert_eq!(first.envelope.id(), partial.id);
-        assert_eq!(position(&db, &slot).await?, before_failed_batch);
+        assert_eq!(position(&db, &slot).await?, admitted);
+        assert_eq!(checkpoint_position(&db).await?, admitted);
         consumer.acknowledge(&first).await?;
         consumer.shutdown().await?;
+
+        // The next incarnation starts beyond the unconfirmed transaction, even
+        // though it has exactly the same slot name and publication.
+        db.execute_unprepared(&format!(
+            "SELECT pg_catalog.pg_drop_replication_slot('{slot}');
+             SELECT pg_catalog.pg_create_logical_replication_slot('{slot}', 'pgoutput')"
+        ))
+        .await?;
+        assert!(position(&db, &slot).await? > admitted);
+        let replaced_slot = transport.open_publisher(replication, broker.clone()).await;
+        assert!(matches!(replaced_slot, Err(rustok_core::Error::Validation(message))
+            if message.contains("outside its initialized checkpoint")));
+        assert!(transport.initialize_checkpoint(&publication).await.is_err());
+        assert!(matches!(transport.publish(product_updated(tenant)).await,
+            Err(rustok_core::Error::External(message)) if message.contains("checkpoint for WAL slot")));
         Ok::<(), Box<dyn Error + Send + Sync>>(())
     }
     .await;
@@ -274,6 +408,29 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
     cleanup?;
     shutdown?;
     Ok(())
+}
+
+async fn wait_for_position(db: &DatabaseConnection, slot: &str, expected: Lsn) -> TestResult<()> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if position(db, slot).await? == expected {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?
+}
+
+async fn checkpoint_position(db: &DatabaseConnection) -> TestResult<Lsn> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT admitted_lsn::text AS position FROM iggy_journal_checkpoint",
+        ))
+        .await?
+        .ok_or("journal checkpoint is missing")?;
+    Ok(row.try_get::<String>("", "position")?.parse()?)
 }
 
 async fn check_module_consumer(
@@ -324,10 +481,10 @@ async fn check_module_consumer(
         |target| target,
     )
     .await?;
-    for _ in 0..2 {
+    for _ in 0..3 {
         assert!(tokio::time::timeout(Duration::from_secs(5), consumer.process_next()).await??);
     }
-    assert_eq!(effects.completed.load(Ordering::SeqCst), 2);
+    assert_eq!(effects.completed.load(Ordering::SeqCst), 3);
     consumer.shutdown().await?;
 
     // A separate publication at a later position with the same identity and
@@ -343,7 +500,7 @@ async fn check_module_consumer(
     )
     .await?;
     assert!(tokio::time::timeout(Duration::from_secs(5), reopened.process_next()).await??);
-    assert_eq!(effects.completed.load(Ordering::SeqCst), 2);
+    assert_eq!(effects.completed.load(Ordering::SeqCst), 3);
     reopened.shutdown().await?;
     dispatcher.request_stop();
     dispatcher.into_join_handle().await?;
@@ -356,6 +513,82 @@ async fn check_module_consumer(
     rollback.rollback().await?;
     assert_outbox_absent(db).await?;
     Ok(())
+}
+
+async fn check_module_consumer_shutdown(
+    db: &DatabaseConnection,
+    broker: &IggyTransport,
+) -> TestResult<()> {
+    const GROUP: &str = "journal-graceful-shutdown";
+    const TOPIC: &str = "domain";
+    let effects = Arc::new(BlockingEffects::default());
+    let listeners = EventBus::new();
+    let mut dispatcher = EventDispatcher::new(listeners.clone());
+    dispatcher.register_boxed(effects.clone());
+    let dispatcher = dispatcher.start_with_contract_delivery()?;
+    let open = || {
+        IggyModuleConsumer::open(
+            db.clone(),
+            broker,
+            GROUP,
+            TOPIC,
+            listeners.clone(),
+            |target| target,
+        )
+    };
+
+    // A stopped worker must leave the already available first event untouched.
+    let (_stopping, stopped) = watch::channel(true);
+    tokio::time::timeout(Duration::from_secs(5), open().await?.run(stopped)).await??;
+    assert_eq!(effects.started.load(Ordering::SeqCst), 0);
+    assert!(
+        broker
+            .committed_group_offsets(GROUP, TOPIC)
+            .await?
+            .is_empty()
+    );
+
+    // It must also let an admitted effect finish, while leaving later messages
+    // for the next reader of the same broker cursor.
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(open().await?.run(stopped));
+    tokio::time::timeout(Duration::from_secs(5), effects.entered.notified()).await?;
+    stop.send_replace(true);
+    effects.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), task).await???;
+    assert_eq!(effects.started.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        broker.committed_group_offsets(GROUP, TOPIC).await?,
+        [(1, 0)].into()
+    );
+    dispatcher.request_stop();
+    dispatcher.into_join_handle().await?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct BlockingEffects {
+    started: AtomicUsize,
+    entered: Notify,
+    release: Notify,
+}
+
+#[async_trait::async_trait]
+impl EventHandler for BlockingEffects {
+    fn name(&self) -> &'static str {
+        "journal-graceful-shutdown"
+    }
+
+    fn handles(&self, event: &DomainEvent) -> bool {
+        matches!(event, DomainEvent::ProductUpdated { .. })
+    }
+
+    async fn handle(&self, _event: &EventEnvelope) -> HandlerResult {
+        self.started.fetch_add(1, Ordering::SeqCst);
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(())
+    }
 }
 
 struct RecordingEffects {

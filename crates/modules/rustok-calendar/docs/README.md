@@ -5,12 +5,12 @@ The `calendar` module provides canonical Calendar & Appointment Scheduling domai
 
 ## Responsibility Zone
 - Sovereign domain model and persistence for calendar
-- Typed events published to the transactional outbox
+- Domain event descriptors for future transactional publication through Events
 - RBAC permissions guard: `calendar:read`, `calendar:write`, `calendar:admin`
 
 ## Integration
 - Core runtime registration in `apps/server` via `RusToKModule`
-- Event bus subscription and emission via `rustok-outbox`
+- Delivery will use the platform Events profile once the module wires its event descriptors
 - Full-text search discovery projection via `rustok-core`
 - Client surfaces in `admin/` and `storefront/`
 

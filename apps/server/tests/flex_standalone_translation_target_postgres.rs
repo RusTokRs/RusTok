@@ -98,18 +98,22 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
     rustok_iggy::migrations::EventEvidenceMigration
         .up(&manager)
         .await?;
+    rustok_iggy::migrations::JournalCheckpointMigration
+        .up(&manager)
+        .await?;
     let tenant = Uuid::new_v4();
     seed_tenant(&db, tenant).await?;
     let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
     let _: rustok_core::events::TransactionalEventBus = transactional_event_bus_from_context(&ctx);
-    let transport: Arc<dyn EventTransport> = Arc::new(PostgresJournalTransport::new(
+    let transport = Arc::new(PostgresJournalTransport::new(
         db.clone(),
         PostgresEventJournal::new(slot)?,
     )?);
+    let selected_transport: Arc<dyn EventTransport> = transport.clone();
     ctx.shared_insert(Arc::new(EventRuntime {
         delivery_profile: EventDeliveryProfile::OutboxIggy,
         iggy_mode: None,
-        transport,
+        transport: selected_transport,
         listener_bus: MemoryTransport::new().event_bus(),
         relay_config: None,
         outbox_retention: None,
@@ -136,6 +140,9 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
         [slot.into()],
     ))
     .await?;
+    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
+        .await?;
+    transport.initialize_checkpoint(slot).await?;
     let schema = service.create_schema(tenant, None, input()).await?;
     assert_eq!(service.list_schemas(tenant).await?.len(), 1);
     assert!(

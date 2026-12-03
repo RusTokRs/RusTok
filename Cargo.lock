@@ -16748,7 +16748,7 @@ dependencies = [
  "rustok-events",
  "rustok-iggy",
  "rustok-notifications",
- "rustok-outbox",
+ "rustok-outbox-storage",
  "rustok-web",
  "sea-orm",
  "sea-orm-migration",

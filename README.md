@@ -57,7 +57,7 @@ RusTok runs as an **in-process modular monolith by default**. Its owner boundari
 In traditional backend projects, engineering teams spend up to 70% of their initial time writing infrastructure plumbing: authentication, OAuth2, session management, RBAC permissions, multi-tenant isolation, caching layers, event outboxes, search indexers, media processing, and localization.
 
 **RusTok comes with all essential platform infrastructure built-in on pure Rust:**
-- **Required Core Platform Modules**: Control plane (`rustok-modules`), Authentication (`rustok-auth`), Multi-Tenancy (`rustok-tenant`), RBAC (`rustok-rbac`), Relational Indexing (`rustok-index`), Search (`rustok-search`), Transactional Outbox (`rustok-outbox`), Events (`rustok-events-module`), Caching (`rustok-cache`), Email (`rustok-email`), and Channel resolution (`rustok-channel`).
+- **Required Core Platform Modules**: Control plane (`rustok-modules`), Authentication (`rustok-auth`), Multi-Tenancy (`rustok-tenant`), RBAC (`rustok-rbac`), Relational Indexing (`rustok-index`), Search (`rustok-search`), Events (`rustok-events-module`), database delivery for the current profiles (`rustok-outbox`), Caching (`rustok-cache`), Email (`rustok-email`), and Channel resolution (`rustok-channel`).
 - **100% Focus on Unique Product Logic**: Developers don't spend months building low-level infrastructure from scratch. You simply declare the modules you need in `modules.toml` and write your unique domain features.
 
 ### 2. Safety by Design, Not by Discipline
@@ -149,10 +149,18 @@ RusTok solves this with **`rustok-index`** ([crates/modules/rustok-index](crates
 - **Derived Expression Indexes**: Automatically derives typed PostgreSQL partial B-Tree expression indexes for scalar properties and GIN indexes for array containment.
 - **Zero N+1 Queries**: Executes cross-module filtering, aggregate ordering, and checksummed keyset pagination (`CursorCodec`) in a single `REPEATABLE READ` snapshot query.
 
-### 4. Event Streaming & Transactional Outbox (Iggy & `sys_events`)
-RusTok implements reliable event-driven delivery without forcing heavy message brokers onto lightweight deployments:
-- **Transactional Outbox (`outbox`)**: Events (`IndexMutation`, `OrderPaid`, etc.) are written to PostgreSQL `sys_events` in the exact same database transaction as domain entity writes. In-process Tokio background workers process events asynchronously with zero data loss.
-- **Native Rust Event Streaming (`outbox_iggy`)**: For high-throughput or distributed deployments, RusTok integrates with **[Iggy](https://iggy.rs)** (`rustok-iggy`), an ultra-fast streaming broker written in Rust. Iggy provides append-only event logs, **Event Replay**, and consumer groups with minimal RAM usage.
+### 4. Events delivery profiles
+Domain modules publish through Events in the same transaction as the business
+change. The deployment selects the delivery route.
+
+- **Outbox** writes `sys_events` on SQLite or PostgreSQL and delivers to local
+  handlers. It runs independently of Iggy.
+- **Iggy** uses the PostgreSQL event journal and acknowledged consumers in the
+  accepted design. Iggy Connector selects an optional bundled broker or an
+  external connection.
+
+The current server offers Outbox and Outbox → Iggy while the standalone Iggy
+cutover is in progress. See the [event flow contract](docs/architecture/event-flow-contract.md).
 
 ### 5. Compile-Time Manifest Composition (`modules.toml`)
 RusTok builds platform binaries declaratively:

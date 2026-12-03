@@ -101,7 +101,7 @@ Deliberate public modules and exports:
 - Target products must exist within the caller tenant scope; cross-tenant references are strictly forbidden.
 
 ### Events / Outbox Side Effects
-- Mutating commands record durable idempotency receipts in the transactional outbox ledger.
+- Mutating commands record durable idempotency receipts in the shared owner-operation ledger.
 - Relations mutations do not emit external streaming events directly; state updates commit atomically with receipts.
 
 ### Errors / Failure Codes

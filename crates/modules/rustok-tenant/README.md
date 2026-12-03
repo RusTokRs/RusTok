@@ -22,7 +22,7 @@
 ## Interactions
 
 - Depends on `rustok-core` for module contracts and permission vocabulary.
-- Integrates with `rustok-outbox`; `TenantService` always calls
+- The current tenant lifecycle adapter uses Outbox. `TenantService` calls
   `OutboxEventWriter::publish_root_in_tx` before committing owner state.
 - Used by `apps/server` tenant middleware, tenant admin flows, installer provisioning,
   and module lifecycle orchestration.

@@ -29,7 +29,7 @@
 
 - **`rustok-page-builder`**: Core engine for parsing and compiling page builder documents.
 - **`rustok-content`**: Shares locale resolution and canonical route formatting.
-- **`rustok-outbox` / `rustok-events`**: Emits transactional events upon page lifecycle mutations.
+- **Events** publishes lifecycle changes from the page transaction. Shared SQL operation receipts remain a separate dependency.
 - **`rustok-seo-targets`**: Registers page entity metadata as an SEO target.
 
 ## Primary public types

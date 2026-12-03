@@ -27,8 +27,8 @@ impl EventDeliverySummaryViewModel {
         labels: &EventsAdminLabels,
     ) -> Self {
         Self {
-            active_profile: config.active_profile.clone(),
-            desired_profile: config.desired_profile.clone(),
+            active_profile: labels.profile_label(&config.active_profile).to_owned(),
+            desired_profile: labels.profile_label(&config.desired_profile).to_owned(),
             connector_status: labels
                 .format_connector_status(&config.iggy_mode, config.iggy_configured),
         }
@@ -63,20 +63,20 @@ impl EventsAdminLabels {
             subtitle: i18n::t(
                 locale,
                 "events-subtitle",
-                "Choose one global delivery profile. Iggy connection settings remain owned by the Iggy Connector module.",
+                "Choose a delivery profile for the server. Saved changes apply after restart. Standalone Iggy via the PostgreSQL event journal is pending cutover.",
             ),
             header_eyebrow: i18n::t(locale, "events-header-eyebrow", "Platform module"),
             profile_outbox: i18n::t(locale, "events-profile-outbox", "Outbox"),
             profile_outbox_description: i18n::t(
                 locale,
                 "events-profile-outbox-description",
-                "Transactional database outbox with a lightweight in-process relay.",
+                "Events → Outbox → local handlers",
             ),
-            profile_outbox_iggy: i18n::t(locale, "events-profile-outbox-iggy", "Iggy"),
+            profile_outbox_iggy: i18n::t(locale, "events-profile-outbox-iggy", "Outbox → Iggy"),
             profile_outbox_iggy_description: i18n::t(
                 locale,
                 "events-profile-outbox-iggy-description",
-                "Iggy delivers events to independent consumers for high-throughput workloads.",
+                "Events → Outbox → Iggy → consumers",
             ),
             active_profile: i18n::t(locale, "events-active-profile", "Active profile"),
             desired_profile: i18n::t(locale, "events-desired-profile", "Desired profile"),
@@ -102,7 +102,7 @@ impl EventsAdminLabels {
             iggy_configuration_required: i18n::t(
                 locale,
                 "events-iggy-configuration-required",
-                "Enable internal Iggy or check and save the external connection before saving the Iggy profile.",
+                "Enable bundled Iggy or check and save the external connection before saving this delivery profile.",
             ),
         }
     }
@@ -174,8 +174,8 @@ mod tests {
         };
         let labels = EventsAdminLabels::resolve(Some("en"));
         let vm = EventDeliverySummaryViewModel::from_configuration(&config, &labels);
-        assert_eq!(vm.active_profile, "outbox");
-        assert_eq!(vm.desired_profile, "outbox_iggy");
+        assert_eq!(vm.active_profile, "Outbox");
+        assert_eq!(vm.desired_profile, "Outbox → Iggy");
         assert_eq!(vm.connector_status, "external (ready)");
     }
 
@@ -187,7 +187,11 @@ mod tests {
         assert_eq!(labels_en.profile_label(PROFILE_OUTBOX), "Outbox");
         assert_eq!(
             labels_en.profile_description(PROFILE_OUTBOX),
-            "Transactional database outbox with a lightweight in-process relay."
+            "Events → Outbox → local handlers"
+        );
+        assert_eq!(
+            labels_en.profile_description(PROFILE_OUTBOX_IGGY),
+            "Events → Outbox → Iggy → consumers"
         );
         assert_eq!(
             labels_en.format_connector_status("bundled", true),

@@ -22,7 +22,7 @@
 
 ## Interactions
 
-- **`rustok-outbox`:** Consumes domain events from operations (sales, payments, warehouse shipments, marketplace payouts) to execute posting rules.
+- **Events** is the delivery contract for operational facts used by posting integrations. Current journal and balance entry points are Accounting owner ports.
 - **`rustok-party`:** Validates and indexes counterparty subconto references (`party_id`).
 - **`rustok-marketplace-balance`:** Receives translated order settlement, commission revenue, and payout clearing entries from marketplace operations.
 

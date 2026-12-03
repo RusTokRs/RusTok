@@ -90,6 +90,15 @@ operator/effect-owner reconciliation is still required for interrupted
 publishing attempts; no automatic arbitrary receipt reset is authorized.
 See [the runtime decision](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md).
 
+## Administration
+
+Events selects the deployment-wide delivery profile. Both admin clients embed
+the connector settings when the operator chooses Outbox → Iggy. The connector
+owns the choice of a bundled broker or external connection. Bundled mode requires
+an installed server artifact. External mode accepts addresses with ports,
+username, TLS settings, and the password secret reference. The same connector
+serves the accepted standalone Iggy profile.
+
 ## Integration
 
 - used by `rustok-iggy` as a low-level connection layer;

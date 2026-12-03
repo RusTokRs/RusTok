@@ -11,8 +11,8 @@ use axum::{
     routing::put,
 };
 use rustok_api::{AuthContext, AuthPrincipalContext, Permission, has_effective_permission};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::RbacArtifactPermissionEvent;
-use rustok_outbox::TransactionalEventBus;
 use rustok_rbac::graphql::{RbacGraphqlRoleWriteError, RbacMutationAuthorityHandle};
 use rustok_rbac::{
     ArtifactPermissionAssignmentError, ArtifactPermissionAssignmentScope,
@@ -36,18 +36,18 @@ use crate::{
 };
 
 #[derive(Clone)]
-struct TransactionalOutboxArtifactPermissionEventPublisher {
+struct TransactionalArtifactPermissionEventPublisher {
     event_bus: TransactionalEventBus,
 }
 
-impl TransactionalOutboxArtifactPermissionEventPublisher {
+impl TransactionalArtifactPermissionEventPublisher {
     fn new(event_bus: TransactionalEventBus) -> Self {
         Self { event_bus }
     }
 }
 
 #[async_trait]
-impl ArtifactPermissionEventPublisher for TransactionalOutboxArtifactPermissionEventPublisher {
+impl ArtifactPermissionEventPublisher for TransactionalArtifactPermissionEventPublisher {
     async fn publish_assignment_changed(
         &self,
         transaction: &DatabaseTransaction,
@@ -176,7 +176,7 @@ async fn assign(
         ));
     }
 
-    let event_publisher = Arc::new(TransactionalOutboxArtifactPermissionEventPublisher::new(
+    let event_publisher = Arc::new(TransactionalArtifactPermissionEventPublisher::new(
         transactional_event_bus_from_context(ctx),
     ));
     let service = RbacArtifactPermissionAssignmentService::new(ctx.db_clone(), event_publisher);
@@ -324,7 +324,7 @@ pub fn router() -> crate::routes::ServerRouter {
 mod tests {
     use super::{
         ArtifactPermissionAssignmentScopeRequest,
-        TransactionalOutboxArtifactPermissionEventPublisher,
+        TransactionalArtifactPermissionEventPublisher,
         ensure_artifact_permission_control_plane,
     };
     use crate::error::Error;
@@ -440,7 +440,7 @@ mod tests {
             .await
             .expect("create outbox table");
 
-        let adapter = TransactionalOutboxArtifactPermissionEventPublisher::new(
+        let adapter = TransactionalArtifactPermissionEventPublisher::new(
             TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
         );
         let tenant_id = Uuid::new_v4();

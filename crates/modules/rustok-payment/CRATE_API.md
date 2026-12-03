@@ -25,7 +25,7 @@
 - Owns refund record storage and refund lifecycle state machines.
 - Exposes `PaymentProviderRegistry` and `PaymentProvider` SPI for pluggable gateways.
 - Provides `CheckoutPaymentExecutionPort` for checkout pipeline collection preparation, authorization, and capture.
-- Publishes transactional payment lifecycle domain events through `rustok-outbox`.
+- Persists payment and provider lifecycle changes in the Payment owner. Checkout publishes its own typed workflow events.
 - Storefront Leptos package in `storefront/` (`rustok-payment-storefront`).
 
 ## Minimum Contract Set
@@ -50,9 +50,7 @@
 - Amounts must be strictly positive; currencies must be 3-letter ISO codes.
 
 ### Events / Outbox Side Effects
-- Emits `PaymentCollectionCreated`, `PaymentAuthorized`, `PaymentCaptured`, `PaymentFailed` domain events.
-- Emits `RefundCreated`, `RefundCompleted`, `RefundFailed` domain events.
-- Staged in outbox within the database transaction.
+- Payment and refund transitions are owner state. Publication of Payment lifecycle facts through Events is pending.
 
 ### Errors / Failure Codes
 - `PaymentError::Validation`: input validation failures (negative amounts, invalid currency).

@@ -24,7 +24,7 @@
 - Expose a request-scoped GraphQL `ProfileSummaryLoader` for host applications that need DataLoader-based batching and caching.
 - Expose module-owned GraphQL transport for self-service and public profile lookups, including targeted profile update mutations.
 - Publish a module-owned Leptos storefront profile page with explicit native/GraphQL transport selection and follow/unfollow controls.
-- Publish `ProfileUpdated` through the transactional outbox as part of active production profile-write transactions.
+- Publish `ProfileUpdated` through the host-selected Events writer in profile-write transactions.
 - Emit stable owner-operation telemetry for self-service writes, event publication, and CLI backfill without logging profile copy, source email, generated handles, locale values, Media references, URLs, or provider/storage details.
 - Define reusable profile DTOs and reader contracts that groups, forum, blog, social, and commerce surfaces can consume.
 - Publish the neutral `rustok-profiles-api` presentation contract: downstream surfaces consume `ProfileSummaryReader` and `GqlProfileSummary` without linking the Profiles implementation crate. The host composes the owner implementation through `HostRuntimeContext`, preserving optional capability semantics and the shared GraphQL schema identity.
@@ -43,7 +43,7 @@
 - Is the canonical source for public author/member cards across host applications and module-owned UI packages.
 - Serves `rustok-blog` and `rustok-forum` through `ProfilesReader` with batched summary resolution.
 - Serves notification recipient policy through `ProfilePrivacyReadPort` and the minimal `ProfilePrivacyService` owner adapter.
-- Uses `rustok-events` + `rustok-outbox` for downstream synchronization after profile mutations and account deactivation redaction.
+- Uses registered Events contracts for downstream synchronization after profile mutations and account deactivation redaction.
 - Publishes operational records through the stable `rustok_profiles::operations` tracing target. Per-user writes carry tenant/user correlation; CLI backfill carries tenant scope, dry-run/event flags, aggregate counters, stage, outcome, duration, stable error code, and retryability only.
 - Mounts `rustok-profiles-storefront` through the module manifest; `apps/storefront` only composes the package and does not own profile UX.
 

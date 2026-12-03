@@ -50,8 +50,10 @@
 
 ### Events / Outbox Side Effects
 
-- Schema creation, update, and deletion emit typed outbox events (`flex_schema_created_event`, `flex_schema_updated_event`, `flex_schema_deleted_event`).
-- Entry mutations emit typed outbox events (`flex_entry_created_event`, `flex_entry_updated_event`, `flex_entry_deleted_event`).
+Field definitions and values are validated in the owner transaction. Events notify downstream projections and caches after commit.
+
+- Schema creation, update, and deletion publish typed events through the selected Events writer (`flex_schema_created_event`, `flex_schema_updated_event`, `flex_schema_deleted_event`).
+- Entry mutations publish typed events through the selected Events writer (`flex_entry_created_event`, `flex_entry_updated_event`, `flex_entry_deleted_event`).
 
 ### Errors / Failure Codes
 

@@ -102,7 +102,7 @@
 - GraphQL and Leptos native adapters must delegate via `McpManagementPort` to the server-owned `McpManagementService`; UI packages and owner GraphQL do not contain scaffold persistence, filesystem apply, or audit SQL.
 
 ### Events / Outbox Side Effects
-- If the module publishes domain events, publication must go through the transactional outbox/transport contract without local workarounds.
+- If the module publishes domain events, publication must go through the transactional Events contract without local workarounds.
 - Event payload and event-type format must remain backward-compatible for cross-module consumers.
 
 ### Errors / Failure Codes

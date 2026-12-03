@@ -27,7 +27,7 @@ repository-owned replacement is recorded in the
 - `EventSchema`, `FieldSchema`, schema lookup, combined schema iteration, and
   Schemars-generated Draft 2020-12 JSON Schema for root events and envelopes;
 - validation and versioning policy for every public event payload;
-- transport-independent contracts only; persistence and delivery remain owned by `rustok-outbox` and streaming adapters.
+- transport-independent contracts; persistence and delivery belong to the deployment-selected profile.
 - root envelopes validate registered schema metadata and semantic payload rules at
   every durable or remote ingress boundary;
 - a committed digest artifact covers the complete registry plus root and typed
@@ -60,7 +60,7 @@ all repository-owned callers deleted in the same change.
 `EventContract` is sealed inside this crate. A domain module cannot implement it
 locally and cannot publish an arbitrary `(event_type, payload)` pair. New event
 families are defined and reviewed in `rustok-events`, then published through the
-typed transactional API in `rustok-outbox`.
+typed transactional API in `rustok_core::events::TransactionalEventBus`.
 
 One `ContractEventPayload` variant is added per bounded event family, not per
 lifecycle event. The family enum owns its lifecycle variants and schema evolution.
@@ -116,7 +116,7 @@ only.
 
 - `rustok-core::events` remains a compatibility adapter for the established root family;
 - domain modules, outbox/runtime crates, and tests import canonical contracts from `rustok-events`;
-- `rustok-outbox::TransactionalEventBus::publish_contract_in_tx` accepts only sealed typed contracts;
+- `rustok_core::events::TransactionalEventBus::publish_contract_in_tx` accepts only sealed typed contracts;
 - the outbox relay supports both root and typed-family envelopes and validates row/envelope metadata;
 - JSON and MessagePack root-envelope decoders reject malformed metadata, unregistered
   event types, and semantically invalid payloads before consumers receive them;

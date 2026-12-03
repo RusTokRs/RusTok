@@ -26,8 +26,10 @@ cutover gates pass. Its relevant contract is:
 - ordering by the selected timestamp and Product ID in the **same** direction;
 - page/per-page pagination after those identity predicates.
 
-The owner title helper builds `%{search}%` and executes `pt.title LIKE $1` across all translations. It has no
-locale predicate and `StorefrontProductListQuery` currently has no explicit search-length bound.
+Product accepts up to 1022 UTF-8 bytes. Its [pattern builder](../../rustok-product/src/services/catalog/helpers.rs)
+escapes literal percent, underscore and exclamation mark. The
+[owner query](../../rustok-product/src/services/catalog/queries.rs) lowercases both
+operands and searches all translations for the tenant using `ESCAPE '!'`.
 
 ## Generic localized identity model
 
@@ -94,10 +96,11 @@ The localized compiler/decoder/runtime remains source-complete:
 
 Three explicit parity gates remain before an owner-facing adapter can claim completeness:
 
-1. **Search bound:** Product owner search is not explicitly length-bounded, while generic `TextLike` is
-   capped at 1024 UTF-8 bytes. The adapter must not silently truncate/reject owner-valid input.
-2. **Search collation:** owner `LIKE` uses deployment/default collation while Index String scalar SQL uses
-   deterministic `COLLATE "C"`; retained PostgreSQL evidence must establish the admitted contract.
+1. **Search bound.** Escaping an owner-valid literal and adding surrounding wildcards
+   can exceed the generic 1024-byte pattern limit. Keep such requests on Product.
+2. **Search semantics.** The shadow passes raw wildcards to generic `TextLike`.
+   Prove literal matching, lowercasing and deployment collation together.
+   The retained raw pattern comparison covers only part of that contract.
 3. **Channel-less visibility:** owner requests without a public channel admit only Products whose metadata
    visibility is unrestricted. Current `sales_channel_ids` materializes unrestricted visibility as
    membership in all current channels, so it cannot distinguish unrestricted from a restricted Product
@@ -114,7 +117,7 @@ The next source slice may build a shadow/evidence Product Storefront adapter onl
 rules:
 
 - requested/fallback Product fields are explicit localized projections;
-- `TextLike(title, "%...%")` remains an any-locale identity predicate;
+- title matching preserves owner literal substring semantics across all locales;
 - ascending owner sort uses ascending identity tie-break;
 - descending owner sort uses descending identity tie-break;
 - Active, published-only, category, EAV, channel and exact-count semantics are root identity predicates;

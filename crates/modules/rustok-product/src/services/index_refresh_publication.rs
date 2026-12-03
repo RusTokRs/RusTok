@@ -1,6 +1,7 @@
-use rustok_events::{DomainEvent, EventContract, EventEnvelope};
-use rustok_outbox_storage::{ContractEventWriteOnceError, OutboxEventWriter, SysEvents};
-use sea_orm::{DatabaseTransaction, EntityTrait};
+use rustok_core::events::{ContractEventWriteOnceError, TransactionalEventBus};
+use rustok_events::{ContractEventEnvelope, DomainEvent, EventContract, EventEnvelope};
+use rustok_outbox_storage::SysEvents;
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, Statement};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -46,18 +47,31 @@ pub enum ProductIndexRefreshPublicationError {
     Unavailable,
 }
 
-/// Canonical write-once handoff from Product refresh ledgers to `sys_events`.
-///
-/// This type does not page ledgers, run a loop, own retry state, or dispatch to
-/// a broker. A future relay supplies one validated typed Product refresh event
-/// and one caller-owned transaction. Delivery after commit remains owned by the
-/// shared `OutboxRelay`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ProductIndexRefreshCanonicalWriter;
+/// Canonical write-once handoff from Product refresh ledgers to Events.
+#[derive(Clone)]
+pub struct ProductIndexRefreshCanonicalWriter {
+    events: TransactionalEventBus,
+    legacy_outbox_causes: bool,
+}
 
 impl ProductIndexRefreshCanonicalWriter {
-    #[tracing::instrument(skip(transaction, event))]
+    pub fn new(events: TransactionalEventBus) -> Self {
+        Self {
+            events,
+            legacy_outbox_causes: false,
+        }
+    }
+
+    pub(super) fn for_outbox_drain(events: TransactionalEventBus) -> Self {
+        Self {
+            events,
+            legacy_outbox_causes: true,
+        }
+    }
+
+    #[tracing::instrument(skip(self, transaction, event))]
     pub async fn publish_locale_once_in_transaction<E>(
+        &self,
         transaction: &DatabaseTransaction,
         record: &ProductIndexLocaleRefreshRecord,
         event: E,
@@ -74,7 +88,7 @@ impl ProductIndexRefreshCanonicalWriter {
             return Err(ProductIndexRefreshPublicationError::ContractMismatch);
         }
 
-        publish_once(
+        self.publish_once(
             transaction,
             record.refresh_id(),
             record.root_event_id(),
@@ -86,8 +100,9 @@ impl ProductIndexRefreshCanonicalWriter {
         .await
     }
 
-    #[tracing::instrument(skip(transaction, event))]
+    #[tracing::instrument(skip(self, transaction, event))]
     pub async fn publish_variant_once_in_transaction<E>(
+        &self,
         transaction: &DatabaseTransaction,
         record: &ProductIndexVariantRefreshRecord,
         event: E,
@@ -104,7 +119,7 @@ impl ProductIndexRefreshCanonicalWriter {
             return Err(ProductIndexRefreshPublicationError::ContractMismatch);
         }
 
-        publish_once(
+        self.publish_once(
             transaction,
             record.refresh_id(),
             record.root_event_id(),
@@ -115,42 +130,93 @@ impl ProductIndexRefreshCanonicalWriter {
         )
         .await
     }
+
+    async fn publish_once<E>(
+        &self,
+        transaction: &DatabaseTransaction,
+        refresh_id: Uuid,
+        root_event_id: Uuid,
+        tenant_id: Uuid,
+        product_id: Uuid,
+        variant_id: Option<Uuid>,
+        event: E,
+    ) -> Result<Uuid, ProductIndexRefreshPublicationError>
+    where
+        E: ProductIndexRefreshContract,
+    {
+        let actor_id = match load_refresh_cause_actor(
+            transaction,
+            root_event_id,
+            tenant_id,
+            product_id,
+            variant_id,
+        )
+        .await?
+        {
+            Some(actor_id) => actor_id,
+            None if self.legacy_outbox_causes => {
+                load_legacy_product_root_actor(
+                    transaction,
+                    root_event_id,
+                    tenant_id,
+                    product_id,
+                    variant_id,
+                )
+                .await?
+            }
+            None => return Err(ProductIndexRefreshPublicationError::CausationMismatch),
+        };
+        let envelope = ContractEventEnvelope::new_with_envelope_id_and_causation(
+            refresh_id,
+            tenant_id,
+            actor_id,
+            root_event_id,
+            event,
+        )
+        .map_err(|_| ProductIndexRefreshPublicationError::Unavailable)?;
+        self.events
+            .publish_contract_once_in_tx(transaction, envelope)
+            .await
+            .map_err(map_write_once_error)
+    }
 }
 
-async fn publish_once<E>(
+/// A present cause with a null actor records a system event.
+async fn load_refresh_cause_actor(
     transaction: &DatabaseTransaction,
-    refresh_id: Uuid,
     root_event_id: Uuid,
     tenant_id: Uuid,
     product_id: Uuid,
     variant_id: Option<Uuid>,
-    event: E,
-) -> Result<Uuid, ProductIndexRefreshPublicationError>
-where
-    E: ProductIndexRefreshContract,
-{
-    let actor_id = load_product_root_actor(
-        transaction,
-        root_event_id,
-        tenant_id,
-        product_id,
-        variant_id,
-    )
-    .await?;
-
-    OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
-        transaction,
-        refresh_id,
-        tenant_id,
-        actor_id,
-        root_event_id,
-        event,
-    )
-    .await
-    .map_err(map_write_once_error)
+) -> Result<Option<Option<Uuid>>, ProductIndexRefreshPublicationError> {
+    use ProductIndexRefreshPublicationError::{CausationMismatch, Unavailable};
+    let Some(row) = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT tenant_id, product_id, variant_id, actor_id
+             FROM product_index_refresh_causes WHERE root_event_id = $1",
+            [root_event_id.into()],
+        ))
+        .await
+        .map_err(|_| Unavailable)?
+    else {
+        return Ok(None);
+    };
+    let cause_tenant: Uuid = row.try_get("", "tenant_id").map_err(|_| Unavailable)?;
+    let cause_product: Uuid = row.try_get("", "product_id").map_err(|_| Unavailable)?;
+    let cause_variant: Option<Uuid> = row.try_get("", "variant_id").map_err(|_| Unavailable)?;
+    if cause_tenant != tenant_id
+        || cause_product != product_id
+        || cause_variant.is_some_and(|cause| variant_id != Some(cause))
+    {
+        return Err(CausationMismatch);
+    }
+    row.try_get("", "actor_id")
+        .map(Some)
+        .map_err(|_| Unavailable)
 }
 
-async fn load_product_root_actor(
+async fn load_legacy_product_root_actor(
     transaction: &DatabaseTransaction,
     root_event_id: Uuid,
     tenant_id: Uuid,
@@ -162,6 +228,9 @@ async fn load_product_root_actor(
         .await
         .map_err(|_| ProductIndexRefreshPublicationError::Unavailable)?
         .ok_or(ProductIndexRefreshPublicationError::CausationMismatch)?;
+    if !stored.matches_envelope_identity(root_event_id, tenant_id) {
+        return Err(ProductIndexRefreshPublicationError::CausationMismatch);
+    }
     let envelope: EventEnvelope = serde_json::from_value(stored.payload)
         .map_err(|_| ProductIndexRefreshPublicationError::CausationMismatch)?;
     envelope
@@ -189,6 +258,9 @@ async fn load_product_root_actor(
         | DomainEvent::VariantCreated { product_id, .. }
         | DomainEvent::VariantUpdated { product_id, .. }
         | DomainEvent::VariantDeleted { product_id, .. } => *product_id,
+        DomainEvent::ProductAttributeValuesChanged { product_id } if variant_id.is_none() => {
+            *product_id
+        }
         // Pricing is a valid cause only for the exact SKU whose catalog
         // predecessor advanced, never for a locale or sibling SKU.
         DomainEvent::PriceUpdated {

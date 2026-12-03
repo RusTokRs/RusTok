@@ -2,7 +2,7 @@ use std::{env, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_iggy::{IggyConfig, IggyMode, IggyTransport};
-use rustok_outbox::{IggyBrokerDelivery, OutboxRelay, RelayConfig, SysEvents, entity};
+use rustok_outbox::{IggyBrokerDelivery, IggyCutover, OutboxRelay, RelayConfig, SysEvents, entity};
 use rustok_telemetry::{LogFormat, TelemetryConfig};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, QuerySelect};
 use url::Url;
@@ -13,6 +13,17 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let mut args = env::args_os().skip(1);
+    match (args.next(), args.next()) {
+        (None, None) => {}
+        (Some(flag), None) if flag == "--check-drained" => {
+            let database = open_database(&env::var(DATABASE_ENV).context(DATABASE_ENV)?).await?;
+            IggyCutover::verify_standalone_drain(&database).await?;
+            println!("Outbox drain verified");
+            return Ok(());
+        }
+        _ => bail!("Usage: rustok-outbox-service [--check-drained]"),
+    }
     rustok_telemetry::init(TelemetryConfig {
         service_name: "rustok-outbox-service".to_owned(),
         log_format: LogFormat::Json,

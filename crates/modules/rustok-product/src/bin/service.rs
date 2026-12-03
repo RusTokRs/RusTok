@@ -45,11 +45,12 @@ const DEFAULT_DATABASE_CONNECT_TIMEOUT_MS: u64 = 5_000;
 const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 20;
 const MAX_DATABASE_CONNECT_TIMEOUT_MS: u64 = 30_000;
 const MAX_DATABASE_CONNECTIONS: u32 = 200;
-const REQUIRED_SCHEMA_TABLES: [&str; 4] = [
+const REQUIRED_SCHEMA_TABLES: [&str; 5] = [
     "products",
     "product_variants",
     "sys_events",
     "product_attached_localized_values",
+    "product_index_refresh_causes",
 ];
 
 const BIND_ENV: &str = "RUSTOK_PRODUCT_CATALOG_SERVICE_BIND";
@@ -432,6 +433,13 @@ async fn verify_required_schema(database: &DatabaseConnection) -> Result<()> {
         )
         .await
         .map_err(|_| schema_preflight_error("product_attached_localized_values"))?;
+    database
+        .execute_unprepared(
+            "SELECT root_event_id, tenant_id, product_id, variant_id, actor_id
+         FROM product_index_refresh_causes LIMIT 0",
+        )
+        .await
+        .map_err(|_| schema_preflight_error("product_index_refresh_causes"))?;
 
     Ok(())
 }
@@ -771,7 +779,8 @@ mod tests {
                 "products",
                 "product_variants",
                 "sys_events",
-                "product_attached_localized_values"
+                "product_attached_localized_values",
+                "product_index_refresh_causes",
             ]
         );
     }

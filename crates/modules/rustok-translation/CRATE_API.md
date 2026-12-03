@@ -17,8 +17,8 @@
 - **Dependencies**: `[]` (Layer 1/2 capabilities below are consumed via ports, not `modules.toml` deps)
 - **Layer 1 — Core Platform Capabilities**:
   - `rustok-tenant::TenantLocalePolicyPort` — required; Translation never reads `tenant_locales` directly, validates source/target `TenantLocale` and `required_target_locales` against current Tenant locale-policy revision (AGENTS §5).
-  - `rustok-outbox::TransactionalEventBus` — required for atomic workflow transitions + `TranslationWorkflowEvent` persistence.
-  - `rustok-events` — canonical `DomainEvent` envelope for `TranslationJobCreated/ProposalApproved/Applied` etc.
+  - `rustok_core::events::TransactionalEventBus` — records `TranslationWorkflowEvent` atomically with workflow transitions.
+  - `rustok-events` — canonical envelope and sealed `TranslationWorkflowEvent` family.
   - `rustok-storage` (ObjectStorage, `StorageRuntime`) — optional/bounded; used only for `TranslationInterchangeArtifact` private object lifecycle (tenant-scoped keys, SHA256 integrity, expiry cleanup); absence fails that lifecycle closed without in-memory fallback.
 - **Layer 2 — Attached Capabilities**:
   - `rustok-ai-translation` (optional adapter) — bounded `MachineTranslationPort` SPI; AI routing/inference stays outside Translation.
@@ -35,7 +35,7 @@
 - **rustok-tenant (peer business module)** — tenant-scoped localization policies and `required_target_locales`; interacts via `TenantLocalePolicyPort` port, not direct table reads.
 - **rustok-translation-targets (neutral SPI, peer boundary)** — owner modules (`media`, `taxonomy`, `navigation`, `pages`, `modules/static_settings`) register `TranslationTargetProvider`; Translation dispatches exact patch application/receipt and reads aggregate progress via this seam only.
 - **rustok-ai-translation (optional peer)** — AI adapter implementing `MachineTranslationPort`; Translation validates `tenant_private` classification & digests before/after dispatch.
-- **rustok-outbox / rustok-events-module (platform events)** — emits `DomainEvent::TranslationJobCreated/ProposalApproved/Applied` atomically with state transitions.
+- **Events** — publishes sealed job and proposal lifecycle facts atomically with state transitions.
 - **Runtime Scheduler (`rustok_runtime::ModuleWorkRegistrations`)** — background periodic maintenance for memory retention tombstone/purge and interchange artifact expiry cleanup.
 
 ## Minimum Contract Set

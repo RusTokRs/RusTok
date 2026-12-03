@@ -77,7 +77,7 @@ moves them into `rustok-product-ports` with a runtime-independent build.
   resolve to a location owned by the requested tenant; missing/foreign bindings fail closed.
 - **Flex**: Custom fields and dynamic attribute schemas attached to product aggregates.
 - **Brand**: Cross-boundary collaboration with `rustok-brand`. Product owns the relational `product_brands` table mapping products to primary manufacturers and collaborative partner brands.
-- **Outbox & Events**. Appends catalog lifecycle events through `rustok_outbox_storage::TransactionalEventBus` in the owner transaction.
+- **Events** publishes catalog lifecycle events through `rustok_core::events::TransactionalEventBus` in the owner transaction. Product Index captures causal metadata in Product and publishes through the configured writer. The standalone daemon currently uses Outbox.
 - **SEO & Translation Targets**: Implements targets for search engine optimization and multi-locale translation engines.
 
 ## Minimum Contract Set

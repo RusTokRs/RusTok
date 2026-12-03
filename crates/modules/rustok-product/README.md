@@ -21,8 +21,9 @@ Product follows the [canonical FBA layout](../../../docs/backend/module-backend-
 
 The remote capability remains bounded to its supported operations.
 Product consumes Flex definitions through `flex-ports` and validates attached values
-with the shared `rustok-core::field_schema` routines. Product persists owner events
-and command receipts through `rustok-outbox-storage` in its own transaction.
+with the shared `rustok-core::field_schema` routines. Product publishes owner
+events through Events and retains command receipts in its own transaction.
+The standalone daemon currently uses Outbox for delivery.
 Independent deployments need event delivery from that same database. The catalog
 binary can publish pending Product Index refresh requests into that database's outbox.
 The Outbox relay delivers committed events to the configured transport.
@@ -401,7 +402,7 @@ tenant/locale data before retrying a refused migration.
   historical schema cache-generation integration.
 - Depends on `rustok-taxonomy` for shared scope-aware tag dictionary while keeping `product_tags`
   module-owned.
-- Depends on `rustok-outbox` and `rustok-events` for transactional event publishing.
+- Publishes registered catalog events through the Events writer supplied by the host. The standalone daemon uses Outbox and the shared SQL receipt infrastructure.
 - Is consumed by the selected distribution bridge for generic Index schema/source
   composition and Product-to-Channel relation resolution; Index core and server
   replay composition remain Product-agnostic.

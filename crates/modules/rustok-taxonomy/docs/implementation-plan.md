@@ -53,8 +53,10 @@ Taxonomy binary also rejected an unmigrated PostgreSQL database at startup.
 
 Taxonomy uses the shared locale selection in `rustok-api::locale`. The
 `mod-taxonomy` host and distribution features select Taxonomy independently of
-Content. Taxonomy uses `rustok-outbox-storage` for event and receipt persistence.
-The Outbox module supplies the storage migrations and delivery.
+Content. The mounted translation provider uses the host-selected Events
+publisher for global Tag reindex events. Taxonomy still uses
+`rustok-outbox-storage` for translation operation receipts. The Outbox module
+supplies those storage migrations.
 The `rustok-distribution` library test
 `selected_taxonomy_composes_without_content` passed with only `mod-taxonomy`
 enabled. It verified the composition with Taxonomy and Outbox registered.

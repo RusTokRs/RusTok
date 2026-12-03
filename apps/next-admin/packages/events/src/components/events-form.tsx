@@ -25,6 +25,8 @@ import {
 } from '../api/events';
 import {
   canSaveProfile,
+  deliveryProfile,
+  deliveryProfiles,
   formatSaveOutcomeKey,
   isRestartRequired
 } from './events-model';
@@ -50,10 +52,9 @@ export function EventsForm({
     null
   );
 
-  const profileOptions = [
-    { value: 'outbox', label: t('transport.outbox') },
-    { value: 'outbox_iggy', label: t('transport.outboxIggy') }
-  ];
+  const selectedProfile = deliveryProfile(profile);
+  const activeProfile = deliveryProfile(configuration.activeProfile);
+  const desiredProfile = deliveryProfile(configuration.desiredProfile);
   const restartRequired = isRestartRequired(
     profile,
     configuration.activeProfile,
@@ -102,13 +103,16 @@ export function EventsForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {profileOptions.map((option) => (
+              {deliveryProfiles.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.label)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
+          {selectedProfile && (
+            <p className='text-sm font-medium'>{t(selectedProfile.route)}</p>
+          )}
           <p className='text-muted-foreground text-sm'>{t('transport.help')}</p>
           {restartRequired && (
             <p className='text-xs text-amber-600'>
@@ -154,14 +158,18 @@ export function EventsForm({
             <dt className='text-muted-foreground'>
               {t('status.activeProfile')}
             </dt>
-            <dd className='font-mono font-medium'>
-              {status.configuredProfile}
+            <dd className='font-medium'>
+              {activeProfile
+                ? t(activeProfile.label)
+                : configuration.activeProfile}
             </dd>
             <dt className='text-muted-foreground'>
               {t('status.desiredProfile')}
             </dt>
-            <dd className='font-mono font-medium'>
-              {configuration.desiredProfile}
+            <dd className='font-medium'>
+              {desiredProfile
+                ? t(desiredProfile.label)
+                : configuration.desiredProfile}
             </dd>
             <dt className='text-muted-foreground'>
               {t('status.pendingEvents')}

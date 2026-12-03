@@ -43,6 +43,51 @@ implements `EventTransport` and holds transport-level abstractions over
 - must remain a transport crate, not a connector/runtime configuration bucket;
 - any changes to transport contracts must be synchronized with outbox/event docs and connector docs.
 
+## PostgreSQL journal startup
+
+The PostgreSQL journal opens its publisher through `PostgresJournalTransport`.
+It requires a retained permanent logical `pgoutput` slot and an empty
+publication on the writer's primary database. On startup it compares
+`IDENTIFY_SYSTEM` on the gated replication session with the writer database,
+then checks that this exact backend acquired the slot and that the database,
+publication and retained WAL positions match the pre-start observation.
+The writer's SQL role needs permission to execute `pg_catalog.pg_control_system()`
+for this startup check. The replication connection needs the deployment's
+replication privileges.
+
+An explicit cutover initializes `iggy_journal_checkpoint` from an idle slot
+before enabling the writer. PostgreSQL stores the slot, database and publication
+identity and its initial position. The publisher first obtains persisted Iggy
+acknowledgements for every event through a committed transaction. It then
+durably extends the admitted position and only then sends WAL feedback. A
+batch shares one checkpoint write and can flush when its size limit or frame
+wait deadline is reached. The checkpoint contains positions and identity only.
+When there is no event checkpoint progress, the publisher emits a small
+transactional heartbeat after ten seconds. It advances through earlier WAL
+only after the heartbeat's commit is decoded in order. Heartbeats stay in
+PostgreSQL and carry no event or Iggy delivery obligation.
+
+The first reader records the admitted Iggy route while it holds the slot,
+before forwarding any event. The route includes the observed topic and
+partition incarnations. Later startups require the same route and a WAL
+checkpoint can advance only under that binding. Moving to another broker
+or rebuilding a topic requires a coordinated transition.
+
+The publisher and module consumer accept host shutdown signals. The publisher
+finishes the current WAL transaction and saves its final checkpoint before
+closing the replication connection. If the final WAL feedback was still
+pending, a new reader can replay the same accepted event. The consumer
+finishes an admitted effect and its acknowledgement, leaves later deliveries
+pending and closes its group cursor before the connector can be shut down.
+
+On restart the slot's confirmed position must be between its initial position
+and the durable admitted position. A lagging confirmation can replay safely.
+Replacing or advancing the slot past the admitted position stops both new
+journal writes and publisher startup. Initialization refuses to overwrite a
+checkpoint or initialize a journal that already contains event evidence.
+Retention operations, an intentional route change and promotion or restore of
+the PostgreSQL history remain controlled deployment operations.
+
 ## Verification
 
 - targeted compile/tests for transport configuration, serialization/deserialization, consumer consume path, topology and DLQ abstractions;

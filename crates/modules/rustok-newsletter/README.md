@@ -36,7 +36,7 @@ rustok-commerce        ← implements NewsletterContentProvider
 ### Dependencies
 
 - `rustok-email` — transport (`EmailDeliveryPort`)
-- `rustok-outbox` — transactional event publishing
+- Events — planned transactional publication of subscriber and campaign facts
 - `rustok-newsletter-api` — cross-boundary contracts
 
 ## Module Layout

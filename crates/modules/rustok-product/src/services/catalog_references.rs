@@ -450,6 +450,7 @@ pub async fn record_catalog_base_price_change_in_tx(
     product_id: Uuid,
     variant_id: Uuid,
     price_event_id: Uuid,
+    actor_id: Option<Uuid>,
 ) -> crate::CommerceResult<()> {
     use crate::CommerceError;
     if [tenant_id, product_id, variant_id, price_event_id]
@@ -489,6 +490,15 @@ pub async fn record_catalog_base_price_change_in_tx(
         )));
     }
 
+    super::index_refresh::record_refresh_cause_in_tx(
+        txn,
+        price_event_id,
+        tenant_id,
+        product_id,
+        Some(variant_id),
+        actor_id,
+    )
+    .await?;
     super::index_refresh::record_exact_product_variant_refresh_in_tx(
         txn,
         tenant_id,

@@ -4,6 +4,12 @@
 
 `rustok-outbox` owns the canonical outbox transport and relay pipeline for reliable event delivery in RusToK, the bounded retention of delivered events, plus the generic durable receipt primitive used by owner write ports.
 
+Events selects the deployment's route. Outbox delivers locally in the Outbox
+profile and is the durable source for the currently deployed Outbox → Iggy
+profile. In the [accepted standalone Iggy design](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md),
+new Iggy deliveries use the PostgreSQL event journal and broker offsets.
+Outbox continues to own its queue and drain of earlier deliveries.
+
 ## Responsibilities
 
 `rustok-outbox-storage` implements the shared SQL tables, transactional append

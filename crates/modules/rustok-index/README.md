@@ -7,6 +7,12 @@ publish generic schemas, records, mutations, links, and bounded replay sources;
 Index materializes them into optimized storage and executes filtering, projection,
 sorting, counting, and pagination without runtime fan-out to source modules.
 
+The [Query Graph proposal](../../../DECISIONS/2026-12-03-index-query-graph.md)
+would let Index select a direct owner read, a shared-database join, bounded
+federation or materialized execution for a supported operation. The
+[delivery plan](docs/implementation-plan.md#query-graph-delivery) starts with
+the Product storefront, which currently reads through the Product catalog port.
+
 Backward compatibility with the rejected source-specific implementation is not
 a rewrite goal.
 
@@ -80,7 +86,7 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 
 ## Rewrite status
 
-- Current milestone: `M6 - replay runtime host composition and operator guard`
+- Current milestone: [M7 Product catalog](docs/implementation-plan.md#m7---first-vertical-slice), with M5/M6 delivery and recovery evidence pending.
 - FFA status: `in_progress`
 - FBA status: `in_progress`
 - M0 code reset: complete

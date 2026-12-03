@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use rustok_core::events::TransactionalEventBus;
+use rustok_outbox_storage::OutboxTransport;
 use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, DbBackend,
     Statement, TransactionTrait,
@@ -54,11 +58,12 @@ pub enum ProductIndexRefreshRelayError {
 /// One explicit, bounded Product refresh relay step.
 ///
 /// The step never owns a background loop, lease, retry schedule, broker cursor or
-/// acknowledgement. It reads at most one ledger row. The canonical outbox write
+/// acknowledgement. It reads at most one ledger row. The canonical Events write
 /// and monotonic tenant/stream cursor advancement commit in the same transaction.
 pub struct ProductIndexRefreshRelayStep<F> {
     db: DatabaseConnection,
     factory: F,
+    writer: ProductIndexRefreshCanonicalWriter,
 }
 
 impl<F> ProductIndexRefreshRelayStep<F>
@@ -66,7 +71,26 @@ where
     F: ProductIndexRefreshEventFactory,
 {
     pub fn new(db: DatabaseConnection, factory: F) -> Self {
-        Self { db, factory }
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let writer = ProductIndexRefreshCanonicalWriter::for_outbox_drain(events);
+        Self {
+            db,
+            factory,
+            writer,
+        }
+    }
+
+    pub fn with_event_bus(
+        db: DatabaseConnection,
+        factory: F,
+        events: TransactionalEventBus,
+    ) -> Self {
+        let writer = ProductIndexRefreshCanonicalWriter::new(events);
+        Self {
+            db,
+            factory,
+            writer,
+        }
     }
 
     #[tracing::instrument(skip(self))]
@@ -110,23 +134,20 @@ where
         };
 
         let event = self.factory.locale_event(&record);
-        let refresh_id =
-            match ProductIndexRefreshCanonicalWriter::publish_locale_once_in_transaction(
-                &transaction,
-                &record,
-                event,
-            )
+        let refresh_id = match self
+            .writer
+            .publish_locale_once_in_transaction(&transaction, &record, event)
             .await
-            {
-                Ok(refresh_id) => refresh_id,
-                Err(error) => {
-                    transaction
-                        .rollback()
-                        .await
-                        .map_err(|_| ProductIndexRefreshRelayError::Unavailable)?;
-                    return Err(error.into());
-                }
-            };
+        {
+            Ok(refresh_id) => refresh_id,
+            Err(error) => {
+                transaction
+                    .rollback()
+                    .await
+                    .map_err(|_| ProductIndexRefreshRelayError::Unavailable)?;
+                return Err(error.into());
+            }
+        };
 
         if let Err(error) = advance_cursor(
             &transaction,
@@ -195,23 +216,20 @@ where
         };
 
         let event = self.factory.variant_event(&record);
-        let refresh_id =
-            match ProductIndexRefreshCanonicalWriter::publish_variant_once_in_transaction(
-                &transaction,
-                &record,
-                event,
-            )
+        let refresh_id = match self
+            .writer
+            .publish_variant_once_in_transaction(&transaction, &record, event)
             .await
-            {
-                Ok(refresh_id) => refresh_id,
-                Err(error) => {
-                    transaction
-                        .rollback()
-                        .await
-                        .map_err(|_| ProductIndexRefreshRelayError::Unavailable)?;
-                    return Err(error.into());
-                }
-            };
+        {
+            Ok(refresh_id) => refresh_id,
+            Err(error) => {
+                transaction
+                    .rollback()
+                    .await
+                    .map_err(|_| ProductIndexRefreshRelayError::Unavailable)?;
+                return Err(error.into());
+            }
+        };
 
         if let Err(error) = advance_cursor(
             &transaction,

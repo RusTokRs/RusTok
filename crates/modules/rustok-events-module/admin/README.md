@@ -2,6 +2,10 @@
 
 Module-owned Leptos admin surface for event delivery profile control.
 
+The selector displays the available routes as **Outbox** and **Outbox → Iggy**.
+The Iggy Connector panel owns bundled or external mode selection. Standalone
+Iggy via the PostgreSQL event journal is pending the server cutover.
+
 ## Responsibilities
 
 - Exposes the event administration root view used by `apps/admin`.

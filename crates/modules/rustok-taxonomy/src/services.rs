@@ -13,9 +13,10 @@ use rustok_api::{
     Action, PLATFORM_FALLBACK_LOCALE, Patch, Resource,
     locale::{available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback},
 };
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
-use rustok_outbox_storage::OutboxEventWriter;
+use rustok_outbox_storage::OutboxTransport;
 
 use crate::dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,
@@ -35,6 +36,7 @@ use crate::translation_evidence::{TranslationChangeEvidence, record_translation_
 
 pub struct TaxonomyService {
     db: DatabaseConnection,
+    events: TransactionalEventBus,
 }
 
 #[derive(Clone, Copy)]
@@ -57,7 +59,13 @@ struct ModuleTerm<'a> {
 
 impl TaxonomyService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        let events =
+            TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+        Self::with_event_bus(db, events)
+    }
+
+    pub fn with_event_bus(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
+        Self { db, events }
     }
 
     pub fn database(&self) -> &DatabaseConnection {
@@ -1273,19 +1281,22 @@ impl TaxonomyService {
             return Ok(());
         }
 
-        OutboxEventWriter::publish_root_in_tx(
-            txn,
-            tenant_id,
-            None,
-            DomainEvent::ReindexRequested {
-                target_type: "search".to_string(),
-                target_id: None,
-            },
-        )
-        .await
-        .map_err(|_| {
-            TaxonomyError::internal("failed to enqueue Search reindex after global Tag mutation")
-        })
+        self.events
+            .publish_in_tx(
+                txn,
+                tenant_id,
+                None,
+                DomainEvent::ReindexRequested {
+                    target_type: "search".to_string(),
+                    target_id: None,
+                },
+            )
+            .await
+            .map_err(|_| {
+                TaxonomyError::internal(
+                    "failed to enqueue Search reindex after global Tag mutation",
+                )
+            })
     }
 
     async fn update_term_revision_in_tx(

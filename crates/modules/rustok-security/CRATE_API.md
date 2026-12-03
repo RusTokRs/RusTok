@@ -39,7 +39,7 @@ Deliberate public modules and exports:
 
 ## Platform Capability Bindings
 
-- **rustok-outbox**: Transactional outbox events and durable idempotency receipts
+- **Events**: The crate declares event descriptors. Publication through the transactional Events writer is pending.
 - **rustok-tenant**: Multi-tenant data isolation (`TenantId`)
 
 ## Domain Collaborations
@@ -59,7 +59,7 @@ Deliberate public modules and exports:
 - Concurrency: Write operations execute within explicit transaction boundaries.
 
 ### Events / Outbox Side Effects
-- Domain mutations record transactional outbox events via `rustok-outbox`.
+- The local event DTOs describe the planned facts. They are not wired to the shared transactional publisher.
 
 ### Errors / Failure Codes
 - Strongly-typed `SecurityError` with structured failure categories (`RateLimitExceeded`, `IpBlocked`, `CaptchaFailed`, `Validation`, `Database`).

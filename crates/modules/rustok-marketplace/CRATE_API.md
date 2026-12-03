@@ -55,7 +55,7 @@ It coordinates multi-seller order workflows, initial financial allocations, comm
 
 ### Events / Outbox Side Effects
 
-- Emits no root-specific events directly; coordinates child modules which emit their respective transactional outbox events atomically.
+- Emits no root-specific events directly; coordinates child modules which emit their respective Events contracts in owner transactions.
 
 ### Errors / Failure Codes
 

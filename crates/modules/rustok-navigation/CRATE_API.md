@@ -24,7 +24,7 @@ Deliberate public modules and exports:
 - Sovereign owner for localized navigation menus, nested items, and channel slot bindings.
 - Coordinates channel scoping with `rustok-channel` (`ChannelContext`).
 - Implements `NavigationMenuTranslationTargetProvider` for platform translation targets via `rustok-translation-targets`.
-- Outbox integration with `rustok-outbox` for durable operation receipts.
+- Shared SQL operation receipts protect replay of owner commands.
 - Exposes GraphQL mutations/queries and REST endpoints (`http::axum_router`).
 
 ## Minimum Contract Set

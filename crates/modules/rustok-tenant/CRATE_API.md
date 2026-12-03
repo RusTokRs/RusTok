@@ -30,7 +30,7 @@
 
 ## Events
 - Publishes: `tenant.created`, `tenant.updated`, `tenant.module.toggled`, `tenant.locale.enabled`, and `tenant.locale.disabled`.
-- Every owner mutation inserts its validated event into the canonical transactional outbox in the same database transaction through `OutboxEventWriter::publish_root_in_tx`.
+- The current Tenant writer inserts each validated owner event into Outbox within the same database transaction through `OutboxEventWriter::publish_root_in_tx`.
 - Event publication is mandatory for `TenantService::new`; there is no host-configured or fail-open event-bus constructor.
 - Consumes: N/A.
 
@@ -56,7 +56,7 @@
 - Multi-tenant boundary invariants (tenant/resource isolation, auth context) are considered a mandatory part of the contract.
 
 ### Events / Outbox Side Effects
-- Every tenant, tenant-module, or locale-policy mutation that changes owner state must publish its lifecycle event through the canonical transactional outbox before commit.
+- Every tenant, tenant-module, or locale-policy mutation that changes owner state must publish its lifecycle event in the same owner transaction before commit.
 - Installer/bootstrap calls to `TenantService::ensure_tenant` use the same owner transaction and event contract as ordinary tenant creation.
 - Event payload and event-type format must remain backward-compatible for cross-module consumers.
 

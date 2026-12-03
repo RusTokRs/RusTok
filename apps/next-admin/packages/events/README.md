@@ -2,6 +2,10 @@
 
 Next.js admin UI package for platform event stream monitoring, outbox inspection, and profile management.
 
+The selector displays the available routes as **Outbox** and **Outbox → Iggy**.
+The Iggy Connector panel owns bundled or external mode selection. Standalone
+Iggy via the PostgreSQL event journal is pending the server cutover.
+
 ## Responsibilities
 
 - Exposes the event infrastructure dashboard and delivery profile configuration workspace for `apps/next-admin`.

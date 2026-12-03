@@ -38,7 +38,7 @@
 - **`rustok-forum`**: Manages forum topic and post entities, categories, and route publication during cross-domain content movements.
 - **`rustok-comments`**: Re-attaches or converts comment threads during promotion and demotion flows.
 - **`rustok-taxonomy`**: Synchronizes taxonomy terms and tags between different domain representations.
-- **`rustok-outbox`**: Emits audit trails and outbox domain notifications upon orchestration events.
+- **Events** supplies the transactional publisher for cross-module orchestration.
 
 ## Minimum Contract Set
 

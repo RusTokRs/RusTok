@@ -164,14 +164,15 @@ impl MessengerMutation {
         ctx: &Context<'_>,
         input: SendMessageInputGql,
     ) -> Result<MessageItemGql> {
-        let (tenant, auth, db) = require_auth_context(ctx).await?;
+        let (tenant, auth, _) = require_auth_context(ctx).await?;
 
         if input.conversation_id.is_nil() {
             return Err(FieldError::new("conversation_id cannot be nil UUID"));
         }
 
-        let service = MessengerService::new(db.clone(), 1);
-        let out = service
+        let runtime = ctx.data::<MessengerGraphqlRuntimeData>()?;
+        let out = runtime
+            .service
             .send_message(
                 tenant.id,
                 auth.user_id,
@@ -188,13 +189,11 @@ impl MessengerMutation {
             .await
             .map_err(|e| FieldError::new(e.to_string()))?;
 
-        if let Some(rd) = ctx.data_opt::<MessengerGraphqlRuntimeData>() {
-            rd.room_hub.broadcast(
-                tenant.id,
-                out.conversation_id,
-                crate::controllers::MessengerServerMessage::NewMessage(out.clone()),
-            );
-        }
+        runtime.room_hub.broadcast(
+            tenant.id,
+            out.conversation_id,
+            crate::controllers::MessengerServerMessage::NewMessage(out.clone()),
+        );
 
         Ok(MessageItemGql {
             id: out.id,

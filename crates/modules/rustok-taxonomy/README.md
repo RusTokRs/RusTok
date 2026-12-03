@@ -28,8 +28,9 @@ See [CRATE_API.md](CRATE_API.md) for the verified public crate API specification
 ## Interactions
 
 - Depends on `rustok-core` for module contracts and permission vocabulary.
-- Uses `rustok-api::locale` for normalization and fallback. Events and owner-operation
-  receipts use `rustok-outbox-storage` in the Taxonomy transaction.
+- Uses `rustok-api::locale` for normalization and fallback. Reindex events use
+  the host-selected transactional publisher. Owner-operation receipts still use
+  `rustok-outbox-storage` in the Taxonomy transaction.
 - Depends on the Core Outbox receipt primitive but not on the Translation
   control-plane crate; Translation reaches Taxonomy only through
   `rustok-translation-targets`.
