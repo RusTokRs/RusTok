@@ -25,7 +25,7 @@
 
 ## Domain Collaborations
 - **Product**: Extends `rustok-product` with bundle configurations, kits, item groupings, and package pricing.
-- **Outbox**: Emits bundle modification events and transactional mutation receipts via `rustok-outbox`.
+- **Outbox**: Provides the durable idempotency receipt ledger through `rustok_outbox::idempotency`. Bundle lifecycle events are not currently published.
 - **Commerce**: Ingress points for cart, checkout, and admin bundle management.
 
 ## Minimum Contract Set
@@ -46,10 +46,12 @@
 - **Decimal Non-Negativity**: Bundle discount adjustments and price overrides must remain non-negative.
 
 ### Events / Outbox Side Effects
-- Bundle creations, item mutations, and deletions stage mutation receipts and outbox events in the same database transaction before commit.
+- Bundle creation, update, deletion, item addition, and item removal complete durable owner receipts in the same database transaction as the corresponding mutation.
+- Bundle lifecycle outbox events are **not implemented**. The receipt ledger is not an event stream; future lifecycle publication requires an accepted shared `rustok-events` contract, registered event variants/schemas, and canonical digests.
 
 ### Errors / Failure Codes
 - `BundleError::NotFound`: Target bundle or child item not found.
 - `BundleError::Validation`: Non-positive quantities, invalid discount formats, or NUL bytes in inputs.
 - `BundleError::Conflict`: Duplicate unique constraint or idempotency receipt race.
-- `BundleError::Database`: Underlying storage failure.
+- `BundleError::Database`: Underlying database storage failure.
+- `BundleError::Outbox`: Durable receipt-ledger failure; command ingress maps it to a retryable unavailable response.
