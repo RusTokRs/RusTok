@@ -1852,6 +1852,10 @@ impl RootMutation {
 
         let module = ModuleLifecycleService::update_module_settings(
             db,
+            std::sync::Arc::new(
+                ctx.data::<rustok_core::events::TransactionalEventBus>()?
+                    .clone(),
+            ),
             registry,
             tenant.id,
             &module_slug,

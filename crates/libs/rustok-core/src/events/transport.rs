@@ -54,6 +54,14 @@ pub enum ReliabilityLevel {
     Streaming,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContractEventWriteOnceError {
+    /// The event ID already belongs to different canonical facts.
+    Conflict,
+    /// The transport could not prove that the event is durably recorded.
+    Unavailable,
+}
+
 #[async_trait]
 pub trait EventTransport: Send + Sync {
     async fn publish(&self, envelope: EventEnvelope) -> Result<()>;
@@ -116,6 +124,16 @@ pub trait EventTransport: Send + Sync {
         Err(Error::Validation(
             "event transport does not support transactional writes".to_string(),
         ))
+    }
+
+    /// Reserves the supplied event ID and appends its first canonical
+    /// envelope in the owner transaction. Exact replays return the same ID.
+    async fn write_contract_once_in_transaction(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _envelope: ContractEventEnvelope,
+    ) -> std::result::Result<Uuid, ContractEventWriteOnceError> {
+        Err(ContractEventWriteOnceError::Unavailable)
     }
 
     fn reliability_level(&self) -> ReliabilityLevel;

@@ -8,9 +8,9 @@
 - `OrderModule` and `OrderService`;
 - `order_returns` and `order_return_items` for an order-owned post-order returns foundation with resolution references to refund/order-change orchestration;
 - `order_changes` for a draft/edit preview-apply skeleton without payment/fulfillment side effects;
-- owner-owned read-helper `load_order_stats_snapshot` and DTO `OrderStatsSnapshot` for dashboard order statistics without SQL on order events inside `apps/server`;
+- owner-owned read helper `load_order_stats_snapshot` and DTO `OrderStatsSnapshot` for dashboard statistics from saved orders;
 - write-side order lifecycle: `pending -> confirmed -> paid -> shipped -> delivered/cancelled`;
-- publication of order events through transactional outbox;
+- transactional publication of order events through the host-selected event transport;
 - module-owned admin UI package `rustok-order/admin` for order operations with split `admin/src/core/`, `admin/src/transport/mod.rs`, `admin/src/transport/graphql_adapter.rs` and `admin/src/ui/leptos.rs`.
 
 ## Scope
@@ -27,7 +27,15 @@
 - admin UI ownership is extracted to `rustok-order/admin`;
 - returns foundation stores item-level lines with quantity validation and line-item belonging to the order, while `resolution_type/refund_id/order_change_id` link a completed return to refund/exchange/claim orchestration without moving payment logic into the order boundary;
 - order-change skeleton stores `preview`, `change_type`, lifecycle `pending -> applied|cancelled` and metadata, but does not yet apply cross-domain effects.
-- dashboard order statistics reads `order.placed` outbox events through `rustok-order::load_order_stats_snapshot`; `apps/server` only composes the result into the root dashboard GraphQL and does not hold order SQL/DTO.
+- Dashboard statistics count the tenant's saved orders by `orders.created_at`,
+  including cancelled orders. The previous period starts at the previous
+  boundary and ends immediately before the current boundary. Both totals sum
+  placement amounts after rounding each order to its own currency's minor
+  unit, with no currency conversion. PostgreSQL aggregates in a single
+  numeric query. SQLite streams saved amounts and adds minor units as
+  integers. Historical SQLite values are limited by the precision stored in
+  the original order row. `apps/server` composes the owner result into the
+  existing GraphQL dashboard response.
 
 ## Event contracts
 

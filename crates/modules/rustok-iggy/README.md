@@ -34,6 +34,15 @@
   sealed typed format on shared topics. A legacy root is lifted to the typed
   reader with the same envelope identity and broker acknowledgement metadata.
 
+## Known Limitations / Pending Implementation
+
+The PostgreSQL journal writer, publisher, and Iggy module consumer can run
+independently of Outbox. The host still activates the existing Outbox-backed
+Iggy profile. Activation requires routing the remaining owner writes
+through the selected writer and wiring the publisher and consumers into
+host lifecycle with an explicit cutover.
+See the [Events delivery decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+
 ## Docs
 
 - [CRATE_API.md](CRATE_API.md)

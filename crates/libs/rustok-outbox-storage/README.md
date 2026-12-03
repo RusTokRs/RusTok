@@ -30,10 +30,11 @@ Shared SQL storage for Outbox events and owner-operation receipts. Apply
 `SysEventsMigration` before accepting writes in an independently provisioned
 database. The platform migrator uses the same schema helpers.
 
-Use `TransactionalEventBus` and `idempotency::complete` inside the transaction
-that persists the owner mutation. The transport-backed `publish_*_in_tx` methods
-require the caller's `DatabaseTransaction`; the bus delegates through the
-transport's transactional capability, including when a wrapper forwards it.
+Use `rustok_core::events::TransactionalEventBus` to publish through the
+configured transport on the transaction that persists the owner mutation.
+`OutboxEventWriter` exposes explicit Outbox writes for transactions that
+still depend on this storage. Those callers require migration before the
+standalone Iggy profile can be activated.
 Where a receipt coordinates an independent
 aggregate claim, `idempotency::renew_lease` postpones reclamation for
 operations that outlive the five-minute processing lease, and

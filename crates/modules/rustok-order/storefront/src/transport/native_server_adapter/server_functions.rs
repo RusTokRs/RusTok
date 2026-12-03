@@ -80,7 +80,7 @@ async fn storefront_order_complete_checkout_native(
         use rustok_commerce::storefront_checkout_runtime::{
             StorefrontCheckoutCompletionCommand, StorefrontCheckoutRuntime,
         };
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_payment::providers::PaymentProviderRegistry;
         use rustok_product::ProductCatalogReadRuntime;
 

@@ -78,9 +78,15 @@ pub mod dlq_duplicate_rolling_window;
 #[cfg(feature = "iggy")]
 mod dlq_publisher;
 pub mod health;
+#[cfg(feature = "migrations")]
+pub mod migrations;
+#[cfg(feature = "iggy")]
+pub mod module_consumer;
 pub mod partitioning;
 #[cfg(feature = "iggy")]
 pub mod position;
+#[cfg(feature = "iggy")]
+pub mod postgres_journal;
 pub mod producer;
 pub mod serialization;
 pub mod topology;

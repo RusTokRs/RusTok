@@ -1,0 +1,280 @@
+use super::{ContractEventWriteOnceError, EventTransport, TransactionalEventWriter};
+use crate::{Error, Result};
+use rustok_events::{
+    ContractEventEnvelope, DomainEvent, EventContract, EventEnvelope, ValidateEvent,
+};
+use sea_orm::DatabaseTransaction;
+use std::sync::Arc;
+use uuid::Uuid;
+
+/// Validates and publishes events through the transport selected by the host.
+#[derive(Clone)]
+pub struct TransactionalEventBus {
+    transport: Arc<dyn EventTransport>,
+}
+
+#[async_trait::async_trait]
+impl TransactionalEventWriter for TransactionalEventBus {
+    async fn write_event(
+        &self,
+        transaction: &DatabaseTransaction,
+        envelope: EventEnvelope,
+    ) -> Result<()> {
+        if !self.transport.supports_transactional_writes() {
+            return Err(transactional_transport_required(&*self.transport));
+        }
+        envelope
+            .validate_registered_schema()
+            .map_err(|error| Error::Validation(error.to_string()))?;
+        self.transport
+            .write_root_in_transaction(transaction, envelope)
+            .await
+    }
+}
+
+impl TransactionalEventBus {
+    pub fn new(transport: Arc<dyn EventTransport>) -> Self {
+        Self { transport }
+    }
+
+    pub async fn publish_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: DomainEvent,
+    ) -> Result<()> {
+        self.publish_in_tx_with_envelope_id(txn, tenant_id, actor_id, event)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn publish_in_tx_with_envelope_id(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: DomainEvent,
+    ) -> Result<Uuid> {
+        let envelope = Self::build_envelope(tenant_id, actor_id, event)?;
+        let envelope_id = envelope.id;
+
+        if self.transport.supports_transactional_writes() {
+            self.transport
+                .write_root_in_transaction(txn, envelope)
+                .await?;
+        } else {
+            #[cfg(feature = "test-transport-fallback")]
+            {
+                self.transport.publish(envelope).await?;
+            }
+            #[cfg(not(feature = "test-transport-fallback"))]
+            {
+                return Err(transactional_transport_required(&*self.transport));
+            }
+        }
+
+        Ok(envelope_id)
+    }
+
+    /// Publishes a sealed typed event contract through the same owner transaction.
+    ///
+    /// Unlike the legacy root `DomainEvent` API, this supports module event families
+    /// without reopening a platform-wide enum. External crates cannot implement
+    /// `EventContract`, so arbitrary event names remain impossible.
+    pub async fn publish_contract_in_tx<E>(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: E,
+    ) -> Result<()>
+    where
+        E: EventContract,
+    {
+        self.publish_contract_in_tx_with_envelope_id(txn, tenant_id, actor_id, event)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn publish_contract_in_tx_with_envelope_id<E>(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: E,
+    ) -> Result<Uuid>
+    where
+        E: EventContract,
+    {
+        let envelope = Self::build_contract_envelope(tenant_id, actor_id, None, event)?;
+        self.write_contract_envelope_in_tx(txn, envelope).await
+    }
+
+    /// Writes a validated, already identified contract through the Events
+    /// transport selected by the host. Replays return the original ID.
+    pub async fn publish_contract_once_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        envelope: ContractEventEnvelope,
+    ) -> std::result::Result<Uuid, ContractEventWriteOnceError> {
+        self.transport
+            .write_contract_once_in_transaction(txn, envelope)
+            .await
+    }
+
+    /// Publishes a sealed typed contract caused by one exact predecessor
+    /// envelope and discards only the new typed envelope identity.
+    pub async fn publish_contract_in_tx_with_causation<E>(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        causation_id: Uuid,
+        event: E,
+    ) -> Result<()>
+    where
+        E: EventContract,
+    {
+        self.publish_contract_in_tx_with_causation_and_envelope_id(
+            txn,
+            tenant_id,
+            actor_id,
+            causation_id,
+            event,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Publishes a sealed typed contract caused by one exact predecessor
+    /// envelope and returns the typed envelope identity written by the same
+    /// transaction.
+    pub async fn publish_contract_in_tx_with_causation_and_envelope_id<E>(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        causation_id: Uuid,
+        event: E,
+    ) -> Result<Uuid>
+    where
+        E: EventContract,
+    {
+        let envelope =
+            Self::build_contract_envelope(tenant_id, actor_id, Some(causation_id), event)?;
+        self.write_contract_envelope_in_tx(txn, envelope).await
+    }
+
+    pub async fn publish(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: DomainEvent,
+    ) -> Result<()> {
+        self.publish_with_envelope_id(tenant_id, actor_id, event)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn publish_with_envelope_id(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: DomainEvent,
+    ) -> Result<Uuid> {
+        let envelope = Self::build_envelope(tenant_id, actor_id, event)?;
+        let envelope_id = envelope.id;
+        self.transport.publish(envelope).await?;
+        Ok(envelope_id)
+    }
+
+    /// Validates a root event and assigns its envelope identity.
+    pub fn build_envelope(
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: DomainEvent,
+    ) -> Result<EventEnvelope> {
+        if tenant_id.is_nil() {
+            return Err(Error::Validation("tenant_id must not be nil".to_string()));
+        }
+        validate_event(&event)?;
+        let actor_id = actor_id.filter(|id| !id.is_nil());
+        Ok(EventEnvelope::new(tenant_id, actor_id, event))
+    }
+
+    /// Encodes a typed contract and validates its tenant and causal identity.
+    pub fn build_contract_envelope<E>(
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        causation_id: Option<Uuid>,
+        event: E,
+    ) -> Result<ContractEventEnvelope>
+    where
+        E: EventContract,
+    {
+        if tenant_id.is_nil() {
+            return Err(Error::Validation("tenant_id must not be nil".to_string()));
+        }
+        if let Some(causation_id) = causation_id
+            && causation_id.is_nil()
+        {
+            return Err(Error::Validation(
+                "causation_id must not be nil".to_string(),
+            ));
+        }
+        let event_type = event.event_type();
+        let actor_id = actor_id.filter(|id| !id.is_nil());
+        let envelope = match causation_id {
+            Some(causation_id) => {
+                ContractEventEnvelope::new_caused_by(tenant_id, actor_id, causation_id, event)
+            }
+            None => ContractEventEnvelope::new(tenant_id, actor_id, event),
+        };
+        envelope.map_err(|error| {
+            tracing::error!(event_type, error = %error, "Event contract encoding failed");
+            Error::Validation(format!("Event contract encoding failed: {error}"))
+        })
+    }
+
+    async fn write_contract_envelope_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        envelope: ContractEventEnvelope,
+    ) -> Result<Uuid> {
+        let envelope_id = envelope.id();
+        if self.transport.supports_transactional_writes() {
+            self.transport
+                .write_contract_in_transaction(txn, envelope)
+                .await?;
+        } else {
+            #[cfg(feature = "test-transport-fallback")]
+            {
+                self.transport.publish_contract(envelope).await?;
+            }
+            #[cfg(not(feature = "test-transport-fallback"))]
+            {
+                return Err(transactional_transport_required(&*self.transport));
+            }
+        }
+        Ok(envelope_id)
+    }
+}
+
+fn transactional_transport_required(transport: &dyn EventTransport) -> Error {
+    Error::Validation(format!(
+        "event transport does not support owner-transaction writes; configured reliability is {:?}",
+        transport.reliability_level()
+    ))
+}
+
+fn validate_event(event: &DomainEvent) -> Result<()> {
+    event.validate().map_err(|e| {
+        tracing::error!(
+            event_type = event.event_type(),
+            error = %e,
+            "Event validation failed"
+        );
+        Error::Validation(format!("Event validation failed: {}", e))
+    })
+}

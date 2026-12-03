@@ -15,7 +15,7 @@ use rustok_api::{
 };
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
-use rustok_outbox_storage::TransactionalEventBus;
+use rustok_outbox_storage::OutboxEventWriter;
 
 use crate::dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,
@@ -1273,7 +1273,7 @@ impl TaxonomyService {
             return Ok(());
         }
 
-        TransactionalEventBus::publish_root_in_tx(
+        OutboxEventWriter::publish_root_in_tx(
             txn,
             tenant_id,
             None,

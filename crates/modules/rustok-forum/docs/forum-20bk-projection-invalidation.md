@@ -24,7 +24,7 @@ Search retains its own exact audience eligibility boundary.
 ## Persistence and delivery
 
 The Forum Search projection driver is PostgreSQL-only. Direct owner invalidations
-on PostgreSQL persist through `TransactionalEventBus::publish_root_in_tx_with_envelope_id`
+on PostgreSQL persist through `OutboxEventWriter::publish_root_in_tx_with_envelope_id`
 and the canonical `sys_events` outbox, with no second connection or hand-built
 envelope. In the current implementation they also publish the existing typed
 projection event and record its owner revision in the same transaction. See the

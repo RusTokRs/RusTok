@@ -50,10 +50,10 @@ full snapshot with the revision and definitions read in the same transaction.
 The initial revision is zero, including for tenants with existing definitions.
 The standalone Flex service exposes this read over gRPC. Product can refresh
 its own database over that port. Remote policy access remains pending.
-For generic attached definitions, the embedded host supplies a
-`TransactionalEventWriter`. The Flex mutation passes its active transaction to this
-writer, so the field change and its event commit together. The host uses the
-validated Outbox writer. Schema reads can run without that dependency.
+For standalone mutations and attached definitions, the embedded host supplies a
+`TransactionalEventWriter` from the selected Events runtime. The change and its
+event commit in the same transaction. Standalone schema mutations use the
+published envelope ID for the corresponding Translation change entry.
 Other donors continue to use shared attached storage and host
 wiring pending migration that preserves Translation and change history. The
 `capability_only` classification is current module metadata.

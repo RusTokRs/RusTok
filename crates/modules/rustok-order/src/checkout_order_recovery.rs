@@ -1,5 +1,5 @@
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use sha2::{Digest, Sha256};

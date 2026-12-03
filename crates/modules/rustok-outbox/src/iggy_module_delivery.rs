@@ -2,9 +2,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustok_core::events::{EventBus, EventTransport, ReliabilityLevel};
+use rustok_core::events::{AcknowledgedModuleDelivery, EventBus, EventTransport};
 use rustok_core::{Error, Result};
-use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
+use rustok_events::ContractEventEnvelope;
 use rustok_iggy::producer::event_topic;
 use rustok_iggy::{
     EventSerializer, IggyTransport, JsonSerializer, MessagePackSerializer,
@@ -65,7 +65,7 @@ impl IggyModuleDelivery {
         listeners: EventBus,
         decorate: impl FnOnce(Arc<dyn EventTransport>) -> Arc<dyn EventTransport>,
     ) -> Result<Self> {
-        listeners.ensure_local_listeners_running()?;
+        let local = Arc::new(AcknowledgedModuleDelivery::new(listeners)?);
         for event_type in event_types {
             if rustok_events::event_schema(event_type).is_none() || event_topic(event_type) != topic
             {
@@ -88,7 +88,7 @@ impl IggyModuleDelivery {
             broker,
             group_name: group_name.to_owned(),
             topic: topic.to_owned(),
-            delivery: decorate(Arc::new(AcknowledgedModuleDelivery { listeners })),
+            delivery: decorate(local),
             receipts,
         };
         if let Err(error) = delivery.reconcile().await {
@@ -214,44 +214,6 @@ impl IggyModuleDelivery {
     }
 }
 
-struct AcknowledgedModuleDelivery {
-    listeners: EventBus,
-}
-
-#[async_trait::async_trait]
-impl EventTransport for AcknowledgedModuleDelivery {
-    async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
-        self.listeners
-            .publish_root_envelope_and_wait(envelope)
-            .await
-    }
-
-    async fn publish_contract(&self, envelope: ContractEventEnvelope) -> Result<()> {
-        let payload = envelope
-            .payload()
-            .map_err(|error| Error::Validation(error.to_string()))?;
-        if matches!(payload, ContractEventPayload::Root(_))
-            || self.listeners.has_contract_handler(&envelope)?
-        {
-            return self.listeners.publish_contract_envelope(envelope).await;
-        }
-        if payload.requires_module_delivery() {
-            return Err(Error::External(
-                "required Iggy module handler is unavailable".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    fn reliability_level(&self) -> ReliabilityLevel {
-        ReliabilityLevel::InMemory
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
-
 struct DeliveryReceipts {
     db: DatabaseConnection,
     consumer: OutboxConsumer,
@@ -364,7 +326,7 @@ mod tests {
     use std::cell::Cell;
     use std::time::Duration;
 
-    use rustok_core::events::EventTransport;
+    use rustok_core::events::{EventTransport, ReliabilityLevel};
     use rustok_events::{DomainEvent, EventEnvelope};
     use sea_orm::{ConnectionTrait, Database, DatabaseBackend, Statement};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};

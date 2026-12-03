@@ -56,7 +56,7 @@ test("canonical root transactional publisher cannot be replaced by another pipel
     replace(
       root,
       "events",
-      "TransactionalEventBus::publish_root_in_tx(",
+      "OutboxEventWriter::publish_root_in_tx(",
       "AnotherPipeline::publish_later(",
     );
     rejected(root, "canonical same-transaction physical invalidation");

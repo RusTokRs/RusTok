@@ -9,7 +9,7 @@ use rustok_product::services::catalog_references::{
     VariantLockLookup, lock_variant_reference_with_parent_proof_in_tx,
 };
 use rustok_events::{DomainEvent, ValidateEvent};
-use rustok_outbox::TransactionalEventBus;
+use rustok_outbox::OutboxEventWriter;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement,
@@ -587,7 +587,7 @@ impl QuantityPlan {
                 Some(self.actor_id),
             )
             .await?;
-            TransactionalEventBus::publish_root_in_tx(
+            OutboxEventWriter::publish_root_in_tx(
                 txn,
                 self.tenant_id,
                 Some(self.actor_id),
@@ -596,7 +596,7 @@ impl QuantityPlan {
             .await
             .map_err(QuantityWriteError::Publication)?;
             if let Some(event) = low_event {
-                TransactionalEventBus::publish_root_in_tx(
+                OutboxEventWriter::publish_root_in_tx(
                     txn,
                     self.tenant_id,
                     Some(self.actor_id),

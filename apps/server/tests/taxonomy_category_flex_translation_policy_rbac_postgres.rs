@@ -353,7 +353,10 @@ fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
         Arc::new(OutboxRootEventWriter),
     )));
     let runtime = FlexGraphqlRuntime::new(
-        Arc::new(FlexStandaloneSeaOrmService::new(db.clone())),
+        Arc::new(FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        )),
         db.clone(),
         field_registry,
         Arc::new(UncachedFieldDefinitions),

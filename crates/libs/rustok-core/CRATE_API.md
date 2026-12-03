@@ -135,6 +135,23 @@ The prelude exports foundational types (`AppContext`, `CacheBackend`, `InMemoryC
 - `CircuitBreakerError::Open` explicitly signals downstream service unavailability to avoid cascading failure.
 - `ConfigError` and `FieldError` provide granular validation failure reasons.
 
+## Transactional event transport
+
+`rustok_core::events::TransactionalEventBus` is the transport-independent
+publisher for owner transactions. The host injects the selected
+`EventTransport`. Domain owners use the bus and the event schemas from
+`rustok-events` to publish through either delivery profile.
+
+`EventTransport::write_contract_once_in_transaction` accepts a canonical
+contract envelope in the caller's transaction. It returns the same UUID for
+an exact replay, `ContractEventWriteOnceError::Conflict` for a different fact
+under the same identity, and `Unavailable` when the transport cannot prove
+the write. Transport decorators forward the capability to their primary.
+
+`AcknowledgedModuleDelivery` is the shared local target for durable
+adapters. It requires a running `EventBus` listener registry and awaits
+the required root or sealed-family handlers before returning success.
+
 ## Acknowledged sealed module delivery (2026-11-01; source only)
 
 - `EventHandler::handles_contract(&ContractEventPayload) -> bool` defaults to false;

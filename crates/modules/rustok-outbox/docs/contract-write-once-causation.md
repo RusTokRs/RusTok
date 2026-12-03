@@ -36,7 +36,7 @@ change a payload, alter the serialized envelope shape, or require an update to
 
 ## Canonical outbox contract
 
-`TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation`
+`OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation`
 constructs the exact caused envelope and passes it to the existing canonical
 `OutboxTransport::write_contract_envelope_once_in_tx` boundary.
 

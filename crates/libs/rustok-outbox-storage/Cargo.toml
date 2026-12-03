@@ -10,7 +10,7 @@ description = "Transactional storage for RusToK outbox events and owner-operatio
 
 [features]
 default = []
-test-transport-fallback = []
+test-transport-fallback = ["rustok-core/test-transport-fallback"]
 
 [dependencies]
 async-trait.workspace = true

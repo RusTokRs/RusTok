@@ -4,7 +4,7 @@ use crate::{ReactionCatalog, ReactionKey, ReactionSubjectRef};
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_events::{MAX_REACTIONS_EVENT_KEYS, ReactionsEvent};
-use rustok_outbox::{ContractEventWriteOnceError, TransactionalEventBus, idempotency};
+use rustok_outbox::{ContractEventWriteOnceError, OutboxEventWriter, idempotency};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
@@ -770,7 +770,7 @@ async fn publish_event_once(
     actor_id: Option<Uuid>,
     event: ReactionsEvent,
 ) -> Result<(), PortError> {
-    match TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    match OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         transaction,
         envelope_id,
         tenant_id,

@@ -33,6 +33,7 @@ const temporaryWorkflowPath =
 const eventContract = read(eventContractPath);
 const eventApi = read(eventApiPath);
 const outboxTransport = read(outboxTransportPath);
+const eventTransport = read('crates/libs/rustok-core/src/events/transport.rs');
 const outboxTransactional = read(outboxTransactionalPath);
 const outboxLib = read(outboxLibPath);
 const outboxApi = read(outboxApiPath);
@@ -88,14 +89,19 @@ hasAll(eventContract, [
   'explicit_contract_envelope_identity_rejects_nil_uuid',
 ], 'exact contract envelope identity');
 
-hasAll(outboxTransport, [
+hasAll(eventTransport, [
   'pub enum ContractEventWriteOnceError',
   'Conflict,',
   'Unavailable,',
+], 'shared write-once transport contract');
+
+hasAll(outboxTransport, [
   'write_contract_envelope_once_in_tx',
   'OnConflict::column(entity::Column::Id)',
   '.do_nothing()',
-  'entity::Entity::find_by_id(envelope_id)',
+  'publication_replay_query(txn.get_database_backend(), envelope_id)',
+  'entity::Entity::find_by_id(event_id)',
+  '.lock_with_behavior(LockType::KeyShare, LockBehavior::Nowait)',
   'stored_envelope',
   '.validate_registered_schema()',
   'same_contract_publication(&stored_envelope, &envelope)',
@@ -133,7 +139,7 @@ hasAll(writer, [
   'publication.idempotency_key()',
   'publication.control_plane_tenant_id()',
   'Some(publication.actor_id())',
-  'TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id',
+  'OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id',
   'ContractEventWriteOnceError::Conflict',
   'ContractEventWriteOnceError::Unavailable',
   'maps_the_exact_bounded_audit_fact_into_the_registered_event',

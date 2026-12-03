@@ -171,8 +171,8 @@ requireAll(
     "record_projection_revision_in_tx",
     "forum_projection_revision_counters",
     "forum_projection_revision_ledger",
-    "TransactionalEventBus::publish_root_in_tx_with_envelope_id",
-    "TransactionalEventBus::publish_contract_direct_in_tx_with_causation_and_envelope_id",
+    "OutboxEventWriter::publish_root_in_tx_with_envelope_id",
+    "OutboxEventWriter::publish_contract_direct_in_tx_with_causation_and_envelope_id",
   ],
   "Forum owner-local projection invalidation",
 );

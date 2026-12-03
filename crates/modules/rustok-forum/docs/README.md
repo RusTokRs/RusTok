@@ -16,6 +16,11 @@ moderation revision fencing clocks.
 The [projection invalidation contract](./forum-20bk-projection-invalidation.md)
 documents current owner composition, atomic outbox publication and backend limits.
 
+Reply creation, import, and moderation read back the approved owner row
+inside their transaction before publishing `forum.topic.replied`. The
+event takes its author and visibility from that row. The check applies
+through any Events transport.
+
 ## Purpose
 
 - publish the canonical Forum runtime contract for categories, topics, replies and moderation;

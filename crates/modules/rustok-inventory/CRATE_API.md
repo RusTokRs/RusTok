@@ -230,7 +230,7 @@ and [source handoff](../rustok-commerce/docs/implementation-plan.md#shipment-sto
 ## Native stock outbox (2026-11-01; source only)
 
 Private `stock_events` constructs the existing registered `InventoryUpdated` root event and
-calls `TransactionalEventBus::publish_root_in_tx` on the physical mutation transaction.
+calls `OutboxEventWriter::publish_root_in_tx` on the physical mutation transaction.
 Shipment, cancellation restoration and reopening reconsumption use F's caller transaction;
 `restock_returned_items` uses its existing I transaction. Required publication failure rolls
 back local level/reservation/proof/receipt/counter writes; it does not roll back a carrier,
@@ -344,7 +344,7 @@ are admission metadata, not an idempotency receipt or verified wall-clock cancel
   Its event type is `inventory.reservation.changed`, schema version 1; the payload contains only
   non-nil `product_id` and `variant_id`. Current human actor UUID remains envelope metadata;
   malformed/nil human identity refuses, while Service/System uses no fabricated human actor.
-- The canonical `TransactionalEventBus::publish_contract_direct_in_tx` helper writes on the
+- The canonical `OutboxEventWriter::publish_contract_direct_in_tx` helper writes on the
   existing owner transaction. Publication/insert-count failure aborts local effects, including
   receipt changes. There is no host/Commerce publisher, separate queue, raw `sys_events` pipeline,
   Product refresh/revision impersonation or reservation fallback to root `InventoryUpdated`.

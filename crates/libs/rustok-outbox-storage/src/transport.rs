@@ -9,19 +9,12 @@ use std::any::Any;
 use uuid::Uuid;
 
 use rustok_core::events::{EventTransport, ReliabilityLevel, TransactionalEventWriter};
+pub use rustok_core::events::ContractEventWriteOnceError;
 use rustok_core::{Error, Result};
 use rustok_events::{ContractEventEnvelope, EventContractEnvelopeError, EventEnvelope};
 
 use crate::entity;
 use crate::entity::SysEventStatus;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContractEventWriteOnceError {
-    /// The requested envelope identity already belongs to different canonical facts.
-    Conflict,
-    /// The canonical row could not be written or read safely.
-    Unavailable,
-}
 
 #[derive(Clone, Debug)]
 pub struct OutboxTransport {
@@ -616,6 +609,14 @@ impl EventTransport for OutboxTransport {
         envelope: ContractEventEnvelope,
     ) -> Result<()> {
         self.write_contract_to_outbox(transaction, envelope).await
+    }
+
+    async fn write_contract_once_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        envelope: ContractEventEnvelope,
+    ) -> std::result::Result<Uuid, ContractEventWriteOnceError> {
+        Self::write_contract_envelope_once_in_tx(transaction, envelope).await
     }
 
     fn reliability_level(&self) -> ReliabilityLevel {

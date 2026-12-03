@@ -106,7 +106,7 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
     "new_quantity:",
     "self.before",
     "after",
-    "TransactionalEventBus::publish_root_in_tx(",
+    "OutboxEventWriter::publish_root_in_tx(",
     "txn, self.tenant_id, self.actor_id, event",
     '"inventory.stock_event_persistence_unavailable"',
   ])

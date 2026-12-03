@@ -45,6 +45,8 @@ rust_decimal.workspace = true
 
 [features]
 server = ["rustok-api/server"]
+# Allows transactional event fixtures to use an in-memory transport.
+test-transport-fallback = []
 # Kept as an empty compatibility feature for existing workspace commands.
 redis-cache = []
 

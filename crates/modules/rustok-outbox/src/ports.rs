@@ -91,14 +91,10 @@ impl OutboxRelayPort for crate::OutboxRelay {
         let run = self.process_pending_once_report(request.max_batch_hint);
         match context.deadline_ms {
             Some(deadline_ms) if deadline_ms > 0 => {
-                let deadline = tokio::time::Instant::now()
-                    .checked_add(std::time::Duration::from_millis(deadline_ms))
-                    .ok_or_else(|| {
-                        PortError::validation(
-                            "outbox.deadline_out_of_range",
-                            "outbox relay deadline is outside the supported clock range",
-                        )
-                    })?;
+                let deadline = relay_deadline(
+                    tokio::time::Instant::now(),
+                    std::time::Duration::from_millis(deadline_ms),
+                )?;
                 match tokio::time::timeout_at(deadline, run).await {
                     Ok(result) => result.map_err(map_outbox_error),
                     Err(_elapsed) => {
@@ -112,6 +108,18 @@ impl OutboxRelayPort for crate::OutboxRelay {
             _ => run.await.map_err(map_outbox_error),
         }
     }
+}
+
+fn relay_deadline(
+    start: tokio::time::Instant,
+    budget: std::time::Duration,
+) -> Result<tokio::time::Instant, PortError> {
+    start.checked_add(budget).ok_or_else(|| {
+        PortError::validation(
+            "outbox.deadline_out_of_range",
+            "outbox relay deadline is outside the supported clock range",
+        )
+    })
 }
 
 fn map_outbox_error(error: rustok_core::Error) -> PortError {
@@ -221,11 +229,8 @@ mod tests {
 
     #[test]
     fn relay_deadline_rejects_unrepresentable_clock_range() {
-        assert!(
-            tokio::time::Instant::now()
-                .checked_add(Duration::from_millis(u64::MAX))
-                .is_none()
-        );
+        let error = relay_deadline(tokio::time::Instant::now(), Duration::MAX).unwrap_err();
+        assert_eq!(error.code, "outbox.deadline_out_of_range");
     }
 
     #[test]

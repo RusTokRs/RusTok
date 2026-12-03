@@ -67,7 +67,7 @@ if ((ports.match(/Err\(crate::TenantError::LocalePolicyConflict \{ \.\. \}\) =>/
 
 for (const marker of [
   'pub struct TenantService {',
-  'TransactionalEventBus::publish_root_in_tx(txn, tenant_id, None, event)',
+  'OutboxEventWriter::publish_root_in_tx(txn, tenant_id, None, event)',
   'DomainEvent::TenantCreated',
   'DomainEvent::TenantUpdated',
 ]) {

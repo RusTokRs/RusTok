@@ -1,12 +1,14 @@
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::{
     BLOG_COMMENTS_SCHEDULE_AUDIT_SCHEMA_VERSION, BLOG_COMMENTS_SCHEDULE_AUDIT_STATE_KEY,
     BlogCommentsDelegationScheduleAuditEvent, ContractEventEnvelope,
 };
 use rustok_outbox::{
-    ContractEventWriteOnceError, SysEvents, SysEventsMigration, TransactionalEventBus,
+    ContractEventWriteOnceError, OutboxEventWriter, OutboxTransport, SysEvents, SysEventsMigration,
 };
 use sea_orm::{Database, EntityTrait, PaginatorTrait, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
+use std::sync::Arc;
 use uuid::Uuid;
 
 async fn database() -> sea_orm::DatabaseConnection {
@@ -42,7 +44,7 @@ async fn exact_replay_returns_the_same_envelope_and_keeps_one_row() {
     let actor_id = Uuid::new_v4();
 
     let first_tx = db.begin().await.expect("first transaction");
-    let first = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    let first = OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         &first_tx,
         request_id,
         tenant_id,
@@ -54,15 +56,18 @@ async fn exact_replay_returns_the_same_envelope_and_keeps_one_row() {
     first_tx.commit().await.expect("first commit");
 
     let replay_tx = db.begin().await.expect("replay transaction");
-    let replay = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
-        &replay_tx,
+    let restored = ContractEventEnvelope::new_with_envelope_id(
         request_id,
         tenant_id,
         Some(actor_id),
         event(request_id, 2),
     )
-    .await
-    .expect("exact replay");
+    .expect("valid envelope for replay");
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let replay = events
+        .publish_contract_once_in_tx(&replay_tx, restored)
+        .await
+        .expect("exact replay");
     replay_tx.commit().await.expect("replay commit");
 
     assert_eq!(first, request_id);
@@ -78,7 +83,7 @@ async fn pruned_contract_identity_refuses_even_exact_replay() {
     let request_id = Uuid::new_v4();
     let tenant_id = Uuid::new_v4();
     let txn = db.begin().await.unwrap();
-    TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         &txn,
         request_id,
         tenant_id,
@@ -104,7 +109,7 @@ async fn pruned_contract_identity_refuses_even_exact_replay() {
 
     for generation in [2, 3] {
         let txn = db.begin().await.unwrap();
-        let result = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+        let result = OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
             &txn,
             request_id,
             tenant_id,
@@ -127,7 +132,7 @@ async fn missing_permanent_identity_cannot_authorize_write_once_conflict() {
     let request_id = Uuid::new_v4();
     let tenant_id = Uuid::new_v4();
     let txn = db.begin().await.unwrap();
-    TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         &txn,
         request_id,
         tenant_id,
@@ -149,7 +154,7 @@ async fn missing_permanent_identity_cannot_authorize_write_once_conflict() {
 
     for generation in [2, 3] {
         let txn = db.begin().await.unwrap();
-        let result = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+        let result = OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
             &txn,
             request_id,
             tenant_id,
@@ -171,7 +176,7 @@ async fn mismatched_request_id_reuse_returns_conflict_and_preserves_the_first_ro
     let actor_id = Uuid::new_v4();
 
     let first_tx = db.begin().await.expect("first transaction");
-    TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         &first_tx,
         request_id,
         tenant_id,
@@ -183,7 +188,7 @@ async fn mismatched_request_id_reuse_returns_conflict_and_preserves_the_first_ro
     first_tx.commit().await.expect("first commit");
 
     let conflict_tx = db.begin().await.expect("conflict transaction");
-    let error = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    let error = OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         &conflict_tx,
         request_id,
         tenant_id,
@@ -209,7 +214,7 @@ async fn exact_caused_replay_keeps_one_row_and_preserves_causation() {
     for label in ["first", "replay"] {
         let txn = db.begin().await.expect("caused write transaction");
         let envelope_id =
-            TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
+            OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
                 &txn,
                 request_id,
                 tenant_id,
@@ -245,7 +250,7 @@ async fn caused_write_once_rejects_causation_reuse_conflict() {
     let actor_id = Uuid::new_v4();
 
     let first_tx = db.begin().await.expect("first caused transaction");
-    TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
+    OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
         &first_tx,
         request_id,
         tenant_id,
@@ -259,7 +264,7 @@ async fn caused_write_once_rejects_causation_reuse_conflict() {
 
     let conflict_tx = db.begin().await.expect("causation conflict transaction");
     let error =
-        TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
+        OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
             &conflict_tx,
             request_id,
             tenant_id,

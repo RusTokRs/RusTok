@@ -61,11 +61,20 @@ Publisher must not treat the event bus as its read-model API.
 
 ### Global delivery profiles
 
+Business publishers use `rustok_core::events::TransactionalEventBus` and
+`rustok-events` envelopes. The host injects the chosen transport. Outbox and
+Iggy implement the shared publication contract.
+
 The server selects one process-wide delivery profile, never a tenant-specific
 broker setting. `outbox` is the durable single-node default; and
 `outbox_iggy` is the durable high-throughput/multi-process path. Both profiles
 write business state and the outbox record atomically. Only `outbox_iggy`
 depends on Iggy.
+
+The [accepted separate-profile target](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
+uses the PostgreSQL event journal and Iggy without Outbox in the Iggy
+profile. SQLite remains supported by the Outbox profile. The current
+runtime follows the existing write-through-Outbox contract until cutover.
 
 The desired profile is persisted separately from tenant `platform_settings`
 and becomes active after a controlled restart. The runtime does not fall back

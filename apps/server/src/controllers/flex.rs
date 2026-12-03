@@ -15,12 +15,20 @@ use crate::extractors::{
     },
     tenant::CurrentTenant,
 };
+use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::flex_standalone_service::FlexStandaloneSeaOrmService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use flex::rest::{
     CreateFlexEntryRequest, CreateFlexSchemaRequest, DeleteFlexResponse, FlexEntryResponse,
     FlexSchemaResponse, UpdateFlexEntryRequest, UpdateFlexSchemaRequest,
 };
+
+fn standalone_service(ctx: &ServerRuntimeContext) -> FlexStandaloneSeaOrmService {
+    FlexStandaloneSeaOrmService::new(
+        ctx.db_clone(),
+        std::sync::Arc::new(transactional_event_bus_from_context(ctx)),
+    )
+}
 
 #[utoipa::path(
     get,
@@ -42,7 +50,7 @@ async fn list_schemas(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let rows = flex::list_schemas(&service, tenant.id)
         .await
         .map_err(map_flex_rest_error)?;
@@ -78,7 +86,7 @@ async fn get_schema(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let row = flex::find_schema(&service, tenant.id, schema_id)
         .await
         .map_err(map_flex_rest_error)?
@@ -112,7 +120,7 @@ async fn create_schema(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let row = flex::create_schema(
         &service,
         tenant.id,
@@ -154,7 +162,7 @@ async fn update_schema(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let row = flex::update_schema(
         &service,
         tenant.id,
@@ -195,7 +203,7 @@ async fn delete_schema(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     flex::delete_schema(&service, tenant.id, Some(user.user.id), schema_id)
         .await
         .map_err(map_flex_rest_error)?;
@@ -229,7 +237,7 @@ async fn list_entries(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let rows = flex::list_entries(&service, tenant.id, schema_id)
         .await
         .map_err(map_flex_rest_error)?;
@@ -269,7 +277,7 @@ async fn get_entry(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let row = flex::find_entry(&service, tenant.id, schema_id, entry_id)
         .await
         .map_err(map_flex_rest_error)?
@@ -305,7 +313,7 @@ async fn create_entry(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let row = flex::create_entry(
         &service,
         tenant.id,
@@ -351,7 +359,7 @@ async fn update_entry(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     let row = flex::update_entry(
         &service,
         tenant.id,
@@ -397,7 +405,7 @@ async fn delete_entry(
     flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
         .await
         .map_err(map_flex_module_availability_error)?;
-    let service = FlexStandaloneSeaOrmService::new(ctx.db_clone());
+    let service = standalone_service(&ctx);
     flex::delete_entry(&service, tenant.id, Some(user.user.id), schema_id, entry_id)
         .await
         .map_err(map_flex_rest_error)?;

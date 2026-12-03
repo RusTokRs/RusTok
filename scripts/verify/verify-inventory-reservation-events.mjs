@@ -112,7 +112,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     "variant.tenant_id != tenant_id",
     "product::Column::TenantId.eq(tenant_id)",
     "InventoryReservationEvent::Changed",
-    "TransactionalEventBus::publish_contract_direct_in_tx(",
+    "OutboxEventWriter::publish_contract_direct_in_tx(",
   ])
     require(publication, marker, "current-context owner publication");
   for (const marker of [

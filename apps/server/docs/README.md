@@ -2434,6 +2434,9 @@ preflight`, `install apply`, `install status`, and `seed apply`; apply uses
   but performs fields_config parsing/schema build/serialization, localized key derivation, row-to-view mapping, normalize/defaults/strip/validate, shared/localized split, read resolution, and PATCH merge via owner-owned helpers from `flex::standalone`;
 - field-definition registry bootstrap, which registers donor persistence adapters for `user`/`order`/`product`/`topic`,
   but delegates row-to-core `FieldDefinition` mapping, `FieldDefinitionView` shape mapping, command-to-adapter-input conversions, persisted JSON shape helpers, and lifecycle policy/event construction to owner-owned `flex::registry`;
+- event publisher selection before host providers capture their dependencies.
+  Flex REST and GraphQL and static module-settings mutations use that writer
+  within their owner transactions;
 - bootstrap of the common module-owned event runtime via `ModuleRegistry` and `EventDispatcher`;
 - health/runtime guardrails, build/release orchestration, and operator control-plane endpoints;
 - installer HTTP/CLI adapters on top of `rustok-installer`, install locks, and

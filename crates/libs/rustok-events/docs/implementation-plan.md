@@ -204,12 +204,35 @@ Contract tests cover public event-contract use cases.
    receipt retention, and DLQ runbooks must name exact schemas and avoid
    transport-owned payload copies.
 9. **Separate the Outbox and Iggy profiles.** Track the
-   [proposed delivery boundary](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
-   Following acceptance of the handoff and database support decisions, replace
-   the Iggy profile's Outbox-dependent writer, publication, and consumer
-   evidence together at activation. Keep the existing Outbox-only route
-   independently executable and verify the two profiles through the normal
-   application entrypoints.
+   [accepted delivery boundary](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+   The standalone journal transport and module consumer run without
+   Outbox, using PostgreSQL publication identity and completion evidence.
+   Move the remaining owner-transaction entrypoints, including static
+   write-once calls, behind the selected Events writer. Replace remaining domain
+   reads of Outbox state with owner data. Replace unconditional module
+   dependencies on Outbox with the requirements of the selected profile. Compose the
+   standalone publisher and consumer with host lifecycle and readiness.
+   Bind the replication connection to the admitted database and slot
+   generation. Drain the old route, verify retention and cursor continuity,
+   and activate the writer, publisher, and consumer together. Verify both
+   profiles through normal application entrypoints.
+
+   The shared transactional publisher now lives in `rustok-core::events`,
+   and Order publishes through it without a production crate dependency on
+   Outbox. Order dashboard statistics read the saved orders directly.
+   The host selects the delivery runtime before providers capture the writer.
+   Standalone Flex, the Flex field-definition registry, and static module
+   settings mutations use the selected writer.
+   Flex validates values in the owner operation. The field-definition cache
+   reconciles against its database generation, while the event invalidates
+   it promptly. Translation change cursors read Flex's owner journal.
+   Verify deployment subscriptions before making any Flex event optional.
+   Move Notifications intake from Outbox rows to the selected delivery path.
+   Product Index refresh also needs a transport-independent proof of its
+   exact parent event and actor.
+   Forum reply publishers now guard approval on the owner row inside their
+   transaction. Retire their old Outbox-specific trigger with the route
+   cutover.
 
 ## Verification
 

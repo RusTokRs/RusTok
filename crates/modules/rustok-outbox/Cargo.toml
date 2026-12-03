@@ -20,7 +20,7 @@ default = []
 iggy = ["dep:rustok-iggy"]
 service = ["dep:anyhow", "iggy", "dep:url"]
 # Enables the in-memory EventTransport fallback exclusively for test utility
-# crates. Production builds must use OutboxTransport for transactional writes.
+# crates. Production publishers require a transactional transport.
 test-transport-fallback = ["rustok-outbox-storage/test-transport-fallback"]
 
 [dependencies]

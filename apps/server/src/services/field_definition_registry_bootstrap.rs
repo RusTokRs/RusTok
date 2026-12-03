@@ -36,13 +36,12 @@ use flex::{
 };
 #[cfg(feature = "mod-taxonomy")]
 use flex::{GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE};
-#[cfg(feature = "mod-taxonomy")]
-use rustok_outbox::OutboxRootEventWriter;
+use rustok_core::events::TransactionalEventBus;
 
-struct UserFieldDefinitionService;
-struct OrderFieldDefinitionService;
-struct ProductFieldDefinitionService;
-struct TopicFieldDefinitionService;
+struct UserFieldDefinitionService(TransactionalEventBus);
+struct OrderFieldDefinitionService(TransactionalEventBus);
+struct ProductFieldDefinitionService(TransactionalEventBus);
+struct TopicFieldDefinitionService(TransactionalEventBus);
 
 macro_rules! impl_field_definition_view_source {
     ($model:ty) => {
@@ -155,7 +154,7 @@ macro_rules! impl_field_definition_service_adapter {
                 input: CreateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
                 let (row, event) =
-                    <$service>::create(db, tenant_id, actor_id, input.into()).await?;
+                    <$service>::create(db, &self.0, tenant_id, actor_id, input.into()).await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
@@ -168,7 +167,7 @@ macro_rules! impl_field_definition_service_adapter {
                 input: UpdateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
                 let (row, event) =
-                    <$service>::update(db, tenant_id, actor_id, id, input.into()).await?;
+                    <$service>::update(db, &self.0, tenant_id, actor_id, id, input.into()).await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
@@ -179,7 +178,7 @@ macro_rules! impl_field_definition_service_adapter {
                 actor_id: Option<Uuid>,
                 id: Uuid,
             ) -> Result<EventEnvelope, FlexError> {
-                <$service>::deactivate(db, tenant_id, actor_id, id).await
+                <$service>::deactivate(db, &self.0, tenant_id, actor_id, id).await
             }
         }
     };
@@ -194,29 +193,37 @@ impl_field_definition_service_adapter!(
 );
 impl_field_definition_service_adapter!(TopicFieldDefinitionService, "topic", TopicFieldService);
 
-pub fn build_field_def_registry() -> FieldDefRegistry {
+pub fn build_field_def_registry(events: &TransactionalEventBus) -> FieldDefRegistry {
     let mut registry = FieldDefRegistry::new();
-    registry.register(Arc::new(UserFieldDefinitionService));
-    registry.register(Arc::new(OrderFieldDefinitionService));
-    registry.register(Arc::new(ProductFieldDefinitionService));
-    registry.register(Arc::new(TopicFieldDefinitionService));
+    registry.register(Arc::new(UserFieldDefinitionService(events.clone())));
+    registry.register(Arc::new(OrderFieldDefinitionService(events.clone())));
+    registry.register(Arc::new(ProductFieldDefinitionService(events.clone())));
+    registry.register(Arc::new(TopicFieldDefinitionService(events.clone())));
     #[cfg(feature = "mod-taxonomy")]
     registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxRootEventWriter),
+        Arc::new(events.clone()),
     )));
     registry
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use rustok_core::events::{MemoryTransport, TransactionalEventBus};
     use rustok_core::field_schema::FlexError;
 
     use super::build_field_def_registry;
 
+    fn registry() -> flex::FieldDefRegistry {
+        let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
+        build_field_def_registry(&events)
+    }
+
     #[test]
     fn registry_bootstrap_registers_topic_entity_type() {
-        let registry = build_field_def_registry();
+        let registry = registry();
         let topic_service = registry
             .get("topic")
             .expect("topic entity type should be registered");
@@ -226,7 +233,7 @@ mod tests {
     #[cfg(feature = "mod-taxonomy")]
     #[test]
     fn registry_bootstrap_registers_taxonomy_category_reference_donor() {
-        let registry = build_field_def_registry();
+        let registry = registry();
         let category_service = registry
             .get(flex::TAXONOMY_CATEGORY_ENTITY_TYPE)
             .expect("taxonomy.category donor should be registered when Taxonomy is compiled");
@@ -235,7 +242,7 @@ mod tests {
 
     #[test]
     fn registry_bootstrap_keeps_unknown_entity_type_error() {
-        let registry = build_field_def_registry();
+        let registry = registry();
         let err = match registry.get("unknown") {
             Ok(_) => panic!("unknown entity type should return error"),
             Err(err) => err,

@@ -9,10 +9,25 @@
 - Collaborates with RusToK domain modules (e.g. `rustok-social-graph`, `rustok-commerce`) via persistent consumer groups.
 
 ## Public Modules
-`config`, `consumer`, `contract_consumer`, `contract_decode_failure`, `dlq`, `health`, `partitioning`, `position` behind feature `iggy`, `producer`, `serialization`, `topology`, `transport`.
+`config`, `consumer`, `contract_consumer`, `contract_decode_failure`, `dlq`, `health`, `partitioning`, `producer`, `serialization`, `topology`, `transport`.
+`module_consumer`, `position`, and `postgres_journal` require feature `iggy`.
+`migrations` exposes `EventEvidenceMigration` for the PostgreSQL evidence tables.
 
 ## Primary Public Types and Signatures
 - `pub struct IggyTransport` (implements `EventTransport`)
+- `PostgresEventJournal` appends validated envelopes inside the owner transaction
+  using a deployment-provisioned PostgreSQL `pgoutput` slot. Its publisher
+  opens from the slot's confirmed position and advances it only after Iggy has
+  durably accepted all routed messages through the transaction.
+- `PostgresJournalTransport` accepts events inside owner transactions or opens
+  a transaction for an independent publication. Write-once calls compare a
+  digest of canonical event facts and retain the envelope from the first append.
+- `IggyModuleConsumer` invokes the existing acknowledged module listeners and
+  commits the broker offset after persisting completion evidence. Replay at the
+  same or a later offset requires the same route, group, topic, partition,
+  event identity, and wire bytes. Effect owners remain responsible for
+  idempotency if a process exits after the effect and before its completion
+  record commits. The consumer must reopen its cursor after a processing error.
 - `pub enum IggyMode { Bundled, External }`
 - `pub struct BundledConfig`, `ExternalConfig`, `IggyConfig`
 - Bundled transport connects over TCP to the configured bundled port on loopback. External addresses, protocol and TLS options apply to external mode.

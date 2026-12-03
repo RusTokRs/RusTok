@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use sea_orm::DatabaseConnection;
 
 use rustok_core::ModuleRegistry;
+use rustok_core::events::TransactionalEventWriter;
 use rustok_modules::{
-    ModuleCommandContext, ModuleControlPlane, ModuleLifecycleDbWriterError,
-    ModuleLifecycleSettingsCommand, normalize_module_settings,
+    ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane,
+    ModuleLifecycleDbWriterError, ModuleLifecycleSettingsCommand, normalize_module_settings,
 };
 
 use crate::modules::{ManifestManager, map_module_settings_validation_error};
@@ -27,7 +30,7 @@ pub enum ModuleRolloutPromotionSettingsOutcome {
 
 impl ModuleRolloutPromotionSettingsService {
     #[tracing::instrument(
-        skip(db, registry, context, expected_settings, settings),
+        skip(db, events, registry, context, expected_settings, settings),
         fields(
             tenant_id = %tenant_id,
             module_slug = %module_slug,
@@ -37,6 +40,7 @@ impl ModuleRolloutPromotionSettingsService {
     )]
     pub async fn update_if_current(
         db: &DatabaseConnection,
+        events: Arc<dyn TransactionalEventWriter>,
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         context: ModuleCommandContext,
@@ -54,7 +58,9 @@ impl ModuleRolloutPromotionSettingsService {
             .await
             .map_err(|error| UpdateModuleSettingsError::Policy(error.to_string()))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)?;
-        let writer = ModuleControlPlane::new(db.clone())
+        let infrastructure =
+            ControlPlaneInfrastructure::default().with_transactional_event_writer(events);
+        let writer = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites);
         writer

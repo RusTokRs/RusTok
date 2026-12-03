@@ -1,13 +1,48 @@
 //! Shared derived-state effects of a reply crossing the public-status boundary.
 //! Callers hold the category/topic/solution locks and persist the new status first.
 
+use rustok_events::DomainEvent;
+use rustok_outbox::TransactionalEventBus;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::entities::{forum_reply, forum_solution};
-use crate::error::ForumResult;
+use crate::error::{ForumError, ForumResult};
+use crate::state_machine::ReplyStatus;
 
-use super::{UserStatsService, category::CategoryService, topic_facade::TopicService};
+use super::{
+    UserStatsService, category::CategoryService, reply::ReplyService, topic_facade::TopicService,
+};
+
+/// Re-reads the owner row under the existing write fence so every event
+/// transport enforces the same reply visibility boundary.
+pub(crate) async fn publish_topic_replied_in_tx(
+    events: &TransactionalEventBus,
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    topic_id: Uuid,
+    reply_id: Uuid,
+) -> ForumResult<()> {
+    let reply = ReplyService::find_reply_for_update_in_tx(txn, tenant_id, reply_id).await?;
+    if reply.topic_id != topic_id || reply.status != ReplyStatus::Approved {
+        return Err(ForumError::Validation(
+            "Forum topic reply publication requires its approved owner row".into(),
+        ));
+    }
+    events
+        .publish_in_tx(
+            txn,
+            tenant_id,
+            reply.author_id,
+            DomainEvent::ForumTopicReplied {
+                topic_id,
+                reply_id,
+                author_id: reply.author_id,
+            },
+        )
+        .await?;
+    Ok(())
+}
 
 pub(crate) async fn apply_publication_change_in_tx(
     txn: &DatabaseTransaction,

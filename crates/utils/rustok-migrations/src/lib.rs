@@ -691,6 +691,7 @@ mod composition {
         all.push(Box::new(
             m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
+        all.push(Box::new(rustok_iggy::migrations::EventEvidenceMigration));
         all
     }
 

@@ -1,14 +1,17 @@
+use std::sync::Arc;
+
 use sea_orm::{DatabaseConnection, DbErr};
 use thiserror::Error;
 
 use rustok_api::{PortError, StaticTenantModuleView};
 use rustok_core::ModuleRegistry;
+use rustok_core::events::TransactionalEventWriter;
 use rustok_modules::{
-    ModuleCommandContext, ModuleControlPlane, ModuleLifecycleDbWriterError,
-    ModuleLifecycleExecutionError, ModuleLifecycleRecoveryCommand, ModuleLifecycleSettingsCommand,
-    ModuleLifecycleToggleCommand, ModuleOperationRecoveryError as ModulesRecoveryError,
-    ModuleOperationRecoveryPlan, ModuleOperationStoreError, ModuleToggleValidationError,
-    normalize_module_settings,
+    ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane,
+    ModuleLifecycleDbWriterError, ModuleLifecycleExecutionError, ModuleLifecycleRecoveryCommand,
+    ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand,
+    ModuleOperationRecoveryError as ModulesRecoveryError, ModuleOperationRecoveryPlan,
+    ModuleOperationStoreError, ModuleToggleValidationError, normalize_module_settings,
 };
 
 use crate::modules::{ManifestError, ManifestManager, map_module_settings_validation_error};
@@ -329,12 +332,13 @@ impl ModuleLifecycleService {
     }
 
     #[tracing::instrument(
-        skip(db, registry, settings, context),
+        skip(db, events, registry, settings, context),
         fields(tenant_id = %tenant_id, module_slug = %module_slug, expected_revision = %expected_revision),
         err
     )]
     pub async fn update_module_settings(
         db: &DatabaseConnection,
+        events: Arc<dyn TransactionalEventWriter>,
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         module_slug: &str,
@@ -350,7 +354,9 @@ impl ModuleLifecycleService {
             .await
             .map_err(|error| UpdateModuleSettingsError::Policy(error.to_string()))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)?;
-        let writer = ModuleControlPlane::new(db.clone())
+        let infrastructure =
+            ControlPlaneInfrastructure::default().with_transactional_event_writer(events);
+        let writer = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites);
         writer
@@ -759,6 +765,7 @@ mod tests {
     use crate::models::tenants;
     use crate::modules::{ManifestManager, ManifestModuleSpec, ModulesManifest, build_registry};
     use rustok_core::ModuleRegistry;
+    use rustok_core::events::TransactionalEventWriter;
     use rustok_index::IndexModule;
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use rustok_modules::{ModuleCommandContext, ModuleOperationStatus};
@@ -1004,6 +1011,7 @@ mod tests {
 
         let result = ModuleLifecycleService::update_module_settings(
             &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
@@ -1069,6 +1077,7 @@ mod tests {
         let settings_idempotency_key = uuid::Uuid::new_v4();
         let updated = ModuleLifecycleService::update_module_settings(
             &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
@@ -1080,6 +1089,7 @@ mod tests {
         .expect("update module settings");
         let replayed = ModuleLifecycleService::update_module_settings(
             &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
@@ -1091,6 +1101,7 @@ mod tests {
         .expect("same settings command must replay");
         let divergent_reuse = ModuleLifecycleService::update_module_settings(
             &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
@@ -1102,6 +1113,7 @@ mod tests {
         .expect_err("a reused settings key must bind the complete command");
         let stale_revision = ModuleLifecycleService::update_module_settings(
             &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
@@ -1162,6 +1174,7 @@ mod tests {
 
         let updated = ModuleLifecycleService::update_module_settings(
             &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "tenant",
@@ -1250,6 +1263,7 @@ show_summaries = { type = "boolean", default = true }
 
         let updated = ModuleLifecycleService::update_module_settings(
             &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",

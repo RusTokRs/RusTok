@@ -116,7 +116,7 @@ for (const fragment of [
 for (const fragment of [
   "lease.operation_id",
   "publish_actor_state_changed(",
-  "TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(",
+  "OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(",
   "ReactionsEvent::ActorStateChanged",
   "if changed {",
   "idempotency::complete(&transaction, lease, &receipt)",

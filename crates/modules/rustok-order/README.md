@@ -19,7 +19,7 @@ are unrun. This read is not shipment/cancellation movement provenance or stock a
 - Persist `order_changes` draft/edit skeletons with preview/apply/cancel lifecycle metadata before transport orchestration is added.
 - Persist typed order adjustments as language-neutral promotion/discount snapshots.
 - Own dashboard order analytics snapshots (`OrderStatsSnapshot` and
-  `load_order_stats_snapshot`) so host GraphQL does not embed order event SQL.
+  `load_order_stats_snapshot`) derived from saved orders.
 - Persist discounted order pricing as `base/compare-at` line-item prices plus
   typed `order_adjustments`, instead of collapsing sale savings into a second
   implicit price field.
@@ -30,7 +30,8 @@ are unrun. This read is not shipment/cancellation movement provenance or stock a
 - Resolve order-owned Flex attached custom fields through the shared `flex`
   multilingual attached-value contract while preserving non-Flex operational
   metadata in `orders.metadata`.
-- Publish transactional order lifecycle events through the outbox.
+- Publish transactional order lifecycle events through the event transport
+  selected by the host.
 - Publish a module-owned Leptos admin UI package in `admin/` for order
   operations and lifecycle handling.
 - Persist owner-owned `order_command_receipts` for post-order mutation replay, payload-conflict detection, and fail-closed receipt recovery.
@@ -40,7 +41,7 @@ are unrun. This read is not shipment/cancellation movement provenance or stock a
 - Depends on `rustok-core` for module contracts and permission vocabulary.
 - Depends on `flex` for shared attached localized-value storage helpers used by
   order custom-field multilingual flows.
-- Depends on `rustok-events` and `rustok-outbox` for transactional domain-event publishing.
+- Uses `rustok-events` schemas and the transactional publisher in `rustok-core`.
 - Used by `rustok-commerce` as the default order submodule of the ecommerce family.
 - Keeps product and variant references as snapshots so the order domain does not depend on
   the product module as a lower-level shared layer.

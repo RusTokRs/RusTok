@@ -17,10 +17,10 @@ use uuid::Uuid;
 use validator::Validate;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, normalize_locale_tag};
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition};
 use rustok_core::{generate_id, money};
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 
 use crate::command_receipts::{
     CommandReceiptAdmission, admit_command, command_request_hash, complete_command,

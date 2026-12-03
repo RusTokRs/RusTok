@@ -1,8 +1,7 @@
 use icu_locale::Locale;
 use icu_plurals::provider::{Baked, PluralsCardinalV1, PluralsOrdinalV1};
 use icu_plurals::{PluralRules as IcuPluralRules, PluralRulesPreferences};
-use icu_provider::marker::DataMarker;
-use icu_provider::{DataIdentifierBorrowed, DataProvider, DataRequest};
+use icu_provider::{DataIdentifierBorrowed, DataMarker, DataProvider, DataRequest};
 use intl_memoizer::Memoizable;
 use unic_langid::LanguageIdentifier;
 

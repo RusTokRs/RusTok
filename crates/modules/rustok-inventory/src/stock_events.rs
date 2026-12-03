@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{PortActorKind, PortContext, PortError};
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_outbox::OutboxEventWriter;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, Value};
 use uuid::Uuid;
 
@@ -122,7 +122,7 @@ impl StockEventPlan {
             };
             // The canonical bus validates the registered schema and writes sys_events on this
             // exact transaction. Missing outbox storage is a refusal, never an event-less success.
-            TransactionalEventBus::publish_root_in_tx(txn, self.tenant_id, self.actor_id, event)
+            OutboxEventWriter::publish_root_in_tx(txn, self.tenant_id, self.actor_id, event)
                 .await
                 .map_err(|_| {
                     tracing::error!(

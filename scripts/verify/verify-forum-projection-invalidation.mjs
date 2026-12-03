@@ -27,6 +27,7 @@ function rejectMarker(source, marker, label) {
 }
 
 const outboxBusPath = "crates/libs/rustok-outbox-storage/src/transactional.rs";
+const eventBusPath = "crates/libs/rustok-core/src/events/transactional.rs";
 const outboxTransportPath = "crates/libs/rustok-outbox-storage/src/transport.rs";
 const helperPath = "crates/modules/rustok-forum/src/services/projection_invalidation.rs";
 const servicesModPath = "crates/modules/rustok-forum/src/services/mod.rs";
@@ -49,6 +50,7 @@ const approvedReplyPath = "crates/modules/rustok-forum/contracts/forum-approved-
 const notePath = "crates/modules/rustok-forum/docs/forum-20bk-projection-invalidation.md";
 
 const outboxBus = read(outboxBusPath);
+const eventBus = read(eventBusPath);
 const outboxTransport = read(outboxTransportPath);
 const helper = read(helperPath);
 const servicesMod = read(servicesModPath);
@@ -84,25 +86,30 @@ for (const [label, source, assign] of [
 }
 
 for (const marker of [
-  "pub async fn publish_root_in_tx<C>",
-  "validate_event(&event)?",
+  "pub async fn publish_root_in_tx(",
+  "TransactionalEventBus::build_envelope(tenant_id, actor_id, event)?",
   "OutboxTransport::write_envelope_in_tx",
-  "EventEnvelope::new(tenant_id, actor_id, event)",
 ]) {
   requireMarker(outboxBus, marker, outboxBusPath);
 }
 for (const marker of [
-  "pub(crate) async fn write_envelope_in_tx<C>",
-  "Self::model_from_envelope(envelope)?",
+  "validate_event(&event)?",
+  "EventEnvelope::new(tenant_id, actor_id, event)",
+]) {
+  requireMarker(eventBus, marker, eventBusPath);
+}
+for (const marker of [
+  "pub(crate) async fn write_envelope_in_tx(",
+  "Self::model_from_envelope(envelope, crate::database_now(txn).await?)?",
   "validate_registered_schema()",
-  "pub(crate) async fn write_contract_envelope_in_tx<C>",
+  "pub(crate) async fn write_contract_envelope_in_tx(",
   "external domain code must publish through `TransactionalEventBus`",
 ]) {
   requireMarker(outboxTransport, marker, outboxTransportPath);
 }
 for (const forbidden of [
-  "pub async fn write_envelope_in_tx<C>",
-  "pub async fn write_contract_envelope_in_tx<C>",
+  "pub async fn write_envelope_in_tx(",
+  "pub async fn write_contract_envelope_in_tx(",
 ]) {
   rejectMarker(outboxTransport, forbidden, outboxTransportPath);
 }
@@ -111,7 +118,7 @@ for (const marker of [
   'FORUM_PROJECTION_SCOPE: &str = "forum"',
   'FORUM_CATEGORY_PROJECTION_TARGET: &str = "forum_category"',
   'FORUM_TOPIC_PROJECTION_TARGET: &str = "forum_topic"',
-  "TransactionalEventBus::publish_root_in_tx",
+  "OutboxEventWriter::publish_root_in_tx",
   "DomainEvent::ReindexRequested",
   "DatabaseBackend::Postgres",
   "event.validate()",

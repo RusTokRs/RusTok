@@ -93,6 +93,10 @@ impl ModuleSettingsCasMutation {
 
         match ModuleRolloutPromotionSettingsService::update_if_current(
             db,
+            std::sync::Arc::new(
+                ctx.data::<rustok_core::events::TransactionalEventBus>()?
+                    .clone(),
+            ),
             registry,
             tenant.id,
             module_command_context(auth.user_id, Some(tenant.id), idempotency_key),

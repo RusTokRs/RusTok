@@ -8,6 +8,8 @@ use async_trait::async_trait;
 use futures_util::FutureExt;
 use rustok_api::{PortActor, PortContext};
 use rustok_cache::CacheService;
+#[cfg(test)]
+use rustok_core::events::ContractEventWriteOnceError;
 use rustok_core::events::{
     EventBus, EventEnvelope, EventTransport, MemoryTransport, ReliabilityLevel,
 };
@@ -962,6 +964,17 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         self.primary
             .transport()
             .write_contract_in_transaction(transaction, envelope)
+            .await
+    }
+
+    async fn write_contract_once_in_transaction(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        envelope: ContractEventEnvelope,
+    ) -> std::result::Result<uuid::Uuid, ContractEventWriteOnceError> {
+        self.primary
+            .transport()
+            .write_contract_once_in_transaction(transaction, envelope)
             .await
     }
 

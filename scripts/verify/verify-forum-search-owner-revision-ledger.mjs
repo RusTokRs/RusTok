@@ -120,8 +120,8 @@ requireAll(
 requireAll(
   outbox,
   [
-    "pub async fn publish_root_in_tx_with_envelope_id<C>",
-    "let envelope = EventEnvelope::new(tenant_id, actor_id, event);",
+    "pub async fn publish_root_in_tx_with_envelope_id(",
+    "let envelope = TransactionalEventBus::build_envelope(tenant_id, actor_id, event)?;",
     "let envelope_id = envelope.id;",
     "OutboxTransport::write_envelope_in_tx(txn, envelope).await?;",
     "Ok(envelope_id)",
@@ -131,16 +131,16 @@ requireAll(
 requireOrdered(
   outbox,
   [
-    "pub async fn publish_root_in_tx<C>",
+    "pub async fn publish_root_in_tx(",
     "Self::publish_root_in_tx_with_envelope_id",
-    "pub async fn publish_root_in_tx_with_envelope_id<C>",
+    "pub async fn publish_root_in_tx_with_envelope_id(",
   ],
   `${paths.outbox} compatibility delegation`,
 );
 requireAll(
   outboxApi,
   [
-    "TransactionalEventBus::publish_root_in_tx_with_envelope_id",
+    "OutboxEventWriter::publish_root_in_tx_with_envelope_id",
     "the exact root envelope",
     "do not publish a second envelope",
   ],
@@ -169,7 +169,7 @@ requireOrdered(
   owner,
   [
     "let revision = allocate_projection_revision_in_tx(txn, tenant_id).await?;",
-    "let root_event_id = TransactionalEventBus::publish_root_in_tx_with_envelope_id",
+    "let root_event_id = OutboxEventWriter::publish_root_in_tx_with_envelope_id",
     "record_projection_revision_in_tx(",
   ],
   `${paths.owner} direct transactional ordering`,

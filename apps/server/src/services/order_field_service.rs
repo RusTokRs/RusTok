@@ -14,6 +14,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use rustok_core::events::TransactionalEventWriter;
 use rustok_core::field_schema::{CustomFieldsSchema, FlexError};
 use rustok_events::EventEnvelope;
 
@@ -62,12 +63,13 @@ impl OrderFieldService {
     ///
     /// Returns the created row and an event envelope ready for publishing.
     #[tracing::instrument(
-        skip(db, input),
+        skip(db, events, input),
         fields(tenant_id = %tenant_id, field_key = %input.field_key),
         err
     )]
     pub async fn create(
         db: &DatabaseConnection,
+        events: &dyn TransactionalEventWriter,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         input: CreateFieldDefinitionInput,
@@ -149,7 +151,7 @@ impl OrderFieldService {
             field_type_str,
         );
 
-        crate::services::field_definition_event::persist(&txn, event.clone()).await?;
+        crate::services::field_definition_event::persist(events, &txn, event.clone()).await?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -160,12 +162,13 @@ impl OrderFieldService {
     ///
     /// Returns the updated row and an event envelope.
     #[tracing::instrument(
-        skip(db, input),
+        skip(db, events, input),
         fields(tenant_id = %tenant_id, id = %id),
         err
     )]
     pub async fn update(
         db: &DatabaseConnection,
+        events: &dyn TransactionalEventWriter,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         id: Uuid,
@@ -221,7 +224,7 @@ impl OrderFieldService {
         let event =
             flex::field_definition_updated_event(tenant_id, actor_id, "order", field_key.clone());
 
-        crate::services::field_definition_event::persist(&txn, event.clone()).await?;
+        crate::services::field_definition_event::persist(events, &txn, event.clone()).await?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -233,6 +236,7 @@ impl OrderFieldService {
     /// Data already stored in `orders.metadata` is preserved.
     pub async fn deactivate(
         db: &DatabaseConnection,
+        events: &dyn TransactionalEventWriter,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         id: Uuid,
@@ -261,7 +265,7 @@ impl OrderFieldService {
 
         let event = flex::field_definition_deleted_event(tenant_id, actor_id, "order", field_key);
 
-        crate::services::field_definition_event::persist(&txn, event.clone()).await?;
+        crate::services::field_definition_event::persist(events, &txn, event.clone()).await?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -510,6 +514,7 @@ mod tests {
         for invalid_key in ["", "Invalid", "1leading", "has-dash", too_long.as_str()] {
             let err = OrderFieldService::create(
                 &db,
+                &rustok_outbox::OutboxTransport::new(db.clone()),
                 tenant_id,
                 Some(Uuid::new_v4()),
                 create_input(invalid_key),
@@ -531,10 +536,15 @@ mod tests {
         insert_tenant(&db, tenant_id).await;
         insert_row(&db, row(tenant_id, "phone")).await;
 
-        let err =
-            OrderFieldService::create(&db, tenant_id, Some(Uuid::new_v4()), create_input("phone"))
-                .await
-                .expect_err("duplicate key should fail");
+        let err = OrderFieldService::create(
+            &db,
+            &rustok_outbox::OutboxTransport::new(db.clone()),
+            tenant_id,
+            Some(Uuid::new_v4()),
+            create_input("phone"),
+        )
+        .await
+        .expect_err("duplicate key should fail");
 
         match err {
             FlexError::DuplicateFieldKey(key) => assert_eq!(key, "phone"),
@@ -551,10 +561,15 @@ mod tests {
             insert_row(&db, row(tenant_id, &format!("field_{idx}"))).await;
         }
 
-        let err =
-            OrderFieldService::create(&db, tenant_id, Some(Uuid::new_v4()), create_input("phone"))
-                .await
-                .expect_err("max fields guardrail should fail");
+        let err = OrderFieldService::create(
+            &db,
+            &rustok_outbox::OutboxTransport::new(db.clone()),
+            tenant_id,
+            Some(Uuid::new_v4()),
+            create_input("phone"),
+        )
+        .await
+        .expect_err("max fields guardrail should fail");
 
         match err {
             FlexError::TooManyFields { entity_type, max } => {
@@ -572,10 +587,15 @@ mod tests {
         let db = test_db().await;
         insert_tenant(&db, tenant_id).await;
 
-        let (model, envelope) =
-            OrderFieldService::create(&db, tenant_id, Some(actor_id), create_input("phone"))
-                .await
-                .expect("create should succeed");
+        let (model, envelope) = OrderFieldService::create(
+            &db,
+            &rustok_outbox::OutboxTransport::new(db.clone()),
+            tenant_id,
+            Some(actor_id),
+            create_input("phone"),
+        )
+        .await
+        .expect("create should succeed");
 
         assert_eq!(model.field_key, "phone");
         assert_eq!(envelope.tenant_id, tenant_id);
@@ -611,10 +631,16 @@ mod tests {
             ..Default::default()
         };
 
-        let (model, envelope) =
-            OrderFieldService::update(&db, tenant_id, Some(actor_id), id, input)
-                .await
-                .expect("update should succeed");
+        let (model, envelope) = OrderFieldService::update(
+            &db,
+            &rustok_outbox::OutboxTransport::new(db.clone()),
+            tenant_id,
+            Some(actor_id),
+            id,
+            input,
+        )
+        .await
+        .expect("update should succeed");
 
         assert!(model.is_required);
         assert!(model.is_localized);
@@ -666,6 +692,7 @@ mod tests {
 
         let err = OrderFieldService::update(
             &db,
+            &rustok_outbox::OutboxTransport::new(db.clone()),
             tenant_id,
             Some(actor_id),
             id,
@@ -687,9 +714,15 @@ mod tests {
         let id = Uuid::new_v4();
         let db = test_db().await;
 
-        let err = OrderFieldService::deactivate(&db, tenant_id, Some(actor_id), id)
-            .await
-            .expect_err("missing row should return not found");
+        let err = OrderFieldService::deactivate(
+            &db,
+            &rustok_outbox::OutboxTransport::new(db.clone()),
+            tenant_id,
+            Some(actor_id),
+            id,
+        )
+        .await
+        .expect_err("missing row should return not found");
 
         match err {
             FlexError::NotFound(missing_id) => assert_eq!(missing_id, id),
@@ -706,9 +739,15 @@ mod tests {
         let db = test_db().await;
         insert_row(&db, model).await;
 
-        let envelope = OrderFieldService::deactivate(&db, tenant_id, Some(actor_id), id)
-            .await
-            .expect("deactivate should succeed");
+        let envelope = OrderFieldService::deactivate(
+            &db,
+            &rustok_outbox::OutboxTransport::new(db.clone()),
+            tenant_id,
+            Some(actor_id),
+            id,
+        )
+        .await
+        .expect("deactivate should succeed");
 
         assert_eq!(envelope.tenant_id, tenant_id);
         assert_eq!(envelope.actor_id, Some(actor_id));

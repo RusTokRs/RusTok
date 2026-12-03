@@ -23,7 +23,7 @@
 
 - Depends on `rustok-core` for module contracts and permission vocabulary.
 - Integrates with `rustok-outbox`; `TenantService` always calls
-  `TransactionalEventBus::publish_root_in_tx` before committing owner state.
+  `OutboxEventWriter::publish_root_in_tx` before committing owner state.
 - Used by `apps/server` tenant middleware, tenant admin flows, installer provisioning,
   and module lifecycle orchestration.
 - Tenant resolver invariants for `header`/`host`/`subdomain` resolution and disabled/not-found

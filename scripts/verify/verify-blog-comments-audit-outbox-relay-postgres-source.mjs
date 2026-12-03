@@ -107,7 +107,7 @@ for (const marker of [
   "RUSTOK_OUTBOX_BLOG_AUDIT_TEST_DATABASE_URL",
   "for migration in OutboxModule.migrations()",
   "BlogCommentsDelegationScheduleAuditEvent::ReplacementSucceeded",
-  "TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id",
+  "OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id",
   "blog_audit_relay_restarts_and_acknowledges_only_after_delivery",
   "blog_audit_relay_retries_then_moves_exact_envelope_to_dlq",
   'relay_config("blog-audit-relay-before-restart", 3)',
@@ -175,7 +175,7 @@ for (const marker of [
 for (const marker of [
   "RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter",
   "publication.idempotency_key()",
-  "TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id",
+  "OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id",
   "transport delivery remains owned by",
 ]) need(writer, marker, "Blog canonical writer");
 

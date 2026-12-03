@@ -406,6 +406,10 @@ pub fn attach_commerce_provider_registries(
                 server
                     .shared_get::<rustok_outbox::TransactionalEventBus>()
                     .map(|event_bus| {
+                        let field_definitions =
+                            super::field_definition_registry_bootstrap::build_field_def_registry(
+                                &event_bus,
+                            );
                         rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
                             server.db_clone(),
                             event_bus,
@@ -414,7 +418,7 @@ pub fn attach_commerce_provider_registries(
                             product_taxonomy.clone(),
                             Some(Arc::new(flex::FlexAttachedFieldReadService::new(
                                 server.db_clone(),
-                                super::field_definition_registry_bootstrap::build_field_def_registry(),
+                                field_definitions,
                             ))),
                         )
                     })

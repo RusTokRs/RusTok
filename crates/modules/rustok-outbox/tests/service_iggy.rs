@@ -8,7 +8,7 @@ use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, PersistentContractConsumerGroup,
     TopologyConfig,
 };
-use rustok_outbox::{SysEvents, SysEventsMigration, TransactionalEventBus, entity::SysEventStatus};
+use rustok_outbox::{OutboxEventWriter, SysEvents, SysEventsMigration, entity::SysEventStatus};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, EntityTrait, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tokio::process::{Child, Command};
@@ -118,7 +118,7 @@ async fn commit_product_events(
     source_version: u64,
 ) -> Result<ProductEvents> {
     let txn = database.begin().await?;
-    let root = TransactionalEventBus::publish_root_in_tx_with_envelope_id(
+    let root = OutboxEventWriter::publish_root_in_tx_with_envelope_id(
         &txn,
         tenant_id,
         None,
@@ -126,7 +126,7 @@ async fn commit_product_events(
     )
     .await?;
     let refresh = Uuid::new_v4();
-    TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
+    OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
         &txn,
         refresh,
         tenant_id,

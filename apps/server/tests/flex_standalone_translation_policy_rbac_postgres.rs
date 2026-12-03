@@ -98,7 +98,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     seed_tenant(&db, tenant_id, "standalone-policy").await?;
     seed_tenant(&db, other_tenant_id, "standalone-policy-other").await?;
 
-    let standalone = FlexStandaloneSeaOrmService::new(db.clone());
+    let standalone = FlexStandaloneSeaOrmService::new(
+        db.clone(),
+        std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+    );
     let schema = standalone
         .create_schema(
             tenant_id,
@@ -404,7 +407,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
 fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
     let runtime = FlexGraphqlRuntime::new(
-        Arc::new(FlexStandaloneSeaOrmService::new(db.clone())),
+        Arc::new(FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        )),
         db.clone(),
         FieldDefRegistry::new(),
         Arc::new(UncachedFieldDefinitions),

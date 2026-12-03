@@ -27,7 +27,7 @@
 - Persists item-level return lines in `order_return_items` with quantity and line-item validation.
 - Persists typed adjustments (`order_adjustments`) as language-neutral promotion/discount snapshots.
 - Exposes `CheckoutCompletionPort` and `CheckoutOrderIdentityPort` for durable transactional checkout completion.
-- Publishes transactional order lifecycle domain events through `rustok-outbox`.
+- Publishes transactional order lifecycle domain events through the configured Events writer.
 - Leptos admin package in `admin/` (`rustok-order-admin`).
 
 ## Minimum Contract Set
@@ -56,9 +56,12 @@
 - Tenant isolation enforced across all database queries, migrations, and event payloads.
 
 ### Events / Outbox Side Effects
-- Emits `OrderCreated`, `OrderPaid`, `OrderShipped`, `OrderDelivered`, `OrderCancelled` domain events.
+- Emits `OrderPlaced`, `OrderPaid`, `OrderShipped`, `OrderDelivered`, `OrderCancelled` domain events.
 - Emits `OrderChangeCreated`, `OrderChangeApplied`, `OrderReturnCreated`, `OrderReturnCompleted` events.
-- All domain events are atomically staged in `rustok-outbox` within the database transaction.
+- Order writes events on the same transaction as the owner mutation through
+  `rustok_core::events::TransactionalEventBus`. The host supplies the transport.
+- `load_order_stats_snapshot` reads owner order rows independently of event
+  transport and retention. See the [dashboard statistics contract](docs/README.md).
 
 ### Errors / Failure Codes
 - `OrderError::Validation`: input validation failures (negative quantities, invalid decimal amounts).
@@ -66,7 +69,6 @@
 - `OrderError::InvalidStatusTransition`: attempted transition violates lifecycle state machine.
 - `OrderError::DuplicateCommand`: duplicate command receipt with mismatched payload.
 - `OrderError::Database`: underlying storage failures.
-- `OrderError::Outbox`: transactional event bus failure.
 
 ## Saved inventory bindings on OrderReadPort (2026-10-31; source continuation)
 

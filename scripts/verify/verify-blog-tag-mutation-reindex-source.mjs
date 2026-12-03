@@ -145,7 +145,7 @@ for (const marker of [
 ]) need(deleteSection, marker, `${files.tagService} delete_tag`);
 forbid(deleteSection, 'blog_post_tag::Entity::delete_many()', `${files.tagService} delete_tag`);
 for (const marker of [
-  'TransactionalEventBus::publish_root_in_tx(',
+  'OutboxEventWriter::publish_root_in_tx(',
   'DomainEvent::ReindexRequested {',
   'target_type: "blog".to_string()',
   'target_id: None',

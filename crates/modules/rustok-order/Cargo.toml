@@ -16,12 +16,12 @@ workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 flex.workspace = true
+futures-util.workspace = true
 hex.workspace = true
 rust_decimal.workspace = true
 rustok-core.workspace = true
 rustok-api.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true
@@ -34,5 +34,6 @@ uuid.workspace = true
 validator.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tokio.workspace = true
 rustok-test-utils.workspace = true

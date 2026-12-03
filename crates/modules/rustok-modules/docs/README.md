@@ -81,9 +81,9 @@ idempotency, localization rows, and lifecycle serialization. The declaring
 module owns field semantics and runtime consumption. `tenant_modules` and
 `module_static_tenant_lifecycle` are private owner persistence; consumers must
 use owner read/policy ports rather than query those rows directly. A successful
-static settings mutation also appends `TenantUpdated` to the canonical outbox
-inside the same owner transaction as the settings, revision, and replay receipt;
-outbox failure aborts the mutation.
+static settings mutation writes `TenantUpdated` through the configured Events
+writer in the same owner transaction as the settings, revision, and replay
+receipt. Publication failure aborts the mutation.
 
 The lifecycle writer returns one browser-safe settings snapshot for a
 specific static module, as well as the bounded collection of explicit

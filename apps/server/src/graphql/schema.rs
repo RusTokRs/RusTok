@@ -233,9 +233,12 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
             }),
     );
     let flex_runtime = FlexGraphqlRuntime::new(
-        Arc::new(FlexStandaloneSeaOrmService::new(db.clone())),
+        Arc::new(FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            Arc::new(transactional_event_bus.clone()),
+        )),
         db.clone(),
-        build_field_def_registry(),
+        build_field_def_registry(&transactional_event_bus),
         Arc::new(field_definition_cache),
         Arc::new(attached_values),
     );

@@ -32,7 +32,10 @@ for the event capability. Canonical event contracts remain in
 
 The current Iggy profile still uses the Outbox transaction writer, relay, and
 consumer source evidence. A standalone Iggy profile is tracked in the
-[separate delivery profiles proposal](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+[separate delivery profiles decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+Its target database matrix is PostgreSQL for both profiles and SQLite
+for Outbox. The existing profile selector activates the current runtime
+until the coordinated cutover is ready.
 
 ## Documentation
 

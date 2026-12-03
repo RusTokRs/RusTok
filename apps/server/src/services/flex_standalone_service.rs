@@ -16,13 +16,14 @@ use flex::{
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, build_locale_candidates, locale_tags_match, normalize_locale_tag,
 };
+use rustok_core::events::TransactionalEventWriter;
 use rustok_core::field_schema::FlexError;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use serde_json::Value as JsonValue;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::models::{
@@ -32,6 +33,7 @@ use crate::services::flex_schema_translation_owner::resource_revision;
 
 pub struct FlexStandaloneSeaOrmService {
     db: DatabaseConnection,
+    events: Arc<dyn TransactionalEventWriter>,
 }
 
 struct PreparedStandaloneEntryWrite {
@@ -41,8 +43,8 @@ struct PreparedStandaloneEntryWrite {
 }
 
 impl FlexStandaloneSeaOrmService {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: DatabaseConnection, events: Arc<dyn TransactionalEventWriter>) -> Self {
+        Self { db, events }
     }
 
     async fn get_schema_or_not_found(
@@ -218,7 +220,6 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let schema_id = rustok_core::generate_id();
-        let root_event_id = rustok_core::generate_id();
         let row = flex_schemas::ActiveModel {
             id: Set(schema_id),
             tenant_id: Set(tenant_id),
@@ -245,9 +246,10 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         .await?;
         let translations = load_schema_translations_on(&txn, row.id).await?;
         let revision = resource_revision(&row, &translations);
+        let event = flex::flex_schema_created_event(tenant_id, actor_id, row.id, row.slug.clone());
         record_flex_schema_translation_change_in_tx(
             &txn,
-            root_event_id,
+            event.id,
             tenant_id,
             row.id,
             &revision,
@@ -256,11 +258,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         .await
         .map_err(journal_error)?;
         let view = flex::standalone_schema_view_from_source(&row, Some(&translation))?;
-        persist_event_in_tx(
-            &txn,
-            flex::flex_schema_created_event(tenant_id, actor_id, row.id, row.slug.clone()),
-        )
-        .await?;
+        crate::services::field_definition_event::persist(self.events.as_ref(), &txn, event).await?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -324,10 +322,12 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         }
         let translations_after = load_schema_translations_on(&txn, updated.id).await?;
         let after_revision = resource_revision(&updated, &translations_after);
+        let event =
+            flex::flex_schema_updated_event(tenant_id, actor_id, updated.id, updated.slug.clone());
         if before_revision != after_revision {
             record_flex_schema_translation_change_in_tx(
                 &txn,
-                rustok_core::generate_id(),
+                event.id,
                 tenant_id,
                 updated.id,
                 &after_revision,
@@ -339,11 +339,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
 
         let translation = select_schema_translation(&translations_after, &locale).cloned();
         let view = flex::standalone_schema_view_from_source(&updated, translation.as_ref())?;
-        persist_event_in_tx(
-            &txn,
-            flex::flex_schema_updated_event(tenant_id, actor_id, updated.id, updated.slug.clone()),
-        )
-        .await?;
+        crate::services::field_definition_event::persist(self.events.as_ref(), &txn, event).await?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -373,15 +369,15 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .map_err(|error| FlexError::Database(error.to_string()))?
             .ok_or(FlexError::NotFound(schema_id))?;
 
-        let root_event_id = rustok_core::generate_id();
+        let event = flex::flex_schema_deleted_event(tenant_id, actor_id, schema_id);
         flex_schemas::Entity::delete_by_id(schema_id)
             .exec(&txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let revision = flex_schema_translation_deleted_revision(root_event_id, schema_id);
+        let revision = flex_schema_translation_deleted_revision(event.id, schema_id);
         record_flex_schema_translation_change_in_tx(
             &txn,
-            root_event_id,
+            event.id,
             tenant_id,
             schema_id,
             &revision,
@@ -389,11 +385,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         )
         .await
         .map_err(journal_error)?;
-        persist_event_in_tx(
-            &txn,
-            flex::flex_schema_deleted_event(tenant_id, actor_id, schema_id),
-        )
-        .await?;
+        crate::services::field_definition_event::persist(self.events.as_ref(), &txn, event).await?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -517,7 +509,8 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         .map_err(|error| FlexError::Database(error.to_string()))?;
         let localized_data =
             upsert_entry_localization_on(&txn, row.id, tenant_id, &locale, localized_data).await?;
-        persist_event_in_tx(
+        crate::services::field_definition_event::persist(
+            self.events.as_ref(),
             &txn,
             flex::flex_entry_created_event(
                 tenant_id,
@@ -622,7 +615,8 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
                 .and_then(|items| Self::select_exact_entry_localization(items, &locale))
                 .map(|item| item.data.clone());
         }
-        persist_event_in_tx(
+        crate::services::field_definition_event::persist(
+            self.events.as_ref(),
             &txn,
             flex::flex_entry_updated_event(tenant_id, actor_id, updated.schema_id, updated.id),
         )
@@ -675,7 +669,8 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .exec(&txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        persist_event_in_tx(
+        crate::services::field_definition_event::persist(
+            self.events.as_ref(),
             &txn,
             flex::flex_entry_deleted_event(tenant_id, actor_id, row.schema_id, row.id),
         )
@@ -685,20 +680,6 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
     }
-}
-
-async fn persist_event_in_tx(
-    txn: &sea_orm::DatabaseTransaction,
-    event: rustok_events::EventEnvelope,
-) -> Result<(), FlexError> {
-    let event_type = event.event_type.clone();
-    TransactionalEventBus::publish_root_envelope_in_tx(txn, event)
-        .await
-        .map(|_| ())
-        .map_err(|error| {
-            tracing::error!(%error, event_type, "Failed to persist Flex domain event");
-            FlexError::Database(format!("failed to persist Flex domain event: {error}"))
-        })
 }
 
 async fn tenant_default_locale_on<C>(db: &C, tenant_id: Uuid) -> Result<String, FlexError>
@@ -1147,7 +1128,10 @@ mod tests {
         let schema_id = Uuid::new_v4();
         seed_test_schema(&db, tenant_id, schema_id).await;
 
-        let service = FlexStandaloneSeaOrmService::new(db.clone());
+        let service = FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        );
         let created = service
             .create_entry(
                 tenant_id,
@@ -1190,7 +1174,10 @@ mod tests {
             .await
             .expect("test must be able to remove outbox table");
 
-        let service = FlexStandaloneSeaOrmService::new(db.clone());
+        let service = FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        );
         let result = service
             .create_entry(
                 tenant_id,
@@ -1217,7 +1204,10 @@ mod tests {
     #[tokio::test]
     async fn create_entry_moves_localized_values_to_parallel_rows() {
         let db = setup_standalone_test_db().await;
-        let service = FlexStandaloneSeaOrmService::new(db.clone());
+        let service = FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        );
         let tenant_id = Uuid::new_v4();
         let schema_id = Uuid::new_v4();
 
@@ -1321,7 +1311,10 @@ mod tests {
     #[tokio::test]
     async fn update_entry_preserves_omitted_localized_fields_when_patching_shared() {
         let db = setup_standalone_test_db().await;
-        let service = FlexStandaloneSeaOrmService::new(db.clone());
+        let service = FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        );
         let tenant_id = Uuid::new_v4();
         let schema_id = Uuid::new_v4();
 
@@ -1434,7 +1427,10 @@ mod tests {
     #[tokio::test]
     async fn update_entry_does_not_seed_default_locale_from_another_locale() {
         let db = setup_standalone_test_db().await;
-        let service = FlexStandaloneSeaOrmService::new(db.clone());
+        let service = FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        );
         let tenant_id = Uuid::new_v4();
         let schema_id = Uuid::new_v4();
         let entry_id = Uuid::new_v4();

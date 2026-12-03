@@ -1,8 +1,8 @@
 # Separate Outbox and Iggy delivery profiles
 
 - Date: 2026-12-03
-- Decision status: Proposed
-- Implementation status: Not started
+- Decision status: Accepted
+- Implementation status: In progress
 - Owners: rustok-events, rustok-outbox, rustok-iggy, rustok-core, apps/server
 - Extends: [Acknowledged local root-event delivery](./2026-11-18-acknowledged-root-event-delivery.md)
 - Supersedes: None
@@ -31,16 +31,19 @@ zero Outbox source rows, relay attempts, or consumer holds. The high-load
 profile needs an atomic handoff from owner transactions to Iggy before it
 can be activated. Admission includes the handoff and consumer prerequisites.
 
-The initial handoff candidate is PostgreSQL transactional logical messages.
+The Iggy handoff uses PostgreSQL transactional logical messages.
 The owner transaction writes the canonical envelope to the journal and a
 publisher forwards committed messages to Iggy. The application keeps the
-existing synchronous owner transaction and typed event contracts. Selection
-of the handoff and the supported database matrix are review decisions.
+existing synchronous owner transaction and typed event contracts. PostgreSQL
+supports both profiles. SQLite supports the Outbox profile.
 
 ## Sources of truth and ownership
 
 - Events defines the deployment-wide profile and publisher contract. The host
   composes the selected writer, publisher, and consumers.
+- Business publishers use `rustok_core::events::TransactionalEventBus` with the
+  host-selected transport. Outbox and Iggy implement that contract. Only the
+  Outbox profile and the drain of existing Outbox work need the Outbox runtime.
 - The publishing owner and its transaction remain authoritative for the
   business fact. `rustok-events` owns the validated envelope and stable event
   identity.
@@ -83,7 +86,7 @@ The selected publisher must cover root and sealed envelopes, including
 existing write-once calls and transaction-only owner helpers. Write-once
 admission must preserve deterministic identity and conflict detection.
 
-With the PostgreSQL candidate, the replication position advances only after
+The replication position advances only after
 durable broker acceptance of every routed event through that committed
 transaction. A partial send or crash can replay a transaction. Publishers and
 handlers must retain and verify the original identity and scope on replay.
@@ -119,7 +122,7 @@ only the admitted writer accepts new events and that a restart resumes the
 same publisher and consumer positions. Use explicit stop/drain boundaries
 when returning to Outbox.
 
-When accepted, this decision replaces the write-through-Outbox portion of
+At activation, this decision replaces the write-through-Outbox portion of
 [Global event delivery profiles](./2026-07-23-global-event-delivery-profiles.md)
 and [Independent Iggy publication and module delivery](./2026-12-03-independent-iggy-event-delivery.md)
 while retaining their host-owned selection and independent handler semantics.
@@ -134,6 +137,14 @@ while retaining their host-owned selection and independent handler semantics.
 
 ## Verification
 
+- The PostgreSQL journal adapter has an opt-in test with PostgreSQL 18.6
+  and Iggy 0.10. It covers root and typed events without an Outbox table,
+  rollback, a missing slot, and a partially published transaction that
+  leaves the confirmed WAL position unchanged.
+- A standalone module consumer test covers a failed handler that leaves the
+  broker offset pending, then processes the event after reopening. Durable
+  completion evidence prevents the same wire event from repeating effects
+  when redelivered at a later offset.
 - Exercise the normal application publishing entrypoints in both profiles.
   Use the same typed events and verify local effects with Iggy stopped,
   plus broker effects with no Outbox writer, relay, or source rows.
@@ -148,7 +159,7 @@ while retaining their host-owned selection and independent handler semantics.
 
 ## Consequences
 
-The PostgreSQL candidate depends on logical replication and WAL retention
-operability. Restricting that implementation to PostgreSQL would change
-availability for existing SQLite plus Iggy installations. The cutover needs
-an explicit database support decision before changing admission.
+The Iggy profile depends on PostgreSQL logical replication and WAL retention
+operability. Existing SQLite plus Iggy installations must drain their old
+route and select Outbox or migrate to PostgreSQL before selecting the
+standalone Iggy profile.

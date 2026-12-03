@@ -369,7 +369,8 @@ fn order_dashboard_snapshot_is_owned_by_order_crate() {
             .expect("rustok-order analytics source should read");
     assert!(order_analytics.contains("pub struct OrderStatsSnapshot"));
     assert!(order_analytics.contains("pub async fn load_order_stats_snapshot"));
-    assert!(order_analytics.contains("event_type = 'order.placed'"));
+    assert!(order_analytics.contains("FROM orders"));
+    assert!(!order_analytics.contains("sys_events"));
 }
 
 #[test]

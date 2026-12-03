@@ -17,7 +17,7 @@
   exposes only the stored key and preserves its storage class for atomic
   cross-owner identity checks. It does not authorize tenant access or replace
   the tenant read port. Consumers must fail closed if it is unavailable.
-- **Outbox & Events**: Publishes `tenant.created`, `tenant.updated`, `tenant.module.toggled`, `tenant.locale.enabled`, and `tenant.locale.disabled` atomically via `rustok-outbox` (`TransactionalEventBus::publish_root_in_tx`).
+- **Outbox & Events**: Publishes `tenant.created`, `tenant.updated`, `tenant.module.toggled`, `tenant.locale.enabled`, and `tenant.locale.disabled` atomically via `rustok-outbox` (`OutboxEventWriter::publish_root_in_tx`).
 - **RBAC**: Registers typed permissions (`tenants:*`, `modules:*`) via `rustok-api::Permission`.
 
 ## Primary Public Types and Signatures
@@ -30,7 +30,7 @@
 
 ## Events
 - Publishes: `tenant.created`, `tenant.updated`, `tenant.module.toggled`, `tenant.locale.enabled`, and `tenant.locale.disabled`.
-- Every owner mutation inserts its validated event into the canonical transactional outbox in the same database transaction through `TransactionalEventBus::publish_root_in_tx`.
+- Every owner mutation inserts its validated event into the canonical transactional outbox in the same database transaction through `OutboxEventWriter::publish_root_in_tx`.
 - Event publication is mandatory for `TenantService::new`; there is no host-configured or fail-open event-bus constructor.
 - Consumes: N/A.
 

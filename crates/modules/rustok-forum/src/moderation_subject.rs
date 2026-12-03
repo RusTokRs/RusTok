@@ -10,7 +10,7 @@ use rustok_moderation::{
     ModerationSubjectAdapterKey, ModerationSubjectCommandPort, ModerationSubjectKind,
     ModerationVisibilityState,
 };
-use rustok_outbox::{TransactionalEventBus, idempotency};
+use rustok_outbox::{OutboxEventWriter, idempotency};
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     IsolationLevel, Statement, TransactionTrait,
@@ -335,7 +335,7 @@ async fn apply_reply_non_public_status_effect_in_tx(
         None
     };
 
-    TransactionalEventBus::publish_root_in_tx(
+    OutboxEventWriter::publish_root_in_tx(
         transaction,
         tenant_id,
         actor_id,
@@ -377,7 +377,7 @@ async fn apply_reply_removed_effect_in_tx(
     )
     .await?;
 
-    TransactionalEventBus::publish_root_in_tx(
+    OutboxEventWriter::publish_root_in_tx(
         transaction,
         tenant_id,
         actor_id,

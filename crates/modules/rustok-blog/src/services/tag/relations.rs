@@ -105,7 +105,7 @@ pub(crate) async fn publish_blog_reindex_in_tx(
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
 ) -> BlogResult<()> {
-    TransactionalEventBus::publish_root_in_tx(
+    OutboxEventWriter::publish_root_in_tx(
         txn,
         tenant_id,
         actor_id,

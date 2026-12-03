@@ -98,7 +98,7 @@ for (const marker of [
   'pub(crate) async fn publish_global_tag_search_reindex_in_tx(',
   'kind != TaxonomyTermKind::Tag',
   'scope_type != TaxonomyScopeType::Global',
-  'TransactionalEventBus::publish_root_in_tx(',
+  'OutboxEventWriter::publish_root_in_tx(',
   'DomainEvent::ReindexRequested {',
   'target_type: "search".to_string()',
 ]) need(taxonomyService, marker, files.taxonomyService);

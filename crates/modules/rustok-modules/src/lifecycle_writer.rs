@@ -204,12 +204,8 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         registry: &'a ModuleRegistry,
         default_enabled_modules: Vec<String>,
     ) -> Self {
-        Self::with_infrastructure(
-            db,
-            registry,
-            default_enabled_modules,
-            ControlPlaneInfrastructure::default(),
-        )
+        let infrastructure = ControlPlaneInfrastructure::for_database(db.clone());
+        Self::with_infrastructure(db, registry, default_enabled_modules, infrastructure)
     }
 
     pub fn with_infrastructure(
@@ -927,20 +923,20 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
                 settings: state.settings,
                 revision,
             };
-            rustok_outbox::TransactionalEventBus::publish_root_in_tx(
-                &transaction,
-                command.tenant_id,
-                Some(command.context.actor_id),
+            let event = self.infrastructure.event_envelope_for_command(
+                &command.context,
                 rustok_events::DomainEvent::TenantUpdated {
                     tenant_id: command.tenant_id,
                 },
-            )
-            .await
-            .map_err(|error| {
-                ModuleLifecycleDbWriterError::Database(format!(
-                    "failed to persist tenant module settings event: {error}"
-                ))
-            })?;
+            );
+            self.infrastructure
+                .write_event(&transaction, event)
+                .await
+                .map_err(|error| {
+                    ModuleLifecycleDbWriterError::Database(format!(
+                        "failed to persist tenant module settings event: {error}"
+                    ))
+                })?;
             idempotency::complete(&transaction, lease, &result)
                 .await
                 .map_err(ModuleLifecycleDbWriterError::OperationReceipt)?;

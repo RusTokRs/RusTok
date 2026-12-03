@@ -1,5 +1,5 @@
 use rustok_events::{DomainEvent, EventContract, EventEnvelope};
-use rustok_outbox_storage::{ContractEventWriteOnceError, SysEvents, TransactionalEventBus};
+use rustok_outbox_storage::{ContractEventWriteOnceError, OutboxEventWriter, SysEvents};
 use sea_orm::{DatabaseTransaction, EntityTrait};
 use thiserror::Error;
 use uuid::Uuid;
@@ -138,7 +138,7 @@ where
     )
     .await?;
 
-    TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
+    OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation(
         transaction,
         refresh_id,
         tenant_id,

@@ -450,6 +450,16 @@ impl EventTransport for ArtifactEventProjectionTransport {
             .await
     }
 
+    async fn write_contract_once_in_transaction(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        envelope: ContractEventEnvelope,
+    ) -> std::result::Result<uuid::Uuid, rustok_core::events::ContractEventWriteOnceError> {
+        self.downstream
+            .write_contract_once_in_transaction(transaction, envelope)
+            .await
+    }
+
     fn reliability_level(&self) -> ReliabilityLevel {
         self.downstream.reliability_level()
     }

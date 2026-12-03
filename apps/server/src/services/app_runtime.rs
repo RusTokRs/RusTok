@@ -196,6 +196,12 @@ pub(super) async fn bootstrap_app_runtime_inner(
             ));
         };
         storage_result?;
+
+        // Providers capture their publisher while the extension registry is
+        // built. Resolve the delivery runtime first so those providers use
+        // the same writer as GraphQL, REST, and the background forwarder.
+        build_event_runtime(&runtime_ctx).await?;
+        runtime_ctx.shared_insert(transactional_event_bus_from_context(&runtime_ctx));
     }
 
     let runtime_extensions = build_shared_runtime_extensions_with_host_providers(
@@ -213,8 +219,6 @@ pub(super) async fn bootstrap_app_runtime_inner(
         ),
     )));
     if !settings.runtime.is_registry_only() {
-        build_event_runtime(&runtime_ctx).await?;
-        runtime_ctx.shared_insert(transactional_event_bus_from_context(&runtime_ctx));
         spawn_module_event_dispatcher(&runtime_ctx, &registry, runtime_extensions.clone())?;
         runtime_ctx.shared_insert(crate::services::build_control::ServerBuildControl::shared(
             runtime_ctx.clone(),

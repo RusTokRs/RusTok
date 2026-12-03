@@ -23,6 +23,9 @@ tracing.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 iggy = { workspace = true, optional = true }
+pgwire-replication = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
 
 rustok-core.workspace = true
 rustok-events.workspace = true
@@ -30,7 +33,8 @@ rustok-iggy-connector.workspace = true
 
 [features]
 default = ["iggy"]
-iggy = ["dep:iggy", "rustok-iggy-connector/iggy"]
+iggy = ["dep:iggy", "dep:pgwire-replication", "dep:sea-orm", "migrations", "rustok-iggy-connector/iggy"]
+migrations = ["dep:sea-orm-migration"]
 
 [dev-dependencies]
 futures-util.workspace = true

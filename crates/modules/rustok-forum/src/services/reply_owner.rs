@@ -502,18 +502,14 @@ impl ReplyService {
             if write_event_mode
                 == crate::import_write_preparation::ForumImportWriteEventMode::EmitDomainEvents
             {
-                self.event_bus
-                    .publish_in_tx(
-                        txn,
-                        tenant_id,
-                        author_id,
-                        DomainEvent::ForumTopicReplied {
-                            topic_id: prepared.record.topic_id,
-                            reply_id: prepared.record.id,
-                            author_id,
-                        },
-                    )
-                    .await?;
+                super::reply_publication::publish_topic_replied_in_tx(
+                    &self.event_bus,
+                    txn,
+                    tenant_id,
+                    prepared.record.topic_id,
+                    prepared.record.id,
+                )
+                .await?;
             }
         }
 
@@ -1596,18 +1592,14 @@ impl ReplyService {
             UserStatsService::adjust_reply_count_in_tx(&txn, tenant_id, security.user_id, 1)
                 .await?;
 
-            self.event_bus
-                .publish_in_tx(
-                    &txn,
-                    tenant_id,
-                    security.user_id,
-                    DomainEvent::ForumTopicReplied {
-                        topic_id,
-                        reply_id,
-                        author_id: security.user_id,
-                    },
-                )
-                .await?;
+            super::reply_publication::publish_topic_replied_in_tx(
+                &self.event_bus,
+                &txn,
+                tenant_id,
+                topic_id,
+                reply_id,
+            )
+            .await?;
         }
 
         txn.commit().await?;

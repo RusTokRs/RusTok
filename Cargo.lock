@@ -11389,6 +11389,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pgwire-replication"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a50650abe90031924c509ad2a3ac1e8f1cb8387dceb0fa4c1db382ea36f6b22"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "hmac 0.12.1",
+ "rand 0.9.5",
+ "rustls",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
 name = "pharos"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16126,10 +16147,13 @@ dependencies = [
  "async-trait",
  "futures-util",
  "iggy",
+ "pgwire-replication",
  "rmp-serde",
  "rustok-core",
  "rustok-events",
  "rustok-iggy-connector",
+ "sea-orm",
+ "sea-orm-migration",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -16807,6 +16831,7 @@ dependencies = [
  "rustok-customer",
  "rustok-forum",
  "rustok-fulfillment",
+ "rustok-iggy",
  "rustok-iggy-connector",
  "rustok-index",
  "rustok-inventory",
@@ -17136,6 +17161,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "flex",
+ "futures-util",
  "hex",
  "rust_decimal",
  "rustok-api",
@@ -17180,8 +17206,8 @@ dependencies = [
  "leptos_axum",
  "rustok-api",
  "rustok-commerce",
+ "rustok-core",
  "rustok-graphql",
- "rustok-outbox",
  "rustok-payment",
  "rustok-product",
  "rustok-ui-core",

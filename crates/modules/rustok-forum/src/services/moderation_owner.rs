@@ -925,18 +925,14 @@ impl ModerationService {
             .await?;
 
         if first_public_appearance {
-            self.event_bus
-                .publish_in_tx(
-                    &txn,
-                    tenant_id,
-                    reply.author_id,
-                    DomainEvent::ForumTopicReplied {
-                        topic_id,
-                        reply_id,
-                        author_id: reply.author_id,
-                    },
-                )
-                .await?;
+            super::reply_publication::publish_topic_replied_in_tx(
+                &self.event_bus,
+                &txn,
+                tenant_id,
+                topic_id,
+                reply_id,
+            )
+            .await?;
         }
         if let Some(category_id) = changed_category_id {
             publish_forum_category_projection_in_tx(

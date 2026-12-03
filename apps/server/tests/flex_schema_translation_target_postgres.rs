@@ -87,7 +87,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     )
     .await?;
 
-    let standalone = FlexStandaloneSeaOrmService::new(seed_connection.clone());
+    let standalone = FlexStandaloneSeaOrmService::new(
+        seed_connection.clone(),
+        std::sync::Arc::new(rustok_outbox::OutboxTransport::new(seed_connection.clone())),
+    );
     let schema = standalone
         .create_schema(
             tenant_id,

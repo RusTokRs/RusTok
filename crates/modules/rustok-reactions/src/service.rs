@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
 use rustok_events::ReactionsEvent;
-use rustok_outbox::{ContractEventWriteOnceError, TransactionalEventBus, idempotency};
+use rustok_outbox::{ContractEventWriteOnceError, OutboxEventWriter, idempotency};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
@@ -450,7 +450,7 @@ async fn publish_actor_state_changed(
         removed_keys,
     };
 
-    match TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    match OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         transaction,
         envelope_id,
         subject.tenant_id(),

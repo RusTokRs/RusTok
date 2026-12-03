@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use rustok_core::generate_id;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_outbox::OutboxEventWriter;
 
 use crate::dto::{CreateTenantInput, TenantModuleResponse, TenantResponse, UpdateTenantInput};
 use crate::entities::tenant::{self, ActiveModel as TenantActiveModel};
@@ -742,7 +742,7 @@ impl TenantService {
         tenant_id: Uuid,
         event: DomainEvent,
     ) -> TenantResult<()> {
-        TransactionalEventBus::publish_root_in_tx(txn, tenant_id, None, event)
+        OutboxEventWriter::publish_root_in_tx(txn, tenant_id, None, event)
             .await
             .map_err(|error| TenantError::EventPublish(error.to_string()))
     }

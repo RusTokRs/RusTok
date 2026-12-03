@@ -26,7 +26,7 @@ use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_outbox::OutboxEventWriter;
 
 use crate::dto::{CreateTagInput, ListTagsFilter, TagListItem, TagResponse, UpdateTagInput};
 use crate::entities::{blog_post, blog_post_tag, blog_tag_usage};

@@ -1,6 +1,6 @@
 //! Canonical source facts on the actual owner transaction, never a journal replay publisher.
 use rustok_events::InventorySourceEvent;
-use rustok_outbox::{ContractEventWriteOnceError, TransactionalEventBus};
+use rustok_outbox::{ContractEventWriteOnceError, OutboxEventWriter};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -61,7 +61,7 @@ async fn publish(
     if tenant.is_nil() || envelope_id.is_nil() || actor.is_some_and(|id| id.is_nil()) {
         return Err(E::StateUnverified);
     }
-    let saved = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    let saved = OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         txn,
         envelope_id,
         tenant,

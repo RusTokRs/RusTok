@@ -6,18 +6,14 @@
 
 ## Primary Public Types and Signatures
 
-- `pub struct TransactionalEventBus`
-- `pub async fn TransactionalEventBus::publish_root_in_tx(txn: &DatabaseTransaction, ...)`
-- `pub async fn TransactionalEventBus::publish_root_envelope_in_tx(txn: &DatabaseTransaction, ...) -> Result<Uuid>`
-- `pub async fn TransactionalEventBus::publish_root_in_tx_with_envelope_id(txn: &DatabaseTransaction, ...) -> Result<Uuid>`
-- `pub async fn TransactionalEventBus::publish_in_tx(txn: &DatabaseTransaction, ...)`
-- `pub async fn TransactionalEventBus::publish_contract_in_tx<E>(txn: &DatabaseTransaction, ...) where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_direct_in_tx<E>(txn: &DatabaseTransaction, ...) -> Result<()> where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_in_tx_with_causation<E>(txn: &DatabaseTransaction, ...) where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_in_tx_with_causation_and_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid> where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_direct_in_tx_with_causation_and_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid> where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
+- `pub struct OutboxEventWriter` for explicit Outbox writes
+- `pub async fn OutboxEventWriter::publish_root_in_tx(txn: &DatabaseTransaction, ...)`
+- `pub async fn OutboxEventWriter::publish_root_envelope_in_tx(txn: &DatabaseTransaction, ...) -> Result<Uuid>`
+- `pub async fn OutboxEventWriter::publish_root_in_tx_with_envelope_id(txn: &DatabaseTransaction, ...) -> Result<Uuid>`
+- `pub async fn OutboxEventWriter::publish_contract_direct_in_tx<E>(txn: &DatabaseTransaction, ...) -> Result<()> where E: EventContract`
+- `pub async fn OutboxEventWriter::publish_contract_direct_in_tx_with_causation_and_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid> where E: EventContract`
+- `pub async fn OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
+- `pub async fn OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id_and_causation<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
 - `pub enum ContractEventWriteOnceError { Conflict, Unavailable }`
 - `pub struct OutboxTransport`
 - `pub async fn OutboxTransport::write_to_outbox(&DatabaseTransaction, ...)` / `write_contract_to_outbox(&DatabaseTransaction, ...)`
@@ -80,7 +76,8 @@ Checkpointed fanout requires an explicit canonical delivery route. The default `
 
 ## Domain Collaborations
 
-- All domain modules emitting transactional events or storing durable command idempotency receipts via `TransactionalEventBus`
+- Outbox-specific callers use `OutboxEventWriter` and the receipt APIs.
+- The shared publisher is `rustok_core::events::TransactionalEventBus`.
 
 ## Common AI Mistakes
 

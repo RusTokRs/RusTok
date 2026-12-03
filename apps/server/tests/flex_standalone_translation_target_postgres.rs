@@ -34,7 +34,7 @@ use rustok_translation_targets::{
     translation_target_registry,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
-use sea_orm_migration::MigratorTrait;
+use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -43,6 +43,116 @@ const OWNER_SLUG: &str = "flex";
 const RESOURCE_KIND: &str = "standalone_localized_value";
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access and logical WAL"]
+async fn flex_schema_writes_use_the_selected_journal_without_outbox() -> TestResult<()> {
+    let admin_url = std::env::var(ADMIN_URL_ENV)?;
+    assert_postgres_url(&admin_url);
+    let database_name = unique_postgres_database_name("rustok_flex_selected_journal");
+    let slot = format!("flex_events_{}", Uuid::new_v4().simple());
+    let admin = connect_postgres(&admin_url).await?;
+    create_postgres_database(&admin, &database_name).await?;
+    let result =
+        check_selected_journal(&postgres_database_url(&admin_url, &database_name), &slot).await;
+    let slot_cleanup = admin
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots
+         WHERE database::text = $1 AND slot_name::text = $2",
+            [database_name.as_str().into(), slot.into()],
+        ))
+        .await;
+    let database_cleanup = drop_postgres_database_if_exists(&admin, &database_name).await;
+    admin.close().await?;
+    result?;
+    slot_cleanup?;
+    database_cleanup?;
+    Ok(())
+}
+
+async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
+    use rustok_core::events::{EventTransport, MemoryTransport};
+    use rustok_iggy::postgres_journal::{PostgresEventJournal, PostgresJournalTransport};
+    use rustok_server::common::settings::EventDeliveryProfile;
+    use rustok_server::services::{
+        event_bus::transactional_event_bus_from_context, event_transport_factory::EventRuntime,
+    };
+
+    let db = connect_postgres(url).await?;
+    let manager = SchemaManager::new(&db);
+    let required = [
+        "m20250101_000001_create_tenants",
+        "m20260317_000001_create_flex_standalone_tables",
+        "m20260405_000002_split_flex_schema_localized_fields",
+        "m20260909_000002_add_schema_translation_change_journal",
+    ];
+    let mut applied = 0;
+    for migration in Migrator::migrations() {
+        if required.contains(&migration.name()) {
+            migration.up(&manager).await?;
+            applied += 1;
+        }
+    }
+    assert_eq!(applied, required.len());
+    rustok_iggy::migrations::EventEvidenceMigration
+        .up(&manager)
+        .await?;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant).await?;
+    let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let _: rustok_core::events::TransactionalEventBus = transactional_event_bus_from_context(&ctx);
+    let transport: Arc<dyn EventTransport> = Arc::new(PostgresJournalTransport::new(
+        db.clone(),
+        PostgresEventJournal::new(slot)?,
+    )?);
+    ctx.shared_insert(Arc::new(EventRuntime {
+        delivery_profile: EventDeliveryProfile::OutboxIggy,
+        iggy_mode: None,
+        transport,
+        listener_bus: MemoryTransport::new().event_bus(),
+        relay_config: None,
+        outbox_retention: None,
+        channel_capacity: 16,
+        relay_fallback_active: false,
+    }));
+    let service = FlexStandaloneSeaOrmService::new(
+        db.clone(),
+        Arc::new(transactional_event_bus_from_context(&ctx)),
+    );
+    let input = || CreateFlexSchemaCommand {
+        slug: "selected_journal".into(),
+        name: "Selected journal".into(),
+        description: None,
+        fields_config: vec![localized_definition(true)],
+        settings: None,
+        is_active: Some(true),
+    };
+    assert!(service.create_schema(tenant, None, input()).await.is_err());
+    assert!(service.list_schemas(tenant).await?.is_empty());
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_create_logical_replication_slot($1::text::name, 'pgoutput')",
+        [slot.into()],
+    ))
+    .await?;
+    let schema = service.create_schema(tenant, None, input()).await?;
+    assert_eq!(service.list_schemas(tenant).await?.len(), 1);
+    assert!(
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM flex_schema_translation_change_journal AS change
+         JOIN iggy_event_publications AS event ON event.event_id = change.root_event_id
+         WHERE change.schema_id = $1",
+            [schema.id.into()],
+        ))
+        .await?
+        .is_some()
+    );
+    assert!(!manager.has_table("sys_events").await?);
+    db.close().await?;
+    Ok(())
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires PostgreSQL admin access"]
@@ -75,7 +185,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     let tenant_id = Uuid::new_v4();
     seed_tenant(&seed_connection, tenant_id).await?;
-    let standalone = FlexStandaloneSeaOrmService::new(seed_connection.clone());
+    let standalone = FlexStandaloneSeaOrmService::new(
+        seed_connection.clone(),
+        std::sync::Arc::new(rustok_outbox::OutboxTransport::new(seed_connection.clone())),
+    );
     let schema = standalone
         .create_schema(
             tenant_id,

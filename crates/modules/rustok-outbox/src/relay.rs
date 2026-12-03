@@ -3350,9 +3350,11 @@ mod tests {
             .await
             .unwrap();
         // Fault injection isolates the runtime readback from the state guard.
-        db.execute_unprepared("DROP TRIGGER outbox_event_state_update_guard")
-            .await
-            .unwrap();
+        db.execute_unprepared(
+            "DROP TRIGGER outbox_event_state_update_guard; DROP TRIGGER outbox_retry_deadline_guard",
+        )
+        .await
+        .unwrap();
         let rewrite = "CREATE TRIGGER rewrite_claim AFTER UPDATE OF claimed_by ON sys_events
              WHEN NEW.claimed_by IS NOT NULL AND NEW.claimed_by IS NOT OLD.claimed_by
              BEGIN UPDATE sys_events SET retry_count = NEW.retry_count + 1 WHERE id = NEW.id; END";
@@ -3361,7 +3363,8 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("claim batch transition readback mismatch")
+                .contains("claim batch transition readback mismatch"),
+            "{error}"
         );
         assert_eq!(
             entity::Entity::find_by_id(id).one(&db).await.unwrap(),
@@ -3382,7 +3385,10 @@ mod tests {
         assert!(relay.refresh_claim(&stale).await.is_err());
         db.execute_unprepared(rewrite).await.unwrap();
         let error = relay.refresh_claim(&claimed).await.unwrap_err();
-        assert!(error.to_string().contains("transition readback mismatch"));
+        assert!(
+            error.to_string().contains("transition readback mismatch"),
+            "{error}"
+        );
         assert_eq!(
             entity::Entity::find_by_id(id).one(&db).await.unwrap(),
             Some(claimed.clone())
@@ -4639,14 +4645,14 @@ mod tests {
             .publish(envelope)
             .await
             .unwrap();
-        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish)).with_config(
-            RelayConfig {
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_delivery_route("test-primary-checkpoint")
+            .with_config(RelayConfig {
                 max_attempts: 1,
                 claim_ttl: Duration::from_secs(1),
                 publish_timeout: Duration::from_millis(100),
                 ..Default::default()
-            },
-        );
+            });
         let horizon = rustok_outbox_storage::observe_database_clock(&db)
             .await
             .unwrap();
@@ -4727,7 +4733,8 @@ mod tests {
                 .publish(envelope)
                 .await
                 .unwrap();
-            let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+            let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+                .with_delivery_route("test-primary-checkpoint");
             let horizon = rustok_outbox_storage::observe_database_clock(&db)
                 .await
                 .unwrap();
@@ -4851,7 +4858,8 @@ mod tests {
             .publish(envelope)
             .await
             .unwrap();
-        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_delivery_route("test-primary-checkpoint");
         let horizon = rustok_outbox_storage::observe_database_clock(&db)
             .await
             .unwrap();
@@ -5045,13 +5053,13 @@ mod tests {
             .publish(envelope)
             .await
             .unwrap();
-        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish)).with_config(
-            RelayConfig {
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_delivery_route("test-primary-checkpoint")
+            .with_config(RelayConfig {
                 backoff_base: Duration::from_millis(1),
                 backoff_max: Duration::from_millis(1),
                 ..RelayConfig::default()
-            },
-        );
+            });
         let horizon = rustok_outbox_storage::observe_database_clock(&db)
             .await
             .unwrap();

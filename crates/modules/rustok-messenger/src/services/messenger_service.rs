@@ -594,7 +594,7 @@ impl MessengerService {
         }
 
         // Emit transactional outbox event for notifications & streaming fanout
-        rustok_outbox::TransactionalEventBus::publish_root_in_tx(
+        rustok_outbox::OutboxEventWriter::publish_root_in_tx(
             &txn,
             tenant_id,
             Some(effective_actor_id),

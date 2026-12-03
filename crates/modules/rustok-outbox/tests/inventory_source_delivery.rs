@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, EventEnvelope, InventorySourceEvent};
 use rustok_outbox::{
-    ContractEventWriteOnceError, OutboxRelay, RelayConfig, SysEvents, SysEventsMigration,
-    TransactionalEventBus, entity::SysEventStatus,
+    ContractEventWriteOnceError, OutboxEventWriter, OutboxRelay, RelayConfig, SysEvents,
+    SysEventsMigration, entity::SysEventStatus,
 };
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -47,7 +47,7 @@ async fn persist(
 ) {
     let txn = db.begin().await.unwrap();
     assert_eq!(
-        TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+        OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
             &txn, id, tenant, actor, event
         )
         .await
@@ -118,7 +118,7 @@ async fn inventory_source_write_once_exact_replay_preserves_first_frame_and_mism
         unreachable!()
     };
     let txn = db.begin().await.unwrap();
-    let result = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    let result = OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         &txn,
         id,
         tenant,

@@ -5,10 +5,9 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use rustok_core::events::{
     BackpressureConfig, BackpressureController, BackpressureOwnership, EventEnvelope,
-    EventTransport, PrimaryEventReceiver,
+    EventTransport, PrimaryEventReceiver, TransactionalEventBus,
 };
 use rustok_core::{EventBus, EventConsumerRuntime};
-use rustok_outbox::TransactionalEventBus;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
@@ -16,6 +15,7 @@ use crate::common::settings::RustokSettings;
 use crate::services::app_lifecycle::{
     RuntimeShutdownFailures, StopHandle, record_runtime_shutdown_failure,
 };
+use crate::services::event_transport_factory::EventRuntime;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{
     may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
@@ -143,10 +143,12 @@ pub fn event_bus_from_context(ctx: &ServerRuntimeContext) -> EventBus {
     (*bus).clone()
 }
 
-/// Resolve the *published* runtime transport atomically. A check-then-insert
-/// caller that loses the race must never keep using its locally constructed
-/// OutboxTransport while the forwarder and other publishers use the winner.
+/// Configured providers and the forwarder use the published runtime transport.
+/// Callers without a delivery runtime share one lazily constructed Outbox.
 pub(crate) fn shared_event_transport(ctx: &ServerRuntimeContext) -> Arc<dyn EventTransport> {
+    if let Some(runtime) = ctx.shared_get::<Arc<EventRuntime>>() {
+        return Arc::clone(&runtime.transport);
+    }
     ctx.shared_get_or_insert_with(|| {
         Arc::new(rustok_outbox::OutboxTransport::new(ctx.db_clone())) as Arc<dyn EventTransport>
     })

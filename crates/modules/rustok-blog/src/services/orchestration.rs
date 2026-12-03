@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_outbox::OutboxEventWriter;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder,
@@ -291,7 +291,7 @@ async fn publish_blog_event_in_tx(
     actor_id: Option<Uuid>,
     event: DomainEvent,
 ) -> BlogResult<()> {
-    TransactionalEventBus::publish_root_in_tx(txn, tenant_id, actor_id, event)
+    OutboxEventWriter::publish_root_in_tx(txn, tenant_id, actor_id, event)
         .await
         .map_err(BlogError::from)
 }

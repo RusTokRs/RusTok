@@ -5,6 +5,7 @@ mod contract_delivery;
 mod handler;
 mod memory;
 mod schema;
+mod transactional;
 mod transport;
 mod types;
 pub mod validation;
@@ -15,15 +16,17 @@ pub use backpressure::{
 };
 pub use bus::{EventBus, EventBusStats, PrimaryEventReceiver};
 pub use consumer::EventConsumerRuntime;
+pub use contract_delivery::AcknowledgedModuleDelivery;
 pub use handler::{
     DispatcherConfig, EventDispatcher, EventHandler, HandlerBuilder, HandlerResult,
     RunningDispatcher,
 };
 pub use memory::MemoryTransport;
 pub use schema::{EVENT_SCHEMAS, EventSchema, FieldSchema, event_schema};
+pub use transactional::TransactionalEventBus;
 pub use transport::{
-    EventDispatchFence, EventTransport, ReliabilityLevel, TransactionalEventWriter,
-    check_event_dispatch, with_event_dispatch_fence,
+    ContractEventWriteOnceError, EventDispatchFence, EventTransport, ReliabilityLevel,
+    TransactionalEventWriter, check_event_dispatch, with_event_dispatch_fence,
 };
 pub use types::{DomainEvent, EventEnvelope};
 // The public handler trait uses these canonical sealed types; expose the same types, not wrappers.

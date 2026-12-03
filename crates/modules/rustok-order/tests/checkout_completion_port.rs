@@ -9,7 +9,8 @@ use rustok_order::{
     entities::{order, order_checkout_identity},
     in_process_checkout_completion_port,
 };
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_core::events::TransactionalEventBus;
+use rustok_outbox::OutboxTransport;
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
     Schema, Set,

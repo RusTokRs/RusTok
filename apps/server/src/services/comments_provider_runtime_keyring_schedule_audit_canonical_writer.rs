@@ -3,7 +3,7 @@ use rustok_events::{
     BLOG_COMMENTS_SCHEDULE_AUDIT_SCHEMA_VERSION, BLOG_COMMENTS_SCHEDULE_AUDIT_STATE_KEY,
     BlogCommentsDelegationScheduleAuditEvent,
 };
-use rustok_outbox::{ContractEventWriteOnceError, TransactionalEventBus};
+use rustok_outbox::{ContractEventWriteOnceError, OutboxEventWriter};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -32,7 +32,7 @@ impl CommentsTcpDelegationScheduleAuditCanonicalWriter
         publication: &CommentsTcpDelegationScheduleAuditCanonicalPublication,
     ) -> std::result::Result<Uuid, CommentsTcpDelegationScheduleAuditCanonicalWriteError> {
         let event = event_from_publication(publication)?;
-        TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+        OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
             transaction,
             publication.idempotency_key(),
             publication.control_plane_tenant_id(),

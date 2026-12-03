@@ -6,7 +6,7 @@
 use rustok_api::{PortCallPolicy, PortContext};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_events::InventoryReservationEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_outbox::OutboxEventWriter;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use uuid::Uuid;
 
@@ -76,7 +76,7 @@ impl ReservationEventPlan {
         let InventoryReservationEvent::Changed { variant_id, .. } = &self.event;
         crate::source_history::record_changed(txn, self.tenant_id, *variant_id, self.actor_id)
             .await?;
-        TransactionalEventBus::publish_contract_direct_in_tx(
+        OutboxEventWriter::publish_contract_direct_in_tx(
             txn,
             self.tenant_id,
             self.actor_id,

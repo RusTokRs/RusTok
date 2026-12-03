@@ -29,7 +29,7 @@
   "publication_api": {
     "composed_no_identity": "TransactionalEventBus::publish_contract_in_tx_with_causation",
     "composed_identity": "TransactionalEventBus::publish_contract_in_tx_with_causation_and_envelope_id",
-    "transaction_only_identity": "TransactionalEventBus::publish_contract_direct_in_tx_with_causation_and_envelope_id",
+    "transaction_only_identity": "OutboxEventWriter::publish_contract_direct_in_tx_with_causation_and_envelope_id",
     "canonical_writer": "OutboxTransport::write_contract_envelope_in_tx",
     "requires_live_owner_transaction": true,
     "requires_sealed_event_contract": true,

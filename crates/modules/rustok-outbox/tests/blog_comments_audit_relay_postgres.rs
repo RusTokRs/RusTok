@@ -13,7 +13,7 @@ use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, EventEnvelope,
 };
 use rustok_outbox::entity::SysEventStatus;
-use rustok_outbox::{OutboxModule, OutboxRelay, RelayConfig, SysEvents, TransactionalEventBus};
+use rustok_outbox::{OutboxEventWriter, OutboxModule, OutboxRelay, RelayConfig, SysEvents};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait, TransactionTrait,
 };
@@ -331,7 +331,7 @@ async fn seed_blog_audit(
         candidate_generation: 2,
     };
     let txn = db.begin().await?;
-    let written = match TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+    let written = match OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
         &txn,
         request_id,
         tenant_id,

@@ -31,6 +31,7 @@ does not define or re-export `Port*` types.
 - `Rbac` / `SecurityContext`
 - `generate_id`
 - `EventBus` / `MemoryTransport`
+- `AcknowledgedModuleDelivery` for broker and relay adapters that wait for local module effects
 - `BackpressureController`
 - `CustomFieldsSchema`
 - foundational runtime types re-exported from `src/lib.rs`

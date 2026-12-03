@@ -17,7 +17,10 @@ use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use tokio::sync::{OwnedRwLockReadGuard, RwLock as AsyncRwLock, Semaphore};
 use tokio::task::JoinSet;
 
-use super::{DispatcherConfig, EventBus, EventDispatcher, EventEnvelope, EventHandler};
+use super::{
+    DispatcherConfig, EventBus, EventDispatcher, EventEnvelope, EventHandler, EventTransport,
+    ReliabilityLevel,
+};
 use crate::{Error, Result};
 
 pub(super) type ContractListenerRegistry = Arc<RwLock<Option<Weak<ContractListenerSet>>>>;
@@ -375,6 +378,51 @@ impl EventBus {
 
 fn invalid_envelope(error: rustok_events::EventContractEnvelopeError) -> Error {
     Error::Validation(error.to_string())
+}
+
+/// Local target for a durable delivery adapter. Required module effects are
+/// acknowledged by the registered listeners before the adapter may settle.
+pub struct AcknowledgedModuleDelivery {
+    listeners: EventBus,
+}
+
+impl AcknowledgedModuleDelivery {
+    pub fn new(listeners: EventBus) -> Result<Self> {
+        listeners.ensure_local_listeners_running()?;
+        Ok(Self { listeners })
+    }
+}
+
+#[async_trait::async_trait]
+impl EventTransport for AcknowledgedModuleDelivery {
+    async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
+        self.listeners
+            .publish_root_envelope_and_wait(envelope)
+            .await
+    }
+
+    async fn publish_contract(&self, envelope: ContractEventEnvelope) -> Result<()> {
+        let payload = envelope.payload().map_err(invalid_envelope)?;
+        if matches!(payload, ContractEventPayload::Root(_))
+            || self.listeners.has_contract_handler(&envelope)?
+        {
+            self.listeners.publish_contract_envelope(envelope).await
+        } else if payload.requires_module_delivery() {
+            Err(Error::External(
+                "required module handler is unavailable".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn reliability_level(&self) -> ReliabilityLevel {
+        ReliabilityLevel::InMemory
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 fn poisoned_registry() -> Error {
