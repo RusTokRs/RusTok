@@ -925,3 +925,31 @@ row. Bootstrap re-reads the canonical winner after the SQLite statement
 conflict or PostgreSQL no-op. Explicit deletion followed by a separate
 new insert remains a distinct operation; permission deletion continues to
 cascade grant removal through the existing revision and generation triggers.
+
+## Tenant parent cascade admission
+
+Migration `m20261203_000006_fence_rbac_tenant_parent_cascades` adds the RBAC
+owner's outer tenant-delete fence. PostgreSQL reserves relation modes with
+NOWAIT and locks the tenant's users, roles, permissions, memberships,
+role-permission grants and artifact-role grants in stable order. Active RLS or
+a busy child fails closed; a row in another tenant is not part of the fence.
+
+After the complete child graph is locked, the RBAC owner explicitly deletes
+static `user_roles` and `role_permissions` rows before native parent FK
+actions. The normal membership/grant revision and deferred permission
+invalidation-generation triggers observe those real mutations; no second
+counter or synthetic generation path is introduced. A future tenant-delete
+command must flush the deferred generation before writing Outbox.
+
+Artifact-role grants are owner-managed rows without a parent FK. Deleting a
+role or tenant while one remains is rejected until the grant is explicitly
+revoked, rather than silently leaving an orphan. Permanent artifact operation
+receipts/witnesses and RBAC identity witnesses remain retained. The reserved
+`super_admin` identity continues to reject tenant hard deletion; no role
+identity is rewritten to make a cascade succeed.
+
+SQLite keeps its serialized-writer contract and uses the same owner trigger
+for static relation teardown and active artifact-grant rejection. Source
+regressions cover PostgreSQL busy rows/table modes, unrelated-tenant
+isolation, grant rejection, receipt retention and SQLite teardown; execution
+and scoped compilation remain pending.
