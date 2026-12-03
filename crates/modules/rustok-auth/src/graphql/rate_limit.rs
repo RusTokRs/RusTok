@@ -103,11 +103,26 @@ fn auth_graphql_fields(
     document: &ExecutableDocument,
     operation_name: Option<&str>,
 ) -> Vec<AuthGraphqlSurface> {
+    // Only an operation the executor can select may consume credential budget.
+    // A multi-operation document without operationName is invalid and executes
+    // nothing; charging every operation would let one malformed request exhaust
+    // the caller's shared Auth budget.
+    let mut operations = document.operations.iter();
+    let selected_operations = match operation_name {
+        Some(requested) => operations
+            .filter_map(|(name, operation)| {
+                name.is_some_and(|name| name.as_str() == requested)
+                    .then_some(operation)
+            })
+            .collect::<Vec<_>>(),
+        None => match (operations.next(), operations.next()) {
+            (Some((_, only)), None) => vec![only],
+            _ => Vec::new(),
+        },
+    };
+
     let mut result = Vec::new();
-    for (name, operation) in document.operations.iter() {
-        if operation_name.is_some_and(|requested| name.map(|n| n.as_str()) != Some(requested)) {
-            continue;
-        }
+    for operation in selected_operations {
         let mut fields = BTreeSet::new();
         let mut visited_fragments = BTreeSet::new();
         let mut pending: Vec<&SelectionSet> = vec![&operation.node.selection_set.node];
@@ -230,11 +245,30 @@ impl Extension for AuthGraphqlRateLimitPolicyExtension {
         operation_name: Option<&str>,
         next: NextExecute<'_>,
     ) -> Response {
-        let Some(limiter) = self.limiter.as_ref() else {
-            return next.run(ctx, operation_name).await;
-        };
         let Some(policy) = ctx.data_opt::<AuthGraphqlDocumentPolicy>() else {
             return next.run(ctx, operation_name).await;
+        };
+        let Some(limiter) = self.limiter.as_ref() else {
+            let surface = policy
+                .0
+                .first()
+                .map(|surface| surface.name())
+                .unwrap_or("unknown");
+            metrics::record_rate_limit_backend_unavailable("auth");
+            metrics::record_module_error("auth", "rate_limit_backend_unavailable", "error");
+            tracing::error!(
+                operation_name_present = operation_name.is_some(),
+                surface,
+                "Auth GraphQL rate limiter is not configured"
+            );
+            return error_response(
+                FieldError::new("Auth rate limit backend unavailable").extend_with(
+                    |_, ext| {
+                        ext.set("code", "AUTH_RATE_LIMIT_BACKEND_UNAVAILABLE");
+                        ext.set("surface", surface);
+                    },
+                ),
+            );
         };
         let Some(tenant) = ctx.data_opt::<TenantContext>() else {
             return error_response(
@@ -445,6 +479,72 @@ mod tests {
             vec![AuthGraphqlSurface::ForgotPassword]
         );
         assert!(auth_graphql_fields(&document, Some("Read")).is_empty());
+    }
+
+    #[test]
+    fn does_not_charge_multiple_operations_when_none_is_selected() {
+        let document = parse_query(
+            r#"
+                mutation Login {
+                    signIn(input: { email: "a@example.com", password: "x" }) { accessToken }
+                }
+                mutation Recovery {
+                    forgotPassword(input: { email: "a@example.com" }) { success }
+                }
+            "#,
+        )
+        .expect("document should parse");
+
+        assert!(auth_graphql_fields(&document, None).is_empty());
+        assert_eq!(
+            auth_graphql_fields(&document, Some("Recovery")),
+            vec![AuthGraphqlSurface::ForgotPassword]
+        );
+        assert!(auth_graphql_fields(&document, Some("Unknown")).is_empty());
+    }
+
+    #[tokio::test]
+    async fn missing_rate_limiter_fails_closed_only_for_credential_mutations() {
+        use async_graphql::{EmptySubscription, Object, Schema};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Query;
+
+        #[Object]
+        impl Query {
+            async fn ping(&self) -> bool {
+                true
+            }
+        }
+
+        struct Mutation(Arc<AtomicUsize>);
+
+        #[Object]
+        impl Mutation {
+            async fn sign_in(&self) -> bool {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+        }
+
+        let resolver_calls = Arc::new(AtomicUsize::new(0));
+        let schema = Schema::build(
+            Query,
+            Mutation(Arc::clone(&resolver_calls)),
+            EmptySubscription,
+        )
+        .extension(AuthGraphqlRateLimitPolicy::new(None))
+        .finish();
+
+        assert!(schema.execute("{ ping }").await.errors.is_empty());
+
+        let response = schema.execute("mutation { signIn }").await;
+        assert_eq!(response.errors.len(), 1);
+        assert_eq!(
+            response.errors[0].message,
+            "Auth rate limit backend unavailable"
+        );
+        assert_eq!(resolver_calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
