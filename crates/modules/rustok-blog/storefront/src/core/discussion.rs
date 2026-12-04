@@ -3,7 +3,7 @@ use crate::model::{
     BlogCommentList, BlogCommentListItem, BlogCommentsAvailability, BlogDiscussionProps,
 };
 use rustok_reactions_storefront::ReactionSubjectUiRef;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub fn reaction_subject(props: &BlogDiscussionProps) -> Result<ReactionSubjectUiRef, String> {
     ReactionSubjectUiRef::new(
@@ -60,6 +60,51 @@ pub fn order_comments(items: Vec<BlogCommentListItem>) -> Vec<(BlogCommentListIt
         result.push((item, depth.min(3)));
     }
     result
+}
+
+const MAX_RETAINED_COMMENT_SUBMISSIONS: usize = 32;
+
+/// Keeps one idempotency identity per exact Blog comment command payload.
+///
+/// A timeout is ambiguous: Comments may have committed before Blog's caller
+/// deadline expired. Re-submitting the same payload must therefore reuse the
+/// same command id, even if the user edits and then restores the draft.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommentSubmissionIdentity {
+    attempts: VecDeque<(String, String)>,
+}
+
+impl CommentSubmissionIdentity {
+    pub fn command_id_for(
+        &mut self,
+        post_id: &str,
+        locale: &str,
+        parent_comment_id: Option<&str>,
+        content: &rustok_api::RichTextDocument,
+    ) -> Result<String, String> {
+        let fingerprint = serde_json::to_string(&(post_id, locale, parent_comment_id, content))
+            .map_err(|_| "Could not identify the comment submission payload".to_string())?;
+        if let Some((_, command_id)) = self
+            .attempts
+            .iter()
+            .find(|(existing, _)| existing == &fingerprint)
+        {
+            return Ok(command_id.clone());
+        }
+
+        let command_id = rustok_api::new_command_id();
+        self.attempts
+            .push_back((fingerprint, command_id.clone()));
+        if self.attempts.len() > MAX_RETAINED_COMMENT_SUBMISSIONS {
+            self.attempts.pop_front();
+        }
+        Ok(command_id)
+    }
+
+    /// Clear identities only after the owner has acknowledged a successful write.
+    pub fn acknowledge(&mut self) {
+        self.attempts.clear();
+    }
 }
 
 pub fn comment_indent(depth: usize) -> &'static str {
@@ -137,11 +182,13 @@ pub fn prepare_comment(
     post_id: &str,
     locale: &str,
     parent: Option<String>,
+    command_id: String,
     content: rustok_api::RichTextDocument,
 ) -> crate::model::BlogCommentCreateRequest {
-    let mut request = crate::model::BlogCommentCreateRequest::for_post(
+    let mut request = crate::model::BlogCommentCreateRequest::for_post_with_command_id(
         post_id.to_string(),
         locale.to_string(),
+        command_id,
         content,
     );
     request.parent_comment_id = parent;
@@ -262,12 +309,55 @@ mod availability_tests {
     }
 
     #[test]
+    fn comment_submission_identity_reuses_payload_ids_until_owner_acknowledgement() {
+        let mut identity = CommentSubmissionIdentity::default();
+        let first_content = rustok_api::RichTextDocument::single_paragraph("Reply");
+        let edited_content = rustok_api::RichTextDocument::single_paragraph("Edited reply");
+
+        let first = identity
+            .command_id_for("post", "fr-CA", Some("parent"), &first_content)
+            .expect("the first command identity should be allocated");
+        let retry = identity
+            .command_id_for("post", "fr-CA", Some("parent"), &first_content)
+            .expect("the retry should reuse its command identity");
+        assert_eq!(retry, first);
+
+        let edited = identity
+            .command_id_for("post", "fr-CA", Some("parent"), &edited_content)
+            .expect("an edited payload gets a separate command identity");
+        assert_ne!(edited, first);
+
+        let restored = identity
+            .command_id_for("post", "fr-CA", Some("parent"), &first_content)
+            .expect("restoring a previous payload reuses its original identity");
+        assert_eq!(restored, first);
+
+        let other_parent = identity
+            .command_id_for("post", "fr-CA", Some("other-parent"), &first_content)
+            .expect("a different reply target gets a separate identity");
+        assert_ne!(other_parent, first);
+
+        identity.acknowledge();
+        let after_success = identity
+            .command_id_for("post", "fr-CA", Some("parent"), &first_content)
+            .expect("a later intentional submission gets a fresh identity");
+        assert_ne!(after_success, first);
+    }
+
+    #[test]
     fn reply_command_keeps_the_exact_post_content_locale_and_parent() {
         let content = rustok_api::RichTextDocument::single_paragraph("Reply");
-        let request = prepare_comment("post", "fr-CA", Some("parent".into()), content);
+        let command_id = uuid::Uuid::new_v4().to_string();
+        let request = prepare_comment(
+            "post",
+            "fr-CA",
+            Some("parent".into()),
+            command_id.clone(),
+            content,
+        );
+        assert_eq!(request.command_id, command_id);
         assert_eq!(request.post_id, "post");
         assert_eq!(request.locale, "fr-CA");
         assert_eq!(request.parent_comment_id.as_deref(), Some("parent"));
-        assert!(uuid::Uuid::parse_str(&request.command_id).is_ok());
     }
 }
