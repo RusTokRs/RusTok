@@ -64,7 +64,10 @@ async fn due_scheduled_tenants_are_distinct_and_sorted() {
     let mut expected = vec![first_tenant, second_tenant];
     expected.sort_unstable();
     assert_eq!(
-        service.list_tenants_with_due_scheduled_posts().await.unwrap(),
+        service
+            .list_tenants_with_due_scheduled_posts()
+            .await
+            .unwrap(),
         expected
     );
 }
