@@ -72,6 +72,11 @@ Comments-owned revisions on create, body change, moderation and soft deletion.
 A producer-boundary review also found native admin moderation was eventless and
 lower-level transactional create/delete could bypass publication. These paths now
 use the host writer or publish within the owner transaction when configured.
+Both producer and consumer use the neutral Events transactional bus; the
+[delivery-profile ADR](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
+forbids an Outbox source-row dependency in the standalone Iggy profile.
+An authored transport-contract fixture in Comments covers publication and
+rollback without an Outbox table, not a real Iggy runtime verification.
 The published event shape is unchanged: the canonical digest generator cannot
 run in the current GitHub connector environment. The consumer, retention and
 count reconciliation below remain pending.

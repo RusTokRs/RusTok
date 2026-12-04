@@ -70,6 +70,25 @@ deletion. The first-thread conflict fallback also reacquires the thread lock.
 The authored regressions cover transactional publication and moderation rollback;
 source guards protect the native admin composition. Execution remains pending.
 
+### Events delivery profile boundary
+
+The [separate delivery profiles decision](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
+requires Comments and Blog to publish exclusively through the host-selected
+`rustok_core::events::TransactionalEventBus`. The Events runtime owns the
+Outbox/Iggy selection. A domain module must not instantiate a concrete
+transport, read delivery queue tables, or fall back to another profile.
+The service and in-process port now import the neutral bus directly. An
+authored contract-double fixture exercises all four lifecycle writes and
+rollback without a `sys_events` table; the Outbox-specific fixture is evidence
+for that profile only. Neither fixture has been executed.
+
+The existing command-idempotency API still comes from `rustok-outbox` and its
+storage migration owns `owner_operation_receipts`. This is a separate
+dependency, not the event publishing API. Standalone Iggy admission needs
+receipt storage available independently of Outbox delivery, including the
+normal Comments port path. Do not remove the receipt or silently bypass
+idempotency; coordinate extraction with the platform receipt owner.
+
 The next slice must define the new owner state event without mutating a
 published event schema, regenerate the canonical event contract digests
 using the repository Rust generator, and integrate the producer and consumer.

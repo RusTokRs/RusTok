@@ -135,8 +135,8 @@ pub struct BlogCommentProjectionHandler {
 impl BlogCommentProjectionHandler {
     /// Creates the handler with a host-composed transactional event bus. The bus
     /// is injected rather than constructed here so the projection shares the
-    /// host's outbox transport, middleware and instrumentation instead of
-    /// building a second, independent bus over the same database
+    /// Events-selected transactional transport, middleware and instrumentation
+    /// instead of constructing a delivery implementation in the domain module
     /// (AGENTS.md §5: host composes owner-owned entrypoints).
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self { db, event_bus }

@@ -27,7 +27,12 @@ CAS token and is independent of timestamps and event IDs.
 The target event contract carries the exact tenant, target and comment identity,
 the committed owner revision, and the complete resulting visibility state
 (including deletion) for every relevant mutation. It must use the canonical
-transactional event writer. Published event types are not reinterpreted or
+host-selected Events transactional writer (`rustok_core::events::TransactionalEventBus`).
+Events owns the Outbox/Iggy profile choice according to the
+[separate delivery profiles decision](./2026-12-03-separate-outbox-and-iggy-profiles.md);
+neither Comments nor Blog may select a concrete transport or require an
+Outbox source row for publication or projection completion.
+Published event types are not reinterpreted or
 modified in place; the new fact follows the
 [event schema release discipline](./2026-07-23-event-schema-release-discipline.md).
 

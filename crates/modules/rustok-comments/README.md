@@ -52,6 +52,13 @@ create/delete commands own publication when configured, rather than depending
 on their response wrappers. Delete acquires the tenant thread lock before the
 live comment lock and reads the event identity from the locked owner state.
 
+Publication uses only the host-selected Events capability
+(`rustok_core::events::TransactionalEventBus`), not an Outbox-specific
+publisher. Events selects the delivery profile; Comments must not select,
+construct or fall back to Outbox or Iggy. The owner-operation receipt API
+remains a separate storage dependency pending the platform's independent
+receipt lifecycle cutover.
+
 ## Known Limitations / Pending Implementation
 
 The revision is persisted by Comments, but the currently published lifecycle

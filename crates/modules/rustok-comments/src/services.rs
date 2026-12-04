@@ -10,8 +10,8 @@ use uuid::Uuid;
 use rustok_api::{Action, Resource};
 use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use rustok_core::{PermissionScope, SecurityContext};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 use rustok_telemetry::metrics;
 
 use crate::dto::{
@@ -1556,6 +1556,126 @@ mod richtext_validation_tests {
                 .expect("comments migration should apply");
         }
         CommentsService::new(db)
+    }
+
+    #[tokio::test]
+    async fn lifecycle_publication_uses_selected_events_writer_without_outbox_table() {
+        use crate::dto::CommentStatus;
+        use rustok_core::events::{EventEnvelope, EventTransport, ReliabilityLevel};
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        use std::{any::Any, sync::Arc};
+
+        // Contract double, not a real broker: persist the selected writer's
+        // evidence in the owner transaction without any Outbox schema.
+        struct SelectedWriter;
+
+        #[async_trait::async_trait]
+        impl EventTransport for SelectedWriter {
+            async fn publish(&self, _envelope: EventEnvelope) -> rustok_core::Result<()> {
+                Err(rustok_core::Error::Internal(
+                    "non-transactional publication is forbidden in this fixture".into(),
+                ))
+            }
+
+            fn supports_transactional_writes(&self) -> bool {
+                true
+            }
+
+            async fn write_root_in_transaction(
+                &self,
+                txn: &DatabaseTransaction,
+                envelope: EventEnvelope,
+            ) -> rustok_core::Result<()> {
+                txn.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO selected_writer_evidence (event_type) VALUES (?)",
+                    vec![envelope.event.event_type().to_string().into()],
+                ))
+                .await?;
+                Ok(())
+            }
+
+            fn reliability_level(&self) -> ReliabilityLevel {
+                ReliabilityLevel::Streaming
+            }
+
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+
+        let fixture = setup_comments_service().await;
+        let db = fixture.db;
+        db.execute_unprepared("CREATE TABLE selected_writer_evidence (event_type TEXT NOT NULL)")
+            .await
+            .expect("writer fixture");
+        let service = CommentsService::with_event_bus(
+            db.clone(),
+            TransactionalEventBus::new(Arc::new(SelectedWriter)),
+        );
+        let tenant_id = Uuid::new_v4();
+        let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let created = service
+            .create_comment(
+                tenant_id,
+                author.clone(),
+                CreateCommentInput {
+                    target_type: "blog_post".into(),
+                    target_id: Uuid::new_v4(),
+                    locale: "en".into(),
+                    body: test_document("selected writer fixture"),
+                    parent_comment_id: None,
+                    status: CommentStatus::Pending,
+                },
+            )
+            .await
+            .expect("create through selected writer");
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_selected_writer BEFORE INSERT ON selected_writer_evidence
+             WHEN NEW.event_type = 'comment.status_changed'
+             BEGIN SELECT RAISE(ABORT, 'selected writer rejected'); END;",
+        )
+        .await
+        .expect("install writer failure");
+        assert!(
+            service.set_comment_status(
+                tenant_id, author.clone(), created.id, CommentStatus::Approved, "en", None,
+            ).await.is_err()
+        );
+        let stored = comment::Entity::find_by_id(created.id)
+            .one(&db).await.expect("read after rollback").expect("comment exists");
+        assert_eq!(stored.status, CommentStatus::Pending);
+        assert_eq!(stored.revision, 1);
+        db.execute_unprepared("DROP TRIGGER reject_selected_writer")
+            .await.expect("remove writer failure");
+        service.set_comment_status(
+            tenant_id, author.clone(), created.id, CommentStatus::Approved, "en", None,
+        ).await.expect("retry through selected writer");
+        service.update_comment(
+            tenant_id, author.clone(), created.id,
+            UpdateCommentInput { locale: "en".into(), body: Some(test_document("changed")) },
+        ).await.expect("body mutation through selected writer");
+        service.delete_comment(tenant_id, author, created.id)
+            .await.expect("delete through selected writer");
+
+        let rows = db.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT event_type FROM selected_writer_evidence ORDER BY rowid".to_string(),
+        )).await.expect("writer evidence");
+        let types: Vec<String> = rows.iter()
+            .map(|row| row.try_get("", "event_type").expect("event type"))
+            .collect();
+        assert_eq!(types, vec![
+            "comment.created".to_string(),
+            "comment.status_changed".to_string(),
+            "comment.updated".to_string(),
+            "comment.deleted".to_string(),
+        ]);
+        let outbox = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sys_events'".to_string(),
+        )).await.expect("schema inspection");
+        assert!(outbox.is_none(), "the selected writer must not require Outbox");
     }
 
     #[tokio::test]
