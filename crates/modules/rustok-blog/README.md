@@ -500,8 +500,10 @@ The following limitations are tracked in the module backlog:
   is also pending. A previous degraded snapshot fallback could expose stale comment
   bodies or moderation state during an owner outage. Blog now fails closed: degraded
   responses contain no items, set `cachedSnapshot=false`, and both storefronts
-  suppress comment items and writes. The cache writer remains temporarily for
-  cutover verification; remove it after persisted-count reconciliation. The
+  suppress comment items and writes. The transition-only cache is bounded to
+  250ms per read/write so cache latency cannot stall the public response. The
+  cache writer remains temporarily for cutover verification; remove it after
+  persisted-count reconciliation. The
   [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
   tracks the remaining acceptance work.
 
