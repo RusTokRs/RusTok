@@ -120,26 +120,35 @@ impl IggyModuleDeliveryConfig {
                     stop.clone(),
                 ));
             }
-            while let Some(result) = tasks.join_next().await {
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        task_failed.store(true, Ordering::Release);
-                        tracing::error!(%error, "Iggy module delivery shutdown failed");
-                    }
-                    Err(error) => {
-                        tracing::error!(%error, "Iggy module delivery topic task failed");
-                        task_failed.store(true, Ordering::Release);
-                        return;
-                    }
-                }
-            }
+            observe_topic_tasks(tasks, &task_failed).await;
         });
         Ok(IggyModuleDeliveryWorkerHandle {
             task,
             ready,
             failed,
         })
+    }
+}
+
+async fn observe_topic_tasks(
+    mut tasks: JoinSet<rustok_core::Result<()>>,
+    failed: &AtomicBool,
+) {
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                failed.store(true, Ordering::Release);
+                tracing::error!(%error, "Iggy module delivery shutdown failed");
+            }
+            Err(error) => {
+                failed.store(true, Ordering::Release);
+                tracing::error!(%error, "Iggy module delivery topic task failed");
+                // Dropping the JoinSet here would also abort healthy topics,
+                // potentially interrupting their admitted work and cursor close.
+                // The host still owns their normal shutdown and bounded drain.
+            }
+        }
     }
 }
 
@@ -163,7 +172,9 @@ pub(crate) struct IggyModuleDeliveryWorkerHandle {
 
 impl IggyModuleDeliveryWorkerHandle {
     pub fn is_ready(&self) -> bool {
-        !self.task.is_finished() && self.ready.iter().all(|ready| ready.load(Ordering::Acquire))
+        !self.failed.load(Ordering::Acquire)
+            && !self.task.is_finished()
+            && self.ready.iter().all(|ready| ready.load(Ordering::Acquire))
     }
 
     pub fn is_finished(&self) -> bool {
@@ -273,6 +284,58 @@ async fn consume_topic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_topic_marks_worker_unready_without_aborting_healthy_topics() {
+        let (crash_tx, crash_rx) = tokio::sync::oneshot::channel();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+        let failed = Arc::new(AtomicBool::new(false));
+        let task_failed = Arc::clone(&failed);
+        let task = tokio::spawn(async move {
+            let mut topics = JoinSet::new();
+            topics.spawn(async move {
+                crash_rx.await.expect("trigger topic panic");
+                panic!("topic panicked");
+            });
+            topics.spawn(async move {
+                stop_rx.await.expect("host requests healthy topic shutdown");
+                closed_tx.send(()).expect("observe healthy topic close");
+                Ok(())
+            });
+            observe_topic_tasks(topics, &task_failed).await;
+        });
+        // A panicking topic may leave its local ready bit set.
+        let handle = IggyModuleDeliveryWorkerHandle {
+            task,
+            ready: vec![
+                Arc::new(AtomicBool::new(true)),
+                Arc::new(AtomicBool::new(true)),
+            ],
+            failed,
+        };
+        assert!(handle.is_ready());
+        crash_tx.send(()).expect("panicking topic remains owned");
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while handle.is_ready() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("topic failure withdraws readiness");
+        assert!(!handle.is_finished(), "healthy topic must stay supervised");
+        stop_tx.send(()).expect("healthy topic still admits stop");
+        let (task, failed) = handle.into_task();
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("supervisor drains healthy topic")
+            .expect("supervisor exits normally");
+        closed_rx.await.expect("healthy topic completed its close");
+        assert!(
+            failed.load(Ordering::Acquire),
+            "drain retains failure evidence"
+        );
+    }
 
     #[tokio::test]
     async fn stop_during_reopen_backoff_preserves_the_cursor_close_failure() {
