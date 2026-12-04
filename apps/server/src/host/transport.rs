@@ -363,6 +363,39 @@ async fn accept(
     ))
 }
 
+enum FirstRequest<T> {
+    Shutdown,
+    Dispatched,
+    DeadlineExpired,
+    ConnectionEnded(T),
+}
+
+async fn wait_for_first_request<T>(
+    shutdown: &HttpShutdown,
+    first_request: &Notify,
+    deadline: Instant,
+    connection: impl Future<Output = T>,
+) -> FirstRequest<T> {
+    let timer = tokio::time::sleep_until(deadline);
+    tokio::pin!(timer);
+    tokio::select! {
+        biased;
+        _ = shutdown.wait() => FirstRequest::Shutdown,
+        // A previous connection poll may already have dispatched the request.
+        _ = first_request.notified() => FirstRequest::Dispatched,
+        _ = poll_fn(|cx| {
+            // A socket wake can arrive after the deadline but before the timer
+            // wheel wakes us. Do not poll Hyper again in that case.
+            if Instant::now() >= deadline {
+                Poll::Ready(())
+            } else {
+                timer.as_mut().poll(cx)
+            }
+        }) => FirstRequest::DeadlineExpired,
+        result = connection => FirstRequest::ConnectionEnded(result),
+    }
+}
+
 async fn connection(
     io: AcceptedIo,
     peer: SocketAddr,
@@ -394,20 +427,31 @@ async fn connection(
     tokio::pin!(conn);
     // Bound protocol detection as well as waiting for the first complete
     // headers; an idle socket must not permanently occupy a connection slot.
-    tokio::select! {
-        biased;
-        _ = shutdown.wait() => {
+    match wait_for_first_request(
+        &shutdown,
+        &first_request,
+        accepted_at + policy.header_timeout,
+        conn.as_mut(),
+    )
+    .await
+    {
+        FirstRequest::Shutdown => {
             conn.as_mut().graceful_shutdown();
             let _ = conn.await;
             return;
         }
-        result = &mut conn => {
-            if result.is_err() { tracing::debug!("HTTP connection ended with transport error"); }
+        FirstRequest::ConnectionEnded(result) => {
+            if result.is_err() {
+                tracing::debug!("HTTP connection ended with transport error");
+            }
             return;
         }
-        _ = first_request.notified() => {}
-        _ = tokio::time::sleep_until(accepted_at + policy.header_timeout) => {
-            tracing::debug!(failure_code = "http_first_request_timeout", "HTTP first request deadline expired");
+        FirstRequest::Dispatched => {}
+        FirstRequest::DeadlineExpired => {
+            tracing::debug!(
+                failure_code = "http_first_request_timeout",
+                "HTTP first request deadline expired"
+            );
             return;
         }
     }
@@ -542,6 +586,61 @@ mod tests {
         }
         assert_eq!(parse_limit("LIMIT", None, 15, 120).unwrap(), 15);
         assert_eq!(parse_limit("LIMIT", Some("120"), 15, 120).unwrap(), 120);
+    }
+
+    #[tokio::test]
+    async fn first_request_deadline_precedes_a_ready_connection_poll() {
+        let stop = shutdown();
+        let first = Notify::new();
+        let outcome = wait_for_first_request(
+            &stop,
+            &first,
+            Instant::now(),
+            poll_fn(|_| -> Poll<()> {
+                panic!("an expired connection must not be polled again")
+            }),
+        )
+        .await;
+        assert!(matches!(outcome, FirstRequest::DeadlineExpired));
+    }
+
+    #[tokio::test]
+    async fn first_request_already_dispatched_is_not_discarded_at_deadline() {
+        let stop = shutdown();
+        let first = Notify::new();
+        first.notify_one();
+        let outcome = wait_for_first_request(
+            &stop,
+            &first,
+            Instant::now(),
+            poll_fn(|_| -> Poll<()> {
+                panic!("the existing dispatch must be observed before polling again")
+            }),
+        )
+        .await;
+        assert!(matches!(outcome, FirstRequest::Dispatched));
+    }
+
+    #[tokio::test]
+    async fn first_request_wait_preserves_shutdown_and_early_connection_end() {
+        let stop = shutdown();
+        let first = Notify::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let outcome = wait_for_first_request(&stop, &first, deadline, async { 7_u8 }).await;
+        assert!(matches!(outcome, FirstRequest::ConnectionEnded(7)));
+
+        first.notify_one();
+        stop.begin().await;
+        let outcome = wait_for_first_request(
+            &stop,
+            &first,
+            Instant::now(),
+            poll_fn(|_| -> Poll<()> {
+                panic!("shutdown must be observed before polling the connection")
+            }),
+        )
+        .await;
+        assert!(matches!(outcome, FirstRequest::Shutdown));
     }
 
     #[tokio::test]

@@ -344,8 +344,10 @@ The executable owns TCP connection tasks and Hyper HTTP/2 executor tasks in
 JoinSets, preserving the composed Axum router and trusted socket ConnectInfo.
 A socket permit is acquired before accept and retained by the IO object,
 including HTTP/1 upgrades. The first-request deadline covers protocol
-detection and the first complete request; Hyper's HTTP/1 header timer also
-covers subsequent requests. Transport shutdown stops accepting, closes the
+detection and the first complete request. After expiry the host does not poll
+Hyper for another first request, even if the socket woke the task before the
+timer. Requests already dispatched are not dropped by this first-request
+deadline. Hyper's HTTP/1 header timer still covers subsequent requests. Transport shutdown stops accepting, closes the
 listener, requests graceful shutdown on existing connections and waits for
 one configured drain budget shared by connections and Hyper executor tasks.
 The serving future continuously reaps both task sets, including when no new
