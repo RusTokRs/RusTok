@@ -12,9 +12,9 @@ export default auth((req) => {
   const hasSessionIdentity =
     typeof sessionUser?.id === 'string' && sessionUser.id.length > 0;
   const requiresEmailVerification =
-    hasSessionIdentity && sessionUser.emailVerificationRequired === true;
+    hasSessionIdentity && sessionUser?.emailVerificationRequired === true;
   const isAuthenticated =
-    hasSessionIdentity && sessionUser.emailVerificationRequired === false;
+    hasSessionIdentity && sessionUser?.emailVerificationRequired === false;
   const requestHeaders = new Headers(req.headers);
   const locale = resolveEffectiveLocale({
     query: req.nextUrl.searchParams.get('locale'),
