@@ -128,6 +128,6 @@ async fn mounted_file_resolver_prevents_directory_traversal() {
     assert!(traversal_err.is_err());
 
     // Cleanup
-    let _ = std::fs::remove_dir_all(temp_dir);
-    let _ = std::fs::remove_file(outside_file);
+    std::fs::remove_dir_all(temp_dir).expect("remove temporary secrets test directory");
+    std::fs::remove_file(outside_file).expect("remove temporary outside secret file");
 }

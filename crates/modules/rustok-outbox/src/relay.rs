@@ -118,14 +118,14 @@ impl RelayConfig {
                     .to_string(),
             ));
         }
-        if self.backoff_base.subsec_nanos() % 1_000_000 != 0
-            || self.backoff_max.subsec_nanos() % 1_000_000 != 0
+        if !self.backoff_base.subsec_nanos().is_multiple_of(1_000_000)
+            || !self.backoff_max.subsec_nanos().is_multiple_of(1_000_000)
         {
             return Err(Error::Validation(
                 "outbox retry backoff must use whole milliseconds".into(),
             ));
         }
-        if self.claim_ttl.subsec_nanos() % 1_000_000 != 0 {
+        if !self.claim_ttl.subsec_nanos().is_multiple_of(1_000_000) {
             return Err(Error::Validation(
                 "outbox claim_ttl must use whole milliseconds".to_string(),
             ));
@@ -2299,7 +2299,7 @@ impl OutboxRelay {
         )
         .await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
-        let retry_count = model.retry_count.checked_add(1).unwrap_or(i32::MAX);
+        let retry_count = model.retry_count.saturating_add(1);
         let terminal = terminal || model.retry_count == i32::MAX;
         let moved_to_dlq = terminal || retry_count >= self.config.max_attempts;
         let status = if moved_to_dlq {
@@ -4173,16 +4173,18 @@ mod tests {
                 if let Some((local_required, checkpoint_enabled)) = self.topology {
                     // Simulate a misbehaving adapter which swallows a
                     // checkpoint error and nevertheless returns success.
-                    let _ = publish_primary_with_checkpoint(
-                        envelope.id,
-                        local_required,
-                        checkpoint_enabled,
-                        async {
-                            self.effects.fetch_add(1, Ordering::Relaxed);
-                            Ok(())
-                        },
-                    )
-                    .await;
+                    drop(
+                        publish_primary_with_checkpoint(
+                            envelope.id,
+                            local_required,
+                            checkpoint_enabled,
+                            async {
+                                self.effects.fetch_add(1, Ordering::Relaxed);
+                                Ok(())
+                            },
+                        )
+                        .await,
+                    );
                 }
                 Ok(())
             }
@@ -5389,7 +5391,7 @@ mod tests {
                 .filter(entity::Column::Id.eq(id))
                 .set(entity::ActiveModel {
                     status: Set(SysEventStatus::Dispatched),
-                    dispatched_at: Set(Some(renewed.claimed_at.clone().expect("claim timestamp"))),
+                    dispatched_at: Set(Some(renewed.claimed_at.expect("claim timestamp"))),
                     claimed_by: Set(None),
                     claimed_at: Set(None),
                     ..Default::default()

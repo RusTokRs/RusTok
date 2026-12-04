@@ -398,7 +398,7 @@ fn a_rejected_drop_does_not_destroy_drag_or_insertion_overlay() {
         Err(UiError::IllegalDrop(_))
     ));
     assert!(machine.state.drag.is_some());
-    assert_eq!(machine.state.overlays.insertion.is_some(), true);
+    assert!(machine.state.overlays.insertion.is_some());
     machine.dispatch(UiIntent::CancelDrag).expect("cancel");
     assert!(machine.state.drag.is_none());
 }

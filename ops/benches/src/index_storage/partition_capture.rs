@@ -354,8 +354,17 @@ fn publish_capture_descriptor(path: &Path, descriptor: &CaptureDescriptor) -> Re
         .with_context(|| format!("failed to sync temporary capture descriptor {temporary:?}"))?;
     let publish = fs::hard_link(&temporary, path)
         .with_context(|| format!("failed to publish capture descriptor to {path:?}"));
-    let _ = fs::remove_file(&temporary);
-    publish
+    let remove = fs::remove_file(&temporary)
+        .with_context(|| format!("failed to remove temporary capture descriptor {temporary:?}"));
+    match publish {
+        Ok(()) => remove,
+        Err(error) => match remove {
+            Ok(()) => Err(error),
+            Err(remove_error) => Err(error.context(format!(
+                "temporary capture descriptor cleanup also failed: {remove_error:#}"
+            ))),
+        },
+    }
 }
 
 fn temporary_path(path: &Path) -> PathBuf {

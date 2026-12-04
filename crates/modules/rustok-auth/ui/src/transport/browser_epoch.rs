@@ -33,22 +33,6 @@ fn epoch_matches(observed: Result<Epoch, AuthError>, expected: &Epoch) -> bool {
     observed.is_ok_and(|current| &current == expected)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn changed_removed_or_unreadable_epoch_refuses_queued_intent() {
-        let expected = Some("source:original".to_owned());
-        assert!(epoch_matches(Ok(expected.clone()), &expected));
-        assert!(!epoch_matches(Ok(Some("other:next".to_owned())), &expected));
-        assert!(!epoch_matches(Ok(None), &expected));
-        assert!(!epoch_matches(Err(AuthError::Network), &expected));
-        assert!(epoch_matches(Ok(None), &None));
-        assert!(!epoch_matches(Err(AuthError::Network), &None));
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn publish(source: &str, identity_change: bool) -> Result<Epoch, AuthError> {
     use leptos::wasm_bindgen::JsValue;
@@ -101,4 +85,20 @@ pub(crate) fn publish(source: &str, identity_change: bool) -> Result<Epoch, Auth
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn publish(_source: &str, _identity_change: bool) -> Result<Epoch, AuthError> {
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_removed_or_unreadable_epoch_refuses_queued_intent() {
+        let expected = Some("source:original".to_owned());
+        assert!(epoch_matches(Ok(expected.clone()), &expected));
+        assert!(!epoch_matches(Ok(Some("other:next".to_owned())), &expected));
+        assert!(!epoch_matches(Ok(None), &expected));
+        assert!(!epoch_matches(Err(AuthError::Network), &expected));
+        assert!(epoch_matches(Ok(None), &None));
+        assert!(!epoch_matches(Err(AuthError::Network), &None));
+    }
 }

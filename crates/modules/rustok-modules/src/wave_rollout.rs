@@ -234,8 +234,8 @@ impl WaveRolloutCoordinator {
         }
 
         // 1. Check predecessor exists for all mutated cohorts
-        for idx in 0..=failed_wave_index {
-            for assignment in &self.cohorts[idx].assignments {
+        for (idx, cohort) in self.cohorts.iter().enumerate().take(failed_wave_index + 1) {
+            for assignment in &cohort.assignments {
                 if assignment.predecessor_digest.is_none() {
                     return Err(WaveRolloutError::NoPredecessorAvailable(idx));
                 }
@@ -244,8 +244,8 @@ impl WaveRolloutCoordinator {
 
         // 2. Revert mutated cohorts (0..=failed_wave_index)
         let reverted_count = failed_wave_index + 1;
-        for idx in 0..=failed_wave_index {
-            for assignment in &mut self.cohorts[idx].assignments {
+        for cohort in self.cohorts.iter_mut().take(failed_wave_index + 1) {
+            for assignment in &mut cohort.assignments {
                 assignment.phase = WaveAssignmentPhase::RolledBack;
             }
         }

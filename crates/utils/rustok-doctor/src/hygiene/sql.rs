@@ -135,10 +135,9 @@ pub(super) fn check(
         if let Some(found) = format_call
             .find_at(syntax, call.end())
             .filter(|found| found.start() == call.end())
+            && dynamic_format(code, syntax, found.end() - 1)
         {
-            if dynamic_format(code, syntax, found.end() - 1) {
-                return true;
-            }
+            return true;
         }
         if let Some(argument) = re!(r"^([A-Za-z_]\w*)\s*,?\s*\)").captures(&syntax[call.end()..]) {
             for scope in bindings.values().rev() {

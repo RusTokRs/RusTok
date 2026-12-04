@@ -190,7 +190,7 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
     );
     let consumer = rustok_outbox::OutboxConsumer::new(db.clone());
     consumer
-        .register_required_event_types("integrity.consumer", &[before.event_type.clone()])
+        .register_required_event_types("integrity.consumer", std::slice::from_ref(&before.event_type))
         .await?;
     let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default()));
     assert_eq!(relay.process_pending_once(None).await?, 1);
@@ -318,7 +318,7 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
 }
 
 async fn assert_durable_event_retention_policy(db: &DatabaseConnection) -> TestResult<()> {
-    let event = seed_event(db).await?;
+    seed_event(db).await?;
     let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default()));
     assert_eq!(relay.process_pending_once(None).await?, 1);
     assert!(
@@ -1012,10 +1012,10 @@ async fn assert_receipt_admission_clock_fence(db: &DatabaseConnection) -> TestRe
     let event = seed_event(db).await?;
     let consumer = rustok_outbox::OutboxConsumer::new(db.clone());
     consumer
-        .register_required_event_types("clock-ack", &[event.event_type.clone()])
+        .register_required_event_types("clock-ack", std::slice::from_ref(&event.event_type))
         .await?;
     consumer
-        .register_required_event_types("clock-retire", &[event.event_type.clone()])
+        .register_required_event_types("clock-retire", std::slice::from_ref(&event.event_type))
         .await?;
     consumer
         .acknowledge_existing("clock-retire", event.id)
@@ -1305,7 +1305,7 @@ async fn postgres_consumer_receipt_integrity_fences_direct_registry_and_receipt_
     let consumer = OutboxConsumer::new(db.clone());
     let key = "consumer.database-guard";
     consumer
-        .register_required_event_types(key, &[event.event_type.clone()])
+        .register_required_event_types(key, std::slice::from_ref(&event.event_type))
         .await?;
 
     assert!(
@@ -2423,7 +2423,7 @@ async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult
     let consumer = OutboxConsumer::new(db.clone());
     let key = "consumer.raw-relation";
     consumer
-        .register_required_event_types(key, &[event.event_type.clone()])
+        .register_required_event_types(key, std::slice::from_ref(&event.event_type))
         .await?;
     let ack = format!(
         "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) VALUES ('{}', '{key}', '{}', clock_timestamp())",
@@ -2535,7 +2535,7 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
     let consumer = OutboxConsumer::new(db.clone());
     let key = "consumer.table-fence";
     consumer
-        .register_required_event_types(key, &[event.event_type.clone()])
+        .register_required_event_types(key, std::slice::from_ref(&event.event_type))
         .await?;
     let lease = match idempotency::admit(
         &db,

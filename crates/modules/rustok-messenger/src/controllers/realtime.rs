@@ -115,10 +115,10 @@ impl MessengerRoomHub {
     pub fn broadcast(&self, tenant_id: Uuid, conversation_id: Uuid, msg: MessengerServerMessage) {
         let key = (tenant_id, conversation_id);
         let read_guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(sender) = read_guard.get(&key) {
-            if let Err(err) = sender.send(msg) {
-                tracing::trace!(%tenant_id, %conversation_id, "no active listeners for broadcast: {err}");
-            }
+        if let Some(sender) = read_guard.get(&key)
+            && let Err(err) = sender.send(msg)
+        {
+            tracing::trace!(%tenant_id, %conversation_id, "no active listeners for broadcast: {err}");
         }
     }
 }

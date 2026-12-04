@@ -430,6 +430,7 @@ mod tests {
                 name: Some("Admin".to_string()),
                 role: rustok_core::UserRole::Admin,
                 status: rustok_core::UserStatus::Active,
+                email_verification_required: false,
                 permissions: Vec::new(),
             },
         };

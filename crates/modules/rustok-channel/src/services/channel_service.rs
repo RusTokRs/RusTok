@@ -1098,14 +1098,13 @@ impl ChannelService {
             }
         };
 
-        if input.is_active {
-            if let Err(error) = self
+        if input.is_active
+            && let Err(error) = self
                 .replace_active_policy_set_in_tx(&txn, inserted.tenant_id, inserted.id)
                 .await
-            {
-                txn.rollback().await?;
-                return Err(error);
-            }
+        {
+            txn.rollback().await?;
+            return Err(error);
         }
 
         txn.commit().await?;

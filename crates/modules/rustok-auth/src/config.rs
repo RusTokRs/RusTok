@@ -687,11 +687,11 @@ impl JwtKeyringPublisher {
     /// Permanently close this publisher on host shutdown or supervisor cancellation.
     /// A delayed grant or publication must never reopen the stopped runtime.
     pub fn revoke_lease(&self) {
-        if let JwtKeySource::Live(current) = &self.config.key_state {
-            if let Ok(mut guard) = current.write() {
-                guard.lease_until = None;
-                guard.shutdown_fenced = true;
-            }
+        if let JwtKeySource::Live(current) = &self.config.key_state
+            && let Ok(mut guard) = current.write()
+        {
+            guard.lease_until = None;
+            guard.shutdown_fenced = true;
         }
     }
 

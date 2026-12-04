@@ -123,8 +123,8 @@ pub fn Switch(
                     value=resolved_value.clone()
                     disabled=disabled
                     required=required
-                    prop:checked=move || is_checked()
-                    checked=move || is_checked()
+                    prop:checked=is_checked
+                    checked=is_checked
                     // `sr-only` is the whole hiding contract: position, clip and
                     // size come from the utility, so no inline style (which the
                     // host CSP blocks through `style-src-attr 'none'`) is needed.

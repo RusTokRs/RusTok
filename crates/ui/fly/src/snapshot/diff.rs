@@ -60,7 +60,7 @@ fn page_map(document: &ProjectDocument) -> OrderedEntries {
 
 fn component_map(document: &ProjectDocument) -> BTreeMap<String, Vec<Value>> {
     let mut components = BTreeMap::<String, Vec<Value>>::new();
-    visit_project_components(&document.project(), |component, visit| {
+    visit_project_components(document.project(), |component, visit| {
         let key = component
             .id()
             .map(ToString::to_string)

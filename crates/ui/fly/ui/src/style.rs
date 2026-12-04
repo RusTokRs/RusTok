@@ -616,8 +616,7 @@ mod tests {
                     value: second.into(),
                 },
             ])
-            .err()
-            .expect("duplicate operation");
+            .expect_err("duplicate operation");
             assert_eq!(errors.len(), 1);
             assert_eq!(errors[0].property, "width");
         }

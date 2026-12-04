@@ -275,7 +275,7 @@ mod tests {
                 "INSERT OR REPLACE INTO rbac_identity_witnesses (oid, kind, id) VALUES (1, 'users', '{}')",
                 C.replace('-', "")
             ),
-            format!("INSERT OR IGNORE INTO users VALUES ('not-a-uuid', 'invalid')"),
+            "INSERT OR IGNORE INTO users VALUES ('not-a-uuid', 'invalid')".to_owned(),
         ] {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
         }

@@ -1912,7 +1912,6 @@ pub fn FlyEditorWorkspace(
     csp_nonce: Option<String>,
 ) -> impl IntoView {
     let on_intent = on_intent.map(|callback| {
-        let intent_context = intent_context;
         Callback::new(move |envelope: BrowserIntentEnvelope| {
             let envelope = if let Some(context) = intent_context.as_ref() {
                 bind_workspace_intent_context(envelope, context.get_untracked())

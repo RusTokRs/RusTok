@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use sea_orm::{
-    AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
+    AccessMode, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, IsolationLevel,
+    PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use uuid::Uuid;
 

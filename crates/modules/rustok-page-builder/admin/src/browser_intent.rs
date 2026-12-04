@@ -58,13 +58,13 @@ pub fn dispatch_browser_intent(
     envelope: BrowserIntentEnvelope,
 ) -> Result<BrowserIntentDispatchResult, BrowserIntentDispatchError> {
     let envelope = envelope.normalized()?;
-    if let Some(request_page_id) = envelope.page_id.as_deref() {
-        if request_page_id != controller.page_id() {
-            return Err(BrowserIntentDispatchError::PageScopeConflict {
-                expected: controller.page_id().to_string(),
-                actual: request_page_id.to_string(),
-            });
-        }
+    if let Some(request_page_id) = envelope.page_id.as_deref()
+        && request_page_id != controller.page_id()
+    {
+        return Err(BrowserIntentDispatchError::PageScopeConflict {
+            expected: controller.page_id().to_string(),
+            actual: request_page_id.to_string(),
+        });
     }
     validate_revision(controller, &envelope)?;
     let mutating = is_mutating_intent(&envelope);
@@ -88,10 +88,10 @@ pub fn dispatch_browser_intent(
         // the full document for the consumer's current response contract.
         result(controller, effects, mutating)
     })();
-    if dispatched.is_err() {
-        if let Some(snapshot) = snapshot {
-            *controller = snapshot;
-        }
+    if dispatched.is_err()
+        && let Some(snapshot) = snapshot
+    {
+        *controller = snapshot;
     }
     dispatched
 }

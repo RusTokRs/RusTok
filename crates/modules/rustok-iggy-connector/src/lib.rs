@@ -267,21 +267,16 @@ impl std::fmt::Debug for ExternalConnectorConfig {
 }
 
 /// Durability requested for Iggy topic messages and explicit consumer offsets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TopicDurability {
     /// Quorum commit without an additional stable-storage barrier.
     Replicated,
     /// Quorum commit backed by recoverable stable-storage copies.
+    // An Outbox primary checkpoint is only safe when the broker's
+    // successful produce acknowledgement has a stable-storage barrier.
+    #[default]
     Persisted,
-}
-
-impl Default for TopicDurability {
-    fn default() -> Self {
-        // An Outbox primary checkpoint is only safe when the broker's
-        // successful produce acknowledgement has a stable-storage barrier.
-        Self::Persisted
-    }
 }
 
 /// Effective retention and durability policy for one Iggy topic.
@@ -289,7 +284,7 @@ impl Default for TopicDurability {
 /// Missing expiry means never expire; missing size means unlimited. Durability
 /// defaults to persisted because Outbox publication and consumer offsets must
 /// survive broker restarts before they are treated as confirmed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopicTopologyOptions {
     #[serde(default)]
     pub message_expiry_micros: Option<u64>,
@@ -299,17 +294,6 @@ pub struct TopicTopologyOptions {
     pub durability: TopicDurability,
     #[serde(default)]
     pub consumer_offset_durability: TopicDurability,
-}
-
-impl Default for TopicTopologyOptions {
-    fn default() -> Self {
-        Self {
-            message_expiry_micros: None,
-            max_topic_size_bytes: None,
-            durability: TopicDurability::default(),
-            consumer_offset_durability: TopicDurability::default(),
-        }
-    }
 }
 
 impl TopicTopologyOptions {
@@ -1114,22 +1098,20 @@ impl ExternalConnector {
             .await
             .map_err(|error| ConnectorError::Topology(error.to_string()))?
             .is_none()
-        {
-            if let Err(create_error) = client
+            && let Err(create_error) = client
                 .create_stream(stream, &StreamCreateOptions::default())
                 .await
+        {
+            // Another application replica may have created the stream
+            // after our read. Treat that race as success only when the
+            // resource can now be observed.
+            if client
+                .get_stream(&stream_id)
+                .await
+                .map_err(|error| ConnectorError::Topology(error.to_string()))?
+                .is_none()
             {
-                // Another application replica may have created the stream
-                // after our read. Treat that race as success only when the
-                // resource can now be observed.
-                if client
-                    .get_stream(&stream_id)
-                    .await
-                    .map_err(|error| ConnectorError::Topology(error.to_string()))?
-                    .is_none()
-                {
-                    return Err(ConnectorError::Topology(create_error.to_string()));
-                }
+                return Err(ConnectorError::Topology(create_error.to_string()));
             }
         }
         Ok(stream_id)
@@ -1169,11 +1151,11 @@ impl ExternalConnector {
         {
             let create_options = TopicCreateOptions {
                 partitions_count: Some(partitions),
-                message_expiry: Some(expected_message_expiry.clone()),
-                max_topic_size: Some(expected_max_topic_size.clone()),
+                message_expiry: Some(expected_message_expiry),
+                max_topic_size: Some(expected_max_topic_size),
                 replication_factor: Some(u32::from(replication_factor)),
-                durability: expected_durability.clone(),
-                consumer_offset_durability: expected_offset_durability.clone(),
+                durability: expected_durability,
+                consumer_offset_durability: expected_offset_durability,
                 ..TopicCreateOptions::default()
             };
             if let Err(create_error) = client.create_topic(stream_id, topic, &create_options).await
@@ -1218,8 +1200,8 @@ impl ExternalConnector {
             || resolved.max_topic_size != expected_max_topic_size
         {
             let update_options = TopicUpdateOptions {
-                message_expiry: Some(expected_message_expiry.clone()),
-                max_topic_size: Some(expected_max_topic_size.clone()),
+                message_expiry: Some(expected_message_expiry),
+                max_topic_size: Some(expected_max_topic_size),
                 ..TopicUpdateOptions::default()
             };
             client

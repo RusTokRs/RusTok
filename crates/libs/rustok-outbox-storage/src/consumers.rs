@@ -1283,7 +1283,7 @@ mod tests {
             ("consumer.future", "2099-01-01T00:00:00+00:00"),
         ] {
             consumer
-                .register_required_event_types(key, &[event.event_type.clone()])
+                .register_required_event_types(key, std::slice::from_ref(&event.event_type))
                 .await
                 .unwrap();
             // The legacy SQL guard validates identity, not acknowledgement time.
@@ -1320,7 +1320,7 @@ mod tests {
             .unwrap();
         let key = "consumer.sql-time";
         consumer
-            .register_required_event_types(key, &[event.event_type.clone()])
+            .register_required_event_types(key, std::slice::from_ref(&event.event_type))
             .await
             .unwrap();
         let insert = |timestamp: &str| {
@@ -1360,7 +1360,7 @@ mod tests {
             EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
         let key = "consumer.effect";
         consumer
-            .register_required_event_types(key, &[envelope.event_type.clone()])
+            .register_required_event_types(key, std::slice::from_ref(&envelope.event_type))
             .await
             .unwrap();
         OutboxTransport::new(db.clone())
@@ -1572,7 +1572,7 @@ mod tests {
         let envelope =
             EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
         consumer
-            .register_required_event_types(key, &[envelope.event_type.clone()])
+            .register_required_event_types(key, std::slice::from_ref(&envelope.event_type))
             .await
             .expect("register");
         OutboxTransport::new(db.clone())
@@ -1627,7 +1627,10 @@ mod tests {
         );
         let consumer = OutboxConsumer::new(db.clone());
         consumer
-            .register_required_event_types("consumer.receipt-guard", &[envelope.event_type.clone()])
+            .register_required_event_types(
+                "consumer.receipt-guard",
+                std::slice::from_ref(&envelope.event_type),
+            )
             .await
             .expect("register");
         assert!(
@@ -1828,7 +1831,10 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let event = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
         consumer
-            .register_required_event_types("consumer.source", &[event.event_type.clone()])
+            .register_required_event_types(
+                "consumer.source",
+                std::slice::from_ref(&event.event_type),
+            )
             .await
             .unwrap();
         OutboxTransport::new(db.clone())

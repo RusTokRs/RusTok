@@ -383,9 +383,7 @@ fn validate_operation_receipt_input(
     // response field. Malformed lookalikes must not be replayed as completed saves.
     if response.get("prepared_save").is_some()
         && (response.get("prepared_save").and_then(Value::as_bool) != Some(true)
-            || response
-                .as_object()
-                .map_or(true, |object| object.len() != 1))
+            || response.as_object().is_none_or(|object| object.len() != 1))
     {
         return Err(SsrDraftSessionError::Serialization(
             "invalid prepared-save receipt marker".to_string(),
@@ -954,12 +952,11 @@ impl SsrDraftSessionStore for InMemorySsrDraftSessionStore {
             request_hash,
             &response,
         )?;
-        if completion.is_none() {
-            if let Some(response) =
+        if completion.is_none()
+            && let Some(response) =
                 check_operation_receipt_hash(&entry.operation_receipts, operation_id, request_hash)?
-            {
-                return Ok(SsrDraftOperationCommit::Replayed(response));
-            }
+        {
+            return Ok(SsrDraftOperationCommit::Replayed(response));
         }
         if entry.generation != expected_generation {
             return Err(SsrDraftSessionError::GenerationConflict {
@@ -1691,12 +1688,10 @@ impl FileSsrDraftSessionStore {
         let target_path = partition.join(&file_name);
         let is_new_record = !target_path.is_file();
         let write_record = || {
-            if is_new_record {
-                if let Some(owner) = record.owner.as_ref() {
-                    // The owner lock covers the capacity scan, candidate
-                    // revalidation/eviction and this write as one operation.
-                    self.enforce_owner_cap_under_lock(&partition, owner, &record.token)?;
-                }
+            if is_new_record && let Some(owner) = record.owner.as_ref() {
+                // The owner lock covers the capacity scan, candidate
+                // revalidation/eviction and this write as one operation.
+                self.enforce_owner_cap_under_lock(&partition, owner, &record.token)?;
             }
             atomic_write_file(&target_path, &json_bytes)
                 .map_err(|error| SsrDraftSessionError::Io(error.to_string()))?;
@@ -2249,14 +2244,14 @@ impl SsrDraftSessionStore for FileSsrDraftSessionStore {
                 request_hash,
                 &response,
             )?;
-            if completion.is_none() {
-                if let Some(replayed) = check_operation_receipt_hash(
+            if completion.is_none()
+                && let Some(replayed) = check_operation_receipt_hash(
                     &record.operation_receipts,
                     operation_id,
                     request_hash,
-                )? {
-                    return Ok(SsrDraftOperationCommit::Replayed(replayed));
-                }
+                )?
+            {
+                return Ok(SsrDraftOperationCommit::Replayed(replayed));
             }
             if record.generation != expected_generation {
                 return Err(SsrDraftSessionError::GenerationConflict {
@@ -3314,14 +3309,14 @@ impl SsrDraftSessionStore for DurableSsrDraftSessionStore {
             request_hash,
             &response,
         )?;
-        if completion.is_none() {
-            if let Some(replayed) = check_operation_receipt_hash(
+        if completion.is_none()
+            && let Some(replayed) = check_operation_receipt_hash(
                 &expected_record.operation_receipts,
                 operation_id,
                 request_hash,
-            )? {
-                return Ok(SsrDraftOperationCommit::Replayed(replayed));
-            }
+            )?
+        {
+            return Ok(SsrDraftOperationCommit::Replayed(replayed));
         }
         if expected_record.generation != expected_generation {
             return Err(SsrDraftSessionError::GenerationConflict {

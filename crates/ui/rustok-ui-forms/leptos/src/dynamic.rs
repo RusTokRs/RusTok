@@ -104,7 +104,7 @@ fn DynamicFieldControl(
     let required = field.constraints.required;
     let placeholder = field.placeholder.clone().unwrap_or_default();
 
-    let control = match &field.kind {
+    match &field.kind {
         FieldKind::Password => view! {
             <FormPasswordInput
                 value=value_sig
@@ -403,9 +403,7 @@ fn DynamicFieldControl(
             }
             .into_any()
         }
-    };
-
-    control
+    }
 }
 
 /// Dynamic form component that renders an entire interactive form from a [`FormSchema`].

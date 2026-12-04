@@ -1,5 +1,20 @@
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "wasm-client"),
+    feature = "dioxus-web",
+    test
+))]
 use crate::editor::CanvasComponentGeometry;
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "wasm-client"),
+    feature = "dioxus-web",
+    test
+))]
 use fly_ui::KeyStroke;
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "wasm-client"),
+    feature = "dioxus-web",
+    test
+))]
 use fly_web::{BrowserPoint, FLY_IFRAME_PROTOCOL, MAX_IFRAME_MESSAGE_BYTES, PointerSample};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +25,11 @@ pub struct CanvasResourceLimit {
     pub observed: usize,
 }
 
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "wasm-client"),
+    feature = "dioxus-web",
+    test
+))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CanvasBridgeMessage {
@@ -48,6 +68,11 @@ pub enum CanvasBridgeMessage {
     Teardown,
 }
 
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "wasm-client"),
+    feature = "dioxus-web",
+    test
+))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CanvasBridgeEnvelope {
     pub protocol: String,
@@ -56,6 +81,11 @@ pub struct CanvasBridgeEnvelope {
     pub message: CanvasBridgeMessage,
 }
 
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "wasm-client"),
+    feature = "dioxus-web",
+    test
+))]
 impl CanvasBridgeEnvelope {
     pub fn is_accepted(&self, expected_instance_id: &str, last_sequence: Option<u64>) -> bool {
         self.protocol == FLY_IFRAME_PROTOCOL
@@ -67,6 +97,11 @@ impl CanvasBridgeEnvelope {
     }
 }
 
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "wasm-client"),
+    feature = "dioxus-web",
+    test
+))]
 pub fn decode_canvas_message(
     payload: &str,
     expected_instance_id: &str,

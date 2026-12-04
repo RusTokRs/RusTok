@@ -1564,7 +1564,6 @@ mod tests {
 
 #[cfg(test)]
 mod project_access_tests {
-    use super::*;
     use crate::GrapesJsCodec;
     use serde_json::json;
 

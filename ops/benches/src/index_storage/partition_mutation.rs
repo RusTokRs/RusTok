@@ -242,7 +242,11 @@ pub async fn capture_partition_mutation_evidence(
             runs
         }
         Err(error) => {
-            let _ = release_result;
+            if let Err(release_error) = release_result {
+                return Err(error.context(format!(
+                    "partition mutation evidence capture failed and releasing lock also failed: {release_error:#}"
+                )));
+            }
             return Err(error);
         }
     };
@@ -954,7 +958,11 @@ async fn validate_mutation_side(
             u64::try_from(rows.len()).context("mutation affected-row count exceeds u64")
         }
         Err(error) => {
-            let _ = cleanup;
+            if let Err(cleanup_error) = cleanup {
+                return Err(error.context(format!(
+                    "mutation sample failed and savepoint rollback also failed: {cleanup_error:#}"
+                )));
+            }
             Err(error)
         }
     }
@@ -984,7 +992,11 @@ async fn explain_mutation_sample(
             row.context("partition mutation EXPLAIN returned no row")?
         }
         Err(error) => {
-            let _ = cleanup;
+            if let Err(cleanup_error) = cleanup {
+                return Err(error.context(format!(
+                    "mutation EXPLAIN failed and savepoint rollback also failed: {cleanup_error:#}"
+                )));
+            }
             return Err(error);
         }
     };
@@ -1273,8 +1285,18 @@ fn publish_mutation_artifact(path: &Path, runs: &[PartitionMutationRunEvidence])
     })?;
     let publish = fs::hard_link(&temporary, path)
         .with_context(|| format!("failed to publish mutation evidence to {path:?}"));
-    let _ = fs::remove_file(&temporary);
-    publish
+    let remove = fs::remove_file(&temporary).with_context(|| {
+        format!("failed to remove temporary mutation evidence file {temporary:?}")
+    });
+    match publish {
+        Ok(()) => remove,
+        Err(error) => match remove {
+            Ok(()) => Err(error),
+            Err(remove_error) => Err(error.context(format!(
+                "temporary mutation evidence cleanup also failed: {remove_error:#}"
+            ))),
+        },
+    }
 }
 
 fn temporary_path(path: &Path) -> PathBuf {
@@ -1304,13 +1326,7 @@ fn canonical_json(value: &JsonValue) -> JsonValue {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(out, "{:02x}", byte);
-    }
-    out
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn is_lower_hex(value: &str, length: usize) -> bool {

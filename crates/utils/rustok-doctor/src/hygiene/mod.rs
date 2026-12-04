@@ -373,15 +373,16 @@ fn transactional_publications(syntax: &str) -> Vec<usize> {
             });
             continue;
         }
-        if captures.name("transaction").is_some() {
-            if let Some(scope) = pending.as_mut().or_else(|| functions.last_mut()) {
-                scope.transaction = true;
-            }
+        if captures.name("transaction").is_some()
+            && let Some(scope) = pending.as_mut().or_else(|| functions.last_mut())
+        {
+            scope.transaction = true;
         }
-        if captures.name("publish").is_some() && pending.is_none() {
-            if let Some(scope) = functions.last_mut() {
-                scope.publications.push(token.start());
-            }
+        if captures.name("publish").is_some()
+            && pending.is_none()
+            && let Some(scope) = functions.last_mut()
+        {
+            scope.publications.push(token.start());
         }
         if let Some(end) = closing(delimiter) {
             if delimiter == b'{'
@@ -393,17 +394,11 @@ fn transactional_publications(syntax: &str) -> Vec<usize> {
                 functions.push(pending.take().expect("pending scope exists"));
             }
             closings.push(end);
-        } else if closings.last() == Some(&delimiter) {
-            closings.pop();
-            if functions
-                .last()
-                .is_some_and(|scope| scope.depth == closings.len())
+        } else if closings.pop_if(|closing| *closing == delimiter).is_some() {
+            if let Some(scope) = functions.pop_if(|scope| scope.depth == closings.len())
+                && scope.transaction
             {
-                // INVARIANT: functions.last() is verified Some in the condition above.
-                let scope = functions.pop().expect("function exists");
-                if scope.transaction {
-                    publications.extend(scope.publications);
-                }
+                publications.extend(scope.publications);
             }
         } else if delimiter == b';'
             && pending
@@ -785,24 +780,25 @@ pub fn scan_crate_source(
                 pending_thiserror = false;
             }
         }
-        if thiserror_depth.is_some() && !test_context {
-            if re!(r"\bsource\s*:\s*(?:String|&str|Box<str>)\b").is_match(code_part) {
-                let has_source_false = code_part.contains("#[source(false)]")
-                    || scan.lines[..index]
-                        .iter()
-                        .rev()
-                        .take(3)
-                        .any(|prev| prev.syntax.contains("#[source(false)]"));
-                if !has_source_false {
-                    scan.add(
-                        line_number,
-                        THISERROR_SOURCE_FIELD_COLLISION,
-                        "Colliding thiserror Source Field",
-                        Severity::High,
-                        "Field named 'source' with a String type inside a #[derive(thiserror::Error)] type. thiserror treats 'source' as the error cause (std::error::Error::source), causing E0599 compilation error.",
-                        "Rename field to 'message', 'details', or annotate it with #[source(false)].",
-                    );
-                }
+        if thiserror_depth.is_some()
+            && !test_context
+            && re!(r"\bsource\s*:\s*(?:String|&str|Box<str>)\b").is_match(code_part)
+        {
+            let has_source_false = code_part.contains("#[source(false)]")
+                || scan.lines[..index]
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .any(|prev| prev.syntax.contains("#[source(false)]"));
+            if !has_source_false {
+                scan.add(
+                    line_number,
+                    THISERROR_SOURCE_FIELD_COLLISION,
+                    "Colliding thiserror Source Field",
+                    Severity::High,
+                    "Field named 'source' with a String type inside a #[derive(thiserror::Error)] type. thiserror treats 'source' as the error cause (std::error::Error::source), causing E0599 compilation error.",
+                    "Rename field to 'message', 'details', or annotate it with #[source(false)].",
+                );
             }
         }
 
@@ -923,13 +919,11 @@ pub fn scan_crate_source(
             }
             if let Some(captures) =
                 re!(r"^(?:std::mem::)?drop\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;").captures(code_part)
-            {
-                if guards
+                && guards
                     .get(&captures[1])
                     .is_some_and(|guard| guard.1 == depth)
-                {
-                    guards.remove(&captures[1]);
-                }
+            {
+                guards.remove(&captures[1]);
             }
             if re!(r"\.await\b").is_match(code_part) {
                 let active: Vec<_> = guards
@@ -1106,13 +1100,14 @@ fn check_rules(
                 .collect::<Vec<_>>()
                 .join("\n");
             if let Some(capture) = re!(r"\b(?:transaction|txn|tx)\s*\.\s*(rollback|commit)\s*\(\s*\)\s*\.\s*await\s*\.\s*ok\s*\(\s*\)")
-                .captures(&window).filter(|capture| capture.get(0).is_some_and(|found| found.start() < syntax.len())) {
-                if !continuation_of_discarded {
+                .captures(&window)
+                .filter(|capture| capture.get(0).is_some_and(|found| found.start() < syntax.len()))
+                && !continuation_of_discarded
+            {
                 let operation = &capture[1];
                 scan.add(number, TXN_ROLLBACK_SWALLOW, "Transaction Error Converted to Option", Severity::Critical,
                     format!("{operation} error is converted to Option. Check whether the failure is observable and affects recovery."),
                     "Handle the finalization error while preserving the primary error and recovery contract.");
-                }
             }
         }
         if syntax.contains("serde_json") {
@@ -1261,32 +1256,32 @@ fn check_rules(
             }
         }
 
-        if !test_context && !scan.build_file {
-            if let Some(captures) =
+        if !test_context
+            && !scan.build_file
+            && let Some(captures) =
                 re!(r"\bif\s+(?:!\s*)?([a-zA-Z_]\w*)\.(?:is_some|is_ok)\s*\(\s*\)").captures(text)
-            {
-                let var = &captures[1];
-                let window = scan.lines[index..index.saturating_add(6).min(scan.lines.len())]
-                    .iter()
-                    .map(|l| l.syntax.trim())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let unwrap_pattern = format!("{var}.unwrap()");
-                let expect_prefix = format!("{var}.expect(");
-                if window.contains(&unwrap_pattern) || window.contains(&expect_prefix) {
-                    scan.add(
-                        number,
-                        CHECK_THEN_UNWRAP,
-                        "Check-Then-Unwrap Anti-Pattern",
-                        Severity::High,
-                        format!(
-                            "Check-then-unwrap pattern on '{var}'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."
-                        ),
-                        format!(
-                            "Use idiomatic pattern matching 'if let Some(val) = {var}' or 'if let Ok(val) = {var}'."
-                        ),
-                    );
-                }
+        {
+            let var = &captures[1];
+            let window = scan.lines[index..index.saturating_add(6).min(scan.lines.len())]
+                .iter()
+                .map(|l| l.syntax.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let unwrap_pattern = format!("{var}.unwrap()");
+            let expect_prefix = format!("{var}.expect(");
+            if window.contains(&unwrap_pattern) || window.contains(&expect_prefix) {
+                scan.add(
+                    number,
+                    CHECK_THEN_UNWRAP,
+                    "Check-Then-Unwrap Anti-Pattern",
+                    Severity::High,
+                    format!(
+                        "Check-then-unwrap pattern on '{var}'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."
+                    ),
+                    format!(
+                        "Use idiomatic pattern matching 'if let Some(val) = {var}' or 'if let Ok(val) = {var}'."
+                    ),
+                );
             }
         }
 
@@ -1341,12 +1336,11 @@ fn check_rules(
                 && !static_item
                 && !(text.contains("Regex::new")
                     && (text.contains("static") || text.contains("const")))
+                && !scan.has_invariant(index, text)
             {
-                if !scan.has_invariant(index, text) {
-                    scan.add(number, ZERO_PANIC_PROD, "Zero Production Panics", Severity::High,
-                        "Calling .expect() or .unwrap() in production path. Return typed DomainError / PortError.",
-                        "Use '?' operator with .map_err(DomainError::from) or return Result.");
-                }
+                scan.add(number, ZERO_PANIC_PROD, "Zero Production Panics", Severity::High,
+                    "Calling .expect() or .unwrap() in production path. Return typed DomainError / PortError.",
+                    "Use '?' operator with .map_err(DomainError::from) or return Result.");
             }
             if re!(r"\.unwrap_err\s*\(").is_match(text) {
                 scan.add(
@@ -1368,17 +1362,15 @@ fn check_rules(
                     "return Err(DomainError::from(...));",
                 );
             }
-            if re!(r"\bunreachable!\s*\(").is_match(text) {
-                if !scan.has_invariant(index, text) {
-                    scan.add(
-                        number,
-                        ZERO_PANIC_PROD,
-                        "Zero Production Panics",
-                        Severity::High,
-                        "Calling unreachable!(...) in production path. Document invariant or handle branch defensively.",
-                        "Use '// INVARIANT:' or return an error/fallback value.",
-                    );
-                }
+            if re!(r"\bunreachable!\s*\(").is_match(text) && !scan.has_invariant(index, text) {
+                scan.add(
+                    number,
+                    ZERO_PANIC_PROD,
+                    "Zero Production Panics",
+                    Severity::High,
+                    "Calling unreachable!(...) in production path. Document invariant or handle branch defensively.",
+                    "Use '// INVARIANT:' or return an error/fallback value.",
+                );
             }
         }
 

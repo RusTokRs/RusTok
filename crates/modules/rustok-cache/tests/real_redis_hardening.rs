@@ -155,7 +155,11 @@ async fn durable_invalidation_reaches_a_ready_redis_subscriber() {
             .consume_subscription_with_ready(
                 &subscribe_channel,
                 move || async move {
-                    drop(ready_tx.send(()));
+                    if ready_tx.send(()).is_err() {
+                        tracing::debug!(
+                            "real redis hardening ready receiver dropped before signal"
+                        );
+                    }
                 },
                 move |message| {
                     let message_tx = Arc::clone(&message_tx);

@@ -15014,7 +15014,6 @@ name = "rustok-cache-admin"
 version = "0.1.0"
 dependencies = [
  "leptos",
- "leptos-ui-routing",
  "leptos_axum",
  "leptos_router",
  "rustok-api",
@@ -18510,52 +18509,26 @@ dependencies = [
 name = "rustok-security-admin"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "leptos",
- "leptos-ui-routing",
  "leptos_axum",
- "leptos_router",
- "rustok-api",
- "rustok-auth-ui",
  "rustok-core",
- "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
  "rustok-security",
- "rustok-ui-core",
  "rustok-ui-i18n",
- "rustok-ui-leptos",
- "rustok-ui-transport",
  "serde",
- "serde_json",
- "thiserror 2.0.21",
  "tracing",
- "uuid",
 ]
 
 [[package]]
 name = "rustok-security-storefront"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "leptos",
- "leptos-ui-routing",
  "leptos_axum",
- "leptos_router",
- "rustok-api",
- "rustok-auth-ui",
  "rustok-core",
- "rustok-graphql",
  "rustok-security",
- "rustok-ui-core",
  "rustok-ui-i18n",
- "rustok-ui-leptos",
- "rustok-ui-transport",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
- "uuid",
 ]
 
 [[package]]

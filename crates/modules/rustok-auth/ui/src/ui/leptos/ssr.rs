@@ -27,10 +27,10 @@ fn credential_from_headers(
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let credential = inspect_refresh_cookie_headers(values).ok().flatten()?;
-    if let SnapshotTenant::RequestScoped { slug, id } = scope {
-        if slug != credential.tenant() || !crate::core::canonical_session_id(id) {
-            return None;
-        }
+    if let SnapshotTenant::RequestScoped { slug, id } = scope
+        && (slug != credential.tenant() || !crate::core::canonical_session_id(id))
+    {
+        return None;
     }
     Some(credential)
 }
@@ -272,7 +272,7 @@ mod tests {
                 .headers()
                 .get_all(header::SET_COOKIE)
                 .iter()
-                .last()
+                .next_back()
                 .unwrap()
                 .is_sensitive()
         );

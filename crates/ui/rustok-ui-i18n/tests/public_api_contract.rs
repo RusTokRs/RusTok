@@ -101,7 +101,7 @@ fn checked_arguments_preserve_source_integer_precision_and_fail_atomically() {
     )
     .unwrap();
     assert!(
-        matches!(args.get("count"), Some(FluentValue::Number(n)) if n.value == 9_007_199_254_740_992.0)
+        matches!(args.get("count"), Some(FluentValue::Number(n)) if n.value.to_bits() == 9_007_199_254_740_992.0_f64.to_bits())
     );
     assert_eq!(args.get("name"), Some(&FluentValue::from("Ada")));
     assert!(matches!(

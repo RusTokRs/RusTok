@@ -52,10 +52,10 @@ pub fn Button(
             aria-busy=move || loading.get()
             aria-label=aria_label
             on:click=move |_| {
-                if !is_disabled() {
-                    if let Some(ref handler) = on_click {
-                        handler();
-                    }
+                if !is_disabled()
+                    && let Some(ref handler) = on_click
+                {
+                    handler();
                 }
             }
         >

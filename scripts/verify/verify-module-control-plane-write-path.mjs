@@ -55,7 +55,7 @@ const ownerContractsPath = path.join(
 );
 const lifecycleOwnerPath = path.join(
   root,
-  "crates/modules/rustok-modules/src/installation.rs",
+  "crates/modules/rustok-modules/src/installation",
 );
 const transitionOwnerPath = path.join(
   root,
@@ -315,7 +315,7 @@ const ownerBoundaries = [
       /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:module_operations|tenant_modules)\b/i,
   },
   {
-    path: "crates/modules/rustok-modules/src/installation.rs",
+    path: "crates/modules/rustok-modules/src/installation",
     pattern:
       /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+module_artifact_[a-z_]+\b/i,
   },

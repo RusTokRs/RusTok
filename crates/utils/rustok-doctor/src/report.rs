@@ -132,10 +132,8 @@ pub(crate) fn print(
             );
             println!("    Line:    {}", finding.content);
             println!("    Fix:     {}", finding.message);
-            if suggestions {
-                if let Some(fix) = &finding.suggested_fix {
-                    println!("    Suggest: {fix}");
-                }
+            if suggestions && let Some(fix) = &finding.suggested_fix {
+                println!("    Suggest: {fix}");
             }
             println!();
         }

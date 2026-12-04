@@ -18,17 +18,20 @@ pub const FLY_IFRAME_PROTOCOL: &str = "fly_iframe";
 /// deserialization and keeps host messages within the same explicit resource budget.
 pub const MAX_IFRAME_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 pub(crate) fn iframe_message_payload_within_limit(payload: &str) -> bool {
     payload.len() <= MAX_IFRAME_MESSAGE_BYTES
 }
 
 /// Normalize an iframe instance identity and reject missing/blank identities.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 pub(crate) fn normalize_iframe_instance_id(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty()).then(|| value.to_string())
 }
 
 /// Return the next sender sequence, failing closed rather than reusing u64::MAX.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 pub(crate) fn next_iframe_sequence(sequence: u64) -> Option<u64> {
     sequence.checked_add(1)
 }

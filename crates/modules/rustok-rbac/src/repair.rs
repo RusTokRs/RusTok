@@ -372,7 +372,7 @@ where
     }
 
     let tenant_permissions = load_tenant_permissions(db, tenant_id).await?;
-    for (resource, action) in expected_permissions.iter().cloned() {
+    for (resource, action) in &expected_permissions {
         if existing_by_key.contains_key(&(resource.clone(), action.clone())) {
             continue;
         }

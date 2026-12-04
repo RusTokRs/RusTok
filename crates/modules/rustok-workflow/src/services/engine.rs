@@ -27,12 +27,12 @@ use crate::steps::{
 const MAX_STEP_TIMEOUT_MS: i64 = 3_600_000;
 
 pub(crate) fn validate_step_timeout_ms(timeout_ms: Option<i64>) -> WorkflowResult<()> {
-    if let Some(ms) = timeout_ms {
-        if !(1..=MAX_STEP_TIMEOUT_MS).contains(&ms) {
-            return Err(crate::error::WorkflowError::InvalidStepConfig(format!(
-                "timeout_ms must be between 1 and {MAX_STEP_TIMEOUT_MS}"
-            )));
-        }
+    if let Some(ms) = timeout_ms
+        && !(1..=MAX_STEP_TIMEOUT_MS).contains(&ms)
+    {
+        return Err(crate::error::WorkflowError::InvalidStepConfig(format!(
+            "timeout_ms must be between 1 and {MAX_STEP_TIMEOUT_MS}"
+        )));
     }
     Ok(())
 }
@@ -111,10 +111,10 @@ impl WorkflowEngine {
         steps: Vec<crate::entities::WorkflowStep>,
         initial_context: Value,
     ) -> WorkflowResult<Uuid> {
-        if let Some(event_id) = trigger_event_id {
-            if let Some(existing) = self.event_execution(workflow_id, event_id).await? {
-                return Self::replay_terminal_execution(existing, event_id);
-            }
+        if let Some(event_id) = trigger_event_id
+            && let Some(existing) = self.event_execution(workflow_id, event_id).await?
+        {
+            return Self::replay_terminal_execution(existing, event_id);
         }
 
         let execution_id = Uuid::new_v4();
@@ -133,10 +133,10 @@ impl WorkflowEngine {
             completed_at: Set(None),
         };
         if let Err(error) = execution.insert(&self.db).await {
-            if let Some(event_id) = trigger_event_id {
-                if let Some(existing) = self.event_execution(workflow_id, event_id).await? {
-                    return Self::replay_terminal_execution(existing, event_id);
-                }
+            if let Some(event_id) = trigger_event_id
+                && let Some(existing) = self.event_execution(workflow_id, event_id).await?
+            {
+                return Self::replay_terminal_execution(existing, event_id);
             }
             return Err(error.into());
         }

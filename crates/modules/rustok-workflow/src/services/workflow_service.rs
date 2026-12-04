@@ -1028,8 +1028,7 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 fn next_workflow_definition_timestamp(
     previous: &chrono::DateTime<chrono::FixedOffset>,
 ) -> WorkflowResult<chrono::DateTime<chrono::FixedOffset>> {
-    let incremented = previous
-        .clone()
+    let incremented = (*previous)
         .checked_add_signed(chrono::Duration::microseconds(1))
         .ok_or_else(|| {
             WorkflowError::InvalidTriggerConfig(

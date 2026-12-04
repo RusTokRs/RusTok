@@ -387,8 +387,14 @@ mod tests {
     impl Drop for SqliteTestFileGuard {
         fn drop(&mut self) {
             for path in sqlite_test_files(&self.0) {
-                if path.exists() {
-                    let _ = std::fs::remove_file(path);
+                if let Err(error) = std::fs::remove_file(&path)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                    && !std::thread::panicking()
+                {
+                    panic!(
+                        "failed to remove temporary sqlite file {}: {error}",
+                        path.display()
+                    );
                 }
             }
         }

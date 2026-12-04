@@ -391,10 +391,7 @@ impl Witness {
         let initial = fence
             .read_on(&authority, true, true)
             .await
-            .map_err(|error| {
-                self.trip();
-                error
-            })?;
+            .inspect_err(|_| self.trip())?;
         let witness = begin_write(&self.db).await?;
         let checkpoint = self.checkpoint(&witness, binding).await?;
         self.compare(&initial, &checkpoint)?;
@@ -415,10 +412,7 @@ impl Witness {
         let stored = fence
             .read_on(&authority, true, true)
             .await
-            .map_err(|error| {
-                self.trip();
-                error
-            })?;
+            .inspect_err(|_| self.trip())?;
         let witness = self.db.begin().await.map_err(|_| unavailable())?;
         let checkpoint = self.checkpoint(&witness, binding).await?;
         self.compare(&stored, &checkpoint)?;
@@ -444,10 +438,7 @@ impl Witness {
         let stored = fence
             .read_on(&authority, true, true)
             .await
-            .map_err(|error| {
-                self.trip();
-                error
-            })?;
+            .inspect_err(|_| self.trip())?;
         let witness = begin_write(&self.db).await?;
         let checkpoint = self.checkpoint(&witness, binding).await?;
         self.compare(&stored, &checkpoint)?;
@@ -530,13 +521,12 @@ impl Witness {
         // Recheck the original observation budget before the first durable
         // commit. A scheduler-delayed operation must not start a commit
         // solely because its earlier clock sample was valid.
-        if let Some(before) = before {
-            if !fence
+        if let Some(before) = before
+            && !fence
                 .clock
                 .validate_db(before, ClockSample::now(), clock_floor_ms)
-            {
-                return Err(unavailable());
-            }
+        {
+            return Err(unavailable());
         }
         // Witness ahead is a recoverable fenced state. Authority ahead must
         // never be produced by this protocol. No local grant before both commits.

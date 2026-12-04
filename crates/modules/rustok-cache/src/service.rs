@@ -1515,7 +1515,7 @@ mod tests {
             tokio::spawn(async move {
                 coordinator
                     .load_or_fill(backend, "first".to_string(), None, move || async move {
-                        drop(started_tx.send(()));
+                        started_tx.send(()).expect("started receiver dropped");
                         std::future::pending::<rustok_core::Result<Vec<u8>>>().await
                     })
                     .await
@@ -1594,7 +1594,7 @@ mod tests {
                 drop(
                     service
                         .load_or_fill(backend, "cancelled", None, move || async move {
-                            drop(started_tx.send(()));
+                            started_tx.send(()).expect("started receiver dropped");
                             std::future::pending::<rustok_core::Result<Vec<u8>>>().await
                         })
                         .await,
@@ -2021,7 +2021,7 @@ mod tests {
                 .consume_subscription_with_ready(
                     &listener_channel,
                     move || async move {
-                        drop(ready_tx.send(()));
+                        ready_tx.send(()).expect("ready receiver dropped");
                     },
                     move |message| {
                         let message_tx = message_tx.clone();

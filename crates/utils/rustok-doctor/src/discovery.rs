@@ -62,7 +62,7 @@ pub(crate) fn staged(root: &Path) -> Result<Vec<Target>, String> {
         return Err("invalid Git index diff".to_owned());
     }
     let mut targets = BTreeMap::new();
-    for pair in records.chunks_exact(2) {
+    for pair in records.as_chunks::<2>().0 {
         let path = path_from_bytes(pair[1])?;
         if path.extension().is_none_or(|extension| extension != "rs") {
             continue;

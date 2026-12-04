@@ -620,12 +620,12 @@ impl AdminEditorRuntime {
             // cleared immediately and Publish stayed in save_in_progress forever. Give the host
             // the same completion path as a PageBuilderAdminFacade, with the exact attempt bound.
             let runtime = self.clone();
-            let completion_hash = expected_hash.clone();
+            let completion_hash = expected_hash;
             let completion_attempt = save_attempt.clone();
             let on_complete = Callback::new(move |outcome| {
                 runtime.complete_capability_request(
                     capability,
-                    completion_hash.clone(),
+                    completion_hash,
                     completion_attempt.clone(),
                     preview_attempt_id,
                     outcome,
@@ -760,7 +760,7 @@ impl AdminEditorRuntime {
                     };
                     controller
                         .acknowledge_save_for_attempt(
-                            expected_hash.clone(),
+                            *expected_hash,
                             attempt,
                             response.revision_id.clone(),
                         )

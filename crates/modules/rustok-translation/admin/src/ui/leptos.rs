@@ -108,10 +108,10 @@ pub fn TranslationAdmin() -> impl IntoView {
                                             keyboard_writer.apply_query_intent(
                                                 core::tab_query_intent(target),
                                             );
-                                            if let Some(button) = focus_refs[target.index()].get() {
-                                                if let Err(focus_err) = button.focus() {
-                                                    leptos::logging::warn!("failed to focus tab button: {:?}", focus_err);
-                                                }
+                                            if let Some(button) = focus_refs[target.index()].get()
+                                                && let Err(focus_err) = button.focus()
+                                            {
+                                                leptos::logging::warn!("failed to focus tab button: {:?}", focus_err);
                                             }
                                         }
                                     }

@@ -145,13 +145,21 @@ async fn check_standalone_drain(db: DatabaseConnection) -> Result<()> {
 
     let consumer = OutboxConsumer::new(db.clone());
     consumer
-        .register_route_obligations(&[HANDLER, CURSOR], &[event.event_type.clone()], ROUTE)
+        .register_route_obligations(
+            &[HANDLER, CURSOR],
+            std::slice::from_ref(&event.event_type),
+            ROUTE,
+        )
         .await?;
     consumer
-        .register_route_obligations(&["other.cursor"], &[event.event_type.clone()], "old-route")
+        .register_route_obligations(
+            &["other.cursor"],
+            std::slice::from_ref(&event.event_type),
+            "old-route",
+        )
         .await?;
     consumer
-        .register_required_event_types("other.unscoped", &[event.event_type.clone()])
+        .register_required_event_types("other.unscoped", std::slice::from_ref(&event.event_type))
         .await?;
     let local = Arc::new(MemoryTransport::default());
     let mut received = local.event_bus().subscribe();

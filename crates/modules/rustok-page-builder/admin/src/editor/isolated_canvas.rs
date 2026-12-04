@@ -42,10 +42,7 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
             })
         }
     });
-    let iframe_id = Memo::new({
-        let instance_id = instance_id.clone();
-        move |_| format!("{}-frame", instance_id.get())
-    });
+    let iframe_id = Memo::new(move |_| format!("{}-frame", instance_id.get()));
     #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
     let geometry = RwSignal::new(BTreeMap::<String, CanvasComponentGeometry>::new());
     let geometry_limit = RwSignal::new(None::<CanvasResourceLimit>);
@@ -55,7 +52,6 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
     let csp_nonce = use_context::<UiCspNonce>();
     let canvas_srcdoc = Memo::new({
         let runtime = runtime.clone();
-        let instance_id = instance_id.clone();
         move |_| {
             let instance_id = instance_id.get();
             let context = runtime.runtime_context.get();
@@ -86,8 +82,7 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
 
     let on_iframe_load = {
         let runtime = runtime.clone();
-        let iframe_id = iframe_id.clone();
-        let expected_instance_id = instance_id.clone();
+        let expected_instance_id = instance_id;
         move |_| {
             let iframe_id = iframe_id.get_untracked();
             #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]

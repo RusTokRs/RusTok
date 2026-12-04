@@ -146,10 +146,10 @@ fn auth_graphql_fields(
                     }
                     Selection::FragmentSpread(fragment) => {
                         let name = &fragment.node.fragment_name.node;
-                        if visited_fragments.insert(name.as_str()) {
-                            if let Some(definition) = document.fragments.get(name) {
-                                pending.push(&definition.node.selection_set.node);
-                            }
+                        if visited_fragments.insert(name.as_str())
+                            && let Some(definition) = document.fragments.get(name)
+                        {
+                            pending.push(&definition.node.selection_set.node);
                         }
                     }
                     Selection::InlineFragment(fragment) => {

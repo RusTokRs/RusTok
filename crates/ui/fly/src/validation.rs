@@ -1103,18 +1103,17 @@ fn validate_symbols(
     limits: ValidationLimits,
     report: &mut ValidationReport,
 ) {
-    if let Some(block) = document.project().extensions.get(FLY_SYMBOLS_FIELD) {
-        if let Err(error) =
+    if let Some(block) = document.project().extensions.get(FLY_SYMBOLS_FIELD)
+        && let Err(error) =
             crate::codec::ensure_depth_within_limit(block, crate::MAXIMUM_DECODE_DEPTH)
-        {
-            report.diagnostics.push(diagnostic(
-                ValidationSeverity::Error,
-                "symbol_catalog_depth_exceeded",
-                FLY_SYMBOLS_FIELD,
-                format!("symbol catalog exceeds safe JSON depth: {error}"),
-            ));
-            return;
-        }
+    {
+        report.diagnostics.push(diagnostic(
+            ValidationSeverity::Error,
+            "symbol_catalog_depth_exceeded",
+            FLY_SYMBOLS_FIELD,
+            format!("symbol catalog exceeds safe JSON depth: {error}"),
+        ));
+        return;
     }
     if document
         .project()
@@ -2519,7 +2518,7 @@ mod tests {
             hosts: &["player.example.test"],
             path_prefixes: &["/frame/"],
         });
-        let mut editor = crate::FlyEditor::new(document, registries).with_embed_registry(embeds);
+        let editor = crate::FlyEditor::new(document, registries).with_embed_registry(embeds);
         let custom_report = editor.validate();
         assert!(
             !custom_report

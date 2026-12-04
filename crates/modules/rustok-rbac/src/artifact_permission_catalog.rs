@@ -895,10 +895,9 @@ async fn verify_legacy_projections(
         if let Some(key) = row
             .try_get::<Option<String>>("", "permission_key")
             .map_err(storage_error)?
+            && !keys.insert(key)
         {
-            if !keys.insert(key) {
-                return Err(admission_conflict());
-            }
+            return Err(admission_conflict());
         }
     }
     if projections.values().any(|keys| keys != expected) {

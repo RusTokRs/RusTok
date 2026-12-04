@@ -17,6 +17,7 @@ fn owner_model_is_the_single_framework_neutral_session_contract() {
         name: None,
         role: "member".into(),
         permissions: vec![],
+        email_verification_required: false,
     };
     // Assigning across package boundaries would fail if Auth had forked the model.
     let _session: rustok_ui_auth::AuthSession = session.clone();
@@ -91,6 +92,7 @@ mod ssr {
                 name: None,
                 role: "member".into(),
                 permissions: vec![],
+                email_verification_required: false,
             }),
         });
         assert!(authenticated.contains("user-a:tenant-a:true:true"));

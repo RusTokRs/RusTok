@@ -371,29 +371,27 @@ pub(super) fn ProductVariantMutationSection(
     // Keep queued UI requests until the original recovery context is ready. The callbacks
     // consume them synchronously before any network work begins.
     Effect::new(move |_| {
-        if let Some(request) = update_request.get() {
-            if !busy.get()
-                && !parent_busy.get()
-                && !blocked.get()
-                && !storage_error.get()
-                && authenticated.get()
-            {
-                update_request.set(None);
-                start_update.run(request);
-            }
+        if let Some(request) = update_request.get()
+            && !busy.get()
+            && !parent_busy.get()
+            && !blocked.get()
+            && !storage_error.get()
+            && authenticated.get()
+        {
+            update_request.set(None);
+            start_update.run(request);
         }
     });
     Effect::new(move |_| {
-        if let Some(request) = delete_request.get() {
-            if !busy.get()
-                && !parent_busy.get()
-                && !blocked.get()
-                && !storage_error.get()
-                && authenticated.get()
-            {
-                delete_request.set(None);
-                start_delete.run(request);
-            }
+        if let Some(request) = delete_request.get()
+            && !busy.get()
+            && !parent_busy.get()
+            && !blocked.get()
+            && !storage_error.get()
+            && authenticated.get()
+        {
+            delete_request.set(None);
+            start_delete.run(request);
         }
     });
 

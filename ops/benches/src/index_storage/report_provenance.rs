@@ -40,8 +40,16 @@ pub fn write_provenance_bound_report<T: Serialize>(
         })?;
         Ok(())
     })();
-    if staged.exists() {
-        let _ = fs::remove_file(&staged);
+    if staged.exists()
+        && let Err(remove_error) = fs::remove_file(&staged)
+    {
+        return match result {
+            Ok(()) => Err(remove_error)
+                .with_context(|| format!("failed to remove staged benchmark report {staged:?}")),
+            Err(error) => Err(error.context(format!(
+                "cleanup of staged benchmark report {staged:?} also failed: {remove_error:#}"
+            ))),
+        };
     }
     result
 }

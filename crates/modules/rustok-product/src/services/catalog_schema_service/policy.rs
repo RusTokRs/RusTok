@@ -494,10 +494,10 @@ pub(super) struct SchemaPolicySnapshot {
 }
 
 fn scope_includes_publish_requirement(scope: &str, target: &str) -> bool {
-    match (scope, target) {
-        ("product" | "both", "product") | ("variant" | "both", "variant") => true,
-        _ => false,
-    }
+    matches!(
+        (scope, target),
+        ("product" | "both", "product") | ("variant" | "both", "variant")
+    )
 }
 
 fn publish_requirements_tightened(

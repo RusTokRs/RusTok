@@ -9,7 +9,6 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement,
-    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -834,10 +833,8 @@ impl ServingOverrideIntent {
                         return Err(denied());
                     }
                 }
-                Fact::TenantOverride { enabled } => {
-                    if recorded.replace(*enabled).is_some() {
-                        return Err(denied());
-                    }
+                Fact::TenantOverride { enabled } if recorded.replace(*enabled).is_some() => {
+                    return Err(denied());
                 }
                 _ => {}
             }
@@ -1115,12 +1112,11 @@ fn clear_security_evidence(
                     return Err(denied());
                 }
             }
-            ModuleEffectivePolicyFact::RegistryRelease { status } => {
+            ModuleEffectivePolicyFact::RegistryRelease { status }
                 if *status == ModuleArtifactRegistryReleaseStatus::Unavailable
-                    || registry.replace(*status).is_some()
-                {
-                    return Err(denied());
-                }
+                    || registry.replace(*status).is_some() =>
+            {
+                return Err(denied());
             }
             _ => {}
         }

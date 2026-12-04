@@ -577,7 +577,7 @@ hasAll(governance, [
   'AlloyPublicationEvidenceSourceUnavailable',
   'alloy_publication_source_requires_the_exact_owner_receipted_descriptor'
 ], 'owner Alloy OCI publication source');
-const installation = read('crates/modules/rustok-modules/src/installation.rs');
+const installation = read('crates/modules/rustok-modules/src/installation');
 hasAll(installation, [
   'pub payload_media_type: String',
   'admission.media_type AS payload_media_type',

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use reqwest::{Client, Method};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, Statement, TransactionTrait, Value as SqlValue,
+    ConnectionTrait, DatabaseConnection, Statement, Value as SqlValue,
 };
 use serde_json::{Value, json};
 use url::Url;

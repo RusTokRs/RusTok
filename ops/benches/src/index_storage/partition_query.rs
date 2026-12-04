@@ -230,7 +230,11 @@ pub async fn capture_partition_query_evidence(
             runs
         }
         Err(error) => {
-            let _ = release_result;
+            if let Err(release_error) = release_result {
+                return Err(error.context(format!(
+                    "partition query evidence capture failed and releasing lock also failed: {release_error:#}"
+                )));
+            }
             return Err(error);
         }
     };
@@ -1338,8 +1342,17 @@ fn publish_query_artifact(path: &Path, runs: &[PartitionQueryRunEvidence]) -> Re
         .with_context(|| format!("failed to sync temporary query evidence file {temporary:?}"))?;
     let publish = fs::hard_link(&temporary, path)
         .with_context(|| format!("failed to publish query evidence to {path:?}"));
-    let _ = fs::remove_file(&temporary);
-    publish
+    let remove = fs::remove_file(&temporary)
+        .with_context(|| format!("failed to remove temporary query evidence file {temporary:?}"));
+    match publish {
+        Ok(()) => remove,
+        Err(error) => match remove {
+            Ok(()) => Err(error),
+            Err(remove_error) => Err(error.context(format!(
+                "temporary query evidence cleanup also failed: {remove_error:#}"
+            ))),
+        },
+    }
 }
 
 fn temporary_path(path: &Path) -> PathBuf {
@@ -1397,13 +1410,7 @@ fn is_lower_hex(value: &str, length: usize) -> bool {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(out, "{:02x}", byte);
-    }
-    out
+    hex::encode(Sha256::digest(bytes))
 }
 
 #[cfg(test)]

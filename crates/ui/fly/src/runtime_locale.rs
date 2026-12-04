@@ -251,12 +251,10 @@ pub(crate) fn invalid_locale_key(values: &Map<String, Value>) -> Option<&str> {
 /// A localized map has at most one authored value for each canonical locale.
 pub(crate) fn duplicate_locale_key(values: &Map<String, Value>) -> Option<String> {
     let mut seen = BTreeSet::new();
-    for locale in values.keys().filter_map(|key| normalize_locale_tag(key)) {
-        if !seen.insert(locale.clone()) {
-            return Some(locale);
-        }
-    }
-    None
+    values
+        .keys()
+        .filter_map(|key| normalize_locale_tag(key))
+        .find(|locale| !seen.insert(locale.clone()))
 }
 
 pub(crate) fn has_unambiguous_locale(values: &Map<String, Value>, locale: &str) -> bool {

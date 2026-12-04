@@ -247,19 +247,19 @@ impl<'ast> Visit<'ast> for AstVisitor {
     }
 
     fn visit_macro(&mut self, item: &'ast Macro) {
-        if last_segment(&item.path).as_deref() == Some("select") {
-            if let Some(method) = select_cancel_unsafe_method(&item.tokens) {
-                self.add(
-                    item.span().start().line,
-                    RUST_SELECT_CANCEL_UNSAFE,
-                    "Cancellation-Unsafe Future in select! Branch",
-                    Severity::High,
-                    format!(
-                        "A select! branch future calls '{method}', matching a Tokio API documented as cancellation-unsafe. Receiver types are not resolved, so verify this candidate. A losing branch is dropped when another branch completes."
-                    ),
-                    "Use a cancellation-safe primitive, preserve partial progress explicitly, or move the operation into a task whose owner controls completion and cancellation.",
-                );
-            }
+        if last_segment(&item.path).as_deref() == Some("select")
+            && let Some(method) = select_cancel_unsafe_method(&item.tokens)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_SELECT_CANCEL_UNSAFE,
+                "Cancellation-Unsafe Future in select! Branch",
+                Severity::High,
+                format!(
+                    "A select! branch future calls '{method}', matching a Tokio API documented as cancellation-unsafe. Receiver types are not resolved, so verify this candidate. A losing branch is dropped when another branch completes."
+                ),
+                "Use a cancellation-safe primitive, preserve partial progress explicitly, or move the operation into a task whose owner controls completion and cancellation.",
+            );
         }
         visit::visit_macro(self, item);
     }
@@ -284,10 +284,10 @@ impl<'ast> Visit<'ast> for PanicRiskVisitor {
     fn visit_expr_async(&mut self, _item: &'ast syn::ExprAsync) {}
 
     fn visit_macro(&mut self, item: &'ast Macro) {
-        if self.operation.is_none() {
-            if let Some(name) = last_segment(&item.path) {
-                self.operation = panic_macro(&name);
-            }
+        if self.operation.is_none()
+            && let Some(name) = last_segment(&item.path)
+        {
+            self.operation = panic_macro(&name);
         }
         visit::visit_macro(self, item);
     }
@@ -304,12 +304,11 @@ impl<'ast> Visit<'ast> for PanicRiskVisitor {
     }
 
     fn visit_expr_call(&mut self, item: &'ast ExprCall) {
-        if self.operation.is_none() {
-            if let Expr::Path(function) = item.func.as_ref() {
-                if last_segment(&function.path).as_deref() == Some("panic_any") {
-                    self.operation = Some("panic_any()");
-                }
-            }
+        if self.operation.is_none()
+            && let Expr::Path(function) = item.func.as_ref()
+            && last_segment(&function.path).as_deref() == Some("panic_any")
+        {
+            self.operation = Some("panic_any()");
         }
         visit::visit_expr_call(self, item);
     }
@@ -348,7 +347,7 @@ fn is_test_item(attributes: &[Attribute]) -> bool {
             .path()
             .segments
             .last()
-            .is_some_and(|segment| segment.ident.to_string() == "test")
+            .is_some_and(|segment| segment.ident == "test")
         {
             return true;
         }
@@ -424,7 +423,7 @@ fn unsafe_method_in_branch(branch: &[TokenTree]) -> Option<&'static str> {
 
     for index in assignment + 1..branch.len() {
         if is_punct(&branch[index], ',')
-            && matches!(branch.get(index + 1), Some(TokenTree::Ident(ident)) if ident.to_string() == "if")
+            && matches!(branch.get(index + 1), Some(TokenTree::Ident(ident)) if ident == "if")
         {
             expression_end = index;
             break;
@@ -436,12 +435,11 @@ fn unsafe_method_in_branch(branch: &[TokenTree]) -> Option<&'static str> {
 
 fn method_call_in_tokens(tokens: &[TokenTree]) -> Option<&'static str> {
     for (index, token) in tokens.iter().enumerate() {
-        if is_punct(token, '.') {
-            if let Some(TokenTree::Ident(method)) = tokens.get(index + 1) {
-                if let Some(unsafe_method) = cancel_unsafe_method(&method.to_string()) {
-                    return Some(unsafe_method);
-                }
-            }
+        if is_punct(token, '.')
+            && let Some(TokenTree::Ident(method)) = tokens.get(index + 1)
+            && let Some(unsafe_method) = cancel_unsafe_method(&method.to_string())
+        {
+            return Some(unsafe_method);
         }
 
         if let TokenTree::Group(group) = token {

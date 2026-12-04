@@ -244,10 +244,10 @@ impl AdminCanvasController {
                 return Err(error);
             }
         }
-        if let Some(previous_page_id) = previous_active_page_id {
-            if self.ui.state.page.active_page_id.as_deref() != Some(previous_page_id.as_str()) {
-                self.previous_active_page_id = Some(previous_page_id);
-            }
+        if let Some(previous_page_id) = previous_active_page_id
+            && self.ui.state.page.active_page_id.as_deref() != Some(previous_page_id.as_str())
+        {
+            self.previous_active_page_id = Some(previous_page_id);
         }
         self.invalidate_geometry_after_document_change(snapshot.editor.revision().command_sequence);
         Ok(outgoing)
@@ -725,13 +725,13 @@ impl AdminCanvasController {
                 .filter(|location| location.page_index == active_page_index)
                 .map(|_| component_id.to_string())
         });
-        if selection.is_none() && self.editor.selection().is_some() {
-            if let Err(err) = self
+        if selection.is_none()
+            && self.editor.selection().is_some()
+            && let Err(err) = self
                 .editor
                 .apply(EditorCommand::Select { component_id: None })
-            {
-                tracing::warn!(error = ?err, "Failed to deselect out-of-scope component");
-            }
+        {
+            tracing::warn!(error = ?err, "Failed to deselect out-of-scope component");
         }
         self.ui.state.set_selected_component(selection);
         if self

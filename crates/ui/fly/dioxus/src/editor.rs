@@ -167,10 +167,10 @@ pub fn FlyPalette(
                                                     on_begin_drag.call(drag_id.clone());
                                                 },
                                                 ondragend: move |event| {
-                                                    if event.data.data_transfer().drop_effect() == "none" {
-                                                        if let Some(handler) = on_cancel_drag {
-                                                            handler.call(());
-                                                        }
+                                                    if event.data.data_transfer().drop_effect() == "none"
+                                                        && let Some(handler) = on_cancel_drag
+                                                    {
+                                                        handler.call(());
                                                     }
                                                 },
                                                 "{drag_label}"
@@ -268,10 +268,10 @@ pub fn FlyLayerTree(
                                         on_begin_move.call(move_id.clone());
                                     },
                                     ondragend: move |event| {
-                                        if event.data.data_transfer().drop_effect() == "none" {
-                                            if let Some(handler) = on_cancel_drag {
-                                                handler.call(());
-                                            }
+                                        if event.data.data_transfer().drop_effect() == "none"
+                                            && let Some(handler) = on_cancel_drag
+                                        {
+                                            handler.call(());
                                         }
                                     },
                                     "{move_label}"
@@ -439,6 +439,7 @@ pub fn FlyThemeTokenEditor(
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "web")))]
 pub(crate) fn decode_fly_canvas_envelope(
     payload: &str,
     expected_instance: &str,

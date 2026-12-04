@@ -3,11 +3,14 @@
 //! This channel never carries document content. The server-side revision compare-and-swap remains
 //! authoritative; the channel only fences stale browser sessions before they submit another edit.
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 use serde::{Deserialize, Serialize};
 
 pub const FLY_PEER_WRITE_CHANNEL: &str = "fly:page-authoring-writes:v1";
 pub const FLY_PEER_WRITE_CONFLICT_CODE: &str = "FLY_PEER_WRITE_CONFLICT";
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 const MAX_PEER_WRITE_FIELD_BYTES: usize = 256;
+#[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 const MAX_PEER_WRITE_MESSAGE_BYTES: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +20,7 @@ pub struct BrowserPeerWriteConflict {
     pub project_hash: String,
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct PeerWriteMessage {
@@ -28,6 +32,7 @@ struct PeerWriteMessage {
     sender_id: String,
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PeerWriteBase {
     page_id: String,
@@ -37,6 +42,7 @@ struct PeerWriteBase {
     conflicted: bool,
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 impl PeerWriteBase {
     fn new(
         page_id: String,
@@ -100,6 +106,7 @@ impl PeerWriteBase {
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 fn validate_field(name: &str, value: &str) -> Result<(), String> {
     if value.trim().is_empty() || value.len() > MAX_PEER_WRITE_FIELD_BYTES {
         return Err(format!(

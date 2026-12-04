@@ -332,15 +332,14 @@ fn category_filter_subtree_from_taxonomy(
                 "Product category is missing its Taxonomy parent projection",
             )
         })?;
-        if let Some(parent_id) = parent_id {
-            if active.get(&parent_id).copied().unwrap_or(false)
-                && kinds.get(&parent_id).map(String::as_str) == Some("structural")
-            {
-                children_by_parent
-                    .entry(parent_id)
-                    .or_default()
-                    .push(*category_id);
-            }
+        if let Some(parent_id) = parent_id
+            && active.get(&parent_id).copied().unwrap_or(false)
+            && kinds.get(&parent_id).map(String::as_str) == Some("structural")
+        {
+            children_by_parent
+                .entry(parent_id)
+                .or_default()
+                .push(*category_id);
         }
     }
     for children in children_by_parent.values_mut() {

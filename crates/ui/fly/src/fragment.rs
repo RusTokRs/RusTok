@@ -235,13 +235,13 @@ pub(crate) fn remap_fragment_asset_ids(
     // happens to emit the same id as a dangling reference in the source subtree.
     let mut source_asset_ids = BTreeSet::new();
     for raw in assets.iter() {
-        if let Some(asset) = AssetDescriptor::from_value(raw.clone()) {
-            if !source_asset_ids.insert(asset.id.clone()) {
-                return Err(FlyError::InvalidAssetReference(format!(
-                    "fragment contains duplicate asset id `{}`",
-                    asset.id
-                )));
-            }
+        if let Some(asset) = AssetDescriptor::from_value(raw.clone())
+            && !source_asset_ids.insert(asset.id.clone())
+        {
+            return Err(FlyError::InvalidAssetReference(format!(
+                "fragment contains duplicate asset id `{}`",
+                asset.id
+            )));
         }
     }
     reserved.extend(source_asset_ids.iter().cloned());
@@ -930,7 +930,7 @@ mod tests {
             }]
         }))
         .expect("source");
-        let mut fragment = ProjectFragment::from_component(&source, "hero").expect("fragment");
+        let fragment = ProjectFragment::from_component(&source, "hero").expect("fragment");
         assert_eq!(fragment.assets.len(), 1);
 
         let target = GrapesJsCodec::decode_value(json!({

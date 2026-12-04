@@ -265,15 +265,14 @@ impl PersistentConsumerGroup {
                 // A root-only cursor must not classify a valid sealed family as
                 // poison. Detect that wire contract before returning a raw
                 // decode failure; its owner must use the contract cursor.
-                if let Ok(contract) = self.serializer.deserialize_contract(&raw_payload) {
-                    if contract.validate_registered_schema().is_ok()
-                        && !matches!(contract.payload(), Ok(ContractEventPayload::Root(_)))
-                    {
-                        return Err(rustok_core::Error::Validation(
-                            "sealed contract events require PersistentContractConsumerGroup"
-                                .to_string(),
-                        ));
-                    }
+                if let Ok(contract) = self.serializer.deserialize_contract(&raw_payload)
+                    && contract.validate_registered_schema().is_ok()
+                    && !matches!(contract.payload(), Ok(ContractEventPayload::Root(_)))
+                {
+                    return Err(rustok_core::Error::Validation(
+                        "sealed contract events require PersistentContractConsumerGroup"
+                            .to_string(),
+                    ));
                 }
                 let kind = if matches!(error, rustok_core::Error::Validation(_)) {
                     RootDecodeFailureKind::SchemaValidation

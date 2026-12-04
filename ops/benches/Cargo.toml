@@ -17,7 +17,6 @@ commerce-benches = ["dep:rustok-commerce"]
 state-machine-benches = ["content-benches", "commerce-benches"]
 
 [dependencies]
-criterion = { workspace = true }
 tokio = { workspace = true }
 rustok-core = { workspace = true }
 rustok-content = { workspace = true, optional = true }
@@ -33,6 +32,9 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 futures = "0.3"
+
+[dev-dependencies]
+criterion = { workspace = true }
 
 [[bin]]
 name = "index-storage-benchmark"

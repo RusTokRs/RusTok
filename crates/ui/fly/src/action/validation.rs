@@ -41,7 +41,7 @@ pub(crate) fn validate_component_actions_with_routes(
     let mut diagnostics = Vec::new();
     let mut seen_form_ids = BTreeSet::new();
 
-    visit_project_components(&document.project(), |component, visit| {
+    visit_project_components(document.project(), |component, visit| {
         validate_component(
             component,
             visit.path(),
@@ -68,7 +68,7 @@ pub(crate) fn validate_component_actions_with_routes(
 
 pub(super) fn collect_form_ids(document: &ProjectDocument) -> FormIndex {
     let mut forms = FormIndex::new();
-    visit_project_components(&document.project(), |component, _| {
+    visit_project_components(document.project(), |component, _| {
         let Some(raw) = component.extensions.get(FLY_FORM_FIELD).cloned() else {
             return;
         };
@@ -338,7 +338,7 @@ pub(super) fn validate_action_contract(
 
 fn collect_host_submitted_form_ids(document: &ProjectDocument) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
-    visit_project_components(&document.project(), |component, _| {
+    visit_project_components(document.project(), |component, _| {
         let Some(raw) = component.extensions.get(FLY_ACTION_FIELD).cloned() else {
             return;
         };

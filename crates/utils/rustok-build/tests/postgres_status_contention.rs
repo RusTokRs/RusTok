@@ -176,18 +176,19 @@ async fn competing_terminal_transitions_do_not_overwrite_each_other() {
         failure.is_ok(),
         "exactly one terminal writer wins"
     );
-    let events = publisher.0.lock().expect("event lock");
-    assert_eq!(events.len(), 1, "only the winning transition publishes");
-    if success.is_ok() {
-        assert!(
-            matches!(&events[0], BuildEvent::BuildCompleted { build_id: id } if *id == build_id)
-        );
-    } else {
-        assert!(
-            matches!(&events[0], BuildEvent::BuildFailed { build_id: id, error, .. } if *id == build_id && error == "test failure")
-        );
+    {
+        let events = publisher.0.lock().expect("event lock");
+        assert_eq!(events.len(), 1, "only the winning transition publishes");
+        if success.is_ok() {
+            assert!(
+                matches!(&events[0], BuildEvent::BuildCompleted { build_id: id } if *id == build_id)
+            );
+        } else {
+            assert!(
+                matches!(&events[0], BuildEvent::BuildFailed { build_id: id, error, .. } if *id == build_id && error == "test failure")
+            );
+        }
     }
-    drop(events);
 
     let stored = build::Entity::find_by_id(build_id)
         .one(&fixture)

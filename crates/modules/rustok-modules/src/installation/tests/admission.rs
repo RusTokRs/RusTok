@@ -1,0 +1,601 @@
+#![allow(unused_imports)]
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{Arc, Mutex},
+};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use rustok_api::{
+    ArtifactPermissionRegistrationPort, ArtifactPermissionScope,
+    PermissionContinuityEvaluationRequest, ReleasePermissionAdmissionRequest,
+    ScopedPermissionProjectionRequest,
+};
+use rustok_core::MigrationSource;
+use rustok_sandbox::{
+    CapabilityGrant, CapabilityName, ExecutionPhase, RhaiBindingInput, SandboxContext,
+    SandboxPolicy, SandboxSubject,
+};
+use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait, TryGetable};
+use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
+use serde_json::json;
+use uuid::Uuid;
+
+use super::super::*;
+use crate::backend::SupportedBackend;
+use crate::{
+    AdmissionReverificationPolicyRevision, ArtifactInstallationResolveError, ArtifactModuleKind,
+    ArtifactPayloadKind, ArtifactReleaseRef, ArtifactUiContribution, ArtifactUiContributionContent,
+    ControlPlaneClock, ControlPlaneIdGenerator, ControlPlaneInfrastructure,
+    ModuleArtifactDescriptor, ModuleCommandContext, ModuleDependencyLockGraph,
+    TransitionCheckpointStore, TrustEvidenceKind, TrustEvidenceReference, TrustPolicyRevision,
+    TrustVerificationDecision, TrustVerificationError, TrustVerificationRequest, TrustVerifier,
+};
+
+use super::fixtures::*;
+use crate::installation::helpers::{positive_revision, validate_lifecycle_command};
+use crate::installation::locks::{
+    acquire_artifact_serving_locks, active_predecessor_installation,
+    advance_artifact_selection_generation, assert_no_other_unresolved_governed_checkpoint,
+    assert_no_unresolved_governed_checkpoint,
+};
+use crate::installation::store::{
+    MAX_ARTIFACT_MIGRATION_CHECKPOINT_BYTES, ensure_no_active_transition_for_reverification,
+    validate_migration_checkpoint_request,
+};
+use crate::installation::ui_resources::{
+    ArtifactUiResource, ArtifactUiResourceKind, artifact_ui_resources,
+};
+
+#[tokio::test]
+async fn reconciler_marks_then_rechecks_before_deleting_published_blobs() {
+    let blobs = InMemoryArtifactBlobStore::default();
+    let payload = b"orphaned admitted payload";
+    let digest = sha256_digest(payload);
+    let staged = blobs
+        .stage(
+            &digest,
+            crate::MODULE_ARTIFACT_RHAI_SOURCE_MEDIA_TYPE,
+            payload,
+        )
+        .await
+        .expect("stage blob");
+    blobs.publish(&staged).await.expect("publish blob");
+    let store = RecoveryStore::default();
+    let reconciler = ArtifactAdmissionReconciler::new(blobs, store.clone());
+    let first_seen = DateTime::parse_from_rfc3339("2026-10-25T12:00:00Z")
+        .expect("fixed time")
+        .with_timezone(&Utc);
+    let grace_ends = first_seen + chrono::Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS);
+
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, first_seen)
+        .await
+        .expect("mark orphaned blob");
+    assert_eq!(report.newly_marked, 1);
+    assert_eq!(report.deleted, 0);
+    assert!(
+        reconciler
+            .blobs
+            .get_verified(&digest)
+            .await
+            .expect("marked blob remains during grace")
+            == payload
+    );
+
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, first_seen + chrono::Duration::hours(1))
+        .await
+        .expect("grace period still blocks collection");
+    assert_eq!(report.pending_grace, 1);
+    assert_eq!(report.deleted, 0);
+
+    // Simulate an admission that committed after the inventory snapshot
+    // but before the final claim. The claim/revoke transaction must see
+    // the new live reference and preserve its bytes.
+    store.insert_reference_without_fence(&digest);
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, grace_ends)
+        .await
+        .expect("final recheck sees new reference");
+    assert_eq!(report.referenced, 1);
+    assert_eq!(report.revoked, 1);
+    assert_eq!(report.deleted, 0);
+    assert!(
+        reconciler
+            .blobs
+            .get_verified(&digest)
+            .await
+            .expect("referenced blob remains")
+            == payload
+    );
+
+    store.remove_reference(&digest);
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, grace_ends)
+        .await
+        .expect("remark unreferenced blob");
+    assert_eq!(report.newly_marked, 1);
+    assert_eq!(report.deleted, 0);
+
+    let second_grace_ends =
+        grace_ends + chrono::Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS);
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, second_grace_ends)
+        .await
+        .expect("claim and delete after second grace period");
+    assert_eq!(report.deleted, 1);
+    assert!(matches!(
+        reconciler.blobs.get_verified(&digest).await,
+        Err(ModuleInstallationError::BlobNotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn publication_reservation_blocks_blob_gc_until_it_is_released() {
+    let blobs = InMemoryArtifactBlobStore::default();
+    let payload = b"reserved admitted payload";
+    let digest = sha256_digest(payload);
+    let staged = blobs
+        .stage(
+            &digest,
+            crate::MODULE_ARTIFACT_RHAI_SOURCE_MEDIA_TYPE,
+            payload,
+        )
+        .await
+        .expect("stage blob");
+    blobs.publish(&staged).await.expect("publish blob");
+    let store = RecoveryStore::default();
+    let reconciler = ArtifactAdmissionReconciler::new(blobs, store.clone());
+    let first_seen = DateTime::parse_from_rfc3339("2026-10-25T12:00:00Z")
+        .expect("fixed time")
+        .with_timezone(&Utc);
+    let grace_ends = first_seen + chrono::Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS);
+
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, first_seen)
+        .await
+        .expect("mark reserved blob candidate");
+    assert_eq!(report.newly_marked, 1);
+
+    store
+        .reserve_blob_publication(&staged, grace_ends)
+        .await
+        .expect("reserve publication");
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, grace_ends)
+        .await
+        .expect("live reservation blocks claim");
+    assert_eq!(report.referenced, 1);
+    assert_eq!(report.deleted, 0);
+    assert_eq!(
+        reconciler
+            .blobs
+            .get_verified(&digest)
+            .await
+            .expect("reserved blob remains"),
+        payload
+    );
+
+    assert!(
+        store
+            .release_blob_publication_reservation(&staged)
+            .await
+            .expect("release publication reservation")
+    );
+    let report = reconciler
+        .reconcile_published_blobs_at(&AllowBlobDeletion, grace_ends)
+        .await
+        .expect("released reservation allows claim");
+    assert_eq!(report.deleted, 1);
+}
+
+#[tokio::test]
+async fn retention_snapshot_requires_an_explicit_eligible_rule_for_deletion() {
+    let now = Utc::now();
+    let digest = sha256_digest(b"retained artifact payload");
+    let policy = SnapshotArtifactBlobRetentionPolicy::new(now, HashMap::new());
+
+    assert!(
+        !policy
+            .may_delete(&digest)
+            .await
+            .expect("missing retention rule fails closed")
+    );
+
+    let policy = SnapshotArtifactBlobRetentionPolicy::new(
+        now,
+        HashMap::from([(
+            digest.clone(),
+            ArtifactBlobRetentionRule {
+                retain_until: now,
+                legal_hold: false,
+                rollback_protected: false,
+                audit_retained: false,
+            },
+        )]),
+    );
+
+    assert!(
+        policy
+            .may_delete(&digest)
+            .await
+            .expect("expired unprotected rule allows deletion")
+    );
+}
+
+#[tokio::test]
+async fn digest_pinned_package_installs_without_changing_server_source() {
+    let package = package(ArtifactPayloadKind::Rhai);
+    let reference = package.reference.clone();
+    let store = CapturingStore::default();
+    let installed_at = DateTime::parse_from_rfc3339("2026-07-20T12:00:00Z")
+        .expect("fixed time")
+        .with_timezone(&Utc);
+    let installation_id =
+        Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").expect("fixed UUID");
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    )
+    .with_infrastructure(ControlPlaneInfrastructure::new(
+        Arc::new(FixedClock(installed_at.to_owned())),
+        Arc::new(FixedId(installation_id)),
+    ));
+
+    let admission = installer
+        .admit(admission_command(
+            reference,
+            ModuleInstallationScope::Platform,
+        ))
+        .await
+        .expect("admission");
+    assert!(admission.created);
+    let installed = store.0.lock().expect("store lock")[0].clone();
+
+    assert_eq!(admission.installation_id, installation_id);
+    assert_eq!(installed.installed_at, installed_at);
+    assert_eq!(installed.release.slug, "sample_module");
+    assert_eq!(installed.descriptor.payload_kind, ArtifactPayloadKind::Rhai);
+}
+
+#[tokio::test]
+async fn admission_registers_only_descriptor_permissions_without_role_grants() {
+    let mut package = package(ArtifactPayloadKind::Rhai);
+    package.descriptor.permissions = vec![crate::ArtifactPermissionDescriptor {
+        key: "sample_module.events.handle".to_string(),
+        localizations: vec![rustok_api::ArtifactPermissionLocalization {
+            locale: "en".to_string(),
+            label: "Handle events".to_string(),
+            description: "Allows handling admitted sample events".to_string(),
+        }],
+    }];
+    let reference = package.reference.clone();
+    let registrar = RecordingArtifactPermissionRegistrar::default();
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        CapturingStore::default(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        registrar.clone(),
+    );
+
+    let result = installer
+        .admit(admission_command(
+            reference,
+            ModuleInstallationScope::Tenant {
+                tenant_id: Uuid::new_v4(),
+            },
+        ))
+        .await
+        .expect("admission");
+    let admissions = registrar.admissions.lock().expect("registrar lock");
+    assert_eq!(admissions.len(), 1);
+    assert_eq!(admissions[0].module_slug, "sample_module");
+    assert_eq!(admissions[0].permissions.len(), 1);
+    assert_eq!(
+        admissions[0].permissions[0].key,
+        "sample_module.events.handle"
+    );
+    let projections = registrar.projections.lock().expect("registrar lock");
+    assert_eq!(projections.len(), 1);
+    assert_eq!(projections[0].installation_id, result.installation_id);
+}
+
+#[tokio::test]
+async fn empty_descriptor_still_registers_complete_release_vocabulary() {
+    let package = package(ArtifactPayloadKind::Rhai);
+    assert!(package.descriptor.permissions.is_empty());
+    let reference = package.reference.clone();
+    let registrar = RecordingArtifactPermissionRegistrar::default();
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        CapturingStore::default(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        registrar.clone(),
+    );
+    let result = installer
+        .admit(admission_command(
+            reference,
+            ModuleInstallationScope::Platform,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.permission_registration,
+        ArtifactPermissionRegistrationStatus::Registered
+    );
+    let admissions = registrar.admissions.lock().unwrap();
+    assert_eq!(admissions.len(), 1);
+    assert!(admissions[0].permissions.is_empty());
+    let projections = registrar.projections.lock().unwrap();
+    assert_eq!(projections.len(), 1);
+    assert_eq!(projections[0].installation_id, result.installation_id);
+}
+
+#[tokio::test]
+async fn static_promotion_is_not_a_runtime_install_path() {
+    let package = package(ArtifactPayloadKind::StaticPromoted);
+    let reference = package.reference.clone();
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        CapturingStore::default(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    );
+
+    assert!(matches!(
+        installer
+            .admit(admission_command(
+                reference,
+                ModuleInstallationScope::Platform,
+            ))
+            .await,
+        Err(ModuleInstallationError::StaticPromotionRequired)
+    ));
+}
+
+#[tokio::test]
+async fn admission_removes_temporary_payload_on_early_rejection() {
+    let mut package = package(ArtifactPayloadKind::StaticPromoted);
+    let ArtifactPayloadSource::Bytes(payload) = package.payload.clone() else {
+        panic!("fixture uses an in-memory payload");
+    };
+    let path =
+        std::env::temp_dir().join(format!("rustok-admission-payload-{}.tmp", Uuid::new_v4()));
+    std::fs::write(&path, payload).expect("temporary payload fixture");
+    package.payload = ArtifactPayloadSource::TemporaryFile(path.clone());
+    let reference = package.reference.clone();
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        CapturingStore::default(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    );
+
+    assert!(matches!(
+        installer
+            .admit(admission_command(
+                reference,
+                ModuleInstallationScope::Platform,
+            ))
+            .await,
+        Err(ModuleInstallationError::StaticPromotionRequired)
+    ));
+    assert!(
+        !path.exists(),
+        "temporary payload must be removed on every exit"
+    );
+}
+
+#[tokio::test]
+async fn admission_rejects_payload_larger_than_the_configured_limit() {
+    let package = package(ArtifactPayloadKind::Rhai);
+    let reference = package.reference.clone();
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        CapturingStore::default(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    )
+    .with_admission_limits(ArtifactAdmissionLimits {
+        max_descriptor_bytes: 1024,
+        max_payload_bytes: 1,
+    });
+
+    assert!(matches!(
+        installer
+            .admit(admission_command(
+                reference,
+                ModuleInstallationScope::Platform,
+            ))
+            .await,
+        Err(ModuleInstallationError::ArtifactTooLarge {
+            kind: "payload",
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn installation_only_builds_requests_for_declared_capabilities() {
+    let package = package(ArtifactPayloadKind::Rhai);
+    let reference = package.reference.clone();
+    let ArtifactPayloadSource::Bytes(payload) = package.payload.clone() else {
+        panic!("fixture uses an in-memory payload")
+    };
+    let scope = ModuleInstallationScope::Tenant {
+        tenant_id: Uuid::new_v4(),
+    };
+    let store = CapturingStore::default();
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    );
+    let admission = installer
+        .admit(admission_command(reference, scope.clone()))
+        .await
+        .expect("admission");
+    assert!(admission.created);
+    let installed = store.0.lock().expect("store lock")[0].clone();
+
+    let request = installed
+        .sandbox_request(
+            payload,
+            SandboxContext::new(ExecutionPhase::Event),
+            json!({ "topic": "module.installed", "payload": { "value": 42 } }),
+            SandboxPolicy {
+                grants: vec![CapabilityGrant {
+                    name: CapabilityName::new("platform.events").expect("capability"),
+                    constraints: json!({
+                        "topics": ["module.installed"],
+                        "operations": ["publish"]
+                    }),
+                }],
+                ..Default::default()
+            },
+        )
+        .expect("request");
+
+    assert!(matches!(
+        request.subject,
+        SandboxSubject::ModuleArtifact { installation_id, .. }
+            if installation_id == installed.installation_id
+    ));
+    assert_eq!(
+        request.payload.executor,
+        rustok_sandbox::SandboxExecutorKind::Rhai
+    );
+    assert_eq!(
+        RhaiBindingInput::decode(request.input)
+            .expect("versioned Rhai input")
+            .input,
+        json!({ "topic": "module.installed", "payload": { "value": 42 } })
+    );
+    assert_eq!(installed.scope, scope);
+}
+
+#[tokio::test]
+async fn admission_replay_heals_pending_permission_registration_without_registry() {
+    let database = Database::connect("sqlite::memory:")
+        .await
+        .expect("database");
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&database))
+        .await
+        .expect("outbox migration");
+    let module = crate::ModulesModule;
+    for migration in module.migrations() {
+        migration
+            .up(&SchemaManager::new(&database))
+            .await
+            .expect("migration");
+    }
+
+    let mut package = package(ArtifactPayloadKind::Rhai);
+    package.descriptor.permissions = vec![crate::ArtifactPermissionDescriptor {
+        key: "sample_module.events.handle".to_string(),
+        localizations: vec![rustok_api::ArtifactPermissionLocalization {
+            locale: "en".to_string(),
+            label: "Handle events".to_string(),
+            description: "Allows handling admitted sample events".to_string(),
+        }],
+    }];
+    let reference = package.reference.clone();
+    let tenant_id = Uuid::new_v4();
+    let command = admission_command(reference, ModuleInstallationScope::Tenant { tenant_id });
+    let store = SeaOrmArtifactInstallationStore::new(database);
+
+    let first = ModuleInstaller::new(
+        FixtureRegistry(package),
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        UnavailableArtifactPermissionRegistrar,
+    )
+    .admit(command.clone())
+    .await
+    .expect("admission remains acknowledged when permission projection is pending");
+    assert!(first.created);
+    assert_eq!(
+        first.permission_registration,
+        ArtifactPermissionRegistrationStatus::Pending
+    );
+
+    let activation = ArtifactActivationRequest {
+        installation_id: first.installation_id,
+        scope: ModuleInstallationScope::Tenant { tenant_id },
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "activate only after permission registration".into(),
+    };
+    assert!(matches!(
+        store.activate_artifact(activation.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason == "serving target requires completed artifact permission registration"
+    ));
+    let registrar = RecordingArtifactPermissionRegistrar::default();
+    let replayed = ModuleInstaller::new(
+        UnavailableRegistry,
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        registrar.clone(),
+    )
+    .admit(command.clone())
+    .await
+    .expect("registry-free replay completes pending permission registration");
+    assert!(!replayed.created);
+    assert_eq!(replayed.installation_id, first.installation_id);
+    assert_eq!(
+        replayed.permission_registration,
+        ArtifactPermissionRegistrationStatus::Registered
+    );
+    assert_eq!(
+        registrar.admissions.lock().expect("registrar lock").len(),
+        1
+    );
+    assert_eq!(
+        registrar.projections.lock().expect("registrar lock").len(),
+        1
+    );
+
+    store
+        .activate_artifact(activation)
+        .await
+        .expect("registered artifact activates");
+    let replayed_again = ModuleInstaller::new(
+        UnavailableRegistry,
+        store,
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        UnavailableArtifactPermissionRegistrar,
+    )
+    .admit(command)
+    .await
+    .expect("completed permission registration does not need the registrar again");
+    assert_eq!(
+        replayed_again.permission_registration,
+        ArtifactPermissionRegistrationStatus::Registered
+    );
+}

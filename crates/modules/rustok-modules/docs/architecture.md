@@ -37,7 +37,7 @@ supported surface is `ModuleControlPlane` and the services derived from it
 | Area | Key files | Owns |
 | --- | --- | --- |
 | Lifecycle & policy | `lifecycle_writer.rs`, `policy.rs`, `policy_cache.rs`, `security_epoch.rs`, `transition_*`, `recovery.rs` | Tenant enable/disable overrides, effective availability decisions, transition checkpoints, rollback/recovery |
-| Installation | `installation.rs`, `installation_selection.rs`, `artifact.rs`, `artifact_cas.rs`, `artifact_schema.rs` | Admitted installations, activation/deactivation, CAS byte storage under verified SHA-256 digests |
+| Installation | `installation/`, `installation_selection.rs`, `artifact.rs`, `artifact_cas.rs`, `artifact_schema.rs` | Admitted installations, activation/deactivation, CAS byte storage under verified SHA-256 digests |
 | Admission & trust | `oci_admission.rs`, `oci.rs`, `external_prebuilt_ingress.rs`, `trust.rs`, `publication_evidence.rs`, `publish_validation.rs` | Digest-pinned OCI admission, signature/SBOM/provenance evidence, trust-policy decisions |
 | Governance | `src/governance/` | Marketplace publish pipeline: requests, validation stages, evidence, approvals, holds |
 | Distribution | `distribution*.rs`, `build.rs`, `promotion.rs`, `static_package.rs` | Static-promotion builds, worker leasing, rollout with per-(node, role) convergence |
@@ -121,7 +121,7 @@ supported surface is `ModuleControlPlane` and the services derived from it
 2. `src/policy.rs` — effective availability: the decision model everything
    else consumes.
 3. `src/lifecycle_writer.rs` — the toggle write path end to end.
-4. `src/installation.rs` (skim by operation) — admission → activation →
+4. `src/installation/` (skim by operation) — admission → activation →
    rollback against CAS.
 5. `src/dispatcher.rs` + `src/capability_http.rs` — how guest execution is
    admitted and brokered.

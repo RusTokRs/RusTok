@@ -117,7 +117,7 @@ pub fn ensure_depth_within_limit(value: &Value, maximum: usize) -> FlyResult<()>
 /// This used to deep-clone the entire project on every encode — and encode runs on every hash,
 /// every snapshot and every save.
 fn canonical_project(document: &ProjectDocument) -> &GrapesProject {
-    &document.project()
+    document.project()
 }
 
 #[cfg(test)]

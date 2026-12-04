@@ -165,7 +165,9 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         let mut variant_products = HashMap::new();
         let mut identities = HashSet::new();
         for price in &mut prices {
-            if !variant_products.contains_key(&price.variant_id) {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                variant_products.entry(price.variant_id)
+            {
                 let variant_product_id =
                     crate::services::pricing::scope::load_variant_for_update_in_tx(
                         txn,
@@ -174,7 +176,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
                     )
                     .await
                     .map_err(map_catalog_scope_error)?;
-                variant_products.insert(price.variant_id, variant_product_id);
+                entry.insert(variant_product_id);
             }
             let channel_scope = crate::services::pricing::scope::resolve_channel_scope_in_tx(
                 txn,

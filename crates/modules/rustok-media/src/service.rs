@@ -1696,11 +1696,10 @@ impl MediaService {
         input: MediaAssetReferenceInput,
     ) -> Result<()> {
         let transaction = self.db.begin().await?;
-        let result = self
-            .release_asset_reference_on(&transaction, tenant_id, media_id, input)
+        self.release_asset_reference_on(&transaction, tenant_id, media_id, input)
             .await?;
         transaction.commit().await?;
-        Ok(result)
+        Ok(())
     }
 
     pub(crate) async fn release_asset_reference_on(

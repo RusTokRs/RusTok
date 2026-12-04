@@ -96,6 +96,7 @@ where
         set_form_state.set(FormState::submitting());
         set_success_message.set(None);
 
+        let auth_for_confirm = auth_for_confirm.clone();
         spawn_local(async move {
             match rustok_auth_ui::transport::confirm_email_verification(token_value, tenant_value)
                 .await

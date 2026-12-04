@@ -36,7 +36,7 @@ impl WorkflowMutation {
             async_graphql::Error::new("An authenticated human operator is required")
         })?;
         let outcome = crate::services::reconcile_firing(
-            &db,
+            db,
             tenant.id,
             firing_id,
             actor_id,

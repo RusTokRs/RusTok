@@ -119,8 +119,6 @@ where
     };
     let go_verify_email = {
         let navigate = navigate.clone();
-        let tenant = tenant.clone();
-        let accepted_email = accepted_email.clone();
         Callback::new(move |_| {
             let tenant_value = tenant.get();
             let email_value = accepted_email.get();

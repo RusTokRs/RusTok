@@ -642,9 +642,7 @@ pub fn ProductEditorPage(
             refresh_variant_projection_for_delete.run(product_id);
         });
 
-    let on_variant_update_saved = {
-        let select_variant_editor_target = select_variant_editor_target.clone();
-        Callback::new(move |saved: ProductVariant| {
+    let on_variant_update_saved = Callback::new(move |saved: ProductVariant| {
             let saved_id = saved.id.clone();
             set_loaded_product.update(|product| {
                 if let Some(variant) = product.as_mut().and_then(|product| {
@@ -667,17 +665,13 @@ pub fn ProductEditorPage(
                 }
                 .to_string(),
             ));
-        })
-    };
+        });
     let delete_product_id = product_id.clone();
-    let on_variant_delete_saved = {
-        let on_variant_deleted = on_variant_deleted.clone();
-        Callback::new(move |variant_id: String| {
-            if let Some(product_id) = delete_product_id.clone() {
-                on_variant_deleted.run((product_id, variant_id));
-            }
-        })
-    };
+    let on_variant_delete_saved = Callback::new(move |variant_id: String| {
+        if let Some(product_id) = delete_product_id.clone() {
+            on_variant_deleted.run((product_id, variant_id));
+        }
+    });
 
     let initial_axes_seeded = RwSignal::new(false);
     Effect::new(move |_| {

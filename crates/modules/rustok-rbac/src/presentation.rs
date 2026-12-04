@@ -361,9 +361,10 @@ impl SeaOrmRbacPresentationStore {
                 .as_ref()
                 .map_or(patch.fallback_name, |copy| copy.name.as_str())
         });
-        let description = patch.description.unwrap_or_else(|| match current.as_ref() {
-            Some(copy) => copy.description.as_deref(),
-            None => patch.fallback_description,
+        let description = patch.description.unwrap_or_else(|| {
+            current.as_ref().map_or(patch.fallback_description, |copy| {
+                copy.description.as_deref()
+            })
         });
 
         let persisted = match current.as_ref() {

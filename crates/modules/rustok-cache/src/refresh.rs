@@ -690,7 +690,7 @@ mod tests {
 
         assert_eq!(
             coordinator.schedule(&backend, "identity", move || async move {
-                drop(started_tx.send(()));
+                started_tx.send(()).expect("started receiver dropped");
                 drop(release_rx.await);
                 Ok(())
             }),
@@ -700,7 +700,7 @@ mod tests {
         drop(backend);
         assert!(weak_backend.upgrade().is_some());
 
-        drop(release_tx.send(()));
+        release_tx.send(()).expect("release receiver dropped");
         tokio::time::timeout(Duration::from_secs(1), async {
             while coordinator.in_flight() != 0 {
                 tokio::task::yield_now().await;
@@ -725,7 +725,7 @@ mod tests {
         runtime.block_on(async {
             assert_eq!(
                 coordinator.schedule(&backend, "shutdown", move || async move {
-                    drop(started_tx.send(()));
+                    started_tx.send(()).expect("started receiver dropped");
                     std::future::pending::<rustok_core::Result<()>>().await
                 }),
                 CacheRefreshSchedule::Spawned
@@ -753,7 +753,7 @@ mod tests {
 
         assert_eq!(
             coordinator.schedule(&backend, "shared", move || async move {
-                drop(started_tx.send(()));
+                started_tx.send(()).expect("started receiver dropped");
                 drop(release_rx.await);
                 Ok(())
             }),
@@ -765,7 +765,7 @@ mod tests {
             CacheRefreshSchedule::AlreadyRunning
         );
 
-        drop(release_tx.send(()));
+        release_tx.send(()).expect("release receiver dropped");
         for _ in 0..50 {
             if coordinator.in_flight() == 0 {
                 break;
@@ -792,7 +792,7 @@ mod tests {
 
         assert_eq!(
             coordinator.schedule(&backend, "first", move || async move {
-                drop(started_tx.send(()));
+                started_tx.send(()).expect("started receiver dropped");
                 drop(release_rx.await);
                 Ok(())
             }),

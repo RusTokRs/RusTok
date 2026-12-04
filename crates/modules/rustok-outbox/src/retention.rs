@@ -1096,8 +1096,10 @@ mod tests {
 
     #[test]
     fn retention_batch_size_has_a_hard_upper_bound() {
-        let mut config = OutboxRetentionConfig::default();
-        config.batch_size = rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE;
+        let mut config = OutboxRetentionConfig {
+            batch_size: rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE,
+            ..OutboxRetentionConfig::default()
+        };
         assert!(config.validate().is_ok());
         config.batch_size += 1;
         assert!(config.validate().is_err());

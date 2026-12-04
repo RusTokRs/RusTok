@@ -115,6 +115,8 @@ impl std::fmt::Display for PageBuilderAdminFacadeError {
     }
 }
 
+impl std::error::Error for PageBuilderAdminFacadeError {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +195,3 @@ mod tests {
         assert_eq!(error.message, "provider returned (CUSTOM_CODE)");
     }
 }
-
-impl std::error::Error for PageBuilderAdminFacadeError {}

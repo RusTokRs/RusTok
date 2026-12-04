@@ -1294,14 +1294,14 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         let mut overrides = self
             .tenant_override_snapshots_on(&tx, tenant_id, limit, module_slug)
             .await?;
-        if let Some(module_slug) = module_slug {
-            if overrides.is_empty() {
-                overrides.push(TenantModuleOverrideSnapshot {
-                    module_slug: module_slug.to_owned(),
-                    enabled: None,
-                    settings: serde_json::json!({}),
-                });
-            }
+        if let Some(module_slug) = module_slug
+            && overrides.is_empty()
+        {
+            overrides.push(TenantModuleOverrideSnapshot {
+                module_slug: module_slug.to_owned(),
+                enabled: None,
+                settings: serde_json::json!({}),
+            });
         }
         let lifecycle_revisions = self
             .static_lifecycle_snapshots_on(

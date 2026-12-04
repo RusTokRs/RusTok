@@ -76,9 +76,7 @@ impl SnapshotCatalog {
         while self.snapshots.len() > self.maximum_snapshots {
             self.snapshots.pop_front();
         }
-        self.snapshots
-            .back()
-            .ok_or_else(|| FlyError::SnapshotNotFound(id))
+        self.snapshots.back().ok_or(FlyError::SnapshotNotFound(id))
     }
 
     pub fn get(&self, id: &str) -> Option<&ProjectSnapshot> {

@@ -1231,10 +1231,10 @@ pub(crate) async fn revoke_rollouts_for_release(
     if let Some(desired_id) = state.desired_id {
         rollouts.push(load_rollout(transaction, desired_id, true).await?);
     }
-    if let Some(observed_id) = state.observed_id {
-        if state.desired_id != Some(observed_id) {
-            rollouts.push(load_rollout(transaction, observed_id, true).await?);
-        }
+    if let Some(observed_id) = state.observed_id
+        && state.desired_id != Some(observed_id)
+    {
+        rollouts.push(load_rollout(transaction, observed_id, true).await?);
     }
     let mut next_state_revision = state.revision;
     let mut desired_rollout_id = state.desired_id;

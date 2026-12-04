@@ -102,7 +102,7 @@ pub fn Input(
                 placeholder=placeholder
                 name=name
                 value=move || (render_value && r#type != "password").then(current_value)
-                prop:value=move || current_value()
+                prop:value=current_value
                 on:input=move |ev| {
                     let next = event_target_value(&ev);
                     if let Some(set) = set_value {
@@ -161,7 +161,7 @@ pub fn Input(
                     placeholder=placeholder
                     name=name
                     value=move || (render_value && r#type != "password").then(current_value)
-                    prop:value=move || current_value()
+                    prop:value=current_value
                     on:input=move |ev| {
                         let next = event_target_value(&ev);
                         if let Some(set) = set_value {

@@ -202,8 +202,8 @@ impl BuildService {
             .await
             .map_err(|e| anyhow::anyhow!(format!("Failed to claim build {build_id}: {e}")))?;
 
-        if let Some(build) = claimed.as_ref() {
-            if let Err(error) = self
+        if let Some(build) = claimed.as_ref()
+            && let Err(error) = self
                 .event_publisher
                 .publish(BuildEvent::BuildStarted {
                     build_id: build.id,
@@ -211,22 +211,21 @@ impl BuildService {
                     progress: build.progress,
                 })
                 .await
+        {
+            // The claim has committed and execution has not started. Try to
+            // record the notification failure rather than strand the claim.
+            let cause = error.context(format!(
+                "build {build_id} was claimed but its start notification failed"
+            ));
+            if let Err(record_error) = self
+                .fail_build(build_id, "Build start notification failed".to_string())
+                .await
             {
-                // The claim has committed and execution has not started. Try to
-                // record the notification failure rather than strand the claim.
-                let cause = error.context(format!(
-                    "build {build_id} was claimed but its start notification failed"
-                ));
-                if let Err(record_error) = self
-                    .fail_build(build_id, "Build start notification failed".to_string())
-                    .await
-                {
-                    return Err(cause.context(format!(
-                        "could not reliably record or notify build failure: {record_error:#}"
-                    )));
-                }
-                return Err(cause);
+                return Err(cause.context(format!(
+                    "could not reliably record or notify build failure: {record_error:#}"
+                )));
             }
+            return Err(cause);
         }
 
         Ok(claimed)

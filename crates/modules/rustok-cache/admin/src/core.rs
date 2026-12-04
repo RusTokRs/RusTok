@@ -308,8 +308,10 @@ mod tests {
     fn payload_builder_mirrors_the_cache_settings_target_rules() {
         // `in-memory` plus a Redis target is rejected by `CacheSettings::validate`; the form must
         // not submit a document the model refuses.
-        let mut draft = CacheAdminFormDraft::default();
-        draft.redis_url = "redis://cache.internal:6379/0".to_string();
+        let draft = CacheAdminFormDraft {
+            redis_url: "redis://cache.internal:6379/0".to_string(),
+            ..CacheAdminFormDraft::default()
+        };
         let error = build_cache_settings_payload(&draft)
             .expect_err("an ignored Redis target must not be submitted");
         assert!(error.contains("in-memory"), "{error}");
@@ -338,9 +340,11 @@ mod tests {
 
     #[test]
     fn payload_builder_rejects_invalid_port_and_db_instead_of_defaulting() {
-        let mut draft = CacheAdminFormDraft::default();
-        draft.mode = "redis".to_string();
-        draft.redis_port = "not-a-port".to_string();
+        let mut draft = CacheAdminFormDraft {
+            mode: "redis".to_string(),
+            redis_port: "not-a-port".to_string(),
+            ..CacheAdminFormDraft::default()
+        };
         let port_error =
             build_cache_settings_payload(&draft).expect_err("invalid port must not be defaulted");
         assert!(port_error.contains("redis_port"));

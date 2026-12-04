@@ -236,6 +236,7 @@ impl Display for InlineEditContractError {
 impl std::error::Error for InlineEditContractError {}
 
 // A monotonic request identity must never saturate and be reused as a replay.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "wasm-client")))]
 fn next_inline_edit_sequence(current: u64) -> Result<u64, InlineEditContractError> {
     current
         .checked_add(1)

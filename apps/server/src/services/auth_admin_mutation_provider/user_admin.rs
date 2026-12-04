@@ -2283,8 +2283,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             let now = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(super::internal_admin_error)?;
-            let revoked_at = crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, now)
-                .map_err(map_lifecycle_error)?;
+            let revoked_at =
+                crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, now)
+                    .map_err(map_lifecycle_error)?;
             let mut active: auth_invites::ActiveModel = expected.clone().into();
             active.revoked_at = Set(Some(revoked_at));
             expected.revoked_at = Some(revoked_at);
@@ -3042,7 +3043,9 @@ mod tests {
     #[tokio::test]
     async fn disabled_invites_cannot_be_issued() {
         use rustok_api::AuthPrincipalKind;
-        use rustok_auth::{AuthAdminMutationContext, IssueUserInviteCommand, UserAdminMutationPort};
+        use rustok_auth::{
+            AuthAdminMutationContext, IssueUserInviteCommand, UserAdminMutationPort,
+        };
         use uuid::Uuid;
 
         let mut settings = crate::common::RustokSettings::default();
@@ -3113,7 +3116,9 @@ mod tests {
         let tx = db.begin().await.unwrap();
         let active: auth_invites::ActiveModel = expected.clone().into();
         active.insert(&tx).await.unwrap();
-        verify_admin_invite_settlement(&tx, &expected).await.unwrap();
+        verify_admin_invite_settlement(&tx, &expected)
+            .await
+            .unwrap();
         auth_invites::ActiveModel {
             id: Set(expected.id),
             revoked_at: Set(Some(now.into())),
@@ -3122,7 +3127,11 @@ mod tests {
         .update(&tx)
         .await
         .unwrap();
-        assert!(verify_admin_invite_settlement(&tx, &expected).await.is_err());
+        assert!(
+            verify_admin_invite_settlement(&tx, &expected)
+                .await
+                .is_err()
+        );
         tx.rollback().await.unwrap();
         assert!(
             auth_invites::Entity::find_by_id(expected.id)

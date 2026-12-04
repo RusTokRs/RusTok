@@ -86,12 +86,12 @@ pub(super) fn public_tenant_id(
     if tenant_id.is_nil() {
         return Err(Error::new("tenant_id must not be nil"));
     }
-    if let Some(tenant) = ctx.data_opt::<rustok_api::TenantContext>() {
-        if tenant.id.is_nil() || tenant_id != tenant.id {
-            return Err(<FieldError as GraphQLError>::permission_denied(
-                "Newsletter operations must use the current tenant",
-            ));
-        }
+    if let Some(tenant) = ctx.data_opt::<rustok_api::TenantContext>()
+        && (tenant.id.is_nil() || tenant_id != tenant.id)
+    {
+        return Err(<FieldError as GraphQLError>::permission_denied(
+            "Newsletter operations must use the current tenant",
+        ));
     }
     Ok(tenant_id)
 }

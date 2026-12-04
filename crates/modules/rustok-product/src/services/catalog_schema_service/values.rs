@@ -1533,7 +1533,8 @@ mod localized_clear_tests {
         };
 
         assert!(non_empty_attribute_value_batches(std::slice::from_ref(&empty)).is_empty());
-        let selected = non_empty_attribute_value_batches(&[empty, non_empty]);
+        let batches = [empty, non_empty];
+        let selected = non_empty_attribute_value_batches(&batches);
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].locale, "en-US");
     }

@@ -1084,7 +1084,8 @@ mod tests {
         .await
         .unwrap();
 
-        RbacRoleAssignmentDbWriter::assign_role_permissions(&db, tenant, user, UserRole::Manager)
+        RbacRoleAssignmentDbWriter::new(db.clone())
+            .assign_role_permissions(tenant, user, UserRole::Manager)
             .await
             .unwrap();
 

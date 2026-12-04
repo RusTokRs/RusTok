@@ -11,6 +11,10 @@ use leptos::prelude::*;
 use leptos_router::NavigateOptions;
 #[cfg(not(feature = "ssr"))]
 use leptos_router::hooks::{use_location, use_navigate, use_query_map};
+// Kept linked under workspace `ssr` feature unification so browser targets
+// continue resolving router hooks cleanly without triggering unused_dependencies.
+#[cfg(feature = "ssr")]
+use leptos_router as _;
 use rustok_ui_core::{UiRouteContext, UiRouteQueryIntent, UiRouteQueryUpdate, UiRouteQueryWrite};
 
 type RouteQuerySanitizeFn = dyn Fn(Option<&str>, Option<&str>, &BTreeMap<String, String>) -> BTreeMap<String, String>

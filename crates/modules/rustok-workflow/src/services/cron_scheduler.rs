@@ -238,10 +238,10 @@ impl WorkflowCronScheduler {
 /// Observe failures even when an execution panics instead of returning an
 /// ordinary WorkflowResult. A completed task may be reaped on the next tick.
 fn observe_cron_execution_result(result: Result<(), tokio::task::JoinError>) {
-    if let Err(error) = result {
-        if !error.is_cancelled() {
-            error!(?error, "Cron workflow execution task failed");
-        }
+    if let Err(error) = result
+        && !error.is_cancelled()
+    {
+        error!(?error, "Cron workflow execution task failed");
     }
 }
 

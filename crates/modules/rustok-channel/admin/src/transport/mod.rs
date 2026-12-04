@@ -131,7 +131,7 @@ pub async fn fetch_bootstrap(
     let rest_tenant = tenant_slug.clone();
     dispatch(
         "channel.admin.bootstrap",
-        || native_server_adapter::channel_bootstrap_native(),
+        native_server_adapter::channel_bootstrap_native,
         || rest_adapter::get_json("/api/channels/bootstrap", rest_token, rest_tenant),
     )
     .await

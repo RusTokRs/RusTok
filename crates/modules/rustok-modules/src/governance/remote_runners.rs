@@ -1,6 +1,6 @@
 //! Remote validation runner leases, heartbeats, claims, and claim expiration reconciliation.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, Statement, Value};
 
 use super::helpers::*;
 use super::*;

@@ -328,7 +328,11 @@ pub async fn capture_partition_maintenance_evidence(
             value
         }
         Err(error) => {
-            let _ = release_result;
+            if let Err(release_error) = release_result {
+                return Err(error.context(format!(
+                    "partition maintenance evidence capture failed and releasing lock also failed: {release_error:#}"
+                )));
+            }
             return Err(error);
         }
     };
@@ -1357,8 +1361,18 @@ fn publish_maintenance_artifact(
     })?;
     let publish = fs::hard_link(&temporary, path)
         .with_context(|| format!("failed to publish maintenance evidence to {path:?}"));
-    let _ = fs::remove_file(&temporary);
-    publish
+    let remove = fs::remove_file(&temporary).with_context(|| {
+        format!("failed to remove temporary maintenance evidence file {temporary:?}")
+    });
+    match publish {
+        Ok(()) => remove,
+        Err(error) => match remove {
+            Ok(()) => Err(error),
+            Err(remove_error) => Err(error.context(format!(
+                "temporary maintenance evidence cleanup also failed: {remove_error:#}"
+            ))),
+        },
+    }
 }
 
 fn temporary_path(path: &Path) -> PathBuf {
@@ -1388,13 +1402,7 @@ fn canonical_json(value: &JsonValue) -> JsonValue {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(out, "{:02x}", byte);
-    }
-    out
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn is_lower_hex(value: &str, length: usize) -> bool {

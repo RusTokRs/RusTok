@@ -809,21 +809,53 @@ fn publish_snapshot_pair(
     let shadow_temp = temporary_path(shadow_path);
     write_new_file(&baseline_temp, &baseline_bytes)?;
     if let Err(error) = write_new_file(&shadow_temp, &shadow_bytes) {
-        let _ = fs::remove_file(&baseline_temp);
+        if let Err(remove_error) = fs::remove_file(&baseline_temp)
+            && remove_error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error.context(format!(
+                "cleanup of temporary file {baseline_temp:?} also failed: {remove_error}"
+            )));
+        }
         return Err(error);
     }
     let result = (|| -> Result<()> {
         fs::hard_link(&baseline_temp, baseline_path)
             .with_context(|| format!("failed to publish {baseline_path:?}"))?;
         if let Err(error) = fs::hard_link(&shadow_temp, shadow_path) {
-            let _ = fs::remove_file(baseline_path);
+            if let Err(remove_error) = fs::remove_file(baseline_path)
+                && remove_error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(anyhow::Error::new(error).context(format!(
+                    "rollback of published {baseline_path:?} also failed: {remove_error}"
+                )))
+                .with_context(|| format!("failed to publish {shadow_path:?}"));
+            }
             return Err(error).with_context(|| format!("failed to publish {shadow_path:?}"));
         }
         Ok(())
     })();
-    let _ = fs::remove_file(&baseline_temp);
-    let _ = fs::remove_file(&shadow_temp);
-    result
+    let cleanup_baseline = fs::remove_file(&baseline_temp)
+        .with_context(|| format!("failed to remove temporary file {baseline_temp:?}"));
+    let cleanup_shadow = fs::remove_file(&shadow_temp)
+        .with_context(|| format!("failed to remove temporary file {shadow_temp:?}"));
+    match result {
+        Ok(()) => {
+            cleanup_baseline?;
+            cleanup_shadow?;
+            Ok(())
+        }
+        Err(error) => {
+            let mut combined = error;
+            for cleanup_error in [cleanup_baseline, cleanup_shadow]
+                .into_iter()
+                .filter_map(Result::err)
+            {
+                combined =
+                    combined.context(format!("temporary file cleanup failed: {cleanup_error:#}"));
+            }
+            Err(combined)
+        }
+    }
 }
 
 fn json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>> {
@@ -864,13 +896,7 @@ fn is_lower_hex(value: &str, length: usize) -> bool {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(out, "{:02x}", byte);
-    }
-    out
+    hex::encode(Sha256::digest(bytes))
 }
 
 #[cfg(test)]

@@ -443,8 +443,13 @@ fn publish_bundle(
         ensure_exact_files(&final_root, &[DESCRIPTOR_FILE, STDERR_FILE, STDOUT_FILE])?;
         Ok(final_root.clone())
     })();
-    if result.is_err() && final_root.exists() {
-        let _ = fs::remove_dir_all(&final_root);
+    if let Err(error) = &result
+        && final_root.exists()
+        && let Err(remove_error) = fs::remove_dir_all(&final_root)
+    {
+        return Err(anyhow::anyhow!("{error:#}")).with_context(|| {
+            format!("cleanup of incomplete query equivalence output root {final_root:?} also failed: {remove_error:#}")
+        });
     }
     result
 }
