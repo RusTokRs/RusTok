@@ -257,6 +257,11 @@ usual HTTP 504 without polling the handler again. The budget does not preempt
 a synchronous poll, time out subsequent response streaming, or roll back
 already completed side effects.
 
+A request matched by Axum retains its route-template metrics label even if it
+times out while waiting for admission or middleware returns before the handler.
+Unmatched requests still use the fixed fallback labels; raw URL segments are
+never used as metric labels.
+
 A GraphQL WebSocket that cannot confirm its inbound task stopped within the
 join grace leaves failure evidence for runtime shutdown, even if the peer
 disconnected before shutdown began. A task error that was already joined
