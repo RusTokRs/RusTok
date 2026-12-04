@@ -461,6 +461,9 @@ fn degraded_availability(error: &BlogError) -> Option<PublicCommentsAvailability
     if matches!(error, BlogError::CommentsUnavailable) {
         return Some(PublicCommentsAvailability::Unavailable);
     }
+    if matches!(error, BlogError::CommentsTimeout) {
+        return Some(PublicCommentsAvailability::Timeout);
+    }
 
     let BlogError::Rich(error) = error else {
         return None;
@@ -646,6 +649,10 @@ mod tests {
         );
         assert_eq!(
             degraded_availability(&timeout),
+            Some(PublicCommentsAvailability::Timeout)
+        );
+        assert_eq!(
+            degraded_availability(&BlogError::CommentsTimeout),
             Some(PublicCommentsAvailability::Timeout)
         );
         assert_eq!(degraded_availability(&validation), None);
