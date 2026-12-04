@@ -529,18 +529,18 @@ pub fn mount_application_shell(
 
 async fn reserve_server_shell_paths(
     axum::extract::State(admin_router): axum::extract::State<Option<AxumRouter>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: axum_middleware::Next,
 ) -> Response {
     // Locale routes can also match a reserved first segment. Handle them
     // before storefront SSR, without wrapping explicit server routes.
     let first_segment = request.uri().path().split('/').nth(1);
-    if first_segment == Some("admin")
-        && let Some(admin_router) = admin_router
-    {
-        return dispatch_embedded_admin_fallback(admin_router, request).await;
-    }
+    let is_admin = first_segment == Some("admin");
     if matches!(first_segment, Some("api" | "graphql" | "admin")) {
+        crate::middleware::http_stack::discard_http_route_match(&mut request);
+        if is_admin && let Some(admin_router) = admin_router {
+            return dispatch_embedded_admin_fallback(admin_router, request).await;
+        }
         return crate::routes::not_found_fallback(request.uri().clone())
             .await
             .into_response();
@@ -1570,6 +1570,44 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
         let error: rustok_web::ErrorBody = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(error.code, "not_found");
+    }
+
+    #[tokio::test]
+    async fn bypassed_storefront_matches_do_not_supply_http_metric_labels() {
+        const STOREFRONT_TEMPLATE: &str = "/{locale}/route-attribution-check/{slug}";
+        let storefront = AxumRouter::new().route(
+            STOREFRONT_TEMPLATE,
+            get(|| async { "storefront document" }),
+        );
+        let admin = AxumRouter::new().fallback(|| async { "admin document" });
+        let app = mount_application_shell(AxumRouter::new(), Some(admin), Some(storefront));
+        let app = crate::middleware::http_stack::apply_http_edge_stack(app, false, None, 10);
+        let request = |path| Request::builder().uri(path).body(Body::empty()).unwrap();
+
+        for (path, status, expected_bucket) in [
+            (
+                "/admin/route-attribution-check/a",
+                StatusCode::OK,
+                "/admin/:unmatched",
+            ),
+            (
+                "/api/route-attribution-check/a",
+                StatusCode::NOT_FOUND,
+                "/api/:not_found",
+            ),
+        ] {
+            let status_code = status.as_str();
+            let wrong = rustok_telemetry::HTTP_REQUESTS_TOTAL
+                .with_label_values(&["GET", STOREFRONT_TEMPLATE, status_code]);
+            let right = rustok_telemetry::HTTP_REQUESTS_TOTAL
+                .with_label_values(&["GET", expected_bucket, status_code]);
+            let (wrong_before, right_before) = (wrong.get(), right.get());
+
+            let response = app.clone().oneshot(request(path)).await.unwrap();
+            assert_eq!(response.status(), status, "{path}");
+            assert_eq!(wrong.get(), wrong_before, "{path}");
+            assert!(right.get() > right_before, "{path}");
+        }
     }
 
     #[tokio::test]

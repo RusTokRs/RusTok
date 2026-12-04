@@ -273,6 +273,9 @@ A request matched by Axum retains its route-template metrics label even if it
 times out while waiting for admission or middleware returns before the handler.
 Unmatched requests still use the fixed fallback labels; raw URL segments are
 never used as metric labels.
+If the server bypasses a storefront locale route to serve embedded admin or
+return its JSON 404, HTTP metrics instead use the existing fallback bucket
+for the original server path.
 
 A GraphQL WebSocket that cannot confirm its inbound task stopped within the
 join grace leaves failure evidence for runtime shutdown, even if the peer
