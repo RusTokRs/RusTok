@@ -108,15 +108,20 @@ pub fn email_err(err: EmailError) -> Error {
 }
 
 /// Build password reset URL from settings + token.
-pub fn password_reset_url(ctx: &ServerRuntimeContext, token: &str) -> Result<String> {
+pub fn password_reset_url(
+    ctx: &ServerRuntimeContext,
+    token: &str,
+    tenant_slug: &str,
+) -> Result<String> {
     let config = rustok_email::EmailConfig {
         reset_base_url: ctx.settings().email.reset_base_url.clone(),
         ..Default::default()
     };
-
-    Ok(rustok_email::EmailService::password_reset_url(
-        &config, token,
-    ))
+    let reset_url = rustok_email::EmailService::password_reset_url(&config, token);
+    let mut url = url::Url::parse(&reset_url)
+        .map_err(|error| Error::Message(format!("Invalid password reset URL: {error}")))?;
+    url.query_pairs_mut().append_pair("tenant", tenant_slug);
+    Ok(url.into())
 }
 
 // ── Template rendering for the built-in auth emails ─────────────────────────
