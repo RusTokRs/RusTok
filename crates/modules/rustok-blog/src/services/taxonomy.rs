@@ -154,7 +154,7 @@ pub trait BlogCategoryDeleteCleanupPort: Send + Sync {
     ) -> Result<(), BlogError>;
 }
 
-/// Default no-op cleanup port implementation.
+/// Fallback cleanup port that rejects destructive deletion without a real host provider.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopBlogCategoryDeleteCleanupPort;
 
@@ -614,9 +614,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
     ) -> Result<(), BlogError> {
         Err(BlogError::TaxonomyUnavailable)
     }
-
 }
-
 
 #[cfg(test)]
 mod noop_taxonomy_tests {
