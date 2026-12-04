@@ -41,6 +41,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() == DatabaseBackend::Postgres {
+            manager.get_connection().execute_unprepared("LOCK TABLE blog_posts IN SHARE ROW EXCLUSIVE MODE; LOCK TABLE blog_post_routes IN SHARE ROW EXCLUSIVE MODE;").await?;
+        }
         validate_existing_targets(manager).await?;
         let sql = match manager.get_database_backend() {
             DatabaseBackend::Postgres => {

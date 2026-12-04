@@ -7,10 +7,34 @@
 //! canonical delete service. SQLite serializes writers at the database level.
 
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::sea_orm::DatabaseBackend;
+use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
+
+async fn validate_existing_targets(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let backend = manager.get_database_backend();
+    let row = manager
+        .get_connection()
+        .query_one_raw(Statement::from_string(
+            backend,
+            r#"
+SELECT COUNT(*) AS invalid_count
+FROM blog_post_routes route
+WHERE route.target_kind = 'blog_post'
+  AND NOT EXISTS (
+      SELECT 1 FROM blog_posts post
+      WHERE post.id = route.target_id AND post.tenant_id = route.tenant_id
+  )
+"#,
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Migration("Blog route target preflight returned no row".into()))?;
+    if row.try_get::<i64>("", "invalid_count")? != 0 {
+        return Err(DbErr::Migration("Blog route-lock migration blocked: a Blog redirect points outside its tenant".into()));
+    }
+    Ok(())
+}
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
@@ -20,6 +44,8 @@ impl MigrationTrait for Migration {
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         if manager.get_database_backend() == DatabaseBackend::Postgres {
+            manager.get_connection().execute_unprepared("LOCK TABLE blog_posts IN SHARE ROW EXCLUSIVE MODE; LOCK TABLE blog_post_routes IN SHARE ROW EXCLUSIVE MODE;").await?;
+            validate_existing_targets(manager).await?;
             manager
                 .get_connection()
                 .execute_unprepared(
