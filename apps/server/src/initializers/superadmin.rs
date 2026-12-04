@@ -17,6 +17,7 @@
 //! If neither primary nor fallback env var is set for email/password,
 //! the initializer skips silently (no superadmin will be created).
 
+use crate::auth::AuthConfig;
 use crate::error::Result;
 use crate::models::{tenants, users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
@@ -43,7 +44,10 @@ fn env_first(primary: &str, fallback: &str) -> Result<Option<String>> {
     env_value(fallback, std::env::var(fallback))
 }
 
-pub async fn ensure_default_superadmin(ctx: &ServerRuntimeContext) -> Result<()> {
+pub async fn ensure_default_superadmin(
+    ctx: &ServerRuntimeContext,
+    auth_config: &AuthConfig,
+) -> Result<()> {
     let Some(email) = env_first("SUPERADMIN_EMAIL", "SEED_ADMIN_EMAIL")? else {
         tracing::debug!("SUPERADMIN_EMAIL not set — skipping default superadmin setup");
         return Ok(());
@@ -60,7 +64,15 @@ pub async fn ensure_default_superadmin(ctx: &ServerRuntimeContext) -> Result<()>
     let tenant_name = env_first("SUPERADMIN_TENANT_NAME", "SEED_TENANT_NAME")?
         .unwrap_or_else(|| "Default".to_string());
 
-    ensure_configured_superadmin(ctx, &email, &password, &tenant_name, &tenant_slug).await
+    ensure_configured_superadmin_with_policy(
+        ctx,
+        &email,
+        &password,
+        &tenant_name,
+        &tenant_slug,
+        auth_config.min_password_length(),
+    )
+    .await
 }
 
 async fn ensure_configured_superadmin(
@@ -69,6 +81,25 @@ async fn ensure_configured_superadmin(
     password: &str,
     tenant_name: &str,
     tenant_slug: &str,
+) -> Result<()> {
+    ensure_configured_superadmin_with_policy(
+        ctx,
+        email,
+        password,
+        tenant_name,
+        tenant_slug,
+        crate::auth::DEFAULT_MIN_PASSWORD_LENGTH_CHARS,
+    )
+    .await
+}
+
+async fn ensure_configured_superadmin_with_policy(
+    ctx: &ServerRuntimeContext,
+    email: &str,
+    password: &str,
+    tenant_name: &str,
+    tenant_slug: &str,
+    min_password_length: usize,
 ) -> Result<()> {
     // The lookup must use exactly the identity that account creation persists.
     // Check for an existing account before validating new credentials, then
@@ -86,7 +117,7 @@ async fn ensure_configured_superadmin(
 
     if let Err(error) = crate::auth::validate_password_policy(
         password,
-        crate::auth::DEFAULT_MIN_PASSWORD_LENGTH_CHARS,
+        min_password_length,
     ) {
         // Another replica may have provisioned the exact identity after the
         // first lookup. Preserve bootstrap idempotence without creating a
@@ -113,7 +144,7 @@ async fn ensure_configured_superadmin(
         Some("Super Admin".to_string()),
         rustok_core::UserRole::SuperAdmin,
         Some(rustok_core::UserStatus::Active),
-        crate::auth::DEFAULT_MIN_PASSWORD_LENGTH_CHARS,
+        min_password_length,
     )
     .await;
 
@@ -394,6 +425,31 @@ mod tests {
             events.len(),
             1,
             "bootstrap account creation must publish exactly one registration event"
+        );
+    }
+
+    #[tokio::test]
+    async fn superadmin_bootstrap_honors_the_configured_password_minimum() {
+        let ctx = test_context().await;
+        let result = ensure_configured_superadmin_with_policy(
+            &ctx,
+            "policy-admin@example.test",
+            "Password123!",
+            "Policy tenant",
+            "policy-tenant",
+            16,
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "bootstrap must enforce the live AuthConfig password minimum"
+        );
+        assert!(
+            tenants::find_by_slug(ctx.db(), "policy-tenant")
+                .await
+                .expect("tenant lookup")
+                .is_none(),
+            "invalid bootstrap credentials must not provision a tenant"
         );
     }
 
