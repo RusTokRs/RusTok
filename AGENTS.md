@@ -270,6 +270,7 @@ The default is the simplest operation that preserves the owner contract. Do not 
 the transaction, event, queue, indexing or projection machinery of Orders, Payments,
 Accounting or Inventory into ordinary content and collaboration features unless
 the same durability, audit, concurrency or regulatory requirement actually exists.
+This policy is normative; see the accepted [Owner-Local Operations and Justified Derived Infrastructure ADR](DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) for its rationale and cutover constraints.
 
 | Requirement | Canonical mechanism | Do not substitute |
 | --- | --- | --- |
