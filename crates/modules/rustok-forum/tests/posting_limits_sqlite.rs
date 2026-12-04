@@ -1501,6 +1501,134 @@ fn create_window_composer(
     )
 }
 
+/// A valid zero-count observation taken before a competing create committed.
+struct StaleCreateWindowFact(rustok_forum::ForumPostingPolicyFactKind);
+
+#[async_trait]
+impl rustok_forum::ForumPostingPolicyOwnerFactPort for StaleCreateWindowFact {
+    fn fact_kind(&self) -> rustok_forum::ForumPostingPolicyFactKind {
+        self.0
+    }
+
+    async fn resolve_forum_posting_policy_fact(
+        &self,
+        _context: rustok_api::PortContext,
+        request: rustok_forum::ForumPostingPolicyOwnerFactRequest,
+    ) -> Result<rustok_forum::ForumPostingPolicyOwnerFactResponse, PortError> {
+        use rustok_forum::{ForumPostingPolicyFactKind, ForumPostingPolicyOwnerFactValue};
+        let window = rustok_forum::ForumPostingWindowCount {
+            count: 0,
+            window_seconds: request.window_seconds.expect("create window"),
+        };
+        let value = match self.0 {
+            ForumPostingPolicyFactKind::TopicCreatesWindow => {
+                ForumPostingPolicyOwnerFactValue::TopicCreatesWindow(window)
+            }
+            ForumPostingPolicyFactKind::ReplyCreatesWindow => {
+                ForumPostingPolicyOwnerFactValue::ReplyCreatesWindow(window)
+            }
+            _ => unreachable!("fixture only provides create-window facts"),
+        };
+        Ok(rustok_forum::ForumPostingPolicyOwnerFactResponse {
+            tenant_id: request.tenant_id,
+            user_id: request.user_id,
+            action: request.action,
+            fact: request.fact,
+            value,
+        })
+    }
+}
+
+#[tokio::test]
+async fn posting_policy_create_windows_reject_stale_preflight_observations() {
+    use rustok_forum::ForumPostingPolicyFactKind;
+
+    let (db, event_bus, tenant_id) = setup().await;
+    let author_id = Uuid::new_v4();
+    let category = create_category(
+        &CategoryService::new(db.clone()),
+        tenant_id,
+        SecurityContext::system(),
+        false,
+    )
+    .await;
+    set_forum_module_settings(
+        &db,
+        tenant_id,
+        serde_json::json!({
+            "rate_limit_new_topic_seconds": 0,
+            "rate_limit_new_reply_seconds": 0,
+            "posting_policy_topic_create_limit": { "maximum_count": 1, "window_seconds": 3600 },
+            "posting_policy_reply_create_limit": { "maximum_count": 1, "window_seconds": 3600 },
+        }),
+    )
+    .await;
+    let composer = Arc::new(
+        rustok_forum::ForumPostingPolicyFactsComposer::new(vec![
+            Arc::new(StaleCreateWindowFact(ForumPostingPolicyFactKind::TopicCreatesWindow)),
+            Arc::new(StaleCreateWindowFact(ForumPostingPolicyFactKind::ReplyCreatesWindow)),
+        ])
+        .expect("distinct window providers"),
+    );
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(test_settings_providers(db.clone()))
+        .with_posting_policy_facts(composer.clone());
+    let replies = ReplyService::new(db.clone(), event_bus)
+        .with_settings_providers(test_settings_providers(db.clone()))
+        .with_posting_policy_facts(composer);
+    let topic = topics
+        .create_with_audience_context(
+            tenant_id,
+            author_security(author_id),
+            posting_policy_context(tenant_id, author_id),
+            topic_input(category.id, "First topic", "first-topic", "Body"),
+        )
+        .await
+        .expect("first topic is within its window");
+    replies
+        .create_with_audience_context(
+            tenant_id,
+            author_security(author_id),
+            topic.id,
+            posting_policy_context(tenant_id, author_id),
+            posting_policy_reply_input(),
+        )
+        .await
+        .expect("first reply is within its own window");
+
+    let before = posting_policy_database_snapshot(&db).await;
+    assert_eq!(
+        assert_rate_limited(
+            topics
+                .create_with_audience_context(
+                    tenant_id,
+                    author_security(author_id),
+                    posting_policy_context(tenant_id, author_id),
+                    topic_input(category.id, "Second topic", "second-topic", "Body"),
+                )
+                .await,
+            "stale zero-count topic window",
+        ),
+        3600,
+    );
+    assert_eq!(
+        assert_rate_limited(
+            replies
+                .create_with_audience_context(
+                    tenant_id,
+                    author_security(author_id),
+                    topic.id,
+                    posting_policy_context(tenant_id, author_id),
+                    posting_policy_reply_input(),
+                )
+                .await,
+            "stale zero-count reply window",
+        ),
+        3600,
+    );
+    assert_eq!(posting_policy_database_snapshot(&db).await, before);
+}
+
 fn posting_policy_reply_input() -> CreateReplyInput {
     CreateReplyInput {
         locale: "en".to_string(),

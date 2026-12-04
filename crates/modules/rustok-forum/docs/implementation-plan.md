@@ -898,8 +898,12 @@ Findings are ordered by risk and by dependency (owner correctness before transpo
    Three authored SQLite service tests (`posting_limits_sqlite::posting_policy_*`)
    cover real window providers, denials without persisted side effects,
    author isolation, expiry and missing dependencies; they remain unexecuted.
-   Concurrent-writer precision, temporal boundaries and failure modes are
-   reasoned in source but unverified — no cargo ran in this pass; edits,
+   Create-window admission now refreshes successful owner-local facts after the writer
+   lock, using the same query as the fact ports; a stale-zero-count regression covers both
+   owners and unchanged persisted state on denial. See
+   `DECISIONS/2026-12-04-forum-create-window-admission.md`.
+   Concurrent-writer precision, temporal boundaries and failure modes remain
+   runtime-unverified — no cargo ran in this pass; edits,
    bumps, non-window rules, distributed reservation and policy administration
    remain open.
 8. **P2, outstanding:** Add report rate limits through the Moderation owner,

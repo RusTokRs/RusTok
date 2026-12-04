@@ -1534,10 +1534,12 @@ impl ReplyService {
             transactional_limits.new_reply_rate_limit_seconds(),
         )
         .await?;
-        super::posting_policy_enforcement::enforce_prepared_create_posting_policy(
+        super::posting_policy_enforcement::enforce_prepared_create_posting_policy_in_tx(
+            &txn,
             &posting_policy,
             &transactional_limits.posting_policy_rules(),
-        )?;
+        )
+        .await?;
         let position = allocate_reply_position_in_tx(&txn, tenant_id, topic_id).await?;
         // Pre-moderation holds a new reply when the category or the tenant requires review. Tenant
         // pre-moderation also holds new topics, see `TopicService::create_with_inline_relations`.

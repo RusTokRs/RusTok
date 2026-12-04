@@ -6,7 +6,7 @@
 - Owners: `rustok-forum`
 - Extends: [Posting rate limits](./2026-10-09-forum-posting-rate-limits.md)
 - Supersedes: None
-- Superseded by: None
+- Superseded by: [Forum create-window admission](./2026-12-04-forum-create-window-admission.md) (only the advisory count used for owner-local create admission; all other contracts remain active)
 
 Implementation is source-ready but Rust verification is pending (no toolchain).
 Related: `forum-logic-review-2026-11-27.md` (D1), implementation plan item 7.

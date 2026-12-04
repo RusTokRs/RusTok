@@ -1688,10 +1688,12 @@ impl TopicService {
             transactional_limits.new_topic_rate_limit_seconds(),
         )
         .await?;
-        super::posting_policy_enforcement::enforce_prepared_create_posting_policy(
+        super::posting_policy_enforcement::enforce_prepared_create_posting_policy_in_tx(
+            &txn,
             &posting_policy,
             &transactional_limits.posting_policy_rules(),
-        )?;
+        )
+        .await?;
         // Tenant pre-moderation holds a new topic as `Pending`. The per-category `moderated` flag
         // holds replies only, so it does not hold topics. Approval moves the topic to `Open`
         // through the moderation owner. See `DECISIONS/2026-10-09-forum-topic-pre-moderation.md`.

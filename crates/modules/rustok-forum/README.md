@@ -474,9 +474,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   REST and GraphQL pass the host facts composer to the shared create owners. Facts are prepared before
   the transaction; inside it, current rules must match that snapshot before the pure decision runs.
   A settings change during preparation rejects the write rather than using stale rules. Configured
-  rules fail closed without required context or facts. These observed counts are not concurrency-safe
-  reservations. No admin fields are added, and edit/bump policy remains open. See
-  [Posting-policy window enforcement](../../../DECISIONS/2026-11-27-forum-posting-policy-window-enforcement.md).
+  rules fail closed without required context or facts. The create owner refreshes its own persisted
+  window in the write transaction after the category-tree lock and before insertion. A stale
+  successful preflight count cannot authorize another create. This is not a distributed reservation.
+  No admin fields are added, and edit/bump policy remains open. See
+  [Create-window admission](../../../DECISIONS/2026-12-04-forum-create-window-admission.md).
   Rust compilation and configured-window runtime verification remain pending.
 - User reports on topics and replies are filed with the Moderation owner through the `reportForumTopic` and
   `reportForumReply` GraphQL mutations, which return the report id. Forum checks the reporter's read audience, rejects
