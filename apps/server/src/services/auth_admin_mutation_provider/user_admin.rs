@@ -683,9 +683,9 @@ impl ServerAuthAdminMutationProvider {
                 );
             }
             if target_id == Some(id) {
-                target = Some(
-                    locked.ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?,
-                );
+                // Keep the result as a routing fact until the actor's live
+                // credential and locked permissions have been checked.
+                target = locked;
             }
         }
 
@@ -715,7 +715,7 @@ impl ServerAuthAdminMutationProvider {
             .await
             .map_err(super::internal_admin_error)?;
         }
-        if !rustok_rbac::lock_user_admin_role_grants_on(
+        let requested_role_found = rustok_rbac::lock_user_admin_role_grants_on(
             tx,
             context.tenant_id,
             context.actor_id,
@@ -723,12 +723,7 @@ impl ServerAuthAdminMutationProvider {
             requested_slug,
         )
         .await
-        .map_err(super::internal_admin_error)?
-        {
-            return Err(AuthAdminMutationError::NotFound(
-                "requested role".to_string(),
-            ));
-        }
+        .map_err(super::internal_admin_error)?;
         let mut permissions = RbacService::get_user_permissions_authoritative(
             tx,
             &context.tenant_id,
@@ -747,6 +742,18 @@ impl ServerAuthAdminMutationProvider {
                 "current user administration permission is required".to_string(),
             ));
         }
+        // Missing targets are only distinguishable by a still-authorized
+        // caller. The role union already includes and locks the actor's
+        // grant definitions even when the requested role is missing.
+        if target_id.is_some() && target.is_none() {
+            return Err(AuthAdminMutationError::NotFound("user".to_string()));
+        }
+        if !requested_role_found {
+            return Err(AuthAdminMutationError::NotFound(
+                "requested role".to_string(),
+            ));
+        }
+
         // Both existing and requested authority must be protected. A
         // password/email change can transfer current dynamic permissions
         // without assigning a new role; status and deletion can control
@@ -1159,27 +1166,32 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         command: UpdateUserCommand,
     ) -> Result<UserMutationRecord, AuthAdminMutationError> {
-        self.authorize_user(
-            context,
-            &[Permission::USERS_UPDATE, Permission::USERS_MANAGE],
-            "users:update or users:manage required",
-        )
-        .await?;
-        let initial_user = users::Entity::find_by_id(command.id)
-            .filter(users::Column::TenantId.eq(context.tenant_id))
-            .one(&self.db)
-            .await
-            .map_err(super::internal_admin_error)?
-            .ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?;
-
-        if command.role.is_some() || command.status.is_some() {
-            self.authorize_user(
-                context,
-                &[Permission::USERS_MANAGE],
-                "users:manage required to change user role or status",
-            )
-            .await?;
-        }
+        let (required, denied): (&[Permission], _) =
+            if command.role.is_some() || command.status.is_some() {
+                (
+                    &[Permission::USERS_MANAGE],
+                    "users:manage required to change user role or status",
+                )
+            } else {
+                (
+                    &[Permission::USERS_UPDATE, Permission::USERS_MANAGE],
+                    "users:update or users:manage required",
+                )
+            };
+        self.authorize_user(context, required, denied).await?;
+        // Only custom-field patches need a pre-transaction metadata baseline.
+        // Do not report absence until the live transaction authorizes the
+        // target. Keep the original baseline across statement retries.
+        let initial_metadata = if command.custom_fields.is_some() {
+            users::Entity::find_by_id(command.id)
+                .filter(users::Column::TenantId.eq(context.tenant_id))
+                .one(&self.db)
+                .await
+                .map_err(super::internal_admin_error)?
+                .map(|user| user.metadata)
+        } else {
+            None
+        };
 
         let normalized_email = match command.email.as_deref() {
             Some(email) => Some(rustok_auth::normalize_email(email).map_err(map_auth_input_error)?),
@@ -1191,20 +1203,6 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             ),
             None => None,
         };
-
-        if let Some(email) = normalized_email.as_deref() {
-            let existing = users::Entity::find_by_email(&self.db, context.tenant_id, email)
-                .await
-                .map_err(super::internal_admin_error)?;
-            if existing
-                .as_ref()
-                .is_some_and(|existing| existing.id != initial_user.id)
-            {
-                return Err(AuthAdminMutationError::Conflict(
-                    "user email already exists".to_string(),
-                ));
-            }
-        }
 
         let requested_role = command
             .role
@@ -1256,11 +1254,6 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             None => None,
         };
 
-        let required: &[Permission] = if command.role.is_some() || command.status.is_some() {
-            &[Permission::USERS_MANAGE]
-        } else {
-            &[Permission::USERS_UPDATE, Permission::USERS_MANAGE]
-        };
         let requested_slug = requested_custom_slug
             .clone()
             .or_else(|| requested_role.as_ref().map(ToString::to_string));
@@ -1313,11 +1306,18 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 )
                 .map_err(map_role_mutation_policy_error)?;
             }
-            ensure_custom_field_snapshot_is_current(
-                &initial_user.metadata,
-                &locked_user.metadata,
-                custom_fields_updated,
-            )?;
+            if custom_fields_updated {
+                let initial_metadata = initial_metadata.as_ref().ok_or_else(|| {
+                    AuthAdminMutationError::Conflict(
+                        "user custom fields changed concurrently; retry the update".to_string(),
+                    )
+                })?;
+                ensure_custom_field_snapshot_is_current(
+                    initial_metadata,
+                    &locked_user.metadata,
+                    true,
+                )?;
+            }
             let prepared = FlexAttachedValuesService::prepare_user_update(
                 &tx,
                 context.tenant_id,
@@ -1424,46 +1424,41 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // Build expected credential authority from the locked predecessor,
             // not from UPDATE RETURNING (SQLite AFTER triggers run later).
             // A compound identity update advances the revision once.
-            let expected_authority = if password_changed || status_changed || email_changed {
-                let mut expected = locked_user.clone();
-                if email_changed {
-                    expected.email = normalized_email.clone().ok_or_else(|| {
-                        AuthAdminMutationError::Internal("Missing normalized email".into())
+            let mut expected = locked_user.clone();
+            if email_changed {
+                expected.email = normalized_email.clone().ok_or_else(|| {
+                    AuthAdminMutationError::Internal("Missing normalized email".into())
+                })?;
+                expected.email_verified_at = None;
+            }
+            if status_changed {
+                expected.status = requested_status.clone().ok_or_else(|| {
+                    AuthAdminMutationError::Internal("Missing requested account status".into())
+                })?;
+            }
+            if let Some(password_hash) = new_password_hash.as_ref() {
+                expected.password_hash = password_hash.clone();
+                expected.password_changed_at = Some(
+                    crate::services::auth_lifecycle::recovery_persisted_timestamp(
+                        &tx,
+                        transition_at,
+                    )
+                    .map_err(map_lifecycle_error)?,
+                );
+                expected.failed_login_count = 0;
+                expected.locked_until = None;
+            }
+            if expected.email != locked_user.email
+                || expected.password_hash != locked_user.password_hash
+                || expected.status != locked_user.status
+                || (locked_user.email_verified_at.is_some()
+                    && expected.email_verified_at.is_none())
+            {
+                expected.recovery_revision =
+                    expected.recovery_revision.checked_add(1).ok_or_else(|| {
+                        AuthAdminMutationError::Internal("Recovery revision exhausted".into())
                     })?;
-                    expected.email_verified_at = None;
-                }
-                if status_changed {
-                    expected.status = requested_status.clone().ok_or_else(|| {
-                        AuthAdminMutationError::Internal("Missing requested account status".into())
-                    })?;
-                }
-                if let Some(password_hash) = new_password_hash.as_ref() {
-                    expected.password_hash = password_hash.clone();
-                    expected.password_changed_at = Some(
-                        crate::services::auth_lifecycle::recovery_persisted_timestamp(
-                            &tx,
-                            transition_at,
-                        )
-                        .map_err(map_lifecycle_error)?,
-                    );
-                    expected.failed_login_count = 0;
-                    expected.locked_until = None;
-                }
-                if expected.email != locked_user.email
-                    || expected.password_hash != locked_user.password_hash
-                    || expected.status != locked_user.status
-                    || (locked_user.email_verified_at.is_some()
-                        && expected.email_verified_at.is_none())
-                {
-                    expected.recovery_revision =
-                        expected.recovery_revision.checked_add(1).ok_or_else(|| {
-                            AuthAdminMutationError::Internal("Recovery revision exhausted".into())
-                        })?;
-                }
-                Some(expected)
-            } else {
-                None
-            };
+            }
             let mut active: users::ActiveModel = locked_user.clone().into();
             if user_row_update_requested {
                 active.updated_at = Set(transition_at.into());
@@ -1507,13 +1502,15 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             let user = if user_row_update_requested {
                 active.update(&tx).await.map_err(|error| {
-                    // The uniqueness pre-check above runs outside this
-                    // transaction; a concurrent claim of the same email loses
-                    // here and must surface as Conflict, not Internal.
-                    if matches!(
-                        error.sql_err(),
-                        Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
-                    ) {
+                    // The tenant's uniqueness constraint is authoritative;
+                    // do not disclose email availability before authorizing
+                    // the target under the write fences.
+                    if email_changed
+                        && matches!(
+                            error.sql_err(),
+                            Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+                        )
+                    {
                         AuthAdminMutationError::Conflict("user email already exists".to_string())
                     } else {
                         super::internal_admin_error(error)
@@ -1686,13 +1683,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
 
             // Only re-read the already locked target; do not acquire a new
             // earlier-ranked identity after the durable generation reservation.
-            let user = if let Some(expected) = expected_authority.as_ref() {
-                crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, expected)
+            let user =
+                crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected)
                     .await
-                    .map_err(map_lifecycle_error)?
-            } else {
-                user
-            };
+                    .map_err(map_lifecycle_error)?;
             if let Some(slug) = expected_role.as_deref() {
                 crate::services::auth_lifecycle::verify_exact_role_settlement(
                     &tx,
@@ -2742,7 +2736,8 @@ mod tests {
         };
         use rustok_migrations::SqliteTestMigrator;
         use rustok_test_utils::db::setup_test_db_with_migrations;
-        use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait};
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set, TransactionTrait};
+        use uuid::Uuid;
 
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let tenant = tenants::ActiveModel::new("Tenant", "stale-user-admin")
@@ -2813,6 +2808,43 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(created.role, "customer");
+
+        // A profile-only write must not silently change account access.
+        db.execute_unprepared(
+            "CREATE TRIGGER unexpected_user_status AFTER UPDATE OF name ON users
+             BEGIN UPDATE users SET status = 'inactive' WHERE id = NEW.id; END;",
+        )
+        .await
+        .unwrap();
+        let edited = with_rbac_request_scope(Some(scope()), async {
+            provider
+                .update_user(
+                    &context,
+                    UpdateUserCommand {
+                        id: target.id,
+                        email: None,
+                        password: None,
+                        name: Some("Changed".to_string()),
+                        role: None,
+                        status: None,
+                        custom_fields: None,
+                    },
+                )
+                .await
+        })
+        .await;
+        assert!(matches!(edited, Err(AuthAdminMutationError::Internal(_))));
+        db.execute_unprepared("DROP TRIGGER unexpected_user_status")
+            .await
+            .unwrap();
+        let unchanged = users::Entity::find_by_id(target.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(unchanged.name, target.name);
+        assert_eq!(unchanged.status, target.status);
+        assert_eq!(unchanged.recovery_revision, target.recovery_revision);
 
         // The authenticated path must not accept a stale or substituted session.
         let session = crate::models::sessions::ActiveModel::new(
@@ -2996,6 +3028,40 @@ mod tests {
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
+
+        let absent = Uuid::new_v4();
+        for (id, email, role) in [
+            (absent, None, None),
+            (target.id, Some(actor.email.clone()), None),
+            (target.id, None, Some("absent-role".to_string())),
+        ] {
+            let result = with_rbac_request_scope(Some(scope()), async {
+                provider
+                    .update_user(
+                        &context,
+                        UpdateUserCommand {
+                            id,
+                            email,
+                            password: None,
+                            name: None,
+                            role,
+                            status: None,
+                            custom_fields: None,
+                        },
+                    )
+                    .await
+            })
+            .await;
+            assert!(matches!(result, Err(AuthAdminMutationError::Forbidden(_))));
+        }
+        let absent_delete = with_rbac_request_scope(Some(scope()), async {
+            provider.delete_user(&context, absent).await
+        })
+        .await;
+        assert!(matches!(
+            absent_delete,
+            Err(AuthAdminMutationError::Forbidden(_))
+        ));
         let after = users::Entity::find_by_id(target.id)
             .one(&db)
             .await

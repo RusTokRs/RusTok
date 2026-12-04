@@ -1652,6 +1652,13 @@ remain pending.
 
 ## Transactional user administration authority (source only)
 
+Administrative updates and deletions check the actor's live permission before
+revealing that a target user or destination role is missing. Updates rely on
+the tenant's email uniqueness constraint only after authorizing the target,
+not on a preliminary email availability lookup. Role-only and profile-only
+administrative updates also verify that credential authority was preserved
+after all writes. Regression sources authored, unrun.
+
 User creation (built-in and custom), update and deletion now lock the persisted
 actor and any existing target in ascending UUID order, resolve current module
 policy under the owner fence and lock the union of actor/target roles, requested
