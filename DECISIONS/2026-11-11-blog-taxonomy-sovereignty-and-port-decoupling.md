@@ -57,10 +57,11 @@ Apply the Ports & Adapters (Hexagonal / FBA) architecture pattern to decouple `r
 - `CategoryService`, `CategoryCommandService`, and `TagService` accept an optional `Arc<dyn BlogTaxonomyPort>`.
 
 ### 2. Standalone Mode & Graceful Degradation
-- Provide `NoopBlogTaxonomyPort` for standalone microservice execution and unit/integration testing:
-  - Category operations operate purely on local `blog_categories` rows.
-  - Tag queries return fallback values without failing SQL queries.
-  - No foreign table errors when `taxonomy_terms` is absent.
+- Provide `NoopBlogTaxonomyPort` for hosts without the Taxonomy capability and for tests:
+  - Category list reads are empty and individual reads behave as not found.
+  - Tag reads use only Blog-owned `blog_tag_usage` projections and return display-only fallback labels.
+  - Category and Tag mutations fail closed with `TAXONOMY_PROVIDER_UNAVAILABLE` (503); the fallback never mutates Taxonomy-owned rows.
+  - No foreign-table errors occur when `taxonomy_terms` is absent.
 
 ### 3. Acyclic Architecture & Host Wiring
 - `BlogTaxonomyPort` and `NoopBlogTaxonomyPort` are defined within `rustok-blog::ports::taxonomy`.
