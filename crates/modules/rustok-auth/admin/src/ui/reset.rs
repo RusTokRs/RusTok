@@ -45,10 +45,8 @@ where
         "reset.confirmRequired",
         "Tenant, reset token and new password are required.",
     ));
-    let mismatch_msg = StoredValue::new(t_local(
-        "reset.passwordMismatch",
-        "Passwords do not match.",
-    ));
+    let mismatch_msg =
+        StoredValue::new(t_local("reset.passwordMismatch", "Passwords do not match."));
 
     let on_request = Callback::new(move |_| {
         let request = match prepare_password_reset_request(tenant.get(), email.get()) {
