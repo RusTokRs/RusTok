@@ -293,11 +293,14 @@ workflow, browser, or CI execution is recorded.
    **Done when:** executed evidence proves exact marker parsing, unrelated storage
    error propagation, and one canonical thread for the expected first-thread race.
 
-3. **Implement and execute the full Blog comment lifecycle projection.** Consume
-   `comment.created`, `comment.updated`, `comment.status_changed`, and
-   `comment.deleted` idempotently; update `comment_count` only for active/deleted
-   transitions, advance the processed lifecycle cursor for every event, and
-   prove retry/degraded behavior plus public snapshot invalidation.
+3. **Execute the Blog comment lifecycle projection and complete reconciliation.**
+   Blog now consumes `comment.created`, `comment.updated`, `comment.status_changed`,
+   and `comment.deleted` as invalidation signals, re-reads the authoritative public
+   total from Comments, and commits the absolute Blog count, exact-delivery receipt,
+   per-post `projection_revision`, and conditional reindex request atomically.
+   Event IDs are not causal ordering. Remaining work is one-time reconciliation of
+   pre-existing Blog counts plus PostgreSQL concurrency/replay/retention/rollback
+   execution evidence.
 
 4. **Execute CommentsThreadPort runtime and remote-profile evidence.** The
    `in_process` source profile, seven operations, owner policy calls, typed error
