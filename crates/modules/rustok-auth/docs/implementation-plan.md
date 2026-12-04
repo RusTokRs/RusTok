@@ -397,8 +397,10 @@ and secret handling; SDK adoption and cross-replica fault-injection evidence rem
 open.
 Root resolution now rejects unconsumed roots, mismatched consent epochs,
 widened descendant scopes and future timestamps. The app/subject-locked
-rotation refuses a family with multiple live refresh branches. Focused
-regressions are authored but unrun.
+rotation refuses a family with multiple live refresh branches. Mobile apps
+remain public PKCE clients; secret rotation is no longer offered because the
+token and revocation endpoints do not authenticate mobile clients with that
+secret. Focused regressions are authored but unrun.
 
 ## Direct session mutation ordering (source only)
 
