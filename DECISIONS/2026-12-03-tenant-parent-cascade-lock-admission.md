@@ -121,6 +121,14 @@ advance the security epoch.
 These are workflow-specific partial orders, not a claim that every transaction
 in the repository has been proven deadlock-free.
 
+## Sources of truth and ownership
+
+The tenant row is the parent admission boundary. Auth owns credential
+descendants; RBAC owns static relations, live artifact grants and permission
+invalidation generation; Modules owns platform composition and the security
+epoch. Registry release witnesses remain separate from the Modules epoch.
+There is no owner command for tenant hard deletion in this decision.
+
 ## Invariants
 
 ### Allowed states
@@ -156,6 +164,23 @@ in the repository has been proven deadlock-free.
 - Treating registry revisions, Modules security epoch, RBAC revisions or RBAC
   invalidation generation as interchangeable.
 
+## Data, transaction, and concurrency boundary
+
+PostgreSQL parent admission and the subsequent foreign-key cascade share the
+tenant deletion transaction. Admission takes owner-scoped relation modes
+and exact child rows without waiting; it neither commits independently nor
+provides a separate write path for Auth descendants. SQLite uses its existing
+serialized-writer boundary. Module security commands hold the phased identity,
+composition and authority locks through their receipt and state writes.
+
+## Context dimensions
+
+Child admission is scoped to the tenant being deleted. A module command
+additionally binds the current actor, delegated OAuth parents when applicable,
+the exact direct session, the platform slug and the action's current role/grant
+authority. A platform-wide fence is not a substitute for tenant or credential
+identity.
+
 ## Events and projections
 
 Auth/RBAC cascade admission is database safety, not a new domain event.
@@ -175,12 +200,20 @@ lock retries are forbidden; retry, where explicitly supported, belongs at the
 whole owner transaction boundary after successful rollback. No external effect
 is replayed inside the transaction.
 
-## Migration and verification
+## Migration and cutover
 
 - Auth migration: `m20261203_000005_fence_auth_tenant_parent_cascade`.
 - RBAC migration: `m20261203_000006_fence_rbac_tenant_parent_cascades`.
 - Modules security authorization is split into identity admission before the
   platform slug and RBAC authority after it.
+## Alternatives considered
+
+The existing nested parent fences alone are insufficient: they do not admit
+the complete tenant child graph before the outer cascade. A shared revision
+counter is also unsuitable because the owner and replay semantics differ.
+
+## Verification
+
 - Source regressions cover busy Auth/RBAC tenant descendants and relation
   modes, unrelated-tenant isolation, artifact-grant and reserved-role rejection,
   immutable receipt retention, static permission-generation advancement,
@@ -197,3 +230,11 @@ is replayed inside the transaction.
 - It does not merge the registry witness, Modules security epoch, Auth
   credential revisions or RBAC invalidation generation.
 - It does not claim global deadlock freedom for unlisted owners or workflows.
+
+## Consequences
+
+A contested or incompletely visible child graph makes tenant deletion fail
+fast, with no partial cascade. Module security commands follow the explicit
+composition-before-RBAC phase order. These guarantees cover the named owner
+paths only, not arbitrary cross-owner transactions or an unimplemented tenant
+deletion API.
