@@ -126,7 +126,7 @@ Apply the Ports & Adapters (Hexagonal / FBA) architecture pattern to decouple `r
 - No adapter attached: `NoopBlogTaxonomyPort` returns empty Category reads and reads Tag labels only from Blog-owned usage projections. Fallback Tag snapshots are marked `scope_type=unavailable` and are display-only. It never queries or mutates `taxonomy_terms`.
 - Category and Tag create/update/delete/move/reorder/attach operations require the Taxonomy owner. Without an attached provider they fail closed with `TAXONOMY_PROVIDER_UNAVAILABLE` (503); Blog does not acknowledge unsupported writes or leave orphaned relations.
 - Adapter attached and the provider refuses: the refusal reaches the caller as a `BlogError` and the operation is not committed. A malformed snapshot (missing locale) is rejected the same way and rolls the update back.
-- A Blog Category delete also requires a real `BlogCategoryDeleteCleanupPort`; the port is what asks Blog to clean up references before Taxonomy removes the canonical term.
+- A Blog Category delete also requires a real `BlogCategoryDeleteCleanupPort`; missing or Noop cleanup fails with `BLOG_CATEGORY_CLEANUP_UNAVAILABLE` (503) before Taxonomy removes the canonical term.
 
 ### Follow-up decision — 2026-12-04
 
