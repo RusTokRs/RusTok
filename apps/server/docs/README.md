@@ -396,9 +396,13 @@ to the live worker runtime.
 Both upgrade handlers reserve a read guard before the response; completion,
 cancellation or failed upgrade releases it. Shutdown interrupts pending
 protocol work, including build-stream authorization revalidation and event
-delivery, and attempts a bounded 1001 close. The GraphQL inbound forwarder
-is joined on normal exit and aborted on cancellation. Build-stream shutdown
-and post-stop admission regression sources are authored but unrun.
+delivery, and attempts a bounded 1001 close. The GraphQL inbound forwarder is
+aborted when the protocol task exits, with up to two seconds to reap it;
+connection cancellation also requests abort. During shutdown the close frame
+and inbound join run concurrently. An incomplete inbound join is recorded as
+a shutdown failure even if the connection reservation was released. A missed
+close frame on a disconnected peer alone is not a shutdown failure. Build-stream
+shutdown, post-stop admission and bounded cleanup regression sources are unrun.
 
 Before draining producer handles, runtime shutdown closes upgrade admission
 and waits up to six seconds for reserved connections. Timeout is diagnosed

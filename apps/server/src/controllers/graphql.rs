@@ -61,6 +61,7 @@ const WS_MAX_OPERATION_ID_LEN: usize = 128;
 const WS_AUTH_REVALIDATION_INTERVAL: Duration = Duration::from_secs(30);
 const WS_CHANNEL_GENERATION_TIMEOUT: Duration = Duration::from_secs(2);
 const WS_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+const WS_FORWARDER_ABORT_JOIN_GRACE: Duration = Duration::from_secs(2);
 const WS_CLOSE_DUPLICATE_OPERATION: u16 = 4409;
 const WS_CLOSE_TOO_MANY_OPERATIONS: u16 = 4429;
 const WS_CLOSE_INVALID_OPERATION: u16 = 4400;
@@ -598,11 +599,23 @@ async fn handle_graphql_ws(
         lease.scope.invalidate();
     }
     drop(graphql_stream);
-    if stopping {
-        close_ws_observed(&mut sink, 1001, "server shutting down").await;
+    // Abort the inbound task promptly, and use the sink and join budgets in
+    // parallel so they fit inside the host's reservation drain window.
+    let (forwarder_joined, ()) = tokio::join!(
+        biased;
+        abort_and_join_incoming_forwarder(forward_incoming, WS_FORWARDER_ABORT_JOIN_GRACE),
+        async {
+            if stopping {
+                close_ws_observed(&mut sink, 1001, "server shutting down").await;
+            }
+        },
+    );
+    if !forwarder_joined && shutdown.is_stopping() {
+        crate::services::app_lifecycle::record_runtime_shutdown_failure(
+            &runtime_ctx,
+            "GraphQL WebSocket inbound forwarder",
+        );
     }
-
-    abort_and_join_incoming_forwarder(forward_incoming).await;
 }
 
 /// Cancellation or unwind must not detach the connection's inbound task.
@@ -614,15 +627,28 @@ impl Drop for WsForwarderAbortGuard {
     }
 }
 
-async fn abort_and_join_incoming_forwarder(task: tokio::task::JoinHandle<()>) {
+async fn abort_and_join_incoming_forwarder(
+    task: tokio::task::JoinHandle<()>,
+    grace: Duration,
+) -> bool {
     task.abort();
-    if let Err(error) = task.await
-        && !error.is_cancelled()
-    {
-        tracing::warn!(
-            failure_code = "graphql_ws_forwarder_join_failed",
-            "GraphQL WebSocket inbound forwarding task failed"
-        );
+    match tokio::time::timeout(grace, task).await {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) if error.is_cancelled() => true,
+        Ok(Err(_)) => {
+            tracing::warn!(
+                failure_code = "graphql_ws_forwarder_join_failed",
+                "GraphQL WebSocket inbound forwarding task failed"
+            );
+            false
+        }
+        Err(_) => {
+            tracing::warn!(
+                failure_code = "graphql_ws_forwarder_join_timeout",
+                "GraphQL WebSocket inbound forwarding task did not stop within the join grace"
+            );
+            false
+        }
     }
 }
 
@@ -2521,9 +2547,32 @@ mod incoming_forwarder_shutdown_tests {
         });
         started_rx.await.expect("forwarder was polled");
 
-        super::abort_and_join_incoming_forwarder(task).await;
-
+        assert!(
+            super::abort_and_join_incoming_forwarder(task, std::time::Duration::from_secs(1))
+                .await
+        );
         assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn aborting_incoming_forwarder_reports_unfinished_cleanup() {
+        use std::time::Duration;
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let task = tokio::task::spawn_blocking(move || {
+            started_tx.send(()).expect("forwarder started");
+            let _ = release_rx.recv();
+        });
+        started_rx.await.expect("blocking task was polled");
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            super::abort_and_join_incoming_forwarder(task, Duration::ZERO),
+        )
+        .await;
+        release_tx.send(()).expect("release blocking test task");
+        assert!(!outcome.expect("join grace must bound the wait"));
     }
 
     #[tokio::test]
