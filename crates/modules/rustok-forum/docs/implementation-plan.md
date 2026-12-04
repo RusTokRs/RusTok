@@ -889,7 +889,11 @@ Findings are ordered by risk and by dependency (owner correctness before transpo
    `posting_policy_topic_create_limit` / `posting_policy_reply_create_limit`
    module settings (absent = evaluator inert), facts are composed before the
    transaction, and the decision is enforced after authorization and the
-   cooldown with the same system/service actor exemption as `posting_rate`
+   cooldown with the same system/service actor exemption as `posting_rate`.
+   Topic/reply create length limits and cooldowns now use the transactional
+   settings snapshot; reply edits revalidate supplied content in the transaction.
+   The SQLite stale-preflight regression is authored but unexecuted
+   (including unchanged persisted state on refusal)
    (see `DECISIONS/2026-11-27-forum-posting-policy-window-enforcement.md`).
    Three authored SQLite service tests (`posting_limits_sqlite::posting_policy_*`)
    cover real window providers, denials without persisted side effects,

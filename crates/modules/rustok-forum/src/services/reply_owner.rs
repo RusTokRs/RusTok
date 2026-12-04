@@ -1445,8 +1445,8 @@ impl ReplyService {
         let locale = normalize_locale(&input.locale)?;
         let document = crate::richtext::normalize_discussion(input.content)?;
         let content_limits = ForumContentLimits::resolve(&self.settings, tenant_id).await?;
-        content_limits
-            .validate_body(&crate::richtext::project_discussion(document.clone())?.plain_text)?;
+        let plain_text = crate::richtext::project_discussion(document.clone())?.plain_text;
+        content_limits.validate_body(&plain_text)?;
         let stored_body = crate::richtext::serialize_discussion(document.clone())?;
         // UUIDv7: the reply list keyset orders by (created_at, id), so ids must be time-ordered.
         let reply_id = Uuid::now_v7();
@@ -1524,15 +1524,16 @@ impl ReplyService {
                 .await?;
         }
 
+        let transactional_limits =
+            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
+        transactional_limits.validate_body(&plain_text)?;
         super::posting_rate::enforce_new_reply_rate_in_tx(
             &txn,
             tenant_id,
             &security,
-            content_limits.new_reply_rate_limit_seconds(),
+            transactional_limits.new_reply_rate_limit_seconds(),
         )
         .await?;
-        let transactional_limits =
-            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
         super::posting_policy_enforcement::enforce_prepared_create_posting_policy(
             &posting_policy,
             &transactional_limits.posting_policy_rules(),

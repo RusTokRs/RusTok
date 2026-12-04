@@ -92,6 +92,38 @@ impl StaticModuleSettingsTransactionReader for TestForumSettingsReader {
     }
 }
 
+// Simulate a settings change between preparation and transaction admission.
+struct StalePreflightSettings;
+
+#[async_trait]
+impl StaticModuleSettingsReader for StalePreflightSettings {
+    async fn settings(
+        &self,
+        _tenant_id: Uuid,
+        _module_slug: &str,
+    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+        Ok(Some(StaticModuleSettingsSnapshot {
+            enabled: Some(true),
+            settings: serde_json::json!({
+                "min_topic_title_length": 1,
+                "max_topic_title_length": 0,
+                "min_post_body_length": 1,
+                "max_post_body_length": 0,
+                "rate_limit_new_topic_seconds": 0,
+                "rate_limit_new_reply_seconds": 0,
+                "use_reactions": false,
+            }),
+        }))
+    }
+}
+
+fn stale_preflight_providers(db: DatabaseConnection) -> rustok_forum::ForumSettingsProviders {
+    rustok_forum::ForumSettingsProviders::default().with_static_readers(
+        SharedStaticModuleSettingsReader(Arc::new(StalePreflightSettings)),
+        SharedStaticModuleSettingsTransactionReader(Arc::new(TestForumSettingsReader { db })),
+    )
+}
+
 fn test_settings_providers(db: DatabaseConnection) -> rustok_forum::ForumSettingsProviders {
     let reader = Arc::new(TestForumSettingsReader { db });
     rustok_forum::ForumSettingsProviders::default().with_static_readers(
@@ -445,6 +477,109 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
         )
         .await
         .expect("reply update within the limits should be accepted");
+}
+
+#[tokio::test]
+async fn transactional_content_and_cooldown_settings_override_stale_preflight() {
+    let (db, event_bus, tenant_id) = setup().await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let author = author_security(Uuid::new_v4());
+    let other = author_security(Uuid::new_v4());
+    let category =
+        create_category(&CategoryService::new(db.clone()), tenant_id, admin, false).await;
+    let providers = stale_preflight_providers(db.clone());
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(providers.clone());
+    let replies =
+        ReplyService::new(db.clone(), event_bus).with_settings_providers(providers);
+    set_forum_module_settings(
+        &db,
+        tenant_id,
+        serde_json::json!({
+            "min_topic_title_length": 1,
+            "max_topic_title_length": 8,
+            "min_post_body_length": 1,
+            "max_post_body_length": 8,
+            "rate_limit_new_topic_seconds": 3600,
+            "rate_limit_new_reply_seconds": 3600,
+            "use_reactions": false,
+        }),
+    )
+    .await;
+
+    let topic = topics
+        .create(
+            tenant_id,
+            author.clone(),
+            topic_input(category.id, "Topic", "topic", "Body"),
+        )
+        .await
+        .expect("first valid topic should be admitted");
+    let reply_input = |text: &str| CreateReplyInput {
+        locale: "en".to_string(),
+        content: rustok_api::RichTextDocument::single_paragraph(text),
+        parent_reply_id: None,
+    };
+    let reply = replies
+        .create(tenant_id, author.clone(), topic.id, reply_input("First"))
+        .await
+        .expect("first valid reply should be admitted");
+
+    let before = posting_policy_database_snapshot(&db).await;
+    assert_validation(
+        topics
+            .create(
+                tenant_id,
+                other.clone(),
+                topic_input(category.id, "Long title", "long-title", "Body"),
+            )
+            .await,
+        "transactional title limit",
+    );
+    assert_validation(
+        topics
+            .create(
+                tenant_id,
+                other.clone(),
+                topic_input(category.id, "Valid", "long-body", "Long body"),
+            )
+            .await,
+        "transactional topic body limit",
+    );
+    assert_validation(
+        replies
+            .create(tenant_id, other, topic.id, reply_input("Long body"))
+            .await,
+        "transactional reply body limit",
+    );
+    assert_validation(
+        replies
+            .update(
+                tenant_id,
+                reply.id,
+                author.clone(),
+                reply_content_update("Long body"),
+            )
+            .await,
+        "transactional reply edit body limit",
+    );
+    assert_rate_limited(
+        topics
+            .create(
+                tenant_id,
+                author.clone(),
+                topic_input(category.id, "Second", "second", "Body"),
+            )
+            .await,
+        "transactional topic cooldown",
+    );
+    assert_rate_limited(
+        replies
+            .create(tenant_id, author, topic.id, reply_input("Second"))
+            .await,
+        "transactional reply cooldown",
+    );
+    assert_eq!(posting_policy_database_snapshot(&db).await, before);
 }
 
 #[tokio::test]

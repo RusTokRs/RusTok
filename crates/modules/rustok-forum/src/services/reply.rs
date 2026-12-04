@@ -737,6 +737,13 @@ impl ReplyService {
                 .max_edit_window_minutes,
             Utc::now(),
         )?;
+        if has_content_change {
+            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id)
+                .await?
+                .validate_body(
+                    &crate::richtext::project_discussion(document.clone())?.plain_text,
+                )?;
+        }
         let topic_id = existing.topic_id;
 
         let existing_body_row = forum_reply_body::Entity::find()

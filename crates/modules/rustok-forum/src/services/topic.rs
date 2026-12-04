@@ -1677,15 +1677,17 @@ impl TopicService {
             input.category_id,
         )
         .await?;
+        let transactional_limits =
+            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
+        transactional_limits.validate_title(&input.title)?;
+        transactional_limits.validate_body(&plain_text)?;
         super::posting_rate::enforce_new_topic_rate_in_tx(
             &txn,
             tenant_id,
             &security,
-            content_limits.new_topic_rate_limit_seconds(),
+            transactional_limits.new_topic_rate_limit_seconds(),
         )
         .await?;
-        let transactional_limits =
-            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
         super::posting_policy_enforcement::enforce_prepared_create_posting_policy(
             &posting_policy,
             &transactional_limits.posting_policy_rules(),

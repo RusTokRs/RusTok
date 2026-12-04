@@ -279,7 +279,11 @@ See the canonical settings contract in
   not executed, so category-route runtime readiness is still unverified. See
   `docs/implementation-plan.md`.
   This shared admission applies to every transactional settings consumer, not just
-  edits. See [transactional settings capability](../../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md).
+  edits. Topic and reply creation revalidate caller content lengths and enforce
+  cooldowns using the transactional settings snapshot after acquiring the write
+  fence; reply content edits also revalidate the supplied body in the transaction.
+  Preflight settings cannot authorize a write rejected by current transactional
+  policy. See [transactional settings capability](../../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md).
   Guard fixtures cover
   loss of either transport's settings injection; the Rust policy-change regression
   remains unexecuted without Cargo.
