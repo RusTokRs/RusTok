@@ -491,7 +491,6 @@ forbid("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "projection_applied_delta",
   "delta: Set(i32::from(counted))",
 ]);
-]);
 forbid("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "blog_post::Column::Version",
   "blog_post::Column::UpdatedAt",
@@ -514,7 +513,6 @@ requireAll("scripts/verify/verify-blog-comments-event-projection.test.mjs", [
   "rejects a projection that stops publishing the neutral reindex event",
   "rejects removal of the persisted per-post projection revision",
   "rejects a stale projection case matrix",
-]);
 ]);
 forbid("scripts/verify/verify-blog-comments-event-projection.test.mjs", [
   "missingRetryLimitCase",
