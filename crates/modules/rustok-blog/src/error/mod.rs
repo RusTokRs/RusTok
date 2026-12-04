@@ -38,6 +38,9 @@ pub enum BlogError {
     #[error("Taxonomy capability is unavailable")]
     TaxonomyUnavailable,
 
+    #[error("Blog Category deletion cleanup capability is unavailable")]
+    CategoryCleanupUnavailable,
+
     #[error("Duplicate slug: {slug} already exists")]
     DuplicateSlug { slug: String },
 
@@ -161,6 +164,12 @@ impl From<BlogError> for RichError {
             )
             .with_user_message("Category and Tag operations are temporarily unavailable")
             .with_error_code("TAXONOMY_PROVIDER_UNAVAILABLE"),
+            BlogError::CategoryCleanupUnavailable => RichError::new(
+                ErrorKind::ExternalService,
+                "The Blog Category deletion cleanup provider is not configured",
+            )
+            .with_user_message("Category deletion is temporarily unavailable")
+            .with_error_code("BLOG_CATEGORY_CLEANUP_UNAVAILABLE"),
             BlogError::DuplicateSlug { slug } => {
                 RichError::new(ErrorKind::Conflict, format!("Slug '{slug}' already exists"))
                     .with_user_message("A post with this URL slug already exists")
