@@ -358,6 +358,13 @@ impl ForumAudienceEvaluator {
                 ForumAudienceDecisionReason::Role,
             ));
         }
+        // A role-only policy is fully decided locally. A non-matching role is
+        // an ordinary denial; do not validate the intentionally empty owner facts.
+        if !constraints.requires_owner_facts() {
+            return Ok(ForumAudienceDecision::deny(
+                ForumAudienceDecisionReason::NoMatch,
+            ));
+        }
 
         let facts =
             match user_id {

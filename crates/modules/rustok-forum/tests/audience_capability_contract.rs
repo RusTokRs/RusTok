@@ -247,6 +247,32 @@ async fn resolver_is_fail_closed_and_requires_matching_read_context() {
         .expect("a matching local role must not require an optional facts provider");
     assert_eq!(locally_decided, ForumAudienceFacts::default());
 
+    let role_mismatch_constraints = ForumAudienceConstraints {
+        roles_any: vec![UserRole::Admin],
+        ..ForumAudienceConstraints::default()
+    };
+    let role_mismatch_facts = ForumAudienceFactsResolver::default()
+        .resolve_for_constraints(
+            tenant_id,
+            read_context(tenant_id, user_id),
+            &authenticated,
+            &role_mismatch_constraints,
+        )
+        .await
+        .expect("role-only mismatch must not require owner facts");
+    let role_mismatch = ForumAudienceEvaluator::decide(
+        tenant_id,
+        &role_mismatch_constraints,
+        &authenticated,
+        &role_mismatch_facts,
+    )
+    .expect("non-matching role must be an ordinary audience denial");
+    assert!(!role_mismatch.allowed);
+    assert_eq!(
+        role_mismatch.reason,
+        ForumAudienceDecisionReason::NoMatch
+    );
+
     assert!(matches!(
         ForumAudienceFactsResolver::default()
             .resolve_for_constraints(
