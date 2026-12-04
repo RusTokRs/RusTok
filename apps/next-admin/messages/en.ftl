@@ -1137,6 +1137,7 @@ blog-categories-loading = Loading categories...
 blog-categories-deleteTitle = Delete Category
 blog-categories-cancel = Cancel
 blog-moderation-updated = Comment status updated
+blog-moderation-updateError = Could not update comment status.
 blog-moderation-title = Comment moderation
 blog-moderation-subtitle = Review non-deleted comments on this post. Changes use the Blog/Comments owner permissions.
 blog-moderation-loading = Loading moderation queue...
