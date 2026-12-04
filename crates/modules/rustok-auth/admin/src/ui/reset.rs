@@ -24,7 +24,12 @@ where
 
     let tenant_signal = use_tenant();
     let query = use_query_map();
-    let initial_tenant = tenant_signal.get().unwrap_or_default();
+    let query_tenant = query.get_untracked().get("tenant").unwrap_or_default();
+    let initial_tenant = if query_tenant.trim().is_empty() {
+        tenant_signal.get().unwrap_or_default()
+    } else {
+        query_tenant
+    };
     let initial_token = query.get_untracked().get("token").unwrap_or_default();
     let confirmation_mode = !initial_token.trim().is_empty();
 
