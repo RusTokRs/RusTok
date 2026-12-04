@@ -92,6 +92,9 @@ impl CategoryService {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
         enforce_scope(&security, Resource::BlogCategories, Action::Read)?;
+        if !self.taxonomy_port.is_available() {
+            return Err(BlogError::category_not_found(category_id));
+        }
         load_category_response(
             &*self.taxonomy_port,
             &self.db,
