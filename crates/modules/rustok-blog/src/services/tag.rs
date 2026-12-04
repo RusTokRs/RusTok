@@ -15,7 +15,8 @@ use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
@@ -127,7 +128,7 @@ impl TagService {
         let require_usage_projection =
             term.scope_type == "module" && term.scope_value.as_deref() == Some(BLOG_SCOPE_VALUE);
         let use_count = self
-            .load_tag_usage_count(tenant_id, tag_id, require_usage_projection)
+            .load_tag_usage_count(&self.db, tenant_id, tag_id, require_usage_projection)
             .await?;
 
         let effective_locale = tag_effective_locale(&term)?;
@@ -185,9 +186,13 @@ impl TagService {
             .await?;
         relations::publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)
             .await?;
+        // Build the complete acknowledgement from the same transaction as the
+        // Taxonomy update and usage-projection refresh. A post-commit read could
+        // fail after the write was durable or observe a later concurrent mutation.
+        let use_count = self
+            .load_tag_usage_count(&txn, tenant_id, tag_id, true)
+            .await?;
         txn.commit().await.map_err(BlogError::from)?;
-
-        let use_count = self.load_tag_usage_count(tenant_id, tag_id, true).await?;
 
         Ok(to_tag_mutation_response(term, effective_locale, use_count))
     }
@@ -345,8 +350,9 @@ impl TagService {
             .ok_or_else(|| BlogError::tag_not_found(tag_id))
     }
 
-    async fn load_tag_usage_count(
+    async fn load_tag_usage_count<C: ConnectionTrait>(
         &self,
+        conn: &C,
         tenant_id: Uuid,
         tag_id: Uuid,
         require_usage_projection: bool,
@@ -354,7 +360,7 @@ impl TagService {
         let usage = blog_tag_usage::Entity::find()
             .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
             .filter(blog_tag_usage::Column::TagId.eq(tag_id))
-            .one(&self.db)
+            .one(conn)
             .await?;
 
         match usage {
