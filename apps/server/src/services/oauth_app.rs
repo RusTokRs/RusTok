@@ -16,7 +16,7 @@ use crate::services::oauth_token_service::{
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
-use rustok_api::context::scope_matches;
+use rustok_api::context::{is_oauth_scope_token, scope_matches};
 use rustok_core::{Rbac, UserRole};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -2560,6 +2560,12 @@ fn validate_app_configuration(
         ));
     }
 
+    if scopes.iter().any(|scope| !is_oauth_scope_token(scope)) {
+        return Err(Error::BadRequest(
+            "Each OAuth scope must be one non-empty scope token".to_string(),
+        ));
+    }
+
     if grant_types.is_empty() {
         return Err(Error::BadRequest(
             "OAuth app must declare at least one grant type".to_string(),
@@ -3041,6 +3047,34 @@ mod tests {
     // RFC 6749 §3.3: Access token scope
     //   "The value of the scope parameter is expressed as a list of
     //    space-delimited, case-sensitive strings."
+
+    #[test]
+    fn app_configuration_rejects_malformed_scope_elements() {
+        let redirect = vec!["https://client.example.test/callback".to_string()];
+        let grants = vec!["authorization_code".to_string()];
+        for malformed in ["", "profile email", " profile", "профиль"] {
+            assert!(matches!(
+                validate_manual_app_configuration(
+                    "third_party",
+                    &redirect,
+                    &[malformed.to_string()],
+                    &grants,
+                    &[],
+                ),
+                Err(Error::BadRequest(_))
+            ));
+        }
+        assert!(
+            validate_manual_app_configuration(
+                "third_party",
+                &redirect,
+                &["openid".to_string(), "catalog:read".to_string()],
+                &grants,
+                &[],
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn rfc6749_scope_exact_match() {

@@ -1,7 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
 use jsonwebtoken::{Algorithm, Header, Validation, decode, encode};
-use rustok_api::AuthPrincipalKind;
+use rustok_api::{AuthPrincipalKind, context::is_oauth_scope_token};
 use rustok_core::UserRole;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -174,6 +174,7 @@ pub fn issue_oauth_access_token(
         || input.tenant_id.is_nil()
         || input.client_id.is_nil()
         || input.token_id.is_nil()
+        || input.scopes.iter().any(|scope| !is_oauth_scope_token(scope))
     {
         return Err(AuthError::TokenEncodingFailed);
     }
@@ -266,6 +267,7 @@ fn valid_access_subject(claims: &Claims) -> bool {
         Some(AuthPrincipalKind::DelegatedUser | AuthPrincipalKind::Service) => {
             claims.client_id.is_some_and(|id| !id.is_nil())
                 && claims.jti.is_some_and(|id| !id.is_nil())
+                && claims.scopes.iter().all(|scope| is_oauth_scope_token(scope))
         }
         None => false,
     }
@@ -1548,6 +1550,27 @@ mod tests {
         claims.client_id = Some(Uuid::new_v4());
         claims.grant_type = "refresh_token".to_string();
         signed_invalid(&claims);
+    }
+
+    #[test]
+    fn oauth_encoder_rejects_a_scope_element_containing_multiple_tokens() {
+        let config = test_config();
+        assert!(matches!(
+            encode_oauth_access_token(
+                &config,
+                OauthAccessTokenInput {
+                    app_id: Uuid::new_v4(),
+                    tenant_id: Uuid::new_v4(),
+                    role: UserRole::Customer,
+                    client_id: Uuid::new_v4(),
+                    scopes: &["profile email".to_string()],
+                    grant_type: "client_credentials",
+                    expires_in_secs: 900,
+                    token_id: Uuid::new_v4(),
+                },
+            ),
+            Err(AuthError::TokenEncodingFailed)
+        ));
     }
 
     #[test]

@@ -847,6 +847,14 @@ Source regressions unrun.
 
 ## OAuth issuance fences
 
+Application configuration and JWT scope arrays contain individual
+[RFC 6749 scope tokens](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3),
+not scope parameter strings. Whitespace-packed, quoted, escaped or non-ASCII
+elements neither match authorization scopes nor pass OAuth JWT signing or
+admission. Opaque, valid scope names and namespace wildcards keep their
+case-sensitive meaning. Existing invalid application configuration must be
+corrected before those values can be used as default scopes.
+
 Runtime grant admission checks both the registered grant array and the client
 application type through the same model predicate used by authorization-code
 issuance, token exchange and access-token admission. Embedded and unsupported
