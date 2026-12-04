@@ -487,7 +487,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
                         scope_value: None,
                         locale: locale.to_string(),
                         effective_locale: locale.to_string(),
-                        created_at: chrono::Utc::now(),
+                        created_at: usage.created_at.with_timezone(&chrono::Utc),
                     },
                 )
             })
@@ -633,6 +633,7 @@ mod noop_taxonomy_tests {
                 tag_id TEXT NOT NULL,
                 canonical_key TEXT NOT NULL,
                 use_count INTEGER NOT NULL,
+                created_at DATETIME NOT NULL,
                 PRIMARY KEY (tenant_id, tag_id)
             )",
         )
@@ -641,11 +642,13 @@ mod noop_taxonomy_tests {
 
         let tenant_id = Uuid::new_v4();
         let tag_id = Uuid::new_v4();
+        let created_at = chrono::Utc::now().fixed_offset();
         blog_tag_usage::ActiveModel {
             tenant_id: Set(tenant_id),
             tag_id: Set(tag_id),
             canonical_key: Set("visible-tag".to_string()),
             use_count: Set(2),
+            created_at: Set(created_at),
         }
         .insert(&db)
         .await
@@ -661,6 +664,7 @@ mod noop_taxonomy_tests {
             .expect("the local tag projection is visible");
         assert_eq!(snapshot.canonical_key, "visible-tag");
         assert_eq!(snapshot.name, "visible-tag");
+        assert_eq!(snapshot.created_at, created_at.with_timezone(&chrono::Utc));
         assert_eq!(snapshot.scope_type, "unavailable");
         assert!(snapshot.scope_value.is_none());
 
