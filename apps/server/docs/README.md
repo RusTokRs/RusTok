@@ -423,6 +423,14 @@ the original host failure when one already exists. This is process-local
 completion evidence, not a proof of durable business success or a hard
 process-exit bound. Regression sources are unrun.
 
+An enabled Comments TCP listener is required on its serving host, including
+API-only and SSR profiles that do not run the general worker set. The optional
+schedule audit handoff remains a background-host responsibility. Startup records
+each requirement after validating the profile, separately from the task handle:
+a missing or stopped elected task fails readiness and is reflected in the shared
+worker metrics. Disabled operations remain non-critical. The regressions model
+host profiles and task states without starting a TCP service.
+
 ## Concurrent runtime shutdown ownership
 
 The runtime owns the ordered shutdown task and its JoinHandle, independently

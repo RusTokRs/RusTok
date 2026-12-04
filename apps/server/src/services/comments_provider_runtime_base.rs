@@ -305,6 +305,7 @@ pub async fn start_comments_tcp_listener_if_enabled(
         ));
     }
 
+    runtime_ctx.require_runtime_worker::<CommentsTcpListenerTask>();
     let stop_handle = ensure_stop_handle(runtime_ctx);
     ensure_comments_tcp_listener_start_not_stopping(&stop_handle)?;
     if existing_comments_tcp_listener(runtime_ctx)? {

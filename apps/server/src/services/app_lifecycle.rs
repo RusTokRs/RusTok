@@ -472,10 +472,20 @@ pub(crate) struct RuntimeWorkerSnapshot {
     pub finished: Option<bool>,
 }
 
-pub(crate) fn additional_cache_reconciliation_worker_snapshots(
+pub(crate) fn serving_runtime_worker_snapshots(
     ctx: &ServerRuntimeContext,
 ) -> Vec<RuntimeWorkerSnapshot> {
+    #[cfg(feature = "mod-comments")]
+    use crate::services::comments_provider_runtime::CommentsTcpListenerTask;
+
     vec![
+        #[cfg(feature = "mod-comments")]
+        RuntimeWorkerSnapshot {
+            name: "comments_tcp_listener",
+            required: ctx.settings().runtime.serves_http()
+                && ctx.runtime_worker_required::<CommentsTcpListenerTask>(),
+            finished: ctx.shared_map::<CommentsTcpListenerTask, _>(|task| task.task.is_finished()),
+        },
         RuntimeWorkerSnapshot {
             name: "field_definition_cache_generation",
             required: ctx.settings().runtime.serves_http(),
@@ -574,9 +584,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
     ctx: &ServerRuntimeContext,
 ) -> Vec<RuntimeWorkerSnapshot> {
     #[cfg(feature = "mod-comments")]
-    use crate::services::comments_provider_runtime::{
-        CommentsTcpDelegationScheduleAuditHandoffWorkerHandle, CommentsTcpListenerTask,
-    };
+    use crate::services::comments_provider_runtime::CommentsTcpDelegationScheduleAuditHandoffWorkerHandle;
     use crate::services::event_bus::EventForwarderHandle;
     #[cfg(feature = "mod-forum")]
     use crate::services::forum_search_inbox_worker::{
@@ -691,15 +699,9 @@ pub(crate) fn additional_runtime_worker_snapshots(
         },
         #[cfg(feature = "mod-comments")]
         RuntimeWorkerSnapshot {
-            name: "comments_tcp_listener",
-            required: local && ctx.shared_contains::<CommentsTcpListenerTask>(),
-            finished: ctx.shared_map::<CommentsTcpListenerTask, _>(|task| task.task.is_finished()),
-        },
-        #[cfg(feature = "mod-comments")]
-        RuntimeWorkerSnapshot {
             name: "comments_schedule_audit_handoff",
             required: local
-                && ctx.shared_contains::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>(),
+                && ctx.runtime_worker_required::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>(),
             finished: ctx.shared_map::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle, _>(
                 CommentsTcpDelegationScheduleAuditHandoffWorkerHandle::is_finished,
             ),
@@ -786,7 +788,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
             ),
         },
     ];
-    snapshots.extend(additional_cache_reconciliation_worker_snapshots(ctx));
+    snapshots.extend(serving_runtime_worker_snapshots(ctx));
     snapshots
 }
 
@@ -3757,17 +3759,19 @@ mod tests {
     #[cfg(feature = "mod-comments")]
     #[tokio::test]
     async fn comments_listener_and_audit_handoff_workers_are_required_when_started() {
-        use super::additional_runtime_worker_snapshots;
+        use super::runtime_worker_snapshots;
         use crate::common::settings::RuntimeHostMode;
         use crate::services::comments_provider_runtime::{
             CommentsTcpDelegationScheduleAuditHandoffWorkerHandle, CommentsTcpListenerTask,
         };
 
         let mut settings = RustokSettings::default();
-        settings.runtime.host_mode = RuntimeHostMode::Worker;
+        settings.runtime.host_mode = RuntimeHostMode::Full;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
         let stop = super::StopHandle::ensure(&ctx);
 
+        ctx.require_runtime_worker::<CommentsTcpListenerTask>();
+        ctx.require_runtime_worker::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>();
         let mut listener_stop = stop.subscribe();
         let listener_task = tokio::spawn(async move {
             let _ = listener_stop.changed().await;
@@ -3785,7 +3789,7 @@ mod tests {
             CommentsTcpDelegationScheduleAuditHandoffWorkerHandle::for_test(handoff_task),
         );
 
-        let snapshots = additional_runtime_worker_snapshots(&ctx);
+        let snapshots = runtime_worker_snapshots(&ctx);
         for name in ["comments_tcp_listener", "comments_schedule_audit_handoff"] {
             let snapshot = snapshots
                 .iter()
@@ -3800,6 +3804,14 @@ mod tests {
             .expect("runtime drains cleanly");
         assert!(!ctx.shared_contains::<CommentsTcpListenerTask>());
         assert!(!ctx.shared_contains::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>());
+        for name in ["comments_tcp_listener", "comments_schedule_audit_handoff"] {
+            let snapshot = runtime_worker_snapshots(&ctx)
+                .into_iter()
+                .find(|snapshot| snapshot.name == name)
+                .expect("elected worker must remain visible after handle removal");
+            assert!(snapshot.required);
+            assert_eq!(snapshot.finished, None);
+        }
     }
 
     #[tokio::test]

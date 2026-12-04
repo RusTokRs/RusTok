@@ -31,8 +31,8 @@ use crate::middleware::tenant::{
     TenantInvalidationListenerStatus, tenant_invalidation_listener_snapshot,
 };
 use crate::services::app_lifecycle::{
-    RuntimeWorkerLifecycleState, StopHandle, additional_cache_reconciliation_worker_snapshots,
-    runtime_worker_snapshots,
+    RuntimeWorkerLifecycleState, StopHandle, runtime_worker_snapshots,
+    serving_runtime_worker_snapshots,
 };
 use crate::services::runtime_guardrails::{
     RuntimeGuardrailSnapshot, RuntimeGuardrailStatus, collect_runtime_guardrail_snapshot,
@@ -550,7 +550,7 @@ async fn finish_readiness_checks(
             checks.extend(check_runtime_workers(ctx));
         } else {
             checks.push(worker_host_mode_check());
-            checks.extend(check_cache_reconciliation_workers(ctx));
+            checks.extend(check_serving_workers(ctx));
         }
     }
 
@@ -1021,7 +1021,7 @@ fn worker_host_mode_check() -> ReadinessCheck {
         status: ReadinessStatus::Ok,
         latency_ms: 0,
         reason: Some(
-            "surface host mode does not run general background workers; local cache reconciliation readiness is still checked"
+            "surface host mode does not run general background workers; serving workers are still checked"
                 .to_string(),
         ),
     }
@@ -1044,12 +1044,12 @@ fn check_runtime_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
         .collect()
 }
 
-fn check_cache_reconciliation_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
+fn check_serving_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
     let stop_requested = ctx
         .shared_map::<StopHandle, _>(StopHandle::is_stopping)
         .unwrap_or(false);
 
-    additional_cache_reconciliation_worker_snapshots(ctx)
+    serving_runtime_worker_snapshots(ctx)
         .into_iter()
         .map(|worker| {
             runtime_worker_check(
@@ -1570,7 +1570,7 @@ mod tests {
             settings.runtime.host_mode = host_mode;
             let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
 
-            let checks = check_cache_reconciliation_workers(&ctx);
+            let checks = check_serving_workers(&ctx);
             let field_cache = checks
                 .iter()
                 .find(|check| check.name == "worker:field_definition_cache_generation")
@@ -1597,6 +1597,69 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "mod-comments")]
+    #[tokio::test]
+    async fn surface_readiness_checks_the_elected_comments_listener() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::comments_provider_runtime::CommentsTcpListenerTask;
+
+        for host_mode in [
+            RuntimeHostMode::Api,
+            RuntimeHostMode::AdminSsr,
+            RuntimeHostMode::StorefrontSsr,
+        ] {
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = host_mode;
+            let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+            let profile = ReadinessProfile::from_settings(ctx.settings());
+            let check = || async {
+                finish_readiness_checks(&ctx, profile, Vec::new(), Vec::new(), Vec::new())
+                    .await
+                    .checks
+                    .into_iter()
+                    .find(|check| check.name == "worker:comments_tcp_listener")
+                    .expect("surface hosts must include the Comments listener check")
+            };
+            let disabled = check().await;
+            assert_eq!(disabled.criticality, DependencyCriticality::NonCritical);
+            assert_eq!(disabled.status, ReadinessStatus::Ok);
+
+            ctx.require_runtime_worker::<CommentsTcpListenerTask>();
+            let missing = check().await;
+            assert_eq!(missing.criticality, DependencyCriticality::Critical);
+            assert_eq!(missing.status, ReadinessStatus::Unhealthy);
+            assert!(
+                missing.reason.as_deref().is_some_and(|reason| reason.contains("missing"))
+            );
+
+            let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
+            let task = tokio::spawn(async move {
+                finish_rx.await.expect("release test listener");
+            });
+            ctx.shared_insert(CommentsTcpListenerTask {
+                task,
+                shutdown_timeout: Duration::from_secs(1),
+            });
+            assert_eq!(check().await.status, ReadinessStatus::Ok);
+            finish_tx.send(()).expect("live test listener");
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while ctx.shared_map::<CommentsTcpListenerTask, _>(|task| task.task.is_finished())
+                    != Some(true)
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("listener exits");
+            let failed = check().await;
+            assert_eq!(failed.criticality, DependencyCriticality::Critical);
+            assert_eq!(
+                readiness_http_status(aggregate_status(&[failed], &[])),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+    }
+
     #[cfg(feature = "mod-seo")]
     #[test]
     fn seo_redirect_cache_reconciliation_is_not_required_on_worker_hosts() {
@@ -1604,7 +1667,7 @@ mod tests {
         settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::Worker;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
 
-        let check = check_cache_reconciliation_workers(&ctx)
+        let check = check_serving_workers(&ctx)
             .into_iter()
             .find(|check| check.name == "worker:seo_redirect_cache_reconciliation")
             .expect("SEO redirect cache reconciliation check");
