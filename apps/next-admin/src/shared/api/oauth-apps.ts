@@ -18,6 +18,7 @@ const OAUTH_APP_FIELDS = `
   redirectUris
   scopes
   grantTypes
+  grantedPermissions
   manifestRef
   autoCreated
   managedByManifest
@@ -87,6 +88,7 @@ interface OAuthAppGraphql {
   redirectUris: string[];
   scopes: string[];
   grantTypes: string[];
+  grantedPermissions: string[];
   manifestRef?: string | null;
   autoCreated: boolean;
   managedByManifest: boolean;
@@ -161,6 +163,7 @@ function mapOAuthApp(app: OAuthAppGraphql): OAuthApp {
     redirectUris: app.redirectUris,
     scopes: app.scopes,
     grantTypes: app.grantTypes,
+    grantedPermissions: app.grantedPermissions,
     manifestRef: app.manifestRef ?? undefined,
     autoCreated: app.autoCreated,
     managedByManifest: app.managedByManifest,
@@ -207,6 +210,7 @@ export async function createOAuthApp(
         redirectUris?: string[];
         scopes: string[];
         grantTypes: string[];
+        grantedPermissions: string[];
       };
     },
     CreateOAuthAppResponse
@@ -221,7 +225,8 @@ export async function createOAuthApp(
         appType: toGraphqlAppType(input.appType),
         redirectUris: input.redirectUris,
         scopes: input.scopes,
-        grantTypes: input.grantTypes
+        grantTypes: input.grantTypes,
+        grantedPermissions: input.grantedPermissions
       }
     },
     undefined,
@@ -250,6 +255,7 @@ export async function updateOAuthApp(
         redirectUris: string[];
         scopes: string[];
         grantTypes: string[];
+        grantedPermissions: string[];
       };
     },
     UpdateOAuthAppResponse
@@ -263,7 +269,8 @@ export async function updateOAuthApp(
         iconUrl: input.iconUrl,
         redirectUris: input.redirectUris,
         scopes: input.scopes,
-        grantTypes: input.grantTypes
+        grantTypes: input.grantTypes,
+        grantedPermissions: input.grantedPermissions
       }
     },
     undefined,

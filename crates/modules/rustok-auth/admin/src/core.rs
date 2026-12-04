@@ -452,7 +452,7 @@ pub fn oauth_app_type_defaults(app_type: &str) -> OAuthAppTypeDefaults {
             grant_types: "client_credentials",
         },
         _ => OAuthAppTypeDefaults {
-            redirect_uris: "http://localhost:3000/auth/callback",
+            redirect_uris: "",
             grant_types: "authorization_code\nrefresh_token",
         },
     }
@@ -467,6 +467,7 @@ pub struct CreateOAuthAppForm {
     pub redirect_uris: String,
     pub scopes: String,
     pub grant_types: String,
+    pub granted_permissions: String,
 }
 
 pub fn prepare_create_oauth_app_input(form: CreateOAuthAppForm) -> CreateOAuthAppInput {
@@ -484,7 +485,7 @@ pub fn prepare_create_oauth_app_input(form: CreateOAuthAppForm) -> CreateOAuthAp
         redirect_uris: (!redirect_uris.is_empty()).then_some(redirect_uris),
         scopes: normalize_lines(&form.scopes),
         grant_types: normalize_lines(&form.grant_types),
-        granted_permissions: Vec::new(),
+        granted_permissions: normalize_lines(&form.granted_permissions),
     }
 }
 
@@ -495,6 +496,7 @@ pub fn prepare_update_oauth_app_input(
     redirect_uris: String,
     scopes: String,
     grant_types: String,
+    granted_permissions: String,
 ) -> UpdateOAuthAppInput {
     UpdateOAuthAppInput {
         name: name.trim().to_string(),
@@ -503,7 +505,7 @@ pub fn prepare_update_oauth_app_input(
         redirect_uris: normalize_lines(&redirect_uris),
         scopes: normalize_lines(&scopes),
         grant_types: normalize_lines(&grant_types),
-        granted_permissions: Vec::new(),
+        granted_permissions: normalize_lines(&granted_permissions),
     }
 }
 
@@ -976,6 +978,11 @@ mod tests {
     }
 
     #[test]
+    fn manual_third_party_oauth_has_no_loopback_redirect_default() {
+        assert!(oauth_app_type_defaults("ThirdParty").redirect_uris.is_empty());
+    }
+
+    #[test]
     fn create_oauth_app_input_normalizes_form_values() {
         let input = prepare_create_oauth_app_input(CreateOAuthAppForm {
             name: " Integration ".into(),
@@ -986,6 +993,7 @@ mod tests {
             redirect_uris: " myapp://one \n\n myapp://two ".into(),
             scopes: " read \n write ".into(),
             grant_types: " authorization_code ".into(),
+            granted_permissions: " catalog:read \n\n orders:read ".into(),
         });
 
         assert_eq!(input.name, "Integration");
@@ -998,6 +1006,10 @@ mod tests {
             Some(vec!["myapp://one".to_string(), "myapp://two".to_string()])
         );
         assert_eq!(input.scopes, vec!["read".to_string(), "write".to_string()]);
+        assert_eq!(
+            input.granted_permissions,
+            vec!["catalog:read".to_string(), "orders:read".to_string()]
+        );
     }
 
     #[test]
@@ -1009,6 +1021,7 @@ mod tests {
             String::new(),
             String::new(),
             " client_credentials ".into(),
+            " catalog:read ".into(),
         );
 
         assert_eq!(input.name, "App");
@@ -1016,6 +1029,7 @@ mod tests {
         assert!(input.redirect_uris.is_empty());
         assert!(input.scopes.is_empty());
         assert_eq!(input.grant_types, vec!["client_credentials".to_string()]);
+        assert_eq!(input.granted_permissions, vec!["catalog:read".to_string()]);
     }
 
     #[test]
@@ -1036,6 +1050,7 @@ mod tests {
             redirect_uris: Vec::new(),
             scopes: vec!["read".into(), "write".into()],
             grant_types: Vec::new(),
+            granted_permissions: Vec::new(),
             manifest_ref: Some("module.toml".into()),
             auto_created: true,
             managed_by_manifest: true,
@@ -1178,6 +1193,7 @@ mod tests {
             redirect_uris: vec![],
             scopes: vec!["read".into()],
             grant_types: vec!["authorization_code".into()],
+            granted_permissions: Vec::new(),
             manifest_ref: None,
             auto_created: false,
             managed_by_manifest: false,
@@ -1200,6 +1216,7 @@ mod tests {
             redirect_uris: vec![],
             scopes: vec!["write".into()],
             grant_types: vec!["client_credentials".into()],
+            granted_permissions: Vec::new(),
             manifest_ref: None,
             auto_created: false,
             managed_by_manifest: false,

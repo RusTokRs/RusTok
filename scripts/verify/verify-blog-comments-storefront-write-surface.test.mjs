@@ -234,10 +234,10 @@ test('rejects fallback actualization drift away from the active write surface', 
   assert.notEqual(result.status, 0);
 });
 
-test('rejects loss of legacy registry compatibility vocabulary without schema migration', () => {
+test('rejects removal of the fail-closed cached-thread suppression mode', () => {
   const result = rejects((root) =>
     mutateJson(root, 'crates/modules/rustok-blog/contracts/blog-fba-registry.json', (registry) => {
-      registry.provider_dependencies[0].degraded_modes = ['show_cached_thread_snapshot'];
+      registry.provider_dependencies[0].degraded_modes = ['hide_comment_form'];
     }),
   );
   assert.notEqual(result.status, 0);

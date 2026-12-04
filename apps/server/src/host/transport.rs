@@ -380,9 +380,10 @@ async fn wait_for_first_request<T>(
     tokio::pin!(timer);
     tokio::select! {
         biased;
-        _ = shutdown.wait() => FirstRequest::Shutdown,
-        // A previous connection poll may already have dispatched the request.
+        // Preserve work dispatched in a previous poll even if shutdown
+        // and the initial deadline are now both ready.
         _ = first_request.notified() => FirstRequest::Dispatched,
+        _ = shutdown.wait() => FirstRequest::Shutdown,
         _ = poll_fn(|cx| {
             // A socket wake can arrive after the deadline but before the timer
             // wheel wakes us. Do not poll Hyper again in that case.
@@ -435,11 +436,9 @@ async fn connection(
     )
     .await
     {
-        FirstRequest::Shutdown => {
-            conn.as_mut().graceful_shutdown();
-            let _ = conn.await;
-            return;
-        }
+        // No request entered Axum. Drop the socket instead of polling
+        // graceful shutdown through an unfinished protocol handshake.
+        FirstRequest::Shutdown => return,
         FirstRequest::ConnectionEnded(result) => {
             if result.is_err() {
                 tracing::debug!("HTTP connection ended with transport error");
@@ -627,7 +626,6 @@ mod tests {
         let outcome = wait_for_first_request(&stop, &first, deadline, async { 7_u8 }).await;
         assert!(matches!(outcome, FirstRequest::ConnectionEnded(7)));
 
-        first.notify_one();
         stop.begin().await;
         let outcome = wait_for_first_request(
             &stop,
@@ -639,6 +637,24 @@ mod tests {
         )
         .await;
         assert!(matches!(outcome, FirstRequest::Shutdown));
+    }
+
+    #[tokio::test]
+    async fn first_request_already_dispatched_enters_graceful_drain_on_stop() {
+        let stop = shutdown();
+        let first = Notify::new();
+        first.notify_one();
+        stop.begin().await;
+        let outcome = wait_for_first_request(
+            &stop,
+            &first,
+            Instant::now(),
+            poll_fn(|_| -> Poll<()> {
+                panic!("the existing dispatch must be observed before polling again")
+            }),
+        )
+        .await;
+        assert!(matches!(outcome, FirstRequest::Dispatched));
     }
 
     #[tokio::test]

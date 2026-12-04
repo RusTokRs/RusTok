@@ -45,7 +45,7 @@
   },
   "planning_effect": {
     "comment_form_fallback": "source_verified",
-    "cached_thread_snapshot": "source_ready_maintainer_execution_pending",
+    "cached_thread_snapshot": "withheld_fail_closed",
     "fallback_smoke_status": "source_verified_no_compile",
     "new_storefront_write_surface_authorized": false
   },

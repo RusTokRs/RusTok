@@ -39,6 +39,15 @@ database or task-drain operations.
   A failed If-Match precondition returns 412 before If-None-Match can return
   304. The asset's weak ETag cannot satisfy a strong If-Match comparison;
   If-Match: * still matches an existing asset.
+  Missing assets and browser subresource requests do not fall back to the SPA
+  document. Extensionless SPA navigation still works, and fallback responses
+  vary on Sec-Fetch-Dest so caches keep navigation and asset misses separate.
+- Keep `/api` and `/graphql` reserved for the server. Requests not handled by
+  any server path return the JSON 404 rather than being treated as a
+  localized storefront route.
+  Nested `/admin` paths also stay out of storefront locale routes: they use
+  the mounted admin shell or return the JSON 404 if it is disabled.
+  Explicit server routes continue to take precedence.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points

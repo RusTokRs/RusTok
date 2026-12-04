@@ -221,14 +221,16 @@ impl PostService {
         }
 
         let channel_slugs = self.load_channel_slugs(tenant_id, post.id).await?;
-        if !can_read_any_post && !is_post_visible_for_channel(&channel_slugs, channel_slug) {
-            return Ok(None);
-        }
-        if !can_read_this_post
-            && !self
-                .channel_is_public_visible(tenant_id, channel_slug)
-                .await?
-        {
+        let channel_is_public_visible = if can_read_any_post {
+            true
+        } else {
+            self.channel_is_public_visible(tenant_id, channel_slug).await?
+        };
+        if !slug_read_is_allowed(
+            can_read_any_post,
+            channel_is_public_visible,
+            is_post_visible_for_channel(&channel_slugs, channel_slug),
+        ) {
             return Ok(None);
         }
         let translations = self.load_translations(tenant_id, post.id).await?;
@@ -260,5 +262,31 @@ impl PostService {
             .current_public_post_versions(response.tenant_id, &[response.id], channel_slug)
             .await?;
         Ok(versions.get(&response.id) == Some(&response.version))
+    }
+}
+
+
+fn slug_read_is_allowed(
+    can_read_any_post: bool,
+    channel_is_public_visible: bool,
+    post_is_visible_for_channel: bool,
+) -> bool {
+    can_read_any_post || (channel_is_public_visible && post_is_visible_for_channel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slug_read_is_allowed;
+
+    #[test]
+    fn own_scope_still_requires_an_enabled_channel_and_post_assignment() {
+        assert!(!slug_read_is_allowed(false, false, true));
+        assert!(!slug_read_is_allowed(false, true, false));
+        assert!(slug_read_is_allowed(false, true, true));
+    }
+
+    #[test]
+    fn tenant_wide_read_scope_is_independent_of_channel_visibility() {
+        assert!(slug_read_is_allowed(true, false, false));
     }
 }

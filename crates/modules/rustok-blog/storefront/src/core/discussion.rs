@@ -149,7 +149,8 @@ pub fn prepare_comment(
 }
 
 /// Availability and paging decisions belong to the pure owner policy. Cached
-/// comments may be shown during an outage, but cannot enable reply commands.
+/// snapshots are never rendered during an outage, and only AVAILABLE permits
+/// reply commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommentsView {
     pub show_section: bool,

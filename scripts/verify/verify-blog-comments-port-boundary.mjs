@@ -195,7 +195,7 @@ if (fallbackEvidence) {
     readDegradation.runtime_status !== 'not_run' ||
     readDegradation.operation !== 'list_public_comments_for_target' ||
     readDegradation.propagated_error_policy !== 'all_other_blog_errors' ||
-    readDegradation.cached_thread_snapshot !== 'source_verified_no_compile' ||
+    readDegradation.cached_thread_snapshot !== 'withheld_fail_closed' ||
     readDegradation.comment_form_fallback !== 'source_verified_hide_when_provider_unavailable' ||
     readDegradation.runtime_evidence !== 'pending'
   ) failures.push(`${fallbackEvidencePath}: storefront read degradation status drift`);
@@ -211,22 +211,23 @@ if (fallbackEvidence) {
   const cacheHit = readDegradation.degraded_payload?.cache_hit ?? {};
   const cacheMiss = readDegradation.degraded_payload?.cache_miss ?? {};
   if (
-    cacheHit.cached_snapshot !== true ||
+    cacheHit.cached_snapshot !== false ||
     cacheHit.availability !== 'preserve_unavailable_or_timeout' ||
-    cacheHit.items !== 'last_valid_approved_public_page' ||
-    cacheHit.total !== 'last_valid_public_total'
+    !Array.isArray(cacheHit.items) || cacheHit.items.length !== 0 ||
+    cacheHit.total !== 0 || cacheHit.snapshot_discarded !== true
   ) failures.push(`${fallbackEvidencePath}: cache-hit degraded payload drift`);
   if (
     cacheMiss.cached_snapshot !== false ||
+    cacheMiss.availability !== 'preserve_unavailable_or_timeout' ||
     !Array.isArray(cacheMiss.items) ||
     cacheMiss.items.length !== 0 ||
-    cacheMiss.total !== 0
+    cacheMiss.total !== 0 || cacheMiss.snapshot_discarded !== false
   ) failures.push(`${fallbackEvidencePath}: cache-miss degraded payload drift`);
   const cacheContract = readDegradation.cache_contract ?? {};
   if (
     cacheContract.source_of_truth !== 'comments_owner_only' ||
     cacheContract.write_policy !== 'successful_public_read_best_effort' ||
-    cacheContract.read_policy !== 'external_service_or_timeout_only' ||
+    cacheContract.read_policy !== 'degraded_read_probe_only_never_served' ||
     cacheContract.key_encoding !== 'sha256_of_schema_bound_identity' ||
     cacheContract.envelope_schema_version !== 3 ||
     cacheContract.visibility_validation !== 'exact_identity_same_post_approved_only' ||
@@ -243,8 +244,13 @@ if (fallbackEvidence) {
   ])) failures.push(`${fallbackEvidencePath}: cache identity drift`);
   if (
     fallbackEvidence.fallback_smoke?.status !== 'source_verified_no_compile' ||
+    fallbackEvidence.fallback_smoke?.status_scope !== 'degraded_read_runtime_execution_only' ||
     fallbackEvidence.fallback_smoke?.runtime_evidence !== 'pending'
   ) failures.push(`${fallbackEvidencePath}: degraded-mode status drift`);
+  if (!sameSet(readDegradation.ui_states ?? [], [
+    'comments_temporarily_unavailable_article_still_available',
+    'comments_timeout_article_still_available',
+  ])) failures.push(`${fallbackEvidencePath}: fail-closed UI state drift`);
 }
 
 const providerOperations = providerRegistry?.ports?.find((entry) => entry.name === 'CommentsThreadPort')?.operations ?? [];
@@ -309,14 +315,22 @@ for (const marker of [
   'PublicCommentsAvailability::Available',
   'PublicCommentsAvailability::Unavailable',
   'PublicCommentsAvailability::Timeout',
-  'cached_snapshot: true',
+  'fn degraded_comments(availability: PublicCommentsAvailability) -> PublicCommentsRead',
   'cached_snapshot: false',
+  'items: Vec::new()',
+  'total: 0',
+  'Blog withheld a cached public comments snapshot because moderation freshness could not be proven',
   'store_snapshot_best_effort',
   'load_snapshot_best_effort',
   'stable_projection_revision',
   'let stable_cursor_before = if snapshot_store.is_some()',
   'projection_revision_after',
   'MAX_PUBLIC_COMMENTS_SNAPSHOT_BYTES: usize = 256 * 1024',
+  'const SNAPSHOT_CACHE_TIMEOUT_MS: u64 = 250;',
+  'tokio::time::timeout(',
+  'Duration::from_millis(SNAPSHOT_CACHE_TIMEOUT_MS)',
+  'store.store(key, bytes)',
+  'store.load(&key)',
   'snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION',
   'snapshot.identity == *identity',
   'item.post_id == identity.post_id && item.status == "approved"',
@@ -382,15 +396,13 @@ const policyFunction = (nextTestModule < 0 ? policyTail : policyTail.slice(0, ne
   .replace(/\s+/g, ' ');
 for (const marker of [
   'use BlogCommentsAvailability::*;',
-  'match (comments.availability, comments.cached_snapshot)',
-  '(Available | Disabled, _) => None',
-  '(ReadOnly, _) => Some(( "blog.comments.readOnly"',
-  '(Unavailable, true) => Some(( "blog.comments.unavailableCached"',
-  '(Unavailable, false) => Some(( "blog.comments.unavailable"',
-  '(Timeout, true) => Some(( "blog.comments.timeoutCached"',
-  '(Timeout, false) => Some(( "blog.comments.timeout"',
+  'match comments.availability {',
+  'Available | Disabled => None,',
+  'ReadOnly => Some((',
+  'Unavailable => Some((',
+  'Timeout => Some((',
   'show_section: comments.availability != Disabled',
-  'show_snapshot: !matches!(comments.availability, Disabled) && (!matches!(comments.availability, Unavailable | Timeout) || comments.cached_snapshot)',
+  'show_comments: matches!(comments.availability, Available | ReadOnly)',
   'can_reply: comments.availability == Available',
 ]) requireMarker(policyFunction, marker, storefrontPolicyPath);
 
@@ -398,7 +410,7 @@ const commentsRenderer = storefrontCommentsList.replace(/\s+/g, ' ');
 for (const marker of [
   'crate::core::discussion::comments_view(&comments, comments_page)',
   'if !state.show_section',
-  'if !state.show_snapshot',
+  'if !state.show_comments',
   'state .degraded_message .map(|(key, fallback)| t(locale.as_deref(), key, fallback))',
   'on_reply.filter(|_| state.can_reply)',
   '{degraded_message.map(|message| view!',
@@ -407,12 +419,15 @@ requireMarker(storefrontDiscussion.replace(/\s+/g, ' '),
   'crate::core::discussion::comments_view(&props.comments, props.comments_page).can_reply',
   storefrontDiscussionPath);
 for (const [catalogPath, catalog] of storefrontCatalogs) {
-  for (const key of ['readOnly', 'unavailable', 'unavailableCached', 'timeout', 'timeoutCached']) {
+  for (const key of ['readOnly', 'unavailable', 'timeout']) {
     const entry = new RegExp(`^blog-comments-${key} =([^\\r\\n]*)$`, 'm').exec(catalog);
     if (!entry?.[1].trim()) {
       failures.push(`${catalogPath}: missing nonempty Blog comments ${key} disclosure`);
     }
   }
+  requireNoMarker(catalog, 'unavailableCached', catalogPath);
+  requireNoMarker(catalog, 'timeoutCached', catalogPath);
+  requireNoMarker(catalog, 'Showing a recent cached snapshot', catalogPath);
 }
 
 for (const marker of [
@@ -443,6 +458,7 @@ if (directBypasses.length > 0) {
 for (const smokeCase of fallbackEvidence?.fallback_smoke?.cases ?? []) {
   for (const marker of smokeCase.source_markers ?? []) requireMarker(service, marker, `${fallbackEvidencePath}:${smokeCase.operation}`);
   for (const marker of smokeCase.typed_error_markers ?? []) requireMarker(service, marker, `${fallbackEvidencePath}:${smokeCase.operation}:error`);
+  for (const marker of smokeCase.snapshot_markers ?? []) requireMarker(snapshotPolicy, marker, `${fallbackEvidencePath}:${smokeCase.operation}:snapshot`);
   if (!expectedOperations.includes(smokeCase.operation)) failures.push(`${fallbackEvidencePath}: unknown operation ${smokeCase.operation}`);
   if (!(evidence?.fallback_smoke?.degraded_modes ?? []).includes(smokeCase.degraded_mode)) {
     failures.push(`${fallbackEvidencePath}: degraded mode drift for ${smokeCase.operation}`);
@@ -460,14 +476,12 @@ for (const marker of [
 ]) requireMarker(plan, marker, planPath);
 
 for (const marker of [
-  'storefront_cached_public_comments_snapshot_source_ready_maintainer_execution_pending',
-  'one Blog snapshot policy for both storefront transports',
-  'comments_owner_only',
-  'TTL 900 seconds',
-  'maximum 10,000 keys',
-  'cachedSnapshot',
-  'comment-form fallback is still a separate unfinished result',
-  'No tests, Cargo commands, Node verifiers',
+  'storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending',
+  'degraded public-snapshot policy is fail-closed',
+  'cachedSnapshot=false',
+  'both storefront transports suppress cached items',
+  'projection_revision',
+  'hide_comment_form',
 ]) requireMarker(plan, marker, planPath);
 
 if (failures.length > 0) {
@@ -476,4 +490,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('Blog Comments consumer, shared cached snapshot fallback, and storefront transport boundary is consistent');
+console.log('Blog Comments consumer, fail-closed degraded reads, and storefront transport boundary is consistent');

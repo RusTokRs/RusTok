@@ -500,11 +500,18 @@ The following limitations are tracked in the module backlog:
   is also pending. A previous degraded snapshot fallback could expose stale comment
   bodies or moderation state during an owner outage. Blog now fails closed: degraded
   responses contain no items, set `cachedSnapshot=false`, and both storefronts
-  suppress comment items and writes. The cache writer remains temporarily for
-  cutover verification; remove it after persisted-count reconciliation. The
+  suppress comment items and writes. The transition-only cache is bounded to
+  250ms per read/write so cache latency cannot stall the public response. The
+  cache writer remains temporarily for cutover verification; remove it after
+  persisted-count reconciliation. The
   [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
   tracks the remaining acceptance work.
 
+- Blog-to-Forum demotion accepts only published or archived posts: drafts and
+  scheduled drafts are rejected because Forum has no equivalent private draft /
+  scheduled-publication state. Published posts become Open topics and archived
+  posts remain Archived. Conversion also remains blocked when either side has
+  comments/replies until Forum adopts the canonical richtext contract.
 - No server-side text search or facets for the post list.
 - The rich-text body has no inline images, tables, or embeds.
 - Readers cannot edit, delete, or report comments, and comments send no

@@ -1,6 +1,8 @@
 use axum::http::StatusCode;
 use chrono::Utc;
-use rustok_api::context::{parse_oauth_scope_parameter, scope_matches};
+use rustok_api::context::{
+    parse_oauth_scope_parameter, restrict_permissions_to_scopes, scope_matches,
+};
 use rustok_auth::{AuthRefreshRetryKey, OauthAccessTokenInput, TokenRequest, TokenResponse};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
@@ -1833,7 +1835,15 @@ fn prepare_service_access_token(
     let granted_permissions = app.parsed_granted_permissions().map_err(|_| {
         OAuthTokenProtocolError::server_error("OAuth app permission policy is invalid")
     })?;
-    let role = infer_user_role_from_permissions(&granted_permissions);
+    // Use the same scope projection as the resource server. No token should
+    // be stored for a scope that admits none of the client's configured grants.
+    let scoped_permissions = restrict_permissions_to_scopes(&granted_permissions, scopes);
+    if scoped_permissions.is_empty() {
+        return Err(OAuthTokenProtocolError::invalid_scope(
+            "Requested scopes allow none of the app's granted permissions",
+        ));
+    }
+    let role = infer_user_role_from_permissions(&scoped_permissions);
     let token_id = Uuid::new_v4();
     let issued = auth::issue_oauth_access_token(
         config,
@@ -5189,13 +5199,25 @@ mod tests {
             "test-secret-key-for-unit-tests-only-32bytes!".to_string(),
         );
         let mut client = app(
-            serde_json::json!(["openid"]),
+            serde_json::json!(["catalog:read", "catalog:write", "openid"]),
             serde_json::json!(["client_credentials"]),
         );
         client.app_type = "service".to_string();
-        let scopes = vec!["openid".to_string()];
+        client.granted_permissions =
+            serde_json::json!(["products:read", "users:manage", "settings:manage"]);
+        let scopes = vec!["catalog:read".to_string()];
         let prepared = super::prepare_service_access_token(&client, &config, &scopes).unwrap();
         let claims = crate::auth::decode_access_token(&config, &prepared.access_token).unwrap();
+        assert_eq!(
+            super::infer_user_role_from_permissions(&client.parsed_granted_permissions().unwrap()),
+            rustok_core::UserRole::Admin
+        );
+        assert_eq!(claims.role, rustok_core::UserRole::Customer);
+        for scope in ["openid", "catalog:write"] {
+            let requested = validate_requested_scopes(&client, Some(scope)).unwrap();
+            let result = super::prepare_service_access_token(&client, &config, &requested);
+            assert!(matches!(result, Err(error) if error.error == "invalid_scope"));
+        }
         let expiry = super::prepared_token_expiry(&prepared.access_model).unwrap();
         let created = super::prepared_token_creation(&prepared.access_model).unwrap();
         assert_eq!(expiry.timestamp() as usize, claims.exp);

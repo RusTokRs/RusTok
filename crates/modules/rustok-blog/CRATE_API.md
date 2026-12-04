@@ -27,7 +27,11 @@ publishes `UrlAliasPurged` before deleting the source row, then emits
 `BlogPostDeleted` and `TargetDeleted` in the same transaction. The
 orchestration bridge installs the canonical redirect to the destination only
 after that owner cleanup. PostgreSQL route writes and post deletion share a
-target-row lock; SQLite serializes writers.
+target-row lock; SQLite serializes writers. Blog-to-Forum demotion maps only
+`published` to `Open` and `archived` to `Archived`; draft (including scheduled)
+posts are rejected rather than silently becoming public Forum topics. Conversion
+with existing comments/replies remains blocked until the canonical richtext
+contract can be transferred losslessly.
 
 ## Public surface
 
@@ -312,21 +316,32 @@ content promotion and demotion, Taxonomy translation, and Blog listeners use
 the same publisher within their owner transactions. Blog's owner-operation
 receipts remain in shared SQL storage for replay of post creation.
 
-Comments lifecycle events project both the derived `comment_count` and the
-processed public-comment lifecycle cursor into Blog. The projection:
+Comments lifecycle events are invalidation signals; their payload status and
+ULID ordering are not state authority. For each accepted `blog_post` event, the
+projection:
 
-- is idempotent through the Blog delivery ledger;
-- is tenant-scoped;
-- uses the observed `comment_count` as its retry predecessor;
-- does **not** mutate Blog business `version` or business `updated_at`;
-- publishes neutral `ReindexRequested { target_type: "blog" }` only when
-  `comment_count` changes;
-- records update/status-change lifecycle events without mutating
-  `comment_count`;
-- exposes the latest processed lifecycle event id as the public snapshot
-  invalidation cursor. Snapshot keys include that cursor, so each processed
-  lifecycle change makes earlier cached snapshots unreachable without cache-key
-  enumeration.
+- is tenant-scoped and idempotent through the Blog delivery ledger, where the
+event id is an exact-delivery receipt key only;
+- captures the per-post `projection_revision`, reads the authoritative approved
+public total through `CommentsThreadPort` outside a Blog transaction, then locks
+the tenant-scoped Blog post and retries the owner read if a newer projection
+revision committed while the read was in flight;
+- writes the absolute Comments-owned total into `comment_count` using checked
+storage-range conversion; negative persisted counters and values above the Blog
+storage range fail closed rather than wrapping or saturating;
+- atomically commits the count update, delivery receipt and incremented
+`projection_revision`; it does **not** mutate Blog business `version` or
+business `updated_at`;
+- publishes neutral `ReindexRequested { target_type: "blog" }` only when the
+absolute `comment_count` changes;
+- includes the latest committed `projection_revision` in the public snapshot
+identity. The bounded snapshot writer compares that revision before and after
+the live Comments read and skips the write if the projection changed.
+
+A one-time reconciliation of pre-existing persisted `comment_count` values from
+a bounded/batch authoritative Comments read remains a P0 prerequisite. The
+PostgreSQL concurrency, replay, retention and rollback harnesses are present but
+runtime execution evidence is still pending.
 
 - public comment creation performs the public post/channel boundary twice: before
   the external Comments create and again after it; if publication, channel
@@ -412,8 +427,13 @@ The storefront package also exposes an authenticated Blog-bound public comment
 composer. Its native and GraphQL write adapters preserve the current tenant,
 require `comments:create`, require an enabled Blog channel, and delegate the
 write through `CommentService::create_public_comment` and the Comments owner
-port. The `hide_comment_form` degraded mode remains planned; it is not runtime-
-verified evidence.
+port. The `hide_comment_form` degraded mode is source-verified: unavailable and
+timeout states preserve the article and explicit availability message while
+hiding the composer. Both storefront transports also suppress cached comment
+items (`cachedSnapshot=false`, empty `items`, and `total=0`) when Comments is
+unavailable or times out. Snapshot cache reads and writes are best-effort and
+capped at 250ms so a slow cache cannot extend the public Comments response.
+Runtime/browser execution remains pending.
 
 ## Verification
 

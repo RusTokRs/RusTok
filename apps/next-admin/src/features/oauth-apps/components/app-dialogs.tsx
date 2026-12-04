@@ -42,7 +42,7 @@ const DEFAULTS_BY_TYPE: Record<
   { redirectUris: string[]; scopes: string[]; grantTypes: string[] }
 > = {
   ThirdParty: {
-    redirectUris: ['http://localhost:3000/auth/callback'],
+    redirectUris: [],
     scopes: [],
     grantTypes: ['authorization_code', 'refresh_token']
   },
@@ -69,6 +69,17 @@ function linesToText(lines: string[]): string {
   return lines.join('\n');
 }
 
+function parseGrantedPermissions(
+  grantTypes: string[],
+  grantedPermissionsText: string
+): string[] {
+  const permissions = normalizeMultiline(grantedPermissionsText);
+  if (grantTypes.includes('client_credentials') && permissions.length === 0) {
+    throw new Error('Client credentials require at least one granted permission.');
+  }
+  return permissions;
+}
+
 function parseCreateInput(
   name: string,
   slug: string,
@@ -77,7 +88,8 @@ function parseCreateInput(
   appType: ManualAppType,
   redirectUrisText: string,
   scopesText: string,
-  grantTypesText: string
+  grantTypesText: string,
+  grantedPermissionsText: string
 ): CreateOAuthAppInput {
   const redirectUris = normalizeMultiline(redirectUrisText);
   const scopes = normalizeMultiline(scopesText);
@@ -91,7 +103,8 @@ function parseCreateInput(
     appType,
     redirectUris: redirectUris.length > 0 ? redirectUris : undefined,
     scopes,
-    grantTypes
+    grantTypes,
+    grantedPermissions: parseGrantedPermissions(grantTypes, grantedPermissionsText)
   };
 }
 
@@ -101,15 +114,18 @@ function parseUpdateInput(
   iconUrl: string,
   redirectUrisText: string,
   scopesText: string,
-  grantTypesText: string
+  grantTypesText: string,
+  grantedPermissionsText: string
 ): UpdateOAuthAppInput {
+  const grantTypes = normalizeMultiline(grantTypesText);
   return {
     name: name.trim(),
     description: description.trim() || undefined,
     iconUrl: iconUrl.trim() || undefined,
     redirectUris: normalizeMultiline(redirectUrisText),
     scopes: normalizeMultiline(scopesText),
-    grantTypes: normalizeMultiline(grantTypesText)
+    grantTypes,
+    grantedPermissions: parseGrantedPermissions(grantTypes, grantedPermissionsText)
   };
 }
 
@@ -167,7 +183,9 @@ function AppFields({
   scopesText,
   onScopesChange,
   grantTypesText,
-  onGrantTypesChange
+  onGrantTypesChange,
+  grantedPermissionsText,
+  onGrantedPermissionsChange
 }: {
   name: string;
   onNameChange: (value: string) => void;
@@ -187,6 +205,8 @@ function AppFields({
   onScopesChange: (value: string) => void;
   grantTypesText: string;
   onGrantTypesChange: (value: string) => void;
+  grantedPermissionsText: string;
+  onGrantedPermissionsChange: (value: string) => void;
 }) {
   return (
     <div className='grid gap-4 py-4'>
@@ -261,7 +281,7 @@ function AppFields({
           id='oauth-app-redirect-uris'
           value={redirectUrisText}
           onChange={(event) => onRedirectUrisChange(event.target.value)}
-          placeholder='One URI per line'
+          placeholder='One URI per line; use HTTPS for web apps'
           rows={4}
         />
       </div>
@@ -286,6 +306,21 @@ function AppFields({
           placeholder={'authorization_code\nrefresh_token'}
           rows={3}
         />
+      </div>
+
+      <div className='grid gap-2'>
+        <Label htmlFor='oauth-app-granted-permissions'>Granted Permissions</Label>
+        <Textarea
+          id='oauth-app-granted-permissions'
+          value={grantedPermissionsText}
+          onChange={(event) => onGrantedPermissionsChange(event.target.value)}
+          placeholder='One permission per line (resource:action)'
+          required={normalizeMultiline(grantTypesText).includes('client_credentials')}
+          rows={3}
+        />
+        <p className='text-muted-foreground text-sm'>
+          Required for client_credentials. Scopes are configured separately.
+        </p>
       </div>
     </div>
   );
@@ -314,6 +349,7 @@ export function CreateAppDialog({
   const [grantTypesText, setGrantTypesText] = useState(
     linesToText(DEFAULTS_BY_TYPE.ThirdParty.grantTypes)
   );
+  const [grantedPermissionsText, setGrantedPermissionsText] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
@@ -329,6 +365,7 @@ export function CreateAppDialog({
     setAppType(nextType);
     setRedirectUrisText(linesToText(DEFAULTS_BY_TYPE[nextType].redirectUris));
     setGrantTypesText(linesToText(DEFAULTS_BY_TYPE[nextType].grantTypes));
+    setGrantedPermissionsText('');
   };
 
   const resetForm = () => {
@@ -364,7 +401,8 @@ export function CreateAppDialog({
           appType,
           redirectUrisText,
           scopesText,
-          grantTypesText
+          grantTypesText,
+          grantedPermissionsText
         )
       );
 
@@ -426,6 +464,8 @@ export function CreateAppDialog({
             onScopesChange={setScopesText}
             grantTypesText={grantTypesText}
             onGrantTypesChange={setGrantTypesText}
+            grantedPermissionsText={grantedPermissionsText}
+            onGrantedPermissionsChange={setGrantedPermissionsText}
           />
           {error ? <p className='text-destructive text-sm'>{error}</p> : null}
           <DialogFooter>
@@ -461,6 +501,7 @@ export function EditAppDialog({
   const [redirectUrisText, setRedirectUrisText] = useState('');
   const [scopesText, setScopesText] = useState('');
   const [grantTypesText, setGrantTypesText] = useState('');
+  const [grantedPermissionsText, setGrantedPermissionsText] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -475,6 +516,7 @@ export function EditAppDialog({
     setRedirectUrisText(linesToText(app.redirectUris));
     setScopesText(linesToText(app.scopes));
     setGrantTypesText(linesToText(app.grantTypes));
+    setGrantedPermissionsText(linesToText(app.grantedPermissions));
     setError(null);
   }, [app]);
 
@@ -503,7 +545,8 @@ export function EditAppDialog({
           iconUrl,
           redirectUrisText,
           scopesText,
-          grantTypesText
+          grantTypesText,
+          grantedPermissionsText
         )
       );
 
@@ -544,6 +587,8 @@ export function EditAppDialog({
             onScopesChange={setScopesText}
             grantTypesText={grantTypesText}
             onGrantTypesChange={setGrantTypesText}
+            grantedPermissionsText={grantedPermissionsText}
+            onGrantedPermissionsChange={setGrantedPermissionsText}
           />
           {error ? <p className='text-destructive text-sm'>{error}</p> : null}
           <DialogFooter>

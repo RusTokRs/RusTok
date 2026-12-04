@@ -16,7 +16,7 @@ use crate::services::oauth_token_service::{
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
-use rustok_api::context::{is_oauth_scope_token, scope_matches};
+use rustok_api::context::{is_oauth_scope_token, restrict_permissions_to_scopes, scope_matches};
 use rustok_core::{Rbac, UserRole};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -1618,6 +1618,9 @@ pub async fn sync_app_connections(
     tenant_id: Uuid,
     manifest: &crate::modules::ModulesManifest,
 ) -> Result<()> {
+    crate::modules::manifest::validate_build_surfaces(manifest)
+        .map_err(|error| Error::BadRequest(error.to_string()))?;
+
     // Serialize the entire manifest reconciliation for this tenant. Every app
     // upsert, translation write, orphan deactivation, token/consent revocation,
     // and authorization-code invalidation must commit or roll back together.
@@ -1739,20 +1742,31 @@ pub async fn sync_app_connections(
             )));
         }
 
-        // Also repair legacy inactive rows whose dependent credentials were
-        // not revoked by earlier manifest-sync implementations.
+        // An orphan cannot keep a reusable confidential credential. Also
+        // repair already-inactive legacy rows without moving the revocation
+        // timestamp merely because the stale hash needed cleanup.
         let lifecycle_changed = current_app.is_active();
         let mut expected = current_app.clone();
-        if current_app.is_active || current_app.revoked_at.is_none() {
+        if current_app.is_active
+            || current_app.revoked_at.is_none()
+            || current_app.client_secret_hash.is_some()
+        {
             let at = persisted_oauth_app_timestamp(&tx, now)?;
             expected.is_active = false;
-            expected.revoked_at = Some(at);
+            if current_app.is_active || expected.revoked_at.is_none() {
+                expected.revoked_at = Some(at);
+            }
+            expected.client_secret_hash = None;
             expected.updated_at = at;
             let result = oauth_apps::Entity::update_many()
                 .col_expr(oauth_apps::Column::IsActive, Expr::value(false))
                 .col_expr(
                     oauth_apps::Column::RevokedAt,
-                    Expr::value(Some(now.clone())),
+                    Expr::value(expected.revoked_at),
+                )
+                .col_expr(
+                    oauth_apps::Column::ClientSecretHash,
+                    Expr::value(Option::<String>::None),
                 )
                 .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now.clone()))
                 .filter(oauth_apps::Column::Id.eq(current_app.id))
@@ -2345,8 +2359,20 @@ async fn update_first_party_app_from_manifest(
     expected.metadata = build_manifest_managed_metadata(public_url);
     expected.is_active = true;
     expected.revoked_at = None;
+    // Never inherit a secret from a legacy storefront that occupied an admin
+    // slug. The old policy and its delegated credentials are retired together.
+    let enters_admin_surface = matches!(scopes, [scope] if scope == "admin:*")
+        && !oauth_policy_matches(&app.scopes, scopes);
+    // Reactivation cannot resurrect an SSR secret from a legacy inactive row.
+    // An ordinary resync of a continuously active app keeps its current secret.
+    let retire_secret = !app.is_active()
+        || enters_admin_surface
+        || !grant_types.iter().any(|grant| grant == CLIENT_CREDENTIALS_GRANT);
+    if retire_secret {
+        expected.client_secret_hash = None;
+    }
     expected.updated_at = persisted_oauth_app_timestamp(db, now)?;
-    let updated = oauth_apps::Entity::update_many()
+    let mut update = oauth_apps::Entity::update_many()
         .col_expr(oauth_apps::Column::IsActive, Expr::value(true))
         .col_expr(
             oauth_apps::Column::RevokedAt,
@@ -2382,7 +2408,14 @@ async fn update_first_party_app_from_manifest(
         .filter(oauth_apps::Column::TenantId.eq(tenant_id))
         .filter(oauth_apps::Column::AppType.eq("first_party"))
         .filter(oauth_apps::Column::AutoCreated.eq(true))
-        .filter(oauth_apps::Column::ManifestRef.eq(Some(slug.to_string())))
+        .filter(oauth_apps::Column::ManifestRef.eq(Some(slug.to_string())));
+    if retire_secret && app.client_secret_hash.is_some() {
+        update = update.col_expr(
+            oauth_apps::Column::ClientSecretHash,
+            Expr::value(Option::<String>::None),
+        );
+    }
+    let updated = update
         .exec(db)
         .await
         .map_err(|error| {
@@ -2686,12 +2719,26 @@ fn validate_app_configuration(
         ));
     }
 
-    if grant_types.iter().any(|item| item == "client_credentials") && granted_permissions.is_empty()
-    {
-        return Err(Error::BadRequest(
-            "Apps using client_credentials grant must declare at least one granted permission"
-                .to_string(),
-        ));
+    if supports_client_credentials {
+        if granted_permissions.is_empty() {
+            return Err(Error::BadRequest(
+                "Apps using client_credentials grant must declare at least one granted permission"
+                    .to_string(),
+            ));
+        }
+        let permissions = granted_permissions
+            .iter()
+            .map(|value| {
+                Permission::from_str(value).map_err(|error| {
+                    Error::BadRequest(format!("Invalid OAuth app permission '{value}': {error}"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if restrict_permissions_to_scopes(&permissions, scopes).is_empty() {
+            return Err(Error::BadRequest(
+                "Configured OAuth scopes allow none of the app's granted permissions".to_string(),
+            ));
+        }
     }
 
     for redirect_uri in redirect_uris {
@@ -3402,7 +3449,7 @@ mod tests {
                 &[],
                 &["catalog:read".to_string()],
                 &["client_credentials".to_string()],
-                &["catalog:read".to_string()],
+                &["products:read".to_string()],
             )
             .is_ok()
         );
@@ -3421,13 +3468,13 @@ mod tests {
             validate_managed_app_configuration(
                 "first_party",
                 &["https://shop.example/callback".to_string()],
-                &["storefront:read".to_string()],
+                &["storefront:*".to_string()],
                 &[
                     "authorization_code".to_string(),
                     "refresh_token".to_string(),
                     "client_credentials".to_string(),
                 ],
-                &["storefront:read".to_string()],
+                &["products:read".to_string()],
                 false,
             )
             .is_ok()
@@ -3445,6 +3492,32 @@ mod tests {
         );
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn service_configuration_must_allow_at_least_one_domain_permission() {
+        let permissions = ["products:manage".to_string()];
+        let grants = ["client_credentials".to_string()];
+        assert!(matches!(
+            validate_manual_app_configuration(
+                "service",
+                &[],
+                &["orders:read".to_string()],
+                &grants,
+                &permissions,
+            ),
+            Err(Error::BadRequest(_))
+        ));
+        assert!(
+            validate_manual_app_configuration(
+                "service",
+                &[],
+                &["openid".to_string(), "catalog:read".to_string()],
+                &grants,
+                &permissions,
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -6159,6 +6232,31 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn manifest_sync_rejects_reserved_storefront_identity_before_writing_apps() {
+        let (db, tenant) = test_db_with_manifest_tenant().await;
+        let mut manifest = crate::modules::ModulesManifest::default();
+        manifest.build.server.embed_admin = true;
+        manifest.build.storefront = vec![crate::modules::manifest::StorefrontBuildConfig {
+            id: "next-admin".to_string(),
+            stack: "next".to_string(),
+            public_url: "https://shop.example.com".to_string(),
+            redirect_uris: vec!["https://shop.example.com/auth/callback".to_string()],
+        }];
+
+        assert!(matches!(
+            sync_app_connections(&db, tenant.id, &manifest).await,
+            Err(Error::BadRequest(message)) if message.contains("next-admin")
+        ));
+        assert!(
+            OAuthAppsEntity::find_by_tenant(&db, tenant.id)
+                .await
+                .expect("read tenant apps after invalid manifest")
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn manifest_sync_refuses_to_take_over_a_manual_app_with_a_matching_slug() {
         let (db, tenant) = test_db_with_manifest_tenant().await;
         let manual_secret_hash = auth::hash_password("manual-secret").expect("hash manual secret");
@@ -6441,6 +6539,7 @@ mod tests {
             .expect("orphan app still queryable");
         assert!(!orphan.is_active);
         assert!(orphan.revoked_at.is_some());
+        assert!(orphan.client_secret_hash.is_none());
 
         let other_manifest_auto_created =
             OAuthAppsEntity::find_by_id(auto_created_for_another_manifest_entry.id)
@@ -6523,8 +6622,35 @@ mod tests {
             "manifest sync must not overwrite runtime-owned usage timestamps"
         );
 
-        // Model an inconsistent disabled app with separate live dependent
-        // credentials. Never rewrite the recorded terminal history.
+        // An older deployment could have persisted storefront policy at a
+        // generated admin slug. Repairing that row must require a new secret.
+        oauth_apps::Entity::update_many()
+            .col_expr(
+                oauth_apps::Column::Scopes,
+                Expr::value(serde_json::json!(["storefront:*"])),
+            )
+            .filter(oauth_apps::Column::Id.eq(next_admin.id))
+            .exec(&db)
+            .await
+            .expect("seed legacy storefront policy at the admin slug");
+        sync_app_connections(&db, tenant.id, &manifest)
+            .await
+            .expect("reconcile legacy policy to the admin surface");
+        let repaired = OAuthAppsEntity::find_by_id(next_admin.id)
+            .one(&db)
+            .await
+            .expect("load reconciled admin app")
+            .expect("admin app keeps its identity");
+        assert_eq!(repaired.client_id, next_admin.client_id);
+        assert_eq!(repaired.scopes, serde_json::json!(["admin:*"]));
+        assert!(repaired.client_secret_hash.is_none());
+
+        // Model an inactive row from the old implementation, which kept
+        // its SSR secret alongside other still-live credentials.
+        let mut legacy_app: OAuthAppActiveModel = orphan.clone().into();
+        legacy_app.client_secret_hash = Set(orphan_app.client_secret_hash.clone());
+        legacy_app.update(&db).await.expect("insert legacy secret fixture");
+        // Never rewrite the recorded terminal history during cleanup.
         let legacy_consent_id = Uuid::new_v4();
         let mut legacy_consent: oauth_consents::ActiveModel = revoked_orphan_consent.clone().into();
         legacy_consent.id = Set(legacy_consent_id);
@@ -6568,6 +6694,9 @@ mod tests {
             .expect("previously orphaned app remains present");
         assert!(reactivated_orphan.is_active);
         assert!(reactivated_orphan.revoked_at.is_none());
+        assert_eq!(reactivated_orphan.client_id, orphan_app.client_id);
+        assert!(reactivated_orphan.client_secret_hash.is_none());
+        assert!(reactivated_orphan.can_rotate_secret());
         assert_eq!(
             latest_journal_lifecycle(&db, &reactivated_orphan).await,
             "active"

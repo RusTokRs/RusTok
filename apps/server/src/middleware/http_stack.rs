@@ -513,6 +513,14 @@ impl MatchedRouteSlot {
     }
 }
 
+/// Discard the route match when a host boundary bypasses that route.
+pub(crate) fn discard_http_route_match(request: &mut Request) {
+    drop(request.extensions_mut().remove::<MatchedPath>());
+    if let Some(slot) = request.extensions().get::<MatchedRouteSlot>() {
+        drop(slot.take());
+    }
+}
+
 /// Refresh the telemetry slot with the route template at handler admission.
 async fn capture_matched_path(request: Request, next: Next) -> Response {
     if let (Some(slot), Some(matched)) = (

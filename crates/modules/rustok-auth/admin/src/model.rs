@@ -109,6 +109,7 @@ pub struct OAuthApp {
     pub redirect_uris: Vec<String>,
     pub scopes: Vec<String>,
     pub grant_types: Vec<String>,
+    pub granted_permissions: Vec<String>,
     pub manifest_ref: Option<String>,
     pub auto_created: bool,
     pub managed_by_manifest: bool,

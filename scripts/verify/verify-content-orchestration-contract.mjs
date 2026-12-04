@@ -241,6 +241,19 @@ check(
   'Blog owner relation replacement must constrain deletion and insert to the tenant',
 );
 check(
+  'Blog demotion preserves lifecycle visibility and rejects drafts',
+  includesAll(productionBridge, [
+    'fn forum_status_for_blog_status(status: &str) -> ContentResult<TopicStatus>',
+    '"published" => Ok(TopicStatus::Open)',
+    '"archived" => Ok(TopicStatus::Archived)',
+    '"draft" => Err(ContentError::validation(',
+    'Unsupported Blog post status for Forum demotion',
+    'draft_blog_posts_cannot_become_public_forum_topics',
+    'unknown_blog_statuses_fail_closed',
+  ]) && !productionBridge.includes('_ => TopicStatus::Open'),
+  'Blog drafts and scheduled drafts must not be silently promoted to public Forum topics',
+);
+check(
   'forum conversion tag sync is tenant-safe on delete and insert',
   includesAll(forumTagSync, [
     'forum_topic_tag::Entity::delete_many()',

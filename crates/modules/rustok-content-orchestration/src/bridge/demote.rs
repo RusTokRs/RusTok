@@ -85,10 +85,7 @@ pub(crate) async fn demote_post_to_topic(
     move_comments_to_forum_replies_in_tx(txn, tenant_id, topic_id, &comment_records).await?;
 
     let now = Utc::now();
-    let topic_status_value = match post.status.as_str() {
-        "archived" => TopicStatus::Archived,
-        _ => TopicStatus::Open,
-    };
+    let topic_status_value = forum_status_for_blog_status(&post.status)?;
 
     forum_topic::ActiveModel {
         id: Set(topic_id),
@@ -281,4 +278,44 @@ pub(crate) async fn delete_comments_for_post_in_tx(
             .await?;
     }
     Ok(())
+}
+
+
+fn forum_status_for_blog_status(status: &str) -> ContentResult<TopicStatus> {
+    match status {
+        "published" => Ok(TopicStatus::Open),
+        "archived" => Ok(TopicStatus::Archived),
+        "draft" => Err(ContentError::validation(
+            "Draft Blog posts cannot be demoted to Forum because Forum has no draft state; publish or archive the post first",
+        )),
+        _ => Err(ContentError::validation(
+            "Unsupported Blog post status for Forum demotion",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::forum_status_for_blog_status;
+    use rustok_forum::TopicStatus;
+
+    #[test]
+    fn published_blog_posts_demote_to_open_topics() {
+        assert!(matches!(forum_status_for_blog_status("published"), Ok(TopicStatus::Open)));
+    }
+
+    #[test]
+    fn archived_blog_posts_remain_archived_after_demotion() {
+        assert!(matches!(forum_status_for_blog_status("archived"), Ok(TopicStatus::Archived)));
+    }
+
+    #[test]
+    fn draft_blog_posts_cannot_become_public_forum_topics() {
+        assert!(forum_status_for_blog_status("draft").is_err());
+    }
+
+    #[test]
+    fn unknown_blog_statuses_fail_closed() {
+        assert!(forum_status_for_blog_status("unknown").is_err());
+    }
 }

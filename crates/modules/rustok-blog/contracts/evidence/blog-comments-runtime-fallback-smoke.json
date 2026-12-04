@@ -48,26 +48,29 @@
       "Timeout"
     ],
     "propagated_error_policy": "all_other_blog_errors",
-    "cached_thread_snapshot": "source_verified_no_compile",
+    "cached_thread_snapshot": "withheld_fail_closed",
     "comment_form_fallback": "source_verified_hide_when_provider_unavailable",
     "comment_form_fallback_interpretation": "The active storefront write surface is rendered only when Comments is available; unavailable and timeout states preserve the article and explicit read availability.",
     "degraded_payload": {
       "cache_hit": {
-        "cached_snapshot": true,
+        "cached_snapshot": false,
         "availability": "preserve_unavailable_or_timeout",
-        "items": "last_valid_approved_public_page",
-        "total": "last_valid_public_total"
+        "items": [],
+        "total": 0,
+        "snapshot_discarded": true
       },
       "cache_miss": {
         "cached_snapshot": false,
+        "availability": "preserve_unavailable_or_timeout",
         "items": [],
-        "total": 0
+        "total": 0,
+        "snapshot_discarded": false
       }
     },
     "cache_contract": {
       "source_of_truth": "comments_owner_only",
       "write_policy": "successful_public_read_best_effort",
-      "read_policy": "external_service_or_timeout_only",
+      "read_policy": "degraded_read_probe_only_never_served",
       "key_identity": [
         "tenant_id",
         "post_id",
@@ -91,9 +94,7 @@
     },
     "ui_states": [
       "comments_temporarily_unavailable_article_still_available",
-      "comments_timeout_article_still_available",
-      "comments_unavailable_cached_snapshot_visible",
-      "comments_timeout_cached_snapshot_visible"
+      "comments_timeout_article_still_available"
     ],
     "runtime_evidence": "pending"
   },
@@ -108,11 +109,11 @@
   },
   "fallback_smoke": {
     "status": "source_verified_no_compile",
-    "status_scope": "cached_read_runtime_execution_only",
+    "status_scope": "degraded_read_runtime_execution_only",
     "profiles": [],
     "degraded_modes": [
       "hide_comment_form",
-      "show_cached_thread_snapshot"
+      "suppress_cached_thread_items"
     ],
     "cases": [
       {
@@ -134,7 +135,7 @@
         ],
         "degraded_mode": "hide_comment_form",
         "mode_status": "source_verified_no_compile",
-        "expected_consumer_behavior": "the active storefront has an authenticated create-comment surface; hide_comment_form remains a planned degraded mode for provider unavailability and has not been runtime-verified"
+        "expected_consumer_behavior": "The active storefront has an authenticated create-comment surface only while Comments is AVAILABLE; unavailable and timeout states hide the composer. Runtime execution remains pending."
       },
       {
         "operation": "list_comments_for_target",
@@ -153,9 +154,17 @@
           "ErrorKind::Timeout",
           "with_error_code(error.code)"
         ],
-        "degraded_mode": "show_cached_thread_snapshot",
+        "degraded_mode": "suppress_cached_thread_items",
         "mode_status": "source_verified_no_compile",
-        "expected_consumer_behavior": "cached public snapshot source is retained for unavailable/timeout reads across GraphQL and native SSR; runtime fallback execution remains pending"
+        "expected_consumer_behavior": "On unavailable or timeout, GraphQL and native SSR preserve the article and availability message, return cachedSnapshot=false with empty items and total=0, and never render a cached thread snapshot.",
+        "snapshot_markers": [
+          "fn degraded_comments(availability: PublicCommentsAvailability) -> PublicCommentsRead",
+          "cached_snapshot: false",
+          "items: Vec::new()",
+          "total: 0",
+          "load_snapshot_best_effort(store.as_ref(), &identity).await.is_some()",
+          "Blog withheld a cached public comments snapshot because moderation freshness could not be proven"
+        ]
       }
     ],
     "runtime_evidence": "pending"

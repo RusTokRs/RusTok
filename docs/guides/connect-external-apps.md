@@ -34,9 +34,17 @@ Rules:
 
 - `embedded` apps are created automatically when the surface is embedded into the server.
 - standalone `first_party` admin/storefront apps are created automatically with `authorization_code` and `client_credentials`.
+- Storefront IDs become OAuth app slugs. Use distinct IDs and avoid
+  `leptos-storefront` and names ending in `-admin`, which are reserved even
+  when those surfaces are disabled. If an admin slug was previously shared
+  with a storefront, rename the storefront entry and rotate the admin secret
+  before using the admin connection.
 - manual edits and revocation are blocked for manifest-managed apps in both admin UIs.
 - client secret rotation is allowed for standalone `first_party` apps. It
   revokes their service tokens but keeps public browser PKCE tokens.
+- Removing a managed connection retires its secret along with tokens and
+  consent. Re-adding it keeps the client ID for browser PKCE; provision a new
+  secret before resuming confidential SSR requests.
 - rotating a service or third-party client secret revokes that app's existing
   OAuth tokens. Reacquire them after installing the new secret.
 
@@ -76,6 +84,11 @@ rustok-cli oauth create-app --name "My Postman Client" --slug postman-dev
 This prints a one-time `client_secret`.
 
 ## 4. Browser Authorization Flow
+
+The authorization query and consent form require UTF-8 with valid percent
+encoding and a single value for each parameter. The JSON authorization
+endpoint requires an object with unique top-level keys. Malformed or
+duplicate values are rejected before looking up the application.
 
 With an HTTPS issuer, discovery advertises
 `authorization_response_iss_parameter_supported`. The browser callback includes
@@ -148,6 +161,12 @@ For `client_credentials`:
 - RusToK domain access is resolved separately from `oauth_apps.granted_permissions`.
 - The server reads `granted_permissions` live on every service-token request, so app deactivation or permission edits apply immediately.
 
+Both admin clients let you configure **Granted Permissions** separately from
+**Scopes** and preload the stored permissions when editing a connection. For a
+service app, enter at least one permission you are authorized to delegate.
+Manual third-party clients must supply their own HTTPS callback URL.
+
+
 Related endpoints:
 
 - `POST /api/oauth/revoke`
@@ -171,7 +190,10 @@ secretless revocation is limited to the browser's delegated user tokens.
 
 - `authorization_code` apps must have at least one `redirect_uri`.
 - `service` apps cannot use `authorization_code`.
-- apps using `client_credentials` must declare at least one `granted_permission`.
+- Apps using `client_credentials` must declare at least one granted permission
+  covered by the configured scopes. Token requests that cover none of those
+  permissions fail with `invalid_scope`; module availability is still checked
+  when accessing the API.
 - `first_party` and `embedded` apps are not created manually.
 - both admin UIs display whether an app is manual or `managed by config/manifest`.
 

@@ -70,6 +70,7 @@ fn is_admin_static_asset_path(path: &str) -> bool {
             | "wasm"
             | "map"
             | "json"
+            | "webmanifest"
             | "svg"
             | "png"
             | "jpg"
@@ -116,18 +117,62 @@ pub fn build_admin_router() -> AxumRouter {
             None if is_admin_static_asset_path(path) => {
                 (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
             }
-            None => match AdminAssets::get("index.html") {
-                Some(content) => admin_asset_http_response(
-                    "index.html",
-                    content.data,
-                    csp_nonce.as_ref(),
-                    request.headers(),
-                    is_head,
-                ),
-                None => (axum::http::StatusCode::NOT_FOUND, "Admin UI not bundled").into_response(),
-            },
+            None => admin_spa_fallback(request.headers(), || {
+                match AdminAssets::get("index.html") {
+                    Some(content) => admin_asset_http_response(
+                        "index.html",
+                        content.data,
+                        csp_nonce.as_ref(),
+                        request.headers(),
+                        is_head,
+                    ),
+                    None => {
+                        (axum::http::StatusCode::NOT_FOUND, "Admin UI not bundled").into_response()
+                    }
+                }
+            }),
         }
     })
+}
+
+#[cfg(feature = "embed-admin")]
+fn admin_spa_fallback(
+    headers: &axum::http::HeaderMap,
+    navigation: impl FnOnce() -> AxumResponse,
+) -> AxumResponse {
+    let subresource = headers.get("sec-fetch-dest").is_some_and(|destination| {
+        matches!(
+            destination.as_bytes(),
+            b"audio"
+                | b"audioworklet"
+                | b"embed"
+                | b"font"
+                | b"image"
+                | b"manifest"
+                | b"object"
+                | b"paintworklet"
+                | b"script"
+                | b"serviceworker"
+                | b"sharedworker"
+                | b"style"
+                | b"track"
+                | b"video"
+                | b"worker"
+                | b"xslt"
+        )
+    });
+    // Known subresource requests must not receive the SPA document even
+    // when an extensionless name looked like a client-side route. Ignore
+    // absent or unsupported metadata; it is not an authorization signal.
+    let mut response = if subresource {
+        (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
+    } else {
+        navigation()
+    };
+    response
+        .headers_mut()
+        .append(VARY, axum::http::HeaderValue::from_static("Sec-Fetch-Dest"));
+    response
 }
 
 #[cfg(feature = "embed-admin")]
@@ -425,6 +470,7 @@ pub fn mount_application_shell(
     admin_router: Option<axum::Router>,
     storefront_router: Option<AxumRouter>,
 ) -> AxumRouter {
+    let storefront_admin = admin_router.clone();
     let router = if let Some(admin_router) = admin_router {
         let admin_for_root = admin_router.clone();
         let router = router
@@ -472,10 +518,34 @@ pub fn mount_application_shell(
     };
 
     if let Some(storefront_router) = storefront_router {
-        router.merge(storefront_router)
+        router.merge(storefront_router.layer(axum_middleware::from_fn_with_state(
+            storefront_admin,
+            reserve_server_shell_paths,
+        )))
     } else {
         router
     }
+}
+
+async fn reserve_server_shell_paths(
+    axum::extract::State(admin_router): axum::extract::State<Option<AxumRouter>>,
+    mut request: axum::extract::Request,
+    next: axum_middleware::Next,
+) -> Response {
+    // Locale routes can also match a reserved first segment. Handle them
+    // before storefront SSR, without wrapping explicit server routes.
+    let first_segment = request.uri().path().split('/').nth(1);
+    let is_admin = first_segment == Some("admin");
+    if matches!(first_segment, Some("api" | "graphql" | "admin")) {
+        crate::middleware::http_stack::discard_http_route_match(&mut request);
+        if is_admin && let Some(admin_router) = admin_router {
+            return dispatch_embedded_admin_fallback(admin_router, request).await;
+        }
+        return crate::routes::not_found_fallback(request.uri().clone())
+            .await
+            .into_response();
+    }
+    next.run(request).await
 }
 
 async fn dispatch_embedded_admin_fallback(
@@ -820,6 +890,44 @@ mod admin_asset_path_tests {
     use super::is_admin_static_asset_path;
 
     #[test]
+    fn extensionless_admin_subresources_do_not_receive_the_spa_document() {
+        use super::admin_spa_fallback;
+        use axum::{
+            http::{HeaderMap, HeaderValue, StatusCode, header::VARY},
+            response::IntoResponse,
+        };
+
+        let mut headers = HeaderMap::new();
+        for destination in ["script", "style", "manifest"] {
+            headers.insert("sec-fetch-dest", HeaderValue::from_static(destination));
+            let response =
+                admin_spa_fallback(&headers, || panic!("asset request entered SPA fallback"));
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.headers()[VARY], "Sec-Fetch-Dest");
+        }
+        for destination in [None, Some("empty"), Some("document"), Some("iframe")] {
+            headers.remove("sec-fetch-dest");
+            if let Some(destination) = destination {
+                headers.insert("sec-fetch-dest", HeaderValue::from_static(destination));
+            }
+            let response = admin_spa_fallback(&headers, || {
+                ([(VARY, "Accept-Encoding")], "admin document").into_response()
+            });
+            assert_eq!(response.status(), StatusCode::OK);
+            let vary: Vec<_> = response
+                .headers()
+                .get_all(VARY)
+                .iter()
+                .map(|value| value.as_bytes())
+                .collect();
+            assert_eq!(
+                vary,
+                [b"Accept-Encoding".as_slice(), b"Sec-Fetch-Dest".as_slice()]
+            );
+        }
+    }
+
+    #[test]
     fn spa_navigation_paths_remain_spa_routes_but_missing_assets_do_not() {
         for asset in [
             "pkg/app-0123456789abcdef.js",
@@ -827,6 +935,7 @@ mod admin_asset_path_tests {
             "assets/logo.svg",
             "favicon.ico",
             "styles/site.CSS",
+            "site.webmanifest",
             "nested/fonts/ui.woff2",
         ] {
             assert!(is_admin_static_asset_path(asset), "{asset}");
@@ -1427,6 +1536,121 @@ mod tests {
                 .unwrap(),
             "storefront-en"
         );
+    }
+
+    #[tokio::test]
+    async fn storefront_locale_routes_do_not_consume_nested_admin_paths() {
+        let server = AxumRouter::new().route("/admin/blog/server", get(|| async { "server" }));
+        let storefront = AxumRouter::new().route(
+            "/{locale}/blog/{slug}",
+            get(|| async { "storefront" }),
+        );
+        let admin = AxumRouter::new().fallback(|uri: axum::http::Uri| async move {
+            uri.path_and_query().unwrap().as_str().to_owned()
+        });
+        let enabled =
+            mount_application_shell(server.clone(), Some(admin), Some(storefront.clone()));
+        let request = |path| Request::builder().uri(path).body(Body::empty()).unwrap();
+        for (path, expected) in [
+            ("/admin/blog/article?tab=edit", "/blog/article?tab=edit"),
+            ("/admin/blog/server", "server"),
+            ("/en/blog/article", "storefront"),
+        ] {
+            let response = enabled.clone().oneshot(request(path)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                to_bytes(response.into_body(), 4096).await.unwrap(),
+                expected
+            );
+        }
+
+        let disabled = mount_application_shell(server, None, Some(storefront));
+        let response = disabled.oneshot(request("/admin/blog/article")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let error: rustok_web::ErrorBody = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(error.code, "not_found");
+    }
+
+    #[tokio::test]
+    async fn bypassed_storefront_matches_do_not_supply_http_metric_labels() {
+        const STOREFRONT_TEMPLATE: &str = "/{locale}/route-attribution-check/{slug}";
+        let storefront = AxumRouter::new().route(
+            STOREFRONT_TEMPLATE,
+            get(|| async { "storefront document" }),
+        );
+        let admin = AxumRouter::new().fallback(|| async { "admin document" });
+        let app = mount_application_shell(AxumRouter::new(), Some(admin), Some(storefront));
+        let app = crate::middleware::http_stack::apply_http_edge_stack(app, false, None, 10);
+        let request = |path| Request::builder().uri(path).body(Body::empty()).unwrap();
+
+        for (path, status, expected_bucket) in [
+            (
+                "/admin/route-attribution-check/a",
+                StatusCode::OK,
+                "/admin/:unmatched",
+            ),
+            (
+                "/api/route-attribution-check/a",
+                StatusCode::NOT_FOUND,
+                "/api/:not_found",
+            ),
+        ] {
+            let status_code = status.as_str();
+            let wrong = rustok_telemetry::HTTP_REQUESTS_TOTAL
+                .with_label_values(&["GET", STOREFRONT_TEMPLATE, status_code]);
+            let right = rustok_telemetry::HTTP_REQUESTS_TOTAL
+                .with_label_values(&["GET", expected_bucket, status_code]);
+            let (wrong_before, right_before) = (wrong.get(), right.get());
+
+            let response = app.clone().oneshot(request(path)).await.unwrap();
+            assert_eq!(response.status(), status, "{path}");
+            assert_eq!(wrong.get(), wrong_before, "{path}");
+            assert!(right.get() > right_before, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn storefront_locale_routes_do_not_consume_unmatched_server_api_paths() {
+        let api = AxumRouter::new().route("/api/known", get(|| async { "real API" }));
+        let storefront = AxumRouter::new()
+            .route("/{locale}", get(|| async { "storefront document" }))
+            .route(
+                "/{locale}/blog/{slug}",
+                get(|| async { "storefront article" }),
+            );
+        let admin = AxumRouter::new().fallback(|| async { "admin document" });
+        let app = mount_application_shell(api, Some(admin), Some(storefront));
+
+        for path in ["/api", "/api/blog/article", "/graphql"] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let error: rustok_web::ErrorBody = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(error.code, "not_found", "{path}");
+        }
+
+        for (path, expected) in [
+            ("/api/known", "real API"),
+            ("/en/blog/article", "storefront article"),
+            ("/apiary", "storefront document"),
+            ("/admin", "admin document"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                to_bytes(response.into_body(), 4096).await.unwrap(),
+                expected
+            );
+        }
     }
 
     #[cfg(feature = "embed-admin-assets")]

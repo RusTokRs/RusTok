@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,7 @@ use rustok_core::error::ErrorKind;
 use crate::{BlogError, BlogResult, CommentListItem, CommentService, ListCommentsFilter};
 
 const SNAPSHOT_SCHEMA_VERSION: u16 = 3;
+const SNAPSHOT_CACHE_TIMEOUT_MS: u64 = 250;
 pub const MAX_PUBLIC_COMMENTS_SNAPSHOT_BYTES: usize = 256 * 1024;
 
 /// Host-injected storage for a derived public snapshot, not Comments authority.
@@ -360,8 +361,19 @@ async fn store_snapshot_best_effort(
     let Some(key) = snapshot_key(identity) else {
         return;
     };
-    if let Err(error) = store.store(key, bytes).await {
-        tracing::warn!(%error, "Blog public comments snapshot cache write failed");
+    match tokio::time::timeout(
+        Duration::from_millis(SNAPSHOT_CACHE_TIMEOUT_MS),
+        store.store(key, bytes),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "Blog public comments snapshot cache write failed");
+        }
+        Err(_) => {
+            tracing::warn!("Blog public comments snapshot cache write timed out");
+        }
     }
 }
 
@@ -370,9 +382,14 @@ async fn load_snapshot_best_effort(
     identity: &PublicCommentsSnapshotIdentity,
 ) -> Option<PublicCommentsSnapshotEnvelope> {
     let key = snapshot_key(identity)?;
-    let bytes = match store.load(&key).await {
-        Ok(Some(bytes)) if bytes.len() <= MAX_PUBLIC_COMMENTS_SNAPSHOT_BYTES => bytes,
-        Ok(Some(bytes)) => {
+    let bytes = match tokio::time::timeout(
+        Duration::from_millis(SNAPSHOT_CACHE_TIMEOUT_MS),
+        store.load(&key),
+    )
+    .await
+    {
+        Ok(Ok(Some(bytes))) if bytes.len() <= MAX_PUBLIC_COMMENTS_SNAPSHOT_BYTES => bytes,
+        Ok(Ok(Some(bytes))) => {
             tracing::warn!(
                 encoded_bytes = bytes.len(),
                 maximum_bytes = MAX_PUBLIC_COMMENTS_SNAPSHOT_BYTES,
@@ -380,9 +397,13 @@ async fn load_snapshot_best_effort(
             );
             return None;
         }
-        Ok(None) => return None,
-        Err(error) => {
+        Ok(Ok(None)) => return None,
+        Ok(Err(error)) => {
             tracing::warn!(%error, "Blog public comments snapshot cache read failed");
+            return None;
+        }
+        Err(_) => {
+            tracing::warn!("Blog public comments snapshot cache read timed out");
             return None;
         }
     };
@@ -451,6 +472,7 @@ fn degraded_availability(error: &BlogError) -> Option<PublicCommentsAvailability
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
     use rustok_core::error::RichError;
 
     fn identity(tenant_id: Uuid, post_id: Uuid, page: u64) -> PublicCommentsSnapshotIdentity {
@@ -578,6 +600,29 @@ mod tests {
         let mut stale = valid.clone();
         stale.identity.projection_revision = 100;
         assert!(!snapshot_matches(&stale, &identity));
+    }
+
+    struct HangingSnapshotStore;
+
+    #[async_trait]
+    impl PublicCommentsSnapshotStore for HangingSnapshotStore {
+        async fn load(&self, _key: &str) -> Result<Option<Vec<u8>>, String> {
+            std::future::pending::<Result<Option<Vec<u8>>, String>>().await
+        }
+
+        async fn store(&self, _key: String, _value: Vec<u8>) -> Result<(), String> {
+            std::future::pending::<Result<(), String>>().await
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_cache_reads_and_writes_are_bounded() {
+        let store = HangingSnapshotStore;
+        let identity = identity(Uuid::new_v4(), Uuid::new_v4(), 1);
+        let started = std::time::Instant::now();
+        assert!(load_snapshot_best_effort(&store, &identity).await.is_none());
+        store_snapshot_best_effort(&store, &identity, &[approved_item(identity.post_id)], 1).await;
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

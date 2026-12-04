@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -47,6 +47,7 @@ export function BlogModerationPanel({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const pendingIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -79,7 +80,8 @@ export function BlogModerationPanel({
   }, [postId, locale, page, revision, expectedSessionId, tenantSlug, tenantId]);
 
   const moderate = async (commentId: string, status: BlogModerationStatus) => {
-    if (pendingId) return;
+    if (pendingIdRef.current !== null) return;
+    pendingIdRef.current = commentId;
     setPendingId(commentId);
     try {
       await moderateBlogComment(commentId, status, locale, {
@@ -89,11 +91,10 @@ export function BlogModerationPanel({
       });
       toast.success(t('moderation.updated'));
       setRevision((value) => value + 1);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to moderate comment'
-      );
+    } catch {
+      toast.error(t('moderation.updateError'));
     } finally {
+      pendingIdRef.current = null;
       setPendingId(null);
     }
   };

@@ -24,8 +24,10 @@ permits follow the IO object into upgrades. Configured first-request and HTTP/1
 header timers bound slow initial requests. Before polling Hyper for an
 undispatched first request, enforce the monotonic deadline regardless of
 which event woke the task. A first request already dispatched is not subject
-to that gate. Stop admission before graceful
-connection drain; continuously reap both task sets and close executor
+to that gate. Stop admission before graceful connection drain and close sockets
+that have not dispatched a request without waiting for protocol negotiation.
+Preserve requests already dispatched when shutdown is observed. Continuously
+reap both task sets and close executor
 admission after connections finish or receive forced abort. Give residual
 executor tasks the remaining shared drain budget; abort and bounded-join
 remaining transport tasks only after expiry. An unexpected task join

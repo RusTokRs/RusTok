@@ -86,6 +86,15 @@ if (
   || commentsEventProjection.source_harness?.module !== 'services::comment_projection::tests'
   || commentsEventProjection.source_harness?.command !== projectionHarnessCommand
 ) fail('comments event projection source harness drift');
+sameSet(commentsEventProjection.source_harness?.cases ?? [], [
+  'classifies_blog_comment_lifecycle_events_as_identity_only_invalidations',
+  'ignores_non_blog_targets_and_unrelated_events',
+  'authoritative_count_rejects_values_outside_blog_storage_range',
+  'out_of_order_events_converge_to_authoritative_owner_state',
+  'stale_owner_read_retries_after_a_newer_projection_commits',
+  'retained_event_identity_cannot_be_reused_for_another_post',
+  'invalid_owner_count_rolls_back_without_acknowledging_delivery',
+], 'comments event projection unit cases');
 if (
   commentsEventProjection.postgres_harness?.status !== 'executable_no_run'
   || commentsEventProjection.postgres_harness?.runtime_status !== 'not_run'
@@ -98,10 +107,13 @@ sameSet(
   commentsEventProjection.postgres_harness?.cases ?? [],
   [
     'duplicate_delivery_updates_counter_and_outbox_once',
-     'delete_before_create_stays_non_negative_and_replays_in_order',
+    'event_dispatcher_routes_registered_handler_and_commits_projection',
+    'concurrent_created_events_converge_without_lost_updates',
+    'stale_owner_read_retries_after_newer_projection_on_postgres',
+    'approval_counts_once_and_update_events_preserve_the_count',
+    'delete_before_create_stays_non_negative_and_replays_in_order',
     'missing_post_delivery_is_terminal_without_cross_tenant_effects',
     'outbox_failure_rolls_back_counter_and_delivery_before_retry',
-    'approval_counts_once_and_update_events_preserve_the_count',
   ],
   'comments event projection PostgreSQL cases',
 );
@@ -115,7 +127,7 @@ if (
 ) fail('comments event projection restart harness drift');
 sameSet(
   commentsEventProjection.restart_harness?.cases ?? [],
-  ['restarted_handler_reuses_delivery_ledger_without_reapplying_counter'],
+  ['restarted_handler_reuses_delivery_ledger_without_reapplying_counter', 'restarted_process_reuses_delivery_ledger_without_reapplying_counter'],
   'comments event projection restart cases',
 );
 if (registry.evidence.category_search_reindex !== categorySearchReindexPath) fail('category Search reindex registry path drift');
@@ -162,7 +174,7 @@ hasAll(manifest, [
   'context = "rustok_api::ports::PortContext"',
   'error = "rustok_api::ports::PortError"',
   'fallback_profiles = []',
-  'degraded_modes = ["hide_comment_form", "show_cached_thread_snapshot"]',
+  'degraded_modes = ["hide_comment_form", "suppress_cached_thread_items"]',
 ], 'manifest');
 
 if (evidence.schema_version !== 3 || evidence.surface !== 'comments_port_boundary') fail('comments port matrix schema/identity drift');
@@ -245,6 +257,10 @@ if (
   || projection.delivery_ledger !== 'blog_comment_projection_deliveries'
   || projection.status !== 'implemented_static_only'
   || projection.runtime_status !== 'pending'
+  || projection.authority !== 'comments_owner_public_total'
+  || projection.event_semantics !== 'invalidation_only'
+  || projection.concurrency !== 'per_post_projection_revision_optimistic_retry'
+  || projection.reconciliation !== 'one_time_persisted_comment_count_reconciliation_pending'
 ) fail('event projection registry drift');
 sameSet(projection.events, ['comment.created', 'comment.updated', 'comment.status_changed', 'comment.deleted'], 'event projection event types');
 if (
@@ -279,20 +295,20 @@ hasAll(projectionSource, [
   'fn comment_projection_change(event: &DomainEvent) -> Option<CommentProjectionChange>',
   'let Some(change) = comment_projection_change(&envelope.event) else',
   'comment_projection_change(event).is_some()',
-  'fn next_comment_count(comment_count: i32, delta: i32)',
-  'fn classifies_blog_comment_lifecycle_events()',
-  'fn ignores_non_blog_targets_and_unrelated_events()',
-  'DomainEvent::CommentUpdated',
-  'DomainEvent::CommentStatusChanged',
-  'DomainEvent::CommentUpdated',
-  'DomainEvent::CommentStatusChanged',
-  'fn counter_transition_is_non_negative_and_does_not_touch_business_revision()',
-  'blog_comment_projection_delivery::Entity::find',
-  'DomainEvent::BlogPostUpdated',
+  'fn authoritative_comment_count(total: u64) -> Result<i32, Error>',
+  'MAX_PROJECTION_ATTEMPTS: usize = 5',
+  '.list_public_comments_for_target(',
+  'Duration::from_secs(2)',
+  'current_revision != observed_revision',
+  'txn.rollback().await?;',
+  'post.comment_count < 0',
+  'checked_sub(post.comment_count)',
+  'observed_revision.checked_add(1)',
+  'projection_revision: Set(next_projection_revision)',
+  'blog_comment_projection_delivery::Entity::insert(',
+  'DomainEvent::ReindexRequested',
+  'if post_updated',
   '.publish_in_tx(',
-  'ProjectionRevision',
-  'next_projection_revision',
-  '.order_by_desc(blog_comment_projection_delivery::Column::ProjectionRevision)',
 ], 'blog comment projection');
 hasAll(projectionRevisionMigration, [
   'ProjectionRevision',
@@ -345,7 +361,7 @@ if (!hasBlogProjectionRegistration(moduleSource)) {
 }
 
 const plan = read('crates/modules/rustok-blog/docs/implementation-plan.md');
-hasAll(plan, ['- FBA status: `boundary_ready`', 'blog-fba-registry.json', commentsEventProjectionPath, categorySearchReindexPath, graphqlRateLimitPath, aiRichtextBoundaryPath, 'CommentsThreadPort', 'blog-comments-consumer-static-matrix.json', 'blog-comments-runtime-fallback-smoke.json', consumerRuntimeOrderSmokePath, 'verify:blog:comments-port-boundary', 'test:verify:blog:comments-port-boundary', 'verify:blog:comments-event-projection', 'test:verify:blog:comments-event-projection', 'services::comment_projection::tests', 'comment_projection_postgres_test', 'comment_projection_restart_postgres_test', 'RUSTOK_BLOG_TEST_DATABASE_URL', 'registry schema v16', 'degraded UI modes remain planned'], 'local plan');
+hasAll(plan, ['- FBA status: `boundary_ready`', 'blog-fba-registry.json', commentsEventProjectionPath, categorySearchReindexPath, graphqlRateLimitPath, aiRichtextBoundaryPath, 'CommentsThreadPort', 'blog-comments-consumer-static-matrix.json', 'blog-comments-runtime-fallback-smoke.json', consumerRuntimeOrderSmokePath, 'verify:blog:comments-port-boundary', 'test:verify:blog:comments-port-boundary', 'verify:blog:comments-event-projection', 'test:verify:blog:comments-event-projection', 'services::comment_projection::tests', 'comment_projection_postgres_test', 'comment_projection_restart_postgres_test', 'RUSTOK_BLOG_TEST_DATABASE_URL', 'registry schema v16', 'degraded public-snapshot policy is fail-closed', 'one-time', 'reconciliation'], 'local plan');
 const central = read('docs/modules/registry.md');
 const centralBlogRow = central.split('\n').filter((line) => line.startsWith('|'))
   .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()))

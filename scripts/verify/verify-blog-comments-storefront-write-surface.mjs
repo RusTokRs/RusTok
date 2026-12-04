@@ -182,7 +182,7 @@ if (evidence) {
   }
   if (
     evidence.planning_effect?.comment_form_fallback !== 'source_verified' ||
-    evidence.planning_effect?.cached_thread_snapshot !== 'source_ready_maintainer_execution_pending' ||
+    evidence.planning_effect?.cached_thread_snapshot !== 'withheld_fail_closed' ||
     evidence.planning_effect?.fallback_smoke_status !== 'source_verified_no_compile' ||
     evidence.planning_effect?.new_storefront_write_surface_authorized !== false ||
     !Array.isArray(evidence.execution) ||
@@ -195,6 +195,7 @@ if (fallback) {
     failures.push(`${files.fallback}: write-surface inventory path drift`);
   }
   if (
+    fallback.storefront_read_degradation?.cached_thread_snapshot !== 'withheld_fail_closed' ||
     fallback.storefront_read_degradation?.comment_form_fallback !== 'source_verified_hide_when_provider_unavailable' ||
     fallback.storefront_read_degradation?.comment_form_fallback_interpretation !==
       'The active storefront write surface is rendered only when Comments is available; unavailable and timeout states preserve the article and explicit read availability.'
@@ -212,7 +213,7 @@ if (fallback) {
   ) failures.push(`${files.fallback}: write-surface actualization drift`);
   if (
     fallback.fallback_smoke?.status !== 'source_verified_no_compile' ||
-    fallback.fallback_smoke?.status_scope !== 'cached_read_runtime_execution_only' ||
+    fallback.fallback_smoke?.status_scope !== 'degraded_read_runtime_execution_only' ||
     fallback.fallback_smoke?.runtime_evidence !== 'pending' ||
     !Array.isArray(fallback.fallback_smoke?.profiles) ||
     fallback.fallback_smoke?.profiles.length !== 0
@@ -239,7 +240,10 @@ for (const [label, value] of [
   ['Comments registry', commentsConsumer],
 ]) {
   if (!value?.degraded_modes?.includes('hide_comment_form')) {
-    failures.push(`${label}: legacy hide_comment_form vocabulary disappeared without schema migration`);
+    failures.push(`${label}: hide_comment_form mode is missing`);
+  }
+  if (!value?.degraded_modes?.includes('suppress_cached_thread_items')) {
+    failures.push(`${label}: fail-closed cached-thread suppression mode is missing`);
   }
   if (!Array.isArray(value?.fallback_profiles) || value?.fallback_profiles.length !== 0) {
     failures.push(`${label}: legacy fallback profile must be empty array`);
@@ -287,9 +291,10 @@ for (const marker of [
   'owns the public comment write surface',
   'hide_comment_form',
   'fallback_vocabulary_for_active_storefront_write_surface',
-  'comment_form_fallback = planned',
-  'cached public read snapshot',
-  'No tests, Cargo commands, Node verifiers',
+  'comment_form_fallback = source_verified',
+  'storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending',
+  'cachedSnapshot=false',
+  'suppress_cached_thread_items',
 ]) need(plan, marker, files.plan);
 
 if (failures.length) {
@@ -299,5 +304,5 @@ if (failures.length) {
 }
 
 console.log(
-  '[verify-blog-comments-storefront-write-surface] PASS write_surface=present comment_form_fallback=planned execution=not_run',
+  '[verify-blog-comments-storefront-write-surface] PASS write_surface=present comment_form_fallback=source_verified execution=not_run',
 );
