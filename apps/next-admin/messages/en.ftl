@@ -1173,6 +1173,11 @@ blog-table-restore = Restore to draft
 blog-table-archive = Archive
 blog-table-pin = Pin
 blog-table-unpin = Unpin
+blog-dashboard-posts = Blog posts
+blog-dashboard-loadingCounters = Loading counters…
+blog-dashboard-unavailable = Unavailable — check sign-in
+blog-dashboard-publishedDraftCounts = Published { $published } · draft { $draft }
+
 blog-preview-title = Preview link
 blog-table-sortField = Sort by
 blog-table-sortOrder = Sort order
