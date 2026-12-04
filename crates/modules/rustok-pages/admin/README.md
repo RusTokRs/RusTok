@@ -62,6 +62,14 @@ verified against a running server.
 
 - `PagesAdmin`
 
+## Site symbol deletion
+
+The Leptos catalog checks both page and template references for the captured
+tenant and locale. It offers confirmation only after both reads succeed and
+report no references. Dismissed or superseded checks do not alter the dialog.
+The Pages server still validates all dependencies at deletion time. A mounted
+browser regression for failed reads and scope switches remains open.
+
 ## SSR save attempt correlation
 
 The Pages browser dispatcher retains the hash and command sequence emitted by

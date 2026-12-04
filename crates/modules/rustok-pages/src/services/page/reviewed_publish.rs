@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::dto::{PageBodyRevisionInput, PublishPageInput, PublishPageResult};
 use crate::entities::{
-    page, page_builder_scenario_baseline, page_publish_operation, page_template,
+    page, page_builder_scenario_baseline, page_publish_job, page_publish_operation, page_template,
 };
 use crate::error::{PagesError, PagesResult};
 use crate::services::page_builder_artifact::CompiledLandingArtifact;
@@ -38,6 +38,7 @@ use super::helpers::{
     apply_transition, collect_builder_sources, enforce_expected_version, is_builder_enabled,
     is_builder_publish_enabled, next_page_version, normalize_locale,
 };
+use super::schedule::{complete_publish_job_in_tx, ensure_publish_job_claim_in_tx};
 use super::{PAGE_KIND, PageService, PageTransition, WorkingBody};
 
 const PAGE_PUBLISH_OPERATION_FORMAT: &str = "page_publish_operation_v1";
@@ -112,6 +113,33 @@ impl PageService {
         page_id: Uuid,
         input: PublishPageInput,
     ) -> PagesResult<PublishPageResult> {
+        self.publish_reviewed_inner(tenant_id, security, page_id, input, None)
+            .await
+    }
+
+    pub(super) async fn publish_reviewed_for_job(
+        &self,
+        job: &page_publish_job::Model,
+        input: PublishPageInput,
+    ) -> PagesResult<PublishPageResult> {
+        self.publish_reviewed_inner(
+            job.tenant_id,
+            SecurityContext::system(),
+            job.page_id,
+            input,
+            Some(job),
+        )
+        .await
+    }
+
+    async fn publish_reviewed_inner(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        page_id: Uuid,
+        input: PublishPageInput,
+        claim: Option<&page_publish_job::Model>,
+    ) -> PagesResult<PublishPageResult> {
         let idempotency_key = normalize_idempotency_key(&input.idempotency_key)?;
         let expected_body_revisions =
             normalize_expected_body_revisions(input.expected_body_revisions)?;
@@ -140,6 +168,10 @@ impl PageService {
 
         let txn = self.begin_page_write_transaction().await?;
         let existing_page = self.find_page_for_update(&txn, tenant_id, page_id).await?;
+        if let Some(claim) = claim {
+            ensure_publish_job_claim_in_tx(&txn, claim).await?;
+        }
+
         enforce_owned_scope(
             &security,
             Resource::Pages,
@@ -159,6 +191,9 @@ impl PageService {
                 &reviewed.review_hash,
             )?;
             let result = publish_result_from_record(operation, true)?;
+            if let Some(claim) = claim {
+                complete_publish_job_in_tx(&txn, claim, result.operation_id).await?;
+            }
             txn.commit().await?;
             return Ok(result);
         }
@@ -286,6 +321,9 @@ impl PageService {
         )
         .await?;
         let result = publish_result_from_record(operation, false)?;
+        if let Some(claim) = claim {
+            complete_publish_job_in_tx(&txn, claim, result.operation_id).await?;
+        }
         txn.commit().await?;
         Ok(result)
     }

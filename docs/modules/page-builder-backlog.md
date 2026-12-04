@@ -15,6 +15,11 @@ Status source of truth per item: the phase ADRs in `DECISIONS/`.
 
 ## Storefront and identity continuation (2026-11-13) — OPEN
 
+Fly document-page creation now uses one ID allocator in the browser intent dispatcher
+and local Leptos workspace. Localized or long titles remain unchanged, while the
+generated ID satisfies Fly's ASCII/length constraints and does not collide. The
+owner regression is authored but unrun; mounted editor evidence remains open.
+
 Fly editor hardening (2026-11-24, source-only): the core style patch builder preserves
 ordered merge/replace/remove semantics and rejects invalid reserved-field types; `fly-ui`
 preserves failed drops and in-flight edits; `fly-browser` fences stopped adapters and refuses

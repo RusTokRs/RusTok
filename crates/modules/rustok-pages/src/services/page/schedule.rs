@@ -6,8 +6,9 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, sea_query::Expr,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    prelude::DateTimeWithTimeZone,
 };
 use serde_json::from_value;
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use crate::error::{PagesError, PagesResult};
 use crate::services::rbac::enforce_owned_scope;
 
 use super::PageService;
-use super::helpers::body_revision_timestamp;
+use super::helpers::{body_revision_timestamp, next_body_revision_timestamp};
 use super::reviewed_publish::{
     normalize_expected_body_revisions, normalize_idempotency_key, validate_reviewed_runtime,
 };
@@ -49,6 +50,7 @@ pub const PAGE_PUBLISH_SCHEDULE_NOT_FOUND: &str = "PAGE_PUBLISH_SCHEDULE_NOT_FOU
 pub const PAGE_PUBLISH_SCHEDULE_NOT_CANCELABLE: &str = "PAGE_PUBLISH_SCHEDULE_NOT_CANCELABLE";
 pub const PAGE_PUBLISH_SCHEDULE_TIME_INVALID: &str = "PAGE_PUBLISH_SCHEDULE_TIME_INVALID";
 pub const PAGE_PUBLISH_JOB_LEASE_EXPIRED: &str = "PAGE_PUBLISH_JOB_LEASE_EXPIRED";
+const PAGE_PUBLISH_JOB_SUPERSEDED: &str = "PAGE_PUBLISH_JOB_SUPERSEDED";
 
 /// Stable scheduler identity of the Pages scheduled-publish queue.
 pub const PAGE_SCHEDULED_PUBLISH_WORKER: &str = "page_scheduled_publish";
@@ -165,21 +167,17 @@ impl PageService {
         page_id: Uuid,
         input: SchedulePagePublishInput,
     ) -> PagesResult<PagePublishScheduleResponse> {
-        let page = self.find_page(tenant_id, page_id).await?;
+        let txn = self.begin_page_write_transaction().await?;
+        let page = self.find_page_for_update(&txn, tenant_id, page_id).await?;
         enforce_owned_scope(&security, Resource::Pages, Action::Publish, page.author_id)?;
-
         let publish_at = parse_schedule_time(&input.publish_at)?;
         let command = validate_schedule_command(input.command)?;
-
-        let now = body_revision_timestamp(Utc::now());
-        let pending = page_publish_job::Entity::find()
-            .filter(page_publish_job::Column::TenantId.eq(tenant_id))
-            .filter(page_publish_job::Column::PageId.eq(page_id))
-            .filter(page_publish_job::Column::State.eq("scheduled"))
-            .one(&self.db)
-            .await?;
+        let clock = Utc::now();
+        let now = body_revision_timestamp(clock);
+        let pending = self.pending_publish_job(&txn, tenant_id, page_id).await?;
 
         let model = if let Some(existing) = pending {
+            let updated_at = next_body_revision_timestamp(clock, Some(&existing.updated_at))?;
             let mut active: page_publish_job::ActiveModel = existing.into();
             active.publish_at = Set(publish_at);
             active.command = Set(command);
@@ -187,8 +185,9 @@ impl PageService {
             active.lease_until = Set(None);
             active.last_error_code = Set(None);
             active.last_error_message = Set(None);
-            active.updated_at = Set(now);
-            active.update(&self.db).await?
+            active.created_by = Set(security.user_id);
+            active.updated_at = Set(updated_at);
+            active.update(&txn).await?
         } else {
             page_publish_job::ActiveModel {
                 id: Set(Uuid::new_v4()),
@@ -206,9 +205,10 @@ impl PageService {
                 created_at: Set(now),
                 updated_at: Set(now),
             }
-            .insert(&self.db)
+            .insert(&txn)
             .await?
         };
+        txn.commit().await?;
         Ok(schedule_response_from_model(model))
     }
 
@@ -225,14 +225,15 @@ impl PageService {
         security: SecurityContext,
         page_id: Uuid,
     ) -> PagesResult<PagePublishScheduleResponse> {
-        let page = self.find_page(tenant_id, page_id).await?;
+        let txn = self.begin_page_write_transaction().await?;
+        let page = self.find_page_for_update(&txn, tenant_id, page_id).await?;
         enforce_owned_scope(&security, Resource::Pages, Action::Publish, page.author_id)?;
 
         // A page has at most one pending job (unique partial index), so this lookup is exact.
-        let job = self.pending_publish_job(tenant_id, page_id).await?;
+        let job = self.pending_publish_job(&txn, tenant_id, page_id).await?;
         let Some(job) = job else {
             // No pending schedule: report what the page's newest job is, or that it never had one.
-            return match self.latest_publish_job(tenant_id, page_id).await? {
+            return match self.latest_publish_job(&txn, tenant_id, page_id).await? {
                 Some(job) => {
                     let state = PagePublishJobState::parse(&job.state)
                         .unwrap_or(PagePublishJobState::Scheduled);
@@ -242,10 +243,12 @@ impl PageService {
             };
         };
 
+        let updated_at = next_body_revision_timestamp(Utc::now(), Some(&job.updated_at))?;
         let mut active: page_publish_job::ActiveModel = job.into();
         active.state = Set(PagePublishJobState::Canceled.as_str().to_string());
-        active.updated_at = Set(body_revision_timestamp(Utc::now()));
-        let model = active.update(&self.db).await?;
+        active.updated_at = Set(updated_at);
+        let model = active.update(&txn).await?;
+        txn.commit().await?;
         Ok(schedule_response_from_model(model))
     }
 
@@ -265,11 +268,14 @@ impl PageService {
         let page = self.find_page(tenant_id, page_id).await?;
         enforce_owned_scope(&security, Resource::Pages, Action::Read, page.author_id)?;
 
-        if let Some(pending) = self.pending_publish_job(tenant_id, page_id).await? {
+        if let Some(pending) = self
+            .pending_publish_job(&self.db, tenant_id, page_id)
+            .await?
+        {
             return Ok(Some(schedule_response_from_model(pending)));
         }
         Ok(self
-            .latest_publish_job(tenant_id, page_id)
+            .latest_publish_job(&self.db, tenant_id, page_id)
             .await?
             .map(schedule_response_from_model))
     }
@@ -295,140 +301,159 @@ impl PageService {
     /// Reaps expired `executing` jobs and claims and executes at most `limit`
     /// scheduled jobs that are due at `now`.
     ///
-    /// Returns what the sweep accomplished. Safe to run from concurrent workers:
-    /// the claim is an optimistic `scheduled -> executing` transition that also
-    /// takes the reaper lease, and the reaper only touches `executing` jobs
-    /// whose lease has expired, so a live worker's job is never requeued
-    /// underneath it.
+    /// Candidate discovery is advisory: claim the current row under the page write
+    /// lock, and execute only the command from that claim.
     #[instrument(skip(self))]
     pub async fn sweep_due_publish_jobs_as_of(
         &self,
-        now: sea_orm::prelude::DateTimeWithTimeZone,
+        now: DateTimeWithTimeZone,
         limit: u64,
     ) -> PagesResult<PagePublishSweepOutcome> {
-        let reaped = self.reap_expired_publish_jobs_as_of(now).await?;
+        self.sweep_publish_jobs(None, now, limit).await
+    }
+
+    #[cfg(feature = "runtime")]
+    pub(super) async fn sweep_tenant_publish_jobs_as_of(
+        &self,
+        tenant_id: Uuid,
+        now: DateTimeWithTimeZone,
+        limit: u64,
+    ) -> PagesResult<PagePublishSweepOutcome> {
+        self.sweep_publish_jobs(Some(tenant_id), now, limit).await
+    }
+
+    async fn sweep_publish_jobs(
+        &self,
+        tenant_id: Option<Uuid>,
+        now: DateTimeWithTimeZone,
+        limit: u64,
+    ) -> PagesResult<PagePublishSweepOutcome> {
+        let reaped = self.reap_expired_publish_jobs(tenant_id, now).await?;
         let limit = limit.clamp(1, MAX_PAGE_PUBLISH_JOBS_PER_SWEEP);
         let due = page_publish_job::Entity::find()
-            .filter(page_publish_job::Column::State.eq("scheduled"))
+            .filter(page_publish_job::Column::State.eq(PagePublishJobState::Scheduled.as_str()))
             .filter(page_publish_job::Column::PublishAt.lte(now))
+            .apply_if(tenant_id, |query, tenant_id| {
+                query.filter(page_publish_job::Column::TenantId.eq(tenant_id))
+            })
             .order_by_asc(page_publish_job::Column::PublishAt)
+            .order_by_asc(page_publish_job::Column::Id)
             .limit(limit)
             .all(&self.db)
             .await?;
 
-        let lease_until = body_revision_timestamp(
-            (now + chrono::Duration::seconds(PAGE_PUBLISH_JOB_LEASE_SECS)).with_timezone(&Utc),
-        );
         let mut published = 0_u64;
-        for job in due {
-            let claimed = page_publish_job::Entity::update_many()
-                .col_expr(
-                    page_publish_job::Column::State,
-                    Expr::value(PagePublishJobState::Executing.as_str()),
-                )
-                .col_expr(
-                    page_publish_job::Column::Attempts,
-                    Expr::value(job.attempts + 1),
-                )
-                .col_expr(
-                    page_publish_job::Column::LeaseUntil,
-                    Expr::value(lease_until),
-                )
-                .col_expr(
-                    page_publish_job::Column::UpdatedAt,
-                    Expr::value(body_revision_timestamp(Utc::now())),
-                )
-                .filter(page_publish_job::Column::Id.eq(job.id))
-                .filter(page_publish_job::Column::State.eq("scheduled"))
-                .exec(&self.db)
-                .await?;
-            if claimed.rows_affected == 0 {
+        for candidate in due {
+            let Some(job) = self.claim_publish_job(&candidate, now).await? else {
                 continue;
-            }
-
-            let command: PublishPageInput = from_value(job.command.clone()).map_err(|error| {
-                PagesError::validation(format!(
+            };
+            let result = match from_value(job.command.clone()) {
+                Ok(command) => self.publish_reviewed_for_job(&job, command).await,
+                Err(error) => Err(PagesError::validation(format!(
                     "Stored page publish command for job `{}` is invalid: {error}",
                     job.id
-                ))
-            })?;
-            let attempt = job.attempts + 1;
-            match self
-                .publish_reviewed(
-                    job.tenant_id,
-                    SecurityContext::system(),
-                    job.page_id,
-                    command,
-                )
-                .await
-            {
-                Ok(receipt) => {
-                    page_publish_job::Entity::update_many()
-                        .col_expr(
-                            page_publish_job::Column::State,
-                            Expr::value(PagePublishJobState::Published.as_str()),
-                        )
-                        .col_expr(
-                            page_publish_job::Column::LeaseUntil,
-                            Expr::value(None::<sea_orm::prelude::DateTimeWithTimeZone>),
-                        )
-                        .col_expr(
-                            page_publish_job::Column::LastErrorCode,
-                            Expr::value(None::<String>),
-                        )
-                        .col_expr(
-                            page_publish_job::Column::LastErrorMessage,
-                            Expr::value(None::<String>),
-                        )
-                        .col_expr(
-                            page_publish_job::Column::PublishOperationId,
-                            Expr::value(Some(receipt.operation_id)),
-                        )
-                        .col_expr(
-                            page_publish_job::Column::UpdatedAt,
-                            Expr::value(body_revision_timestamp(Utc::now())),
-                        )
-                        .filter(page_publish_job::Column::Id.eq(job.id))
-                        .filter(page_publish_job::Column::State.eq("executing"))
-                        .exec(&self.db)
-                        .await?;
-                    published += 1;
-                }
-                Err(error) => {
-                    let (kind, code, message) = publish_failure_signature(error);
-                    let terminal = !is_transient_publish_failure(kind)
-                        || attempt >= MAX_PAGE_PUBLISH_JOB_ATTEMPTS;
-                    let next_state = if terminal {
-                        PagePublishJobState::Failed
-                    } else {
-                        PagePublishJobState::Scheduled
-                    };
-                    page_publish_job::Entity::update_many()
-                        .col_expr(
-                            page_publish_job::Column::State,
-                            Expr::value(next_state.as_str()),
-                        )
-                        .col_expr(
-                            page_publish_job::Column::LeaseUntil,
-                            Expr::value(None::<sea_orm::prelude::DateTimeWithTimeZone>),
-                        )
-                        .col_expr(page_publish_job::Column::LastErrorCode, Expr::value(code))
-                        .col_expr(
-                            page_publish_job::Column::LastErrorMessage,
-                            Expr::value(Some(message)),
-                        )
-                        .col_expr(
-                            page_publish_job::Column::UpdatedAt,
-                            Expr::value(body_revision_timestamp(Utc::now())),
-                        )
-                        .filter(page_publish_job::Column::Id.eq(job.id))
-                        .filter(page_publish_job::Column::State.eq("executing"))
-                        .exec(&self.db)
-                        .await?;
-                }
+                ))),
+            };
+            match result {
+                Ok(_) => published += 1,
+                Err(error) => self.fail_publish_job(&job, error).await?,
             }
         }
         Ok(PagePublishSweepOutcome { published, reaped })
+    }
+
+    async fn lock_publish_job_page(
+        &self,
+        job: &page_publish_job::Model,
+    ) -> PagesResult<Option<DatabaseTransaction>> {
+        let txn = self.begin_page_write_transaction().await?;
+        match self
+            .find_page_for_update(&txn, job.tenant_id, job.page_id)
+            .await
+        {
+            Ok(_) => Ok(Some(txn)),
+            Err(PagesError::PageNotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn claim_publish_job(
+        &self,
+        candidate: &page_publish_job::Model,
+        now: DateTimeWithTimeZone,
+    ) -> PagesResult<Option<page_publish_job::Model>> {
+        let Some(txn) = self.lock_publish_job_page(candidate).await? else {
+            return Ok(None);
+        };
+        let Some(job) = find_publish_job(&txn, candidate).await? else {
+            return Ok(None);
+        };
+        if job.state != PagePublishJobState::Scheduled.as_str() || job.publish_at > now {
+            return Ok(None);
+        }
+        let attempt = job.attempts.checked_add(1).ok_or_else(|| {
+            PagesError::validation(format!(
+                "Page publish job `{}` exhausted its attempt counter",
+                job.id
+            ))
+        })?;
+        let claimed_at = Utc::now();
+        let lease_until = body_revision_timestamp(
+            now.with_timezone(&Utc).max(claimed_at)
+                + chrono::Duration::seconds(PAGE_PUBLISH_JOB_LEASE_SECS),
+        );
+        let updated_at = next_body_revision_timestamp(claimed_at, Some(&job.updated_at))?;
+        let mut active: page_publish_job::ActiveModel = job.into();
+        active.state = Set(PagePublishJobState::Executing.as_str().to_string());
+        active.attempts = Set(attempt);
+        active.lease_until = Set(Some(lease_until));
+        active.updated_at = Set(updated_at);
+        let claimed = active.update(&txn).await?;
+        txn.commit().await?;
+        Ok(Some(claimed))
+    }
+
+    async fn fail_publish_job(
+        &self,
+        claim: &page_publish_job::Model,
+        error: PagesError,
+    ) -> PagesResult<()> {
+        let Some(txn) = self.lock_publish_job_page(claim).await? else {
+            return Ok(());
+        };
+        let Some(job) = find_publish_job(&txn, claim).await? else {
+            return Ok(());
+        };
+        if !owns_publish_claim(&job, claim) {
+            return Ok(());
+        }
+
+        let (kind, mut code, mut message) = publish_failure_signature(error);
+        let retryable = is_transient_publish_failure(kind)
+            || code.as_deref() == Some(PAGE_PUBLISH_JOB_LEASE_EXPIRED);
+        let state = if !retryable || job.attempts >= MAX_PAGE_PUBLISH_JOB_ATTEMPTS {
+            PagePublishJobState::Failed
+        } else if self
+            .pending_publish_job(&txn, job.tenant_id, job.page_id)
+            .await?
+            .is_some()
+        {
+            code = Some(PAGE_PUBLISH_JOB_SUPERSEDED.to_string());
+            message = "A newer pending publication superseded this retry.".to_string();
+            PagePublishJobState::Canceled
+        } else {
+            PagePublishJobState::Scheduled
+        };
+        let updated_at = next_body_revision_timestamp(Utc::now(), Some(&job.updated_at))?;
+        let mut active: page_publish_job::ActiveModel = job.into();
+        active.state = Set(state.as_str().to_string());
+        active.lease_until = Set(None);
+        active.last_error_code = Set(code);
+        active.last_error_message = Set(Some(message));
+        active.updated_at = Set(updated_at);
+        active.update(&txn).await?;
+        txn.commit().await?;
+        Ok(())
     }
 
     /// Returns expired `executing` jobs to a runnable or terminal state so a
@@ -444,13 +469,20 @@ impl PageService {
     ///
     /// `lease_until IS NULL` counts as expired — only rows that predate the
     /// lease column (or were edited manually) can be `executing` without one.
-    /// Safe to run concurrently with live workers: every transition re-checks
-    /// the state and the lease expiry, so a job reclaimed between the select
-    /// and the update is left untouched (`rows_affected == 0`).
+    /// Rechecks each claim under the same page write lock used to claim, cancel,
+    /// reschedule and finalize jobs.
     #[instrument(skip(self))]
     pub async fn reap_expired_publish_jobs_as_of(
         &self,
-        now: sea_orm::prelude::DateTimeWithTimeZone,
+        now: DateTimeWithTimeZone,
+    ) -> PagesResult<PagePublishReapOutcome> {
+        self.reap_expired_publish_jobs(None, now).await
+    }
+
+    async fn reap_expired_publish_jobs(
+        &self,
+        tenant_id: Option<Uuid>,
+        now: DateTimeWithTimeZone,
     ) -> PagesResult<PagePublishReapOutcome> {
         let expired = Condition::any()
             .add(page_publish_job::Column::LeaseUntil.lte(now))
@@ -458,18 +490,29 @@ impl PageService {
 
         let stranded = page_publish_job::Entity::find()
             .filter(page_publish_job::Column::State.eq("executing"))
-            .filter(expired.clone())
+            .filter(expired)
+            .apply_if(tenant_id, |query, tenant_id| {
+                query.filter(page_publish_job::Column::TenantId.eq(tenant_id))
+            })
             .order_by_asc(page_publish_job::Column::PublishAt)
             .all(&self.db)
             .await?;
 
         let mut outcome = PagePublishReapOutcome::default();
-        for job in stranded {
-            let superseded_by_newer_schedule = page_publish_job::Entity::find()
-                .filter(page_publish_job::Column::TenantId.eq(job.tenant_id))
-                .filter(page_publish_job::Column::PageId.eq(job.page_id))
-                .filter(page_publish_job::Column::State.eq("scheduled"))
-                .one(&self.db)
+        for candidate in stranded {
+            let Some(txn) = self.lock_publish_job_page(&candidate).await? else {
+                continue;
+            };
+            let Some(job) = find_publish_job(&txn, &candidate).await? else {
+                continue;
+            };
+            if !owns_publish_claim(&job, &candidate)
+                || job.lease_until.is_some_and(|deadline| deadline > now)
+            {
+                continue;
+            }
+            let superseded_by_newer_schedule = self
+                .pending_publish_job(&txn, job.tenant_id, job.page_id)
                 .await?
                 .is_some();
             let next_state = if job.attempts >= MAX_PAGE_PUBLISH_JOB_ATTEMPTS {
@@ -485,35 +528,15 @@ impl PageService {
                 job.id,
                 next_state.as_str(),
             );
-            let updated = page_publish_job::Entity::update_many()
-                .col_expr(
-                    page_publish_job::Column::State,
-                    Expr::value(next_state.as_str()),
-                )
-                .col_expr(
-                    page_publish_job::Column::LeaseUntil,
-                    Expr::value(None::<sea_orm::prelude::DateTimeWithTimeZone>),
-                )
-                .col_expr(
-                    page_publish_job::Column::LastErrorCode,
-                    Expr::value(Some(PAGE_PUBLISH_JOB_LEASE_EXPIRED.to_string())),
-                )
-                .col_expr(
-                    page_publish_job::Column::LastErrorMessage,
-                    Expr::value(Some(message)),
-                )
-                .col_expr(
-                    page_publish_job::Column::UpdatedAt,
-                    Expr::value(body_revision_timestamp(Utc::now())),
-                )
-                .filter(page_publish_job::Column::Id.eq(job.id))
-                .filter(page_publish_job::Column::State.eq("executing"))
-                .filter(expired.clone())
-                .exec(&self.db)
-                .await?;
-            if updated.rows_affected == 0 {
-                continue;
-            }
+            let updated_at = next_body_revision_timestamp(Utc::now(), Some(&job.updated_at))?;
+            let mut active: page_publish_job::ActiveModel = job.into();
+            active.state = Set(next_state.as_str().to_string());
+            active.lease_until = Set(None);
+            active.last_error_code = Set(Some(PAGE_PUBLISH_JOB_LEASE_EXPIRED.to_string()));
+            active.last_error_message = Set(Some(message));
+            active.updated_at = Set(updated_at);
+            active.update(&txn).await?;
+            txn.commit().await?;
             match next_state {
                 PagePublishJobState::Failed => outcome.failed += 1,
                 PagePublishJobState::Canceled => outcome.superseded += 1,
@@ -525,8 +548,9 @@ impl PageService {
     }
 
     /// The page's pending (not yet executed) job; at most one by the unique partial index.
-    async fn pending_publish_job(
+    async fn pending_publish_job<C: ConnectionTrait>(
         &self,
+        conn: &C,
         tenant_id: Uuid,
         page_id: Uuid,
     ) -> PagesResult<Option<page_publish_job::Model>> {
@@ -534,7 +558,7 @@ impl PageService {
             .filter(page_publish_job::Column::TenantId.eq(tenant_id))
             .filter(page_publish_job::Column::PageId.eq(page_id))
             .filter(page_publish_job::Column::State.eq(PagePublishJobState::Scheduled.as_str()))
-            .one(&self.db)
+            .one(conn)
             .await?)
     }
 
@@ -542,8 +566,9 @@ impl PageService {
     ///
     /// Ordered by `updated_at`: an `executing` row is rewritten by the reaper and a requeued row
     /// returns to `scheduled`, so `created_at` alone would put a stale terminal row first.
-    async fn latest_publish_job(
+    async fn latest_publish_job<C: ConnectionTrait>(
         &self,
+        conn: &C,
         tenant_id: Uuid,
         page_id: Uuid,
     ) -> PagesResult<Option<page_publish_job::Model>> {
@@ -553,9 +578,69 @@ impl PageService {
             .order_by_desc(page_publish_job::Column::UpdatedAt)
             .order_by_desc(page_publish_job::Column::CreatedAt)
             .order_by_desc(page_publish_job::Column::Id)
-            .one(&self.db)
+            .one(conn)
             .await?)
     }
+}
+
+async fn find_publish_job(
+    conn: &DatabaseTransaction,
+    identity: &page_publish_job::Model,
+) -> PagesResult<Option<page_publish_job::Model>> {
+    Ok(page_publish_job::Entity::find_by_id(identity.id)
+        .filter(page_publish_job::Column::TenantId.eq(identity.tenant_id))
+        .filter(page_publish_job::Column::PageId.eq(identity.page_id))
+        .one(conn)
+        .await?)
+}
+
+fn owns_publish_claim(current: &page_publish_job::Model, claim: &page_publish_job::Model) -> bool {
+    current.state == PagePublishJobState::Executing.as_str()
+        && current.attempts == claim.attempts
+        && current.lease_until == claim.lease_until
+        && current.updated_at == claim.updated_at
+}
+
+pub(super) async fn ensure_publish_job_claim_in_tx(
+    txn: &DatabaseTransaction,
+    claim: &page_publish_job::Model,
+) -> PagesResult<()> {
+    let active = find_publish_job(txn, claim).await?.is_some_and(|current| {
+        owns_publish_claim(&current, claim)
+            && current
+                .lease_until
+                .is_some_and(|lease| lease > body_revision_timestamp(Utc::now()))
+    });
+    if !active {
+        return Err(PagesError::Rich(Box::new(
+            RichError::new(
+                ErrorKind::Conflict,
+                "Scheduled publication no longer holds its lease",
+            )
+            .with_error_code(PAGE_PUBLISH_JOB_LEASE_EXPIRED),
+        )));
+    }
+    Ok(())
+}
+
+/// Complete the still-locked claim in the same transaction as the publish receipt.
+pub(super) async fn complete_publish_job_in_tx(
+    txn: &DatabaseTransaction,
+    claim: &page_publish_job::Model,
+    operation_id: Uuid,
+) -> PagesResult<()> {
+    let mut active: page_publish_job::ActiveModel = claim.clone().into();
+    active.state = Set(PagePublishJobState::Published.as_str().to_string());
+    active.lease_until = Set(None);
+    active.publish_operation_id = Set(Some(operation_id));
+    active.last_error_code = Set(None);
+    active.last_error_message = Set(None);
+    active.updated_at = Set(next_body_revision_timestamp(
+        Utc::now(),
+        Some(&claim.updated_at),
+    )?);
+    active.update(txn).await?;
+    Ok(())
 }
 
 fn parse_schedule_time(value: &str) -> PagesResult<sea_orm::prelude::DateTimeWithTimeZone> {

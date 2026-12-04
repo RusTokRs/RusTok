@@ -174,7 +174,10 @@ These are gaps in what the runtime actually does, not accepted design:
   captured at scheduling time and replayed unchanged, so content edited after scheduling
   intentionally fails the job with `PAGE_DOCUMENT_REVISION_CONFLICT` instead of publishing
   unreviewed content — reschedule after re-review. Deterministic failures are terminal;
-  unknown errors retry up to 5 attempts. Claimed jobs hold a lease
+  transient errors retry up to 5 attempts unless a newer pending schedule superseded
+  the retry. A due candidate is re-read under the page write lock before claim;
+  the publish receipt and successful job completion commit together. A malformed
+  stored command fails only that job. Claimed jobs hold a lease
   (`page_publish_jobs.lease_until`, `PAGE_PUBLISH_JOB_LEASE_SECS`): every sweep first
   reaps expired `executing` rows — back to `scheduled` when attempts remain
   (`PAGE_PUBLISH_JOB_LEASE_EXPIRED` records the recovery), terminal `failed` when
@@ -188,8 +191,8 @@ These are gaps in what the runtime actually does, not accepted design:
   `mod-pages` in `apps/server`) the module publishes `PageScheduledPublishWorkRegistration`
   through `rustok_runtime::ModuleWorkRegistrations`, and the server's module-work scheduler
   executes it. The adapter claims a tenant when its queue holds a due `scheduled` job **or**
-  an `executing` job whose lease expired, so a stranded claim is reachable without waiting for
-  unrelated work; executions are paced by `PAGE_PUBLISH_SWEEP_INTERVAL_SECS` (30s) because the
+  an `executing` job whose lease expired; both reaping and publishing are scoped to
+  that tenant. A stranded claim is reachable without waiting for unrelated work, and executions are paced by `PAGE_PUBLISH_SWEEP_INTERVAL_SECS` (30s) because the
   host polls every second and an unpaced sweep would spend a transiently failing job's whole
   attempt budget within seconds. Without the feature, a host must call `PagePublishScheduler`
   (or `process_due_publish_jobs`) itself; nothing fires otherwise. Runtime coverage lives in
@@ -221,11 +224,10 @@ These are gaps in what the runtime actually does, not accepted design:
   after a shared symbol changes; scheduled publishes also fail closed on drift.
   Already published artifacts update only when their page is re-published.
   `siteSymbolUsage` (GraphQL)
-  lists pages to re-issue, including nested symbol dependencies. **Pending pieces:**
-  a usage UI, per-instance overrides, bulk re-publish, and a SQLite integration
-  suite for the catalog sync (helper-level unit
-  coverage lives in `services/page/symbols.rs`; the cargo verification matrix remains CI's
-  authority).
+  lists pages to re-issue, including nested symbol dependencies. The Leptos catalog
+  checks page and template references before offering deletion. Catalog integration
+  coverage lives in `tests/site_symbol_catalog_sqlite.rs`. A standalone usage view,
+  per-instance overrides and bulk re-publish remain open.
 - **SEO content values come from the published landing only.** The fallback description
   (used when the translation has no `meta_description`) is the visible text of the landing,
   and the primary image is its first `<img>`. An image that exists only as a CSS background

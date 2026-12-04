@@ -11,6 +11,37 @@ pub enum TemplatesTab {
     Symbols,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct SymbolDeleteScope {
+    token: Option<String>,
+    tenant: Option<String>,
+    locale: String,
+}
+
+#[derive(Clone)]
+struct SymbolDeleteDialog {
+    request_id: u64,
+    symbol_id: String,
+    scope: SymbolDeleteScope,
+    // None means the lookup is still running; Err is never an empty dependency list.
+    usage: Option<Result<core::SiteSymbolUsageInfo, String>>,
+}
+
+impl SymbolDeleteDialog {
+    fn is_current(&self, request_id: u64, scope: &SymbolDeleteScope) -> bool {
+        self.request_id == request_id && &self.scope == scope
+    }
+
+    fn can_confirm(&self, request_id: u64, scope: &SymbolDeleteScope) -> bool {
+        self.is_current(request_id, scope)
+            && self.usage.as_ref().is_some_and(|usage| {
+                usage
+                    .as_ref()
+                    .is_ok_and(core::SiteSymbolUsageInfo::can_delete_safely)
+            })
+    }
+}
+
 #[component]
 pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let token = use_token();
@@ -34,9 +65,134 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let symbol_content_json = RwSignal::new(core::default_symbol_content_json("Header"));
     let symbol_is_editing = RwSignal::new(false);
     let symbol_busy = RwSignal::new(false);
-    let delete_dialog_target =
-        RwSignal::new(None::<(String, Option<core::SiteSymbolUsageInfo>, bool)>);
+    let delete_dialog_target = RwSignal::new(None::<SymbolDeleteDialog>);
+    let delete_request_id = RwSignal::new(0_u64);
     let delete_busy = RwSignal::new(false);
+    let delete_scope = move || SymbolDeleteScope {
+        token: token.get(),
+        tenant: tenant.get(),
+        locale: selected_locale.get(),
+    };
+    let delete_scope_now = move || {
+        Some(SymbolDeleteScope {
+            token: token.try_get_untracked()?,
+            tenant: tenant.try_get_untracked()?,
+            locale: selected_locale.try_get_untracked()?,
+        })
+    };
+
+    // Changing account, tenant or locale invalidates the inspected scope.
+    Effect::new(move |_| {
+        let scope = delete_scope();
+        if delete_dialog_target
+            .get_untracked()
+            .is_some_and(|dialog| dialog.scope != scope)
+        {
+            delete_dialog_target.set(None);
+        }
+    });
+
+    let check_symbol_deletion = move |symbol_id: String| {
+        if delete_busy.get_untracked() {
+            return;
+        }
+        delete_request_id.update(|id| *id = id.wrapping_add(1));
+        let request_id = delete_request_id.get_untracked();
+        let Some(scope) = delete_scope_now() else {
+            return;
+        };
+        delete_dialog_target.set(Some(SymbolDeleteDialog {
+            request_id,
+            symbol_id: symbol_id.clone(),
+            scope: scope.clone(),
+            usage: None,
+        }));
+        spawn_local(async move {
+            let usage = async {
+                let pages = transport::fetch_site_symbol_usage(
+                    scope.token.clone(),
+                    scope.tenant.clone(),
+                    symbol_id.clone(),
+                    scope.locale.clone(),
+                )
+                .await?;
+                let templates = transport::fetch_page_templates(
+                    scope.token.clone(),
+                    scope.tenant.clone(),
+                    scope.locale.clone(),
+                )
+                .await?;
+                Ok(core::compute_symbol_usage(&symbol_id, &templates, pages))
+            }
+            .await
+            .map_err(|err: transport::TransportError| err.to_string());
+
+            if delete_scope_now().as_ref() == Some(&scope) {
+                // A disposed dialog has no result to display.
+                let _dialog_present = delete_dialog_target.try_update(|target| {
+                    if let Some(dialog) =
+                        target.as_mut().filter(|d| d.is_current(request_id, &scope))
+                    {
+                        dialog.usage = Some(usage);
+                    }
+                });
+            }
+        });
+    };
+
+    let confirm_symbol_deletion = move |request_id: u64| {
+        if delete_busy.get_untracked() {
+            return;
+        }
+        let Some(scope) = delete_scope_now() else {
+            return;
+        };
+        let Some(dialog) = delete_dialog_target
+            .get_untracked()
+            .filter(|dialog| dialog.can_confirm(request_id, &scope))
+        else {
+            return;
+        };
+        delete_busy.set(true);
+        spawn_local(async move {
+            let SymbolDeleteDialog {
+                scope, symbol_id, ..
+            } = dialog;
+            let result = transport::delete_site_symbol(
+                scope.token.clone(),
+                scope.tenant.clone(),
+                symbol_id.clone(),
+                scope.locale.clone(),
+            )
+            .await;
+            if delete_busy.try_get_untracked().is_none() {
+                return;
+            }
+            if delete_scope_now().as_ref() == Some(&scope) {
+                if delete_dialog_target
+                    .get_untracked()
+                    .is_some_and(|current| current.is_current(request_id, &scope))
+                {
+                    delete_dialog_target.set(None);
+                }
+                match result {
+                    Ok(true) => feedback.set(Some((
+                        false,
+                        format!("Symbol `{symbol_id}` deleted successfully"),
+                    ))),
+                    Ok(false) => feedback.set(Some((
+                        true,
+                        format!("Symbol `{symbol_id}` no longer exists."),
+                    ))),
+                    Err(err) => {
+                        feedback.set(Some((true, format!("Failed to delete symbol: {err}"))))
+                    }
+                }
+                refresh_generation.update(|g| *g = g.wrapping_add(1));
+            }
+            delete_busy.set(false);
+        });
+    };
 
     let templates_token = token;
     let templates_tenant = tenant;
@@ -52,8 +208,10 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 refresh_generation.get(),
             )
         },
-        move |(token, tenant, locale, _generation)| async move {
-            transport::fetch_page_templates(token, tenant, locale).await
+        move |(token, tenant, locale, generation)| async move {
+            let result =
+                transport::fetch_page_templates(token, tenant.clone(), locale.clone()).await;
+            ((tenant, locale, generation), result)
         },
     );
 
@@ -69,8 +227,9 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 refresh_generation.get(),
             )
         },
-        move |(token, tenant, locale, _generation)| async move {
-            transport::fetch_site_symbols(token, tenant, locale).await
+        move |(token, tenant, locale, generation)| async move {
+            let result = transport::fetch_site_symbols(token, tenant.clone(), locale.clone()).await;
+            ((tenant, locale, generation), result)
         },
     );
 
@@ -335,7 +494,9 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 </div>
                             }>
                                 {move || {
-                                    templates_resource.get().map(|result| match result {
+                                    let scope = (tenant.get(), selected_locale.get(), refresh_generation.get());
+                                    templates_resource.get().filter(|(loaded_scope, _)| *loaded_scope == scope)
+                                        .map(|(_, result)| match result {
                                         Ok(templates) if templates.is_empty() => view! {
                                             <div class="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                                                 "No custom layout templates found for this locale. The default canvas layout is available."
@@ -556,14 +717,20 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 </div>
                             }>
                                 {move || {
-                                    symbols_resource.get().map(|result| match result {
+                                    let scope = (tenant.get(), selected_locale.get(), refresh_generation.get());
+                                    symbols_resource.get().filter(|(loaded_scope, _)| *loaded_scope == scope)
+                                        .map(|(_, result)| match result {
                                         Ok(symbols) if symbols.is_empty() => view! {
                                             <div class="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                                                 "No site symbols found for this locale. Define headers, footers, or promo banners to attach to layout templates."
                                             </div>
                                         }.into_any(),
                                         Ok(symbols) => {
-                                            let current_templates = templates_resource.get().and_then(Result::ok).unwrap_or_default();
+                                            let templates = templates_resource.get()
+                                                .filter(|(loaded_scope, _)| *loaded_scope == scope)
+                                                .and_then(|(_, result)| result.ok());
+                                            let templates_available = templates.is_some();
+                                            let current_templates = templates.unwrap_or_default();
                                             view! {
                                                 <div class="space-y-3">
                                                     {symbols.into_iter().map(|symbol| {
@@ -572,11 +739,6 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         let edit_json = symbol.content_json.clone();
                                                         let delete_id = symbol.symbol_id.clone();
                                                         let sym_id_check = symbol.symbol_id.clone();
-                                                        let tok = token;
-                                                        let ten = tenant;
-                                                        let loc = selected_locale;
-                                                        let templates_res = templates_resource;
-                                                        let target_sig = delete_dialog_target;
 
                                                         let used_in_templates: Vec<String> = current_templates
                                                             .iter()
@@ -615,7 +777,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                             view! {
                                                                                 <span class="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                                                                                     <span class="inline-block h-1.5 w-1.5 rounded-full bg-muted-foreground/50"></span>
-                                                                                    "No template references"
+                                                                                    {if templates_available { "No template references" } else { "Template references not checked" }}
                                                                                 </span>
                                                                             }.into_any()
                                                                         }}
@@ -640,21 +802,8 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                     <button
                                                                         type="button"
                                                                         class="rounded-lg border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10"
-                                                                        on:click=move |_| {
-                                                                            let id = delete_id.clone();
-                                                                            target_sig.set(Some((id.clone(), None, true)));
-                                                                            let t = tok.get_untracked();
-                                                                            let tn = ten.get_untracked();
-                                                                            let l = loc.get_untracked();
-                                                                            spawn_local(async move {
-                                                                                let pages = transport::fetch_site_symbol_usage(t, tn, id.clone(), l)
-                                                                                    .await
-                                                                                    .unwrap_or_default();
-                                                                                let templates = templates_res.get_untracked().and_then(Result::ok).unwrap_or_default();
-                                                                                let usage = core::compute_symbol_usage(&id, &templates, pages);
-                                                                                target_sig.set(Some((id, Some(usage), false)));
-                                                                            });
-                                                                        }
+                                                                        disabled=move || delete_busy.get()
+                                                                        on:click=move |_| check_symbol_deletion(delete_id.clone())
                                                                     >
                                                                         "Delete"
                                                                     </button>
@@ -756,8 +905,10 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
 
             // Safe Deletion Modal Dialog
             {move || {
-                delete_dialog_target.get().map(|(sym_id, usage_opt, is_loading)| {
-                    let sym_id_for_delete = sym_id.clone();
+                let scope = delete_scope();
+                delete_dialog_target.get().filter(|dialog| dialog.scope == scope).map(|dialog| {
+                    let SymbolDeleteDialog { request_id, symbol_id: sym_id, usage, .. } = dialog;
+                    let retry_id = sym_id.clone();
                     let is_deleting = delete_busy.get();
 
                     view! {
@@ -782,14 +933,14 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                     </button>
                                 </div>
 
-                                {if is_loading {
+                                {if usage.is_none() {
                                     view! {
                                         <div class="flex items-center gap-3 py-6 text-sm text-muted-foreground">
                                             <div class="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent shrink-0"></div>
                                             <span>"Analyzing site-wide symbol references across templates and pages..."</span>
                                         </div>
                                     }.into_any()
-                                } else if let Some(usage) = usage_opt {
+                                } else if let Some(Ok(usage)) = usage {
                                     if !usage.can_delete_safely() {
                                         let dep_count = usage.total_dependents();
                                         view! {
@@ -831,40 +982,6 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                     >
                                                         "Cancel"
                                                     </button>
-                                                    <button
-                                                        type="button"
-                                                        class="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
-                                                        disabled=is_deleting
-                                                        on:click={
-                                                            let id = sym_id_for_delete.clone();
-                                                            let tok = token;
-                                                            let ten = tenant;
-                                                            let loc = selected_locale;
-                                                            move |_| {
-                                                                delete_busy.set(true);
-                                                                let sym = id.clone();
-                                                                let t = tok.get_untracked();
-                                                                let tn = ten.get_untracked();
-                                                                let l = loc.get_untracked();
-                                                                spawn_local(async move {
-                                                                    match transport::delete_site_symbol(t, tn, sym.clone(), l).await {
-                                                                        Ok(_) => {
-                                                                            feedback.set(Some((false, format!("Symbol `{sym}` deleted"))));
-                                                                            delete_dialog_target.set(None);
-                                                                            refresh_generation.update(|g| *g = g.wrapping_add(1));
-                                                                        }
-                                                                        Err(err) => {
-                                                                            feedback.set(Some((true, format!("Server rejected deletion: {err}"))));
-                                                                            delete_dialog_target.set(None);
-                                                                        }
-                                                                    }
-                                                                    delete_busy.set(false);
-                                                                });
-                                                            }
-                                                        }
-                                                    >
-                                                        {if is_deleting { "Deleting..." } else { "Force Delete Attempt" }}
-                                                    </button>
                                                 </div>
                                             </div>
                                         }.into_any()
@@ -873,7 +990,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                             <div class="space-y-4">
                                                 <div class="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-800 dark:text-emerald-300">
                                                     <p class="text-xs leading-relaxed">
-                                                        "No dependencies found. This symbol is not referenced by any layout templates or page documents and can be safely deleted."
+                                                        "No dependencies found in this check. The server checks again before deleting."
                                                     </p>
                                                 </div>
 
@@ -893,33 +1010,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         type="button"
                                                         class="rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
                                                         disabled=is_deleting
-                                                        on:click={
-                                                            let id = sym_id_for_delete.clone();
-                                                            let tok = token;
-                                                            let ten = tenant;
-                                                            let loc = selected_locale;
-                                                            move |_| {
-                                                                delete_busy.set(true);
-                                                                let sym = id.clone();
-                                                                let t = tok.get_untracked();
-                                                                let tn = ten.get_untracked();
-                                                                let l = loc.get_untracked();
-                                                                spawn_local(async move {
-                                                                    match transport::delete_site_symbol(t, tn, sym.clone(), l).await {
-                                                                        Ok(_) => {
-                                                                            feedback.set(Some((false, format!("Symbol `{sym}` deleted successfully"))));
-                                                                            delete_dialog_target.set(None);
-                                                                            refresh_generation.update(|g| *g = g.wrapping_add(1));
-                                                                        }
-                                                                        Err(err) => {
-                                                                            feedback.set(Some((true, format!("Failed to delete symbol: {err}"))));
-                                                                            delete_dialog_target.set(None);
-                                                                        }
-                                                                    }
-                                                                    delete_busy.set(false);
-                                                                });
-                                                            }
-                                                        }
+                                                        on:click=move |_| confirm_symbol_deletion(request_id)
                                                     >
                                                         {if is_deleting { "Deleting..." } else { "Confirm Delete" }}
                                                     </button>
@@ -927,8 +1018,23 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                             </div>
                                         }.into_any()
                                     }
+                                } else if let Some(Err(error)) = usage {
+                                    view! {
+                                        <div class="space-y-3">
+                                            <p role="alert" class="text-sm text-destructive">
+                                                {format!("Could not verify symbol references: {error}")}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                class="rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted"
+                                                on:click=move |_| check_symbol_deletion(retry_id.clone())
+                                            >
+                                                "Retry"
+                                            </button>
+                                        </div>
+                                    }.into_any()
                                 } else {
-                                    view! { <div /> }.into_any()
+                                    ().into_any()
                                 }}
                             </div>
                         </div>
@@ -936,5 +1042,43 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 })
             }}
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirm_requires_a_successful_unused_lookup_in_the_same_request_and_scope() {
+        let scope = SymbolDeleteScope {
+            token: Some("session".into()),
+            tenant: Some("tenant".into()),
+            locale: "ru".into(),
+        };
+        let mut dialog = SymbolDeleteDialog {
+            request_id: 7,
+            symbol_id: "site-header".into(),
+            scope: scope.clone(),
+            usage: None,
+        };
+        assert!(!dialog.can_confirm(7, &scope));
+        dialog.usage = Some(Err("network error".into()));
+        assert!(!dialog.can_confirm(7, &scope));
+
+        let mut usage = core::compute_symbol_usage("site-header", &[], vec!["page".into()]);
+        dialog.usage = Some(Ok(usage.clone()));
+        assert!(!dialog.can_confirm(7, &scope));
+        usage.dependent_page_ids.clear();
+        dialog.usage = Some(Ok(usage));
+        assert!(dialog.can_confirm(7, &scope));
+        assert!(!dialog.can_confirm(8, &scope));
+        assert!(!dialog.can_confirm(
+            7,
+            &SymbolDeleteScope {
+                locale: "en".into(),
+                ..scope
+            }
+        ));
     }
 }

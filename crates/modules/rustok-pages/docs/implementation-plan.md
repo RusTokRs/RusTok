@@ -57,6 +57,15 @@ Fly remains the only visual document and command authority. Pages owns page iden
 
 ## Current state
 
+### Scheduled publish claim and completion
+
+Due discovery is advisory; schedule, cancel, claim, failure and reaping share the
+page write lock. The exact claim is rechecked by reviewed publish, and job completion
+commits with the publish receipt. SQLite regressions cover postponement after due
+discovery, malformed stored commands, rollback on completion failure and tenant
+isolation in the host worker. They are
+authored but unrun; independent-connection PostgreSQL verification is still open.
+
 ### Document receipts and SQLite write admission: source-ready
 
 - Direct document save and revision restore both persist actor-scoped operation receipts in the same transaction as the document mutation and revision journal.

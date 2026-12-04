@@ -41,7 +41,7 @@ Add **scheduled page publishing** as a Pages-owned job queue around the existing
    silently published.
 4. One pending schedule per page: a partial unique index on `(tenant_id, page_id)` where
    `state = 'scheduled'`. Rescheduling rewrites the pending row's `publish_at` and
-   command; job rows are never deleted, so scheduling history is append-only.
+   command and scheduler attribution; terminal job rows are retained.
 
 ## Sources of truth and ownership
 
@@ -86,15 +86,18 @@ append-only, backfill `mode: none`):
   `publish_operation_id uuid`, `created_by uuid`, `created_at`, `updated_at`.
 - Partial unique index `uq_page_publish_jobs_active (tenant_id, page_id) where state = 'scheduled'`.
 
-Concurrency: the sweep claims a due job with an optimistic state transition
-(`scheduled -> executing` guarded by `state = 'scheduled'`), so concurrent sweeps cannot
-execute the same job twice on any backend. Each job execution opens one transaction
-inside `publish_reviewed`; job bookkeeping updates are separate statements.
+Concurrency: the due query is only a candidate list. Schedule, cancel, claim, failure
+and reaping serialize on the owning page row (SQLite reserves the writer before reading).
+The claim re-reads the current command and deadline under that lock. The reviewed
+publish transaction rechecks the exact claim and commits the published job state
+together with the page, artifact bindings and publish receipt. A worker from an older
+claim cannot publish or overwrite the result of a newer claim. A malformed stored
+command fails its own job and does not abort the rest of the sweep.
 
 ## Context dimensions
 
-- Tenant: all job rows are tenant-scoped; the sweep processes due jobs across tenants and
-  passes each row's tenant to `publish_reviewed`.
+- Tenant: the host work adapter claims, reaps and executes only its envelope tenant.
+  The standalone owner sweep spans tenants and passes each row's tenant to reviewed publish.
 - Locale: the stored command carries the full per-locale body revision set; scheduling is
   page-granular.
 - Actor: `created_by` records the scheduling user; execution is `SecurityContext::system()`.
@@ -154,6 +157,9 @@ behavior from cutover; immediate publishing is unchanged.
   expired leases return to `scheduled` with the `PAGE_PUBLISH_JOB_LEASE_EXPIRED` marker;
   live leases and exhausted-attempt/NULL-lease/superseded cases each land in their
   documented state; `PagePublishScheduler::metrics()` counts sweeps and recoveries.
+  Added regressions for a schedule postponed after discovery, malformed stored commands,
+  rollback when the scheduled completion write fails, and tenant-scoped host execution.
+  These additions are unrun.
 - Toolchain-less static gates (rustfmt, tree-sitter syntax, module resolution,
   `verify:adrs`, migration backfill self-test) must pass in the authoring environment;
   `cargo test`/`clippy` remain CI authority (no Rust toolchain in the environment).
