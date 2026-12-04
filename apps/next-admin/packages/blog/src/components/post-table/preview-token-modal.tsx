@@ -1,7 +1,7 @@
 'use client';
 
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { Modal } from '@/shared/ui/shadcn/modal';
@@ -82,19 +82,39 @@ export function PreviewTokenModal({
   const [ttlHours, setTtlHours] = useState<string>('168');
   const [loading, setLoading] = useState(false);
   const [token, setToken] = useState<BlogPreviewToken | null>(null);
+  const requestGeneration = useRef(0);
+  const activeRequestGeneration = useRef<number | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      return;
-    }
-    // Drop the secret from component state as soon as the dialog closes; it
-    // cannot be fetched again from the backend.
+  const clearPendingPreview = () => {
+    requestGeneration.current += 1;
+    activeRequestGeneration.current = null;
     setToken(null);
     setTtlHours('168');
+    setLoading(false);
+  };
+
+  const handleClose = () => {
+    clearPendingPreview();
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      // Invalidate an in-flight mint as well as clearing an already-issued
+      // secret. A late response must never repopulate a closed dialog.
+      clearPendingPreview();
+    }
   }, [isOpen]);
 
+  useEffect(() => () => {
+    requestGeneration.current += 1;
+    activeRequestGeneration.current = null;
+  }, []);
+
   const onGenerate = async () => {
-    if (loading) return;
+    if (activeRequestGeneration.current !== null) return;
+    const generation = ++requestGeneration.current;
+    activeRequestGeneration.current = generation;
     setLoading(true);
     try {
       const hours = Number.parseInt(ttlHours, 10);
@@ -102,11 +122,16 @@ export function PreviewTokenModal({
         { postId, ttlHours: Number.isFinite(hours) ? hours : undefined },
         opts
       );
-      setToken(minted);
+      if (requestGeneration.current === generation) setToken(minted);
     } catch {
-      toast.error(t('preview.mintError'));
+      if (requestGeneration.current === generation) {
+        toast.error(t('preview.mintError'));
+      }
     } finally {
-      setLoading(false);
+      if (activeRequestGeneration.current === generation) {
+        activeRequestGeneration.current = null;
+      }
+      if (requestGeneration.current === generation) setLoading(false);
     }
   };
 
@@ -128,7 +153,7 @@ export function PreviewTokenModal({
         token ? t('preview.descriptionReady') : t('preview.description')
       }
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
     >
       {!token ? (
         <div className='space-y-4 pt-2'>
@@ -156,7 +181,7 @@ export function PreviewTokenModal({
             </Select>
           </div>
           <div className='flex items-center justify-end space-x-2 pt-2'>
-            <Button disabled={loading} variant='outline' onClick={onClose}>
+            <Button disabled={loading} variant='outline' onClick={handleClose}>
               {t('categories.cancel')}
             </Button>
             <Button disabled={loading} onClick={onGenerate}>
@@ -218,7 +243,7 @@ export function PreviewTokenModal({
             {t('preview.expires', { at: expiresLabel ?? '' })}
           </p>
           <div className='flex items-center justify-end'>
-            <Button variant='outline' onClick={onClose}>
+            <Button variant='outline' onClick={handleClose}>
               {t('preview.done')}
             </Button>
           </div>
