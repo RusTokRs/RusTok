@@ -15,7 +15,7 @@ use rustok_comments::{
     UpdateCommentInput as ApiUpdateCommentInput,
 };
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
-use std::sync::Arc;
+use std::{future::Future, sync::Arc, time::Duration};
 
 use crate::BlogPostStatus;
 use crate::domain::comment_policy::{
@@ -218,9 +218,11 @@ impl CommentService {
         public_channel_slug: Option<&str>,
     ) -> BlogResult<CommentResponse> {
         enforce_scope(&security, Resource::Comments, Action::Read)?;
-        let record = self
-            .require_comments_thread_port()?
-            .get_comment(
+        let timeout = self.comments_port_timeout(tenant_id).await;
+        let record = call_comments_port(
+            tenant_id,
+            timeout,
+            self.require_comments_thread_port()?.get_comment(
                 // The Comments owner deliberately restricts direct reads of
                 // someone else's entry. Blog loads with system authority,
                 // then applies its own author/moderator/approved-post policy
@@ -230,13 +232,13 @@ impl CommentService {
                     &SecurityContext::system(),
                     locale,
                     comment_id,
-                    self.comments_port_timeout(tenant_id).await,
+                    timeout,
                 )?,
                 comment_id,
                 fallback_locale.map(str::to_owned),
-            )
-            .await
-            .map_err(comments_port_error_to_blog_error)?;
+            ),
+        )
+        .await?;
         let post_id = Self::ensure_blog_target(&record)?;
         self.ensure_post_exists(tenant_id, post_id).await?;
         match comment_detail_read_policy(&security, record.author_id, record.status) {
@@ -321,40 +323,47 @@ impl CommentService {
             per_page,
         };
 
+        let timeout = self.comments_port_timeout(tenant_id).await;
         let result = if !owner_read {
-            self.require_comments_thread_port()?
-                .list_public_comments_for_target(
+            call_comments_port(
+                tenant_id,
+                timeout,
+                self.require_comments_thread_port()?.list_public_comments_for_target(
                     comments_public_read_port_context(
                         tenant_id,
                         locale.as_str(),
                         post_id,
-                        self.comments_port_timeout(tenant_id).await,
+                        timeout,
                     ),
                     TARGET_TYPE_BLOG_POST.to_string(),
                     post_id,
                     domain_filter,
                     fallback_locale.map(str::to_owned),
-                )
-                .await
+                ),
+            )
+            .await?
         } else {
-            self.require_comments_thread_port()?
-                .list_comments_for_target(
+            call_comments_port(
+                tenant_id,
+                timeout,
+                self.require_comments_thread_port()?.list_comments_for_target(
                     comments_read_port_context(
                         tenant_id,
                         &security,
                         locale.as_str(),
                         post_id,
-                        self.comments_port_timeout(tenant_id).await,
+                        timeout,
                     )?,
                     TARGET_TYPE_BLOG_POST.to_string(),
                     post_id,
                     domain_filter,
                     fallback_locale.map(str::to_owned),
-                )
-                .await
+                ),
+            )
+            .await?
         };
 
-        let (items, total) = result.map_err(comments_port_error_to_blog_error)?;
+        let (items, total) = result;
         if !owner_read {
             // A post can be unpublished, moved to another channel or have its
             // comments disabled while the Comments owner request is in flight.
@@ -677,6 +686,28 @@ fn comments_port_context(
     Ok(context)
 }
 
+/// Enforces the Comments call budget at the consumer boundary. PortContext::deadline_ms is metadata; in-process providers must not be assumed to cancel themselves.
+async fn call_comments_port<T, F>(
+    tenant_id: Uuid,
+    timeout: Duration,
+    operation: F,
+) -> BlogResult<T>
+where
+    F: Future<Output = Result<T, PortError>>,
+{
+    match tokio::time::timeout(timeout, operation).await {
+        Ok(result) => result.map_err(comments_port_error_to_blog_error),
+        Err(_) => {
+            tracing::warn!(
+                tenant_id = %tenant_id,
+                timeout_ms = timeout.as_millis(),
+                "Blog Comments provider call timed out"
+            );
+            Err(BlogError::CommentsTimeout)
+        }
+    }
+}
+
 fn comments_port_error_to_blog_error(error: PortError) -> BlogError {
     let kind = match error.kind {
         PortErrorKind::Validation => rustok_core::error::ErrorKind::Validation,
@@ -789,5 +820,42 @@ mod comment_access_tests {
             .await
             .expect_err("owner-only comment create needs moderation authority");
         assert!(matches!(error, BlogError::Forbidden(_)));
+    }
+}
+
+
+#[cfg(test)]
+mod comments_port_timeout_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct DropSignal(Arc<AtomicBool>);
+
+    impl Drop for DropSignal {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn caller_deadline_cancels_a_stalled_comments_provider() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let future = {
+            let dropped = dropped.clone();
+            async move {
+                let _signal = DropSignal(dropped);
+                std::future::pending::<Result<(), PortError>>().await
+            }
+        };
+
+        let error = call_comments_port(Uuid::new_v4(), Duration::from_millis(1), future)
+            .await
+            .expect_err("a stalled Comments provider must time out at the Blog boundary");
+
+        assert!(matches!(&error, BlogError::CommentsTimeout));
+        assert!(dropped.load(Ordering::SeqCst), "timeout drops the in-flight provider future");
+        let public = crate::error::BlogPublicError::from(error);
+        assert_eq!(public.status, 504);
+        assert_eq!(public.code, "COMMENTS_PROVIDER_TIMEOUT");
     }
 }
