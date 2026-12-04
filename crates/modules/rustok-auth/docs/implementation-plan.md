@@ -392,7 +392,9 @@ exclusive grace under lock; recovery inserts only a fresh access row.
 The canonical CORS allowlist already admits the proof header; HTTP edge
 redaction now explicitly covers it for direct and OAuth refresh. Source
 regressions cover a superseded successor and delayed admission beyond grace.
-Client integration and cross-replica fault-injection evidence remain open.
+The external integration guide now documents key generation, exact-request retry
+and secret handling; SDK adoption and cross-replica fault-injection evidence remain
+open.
 Root resolution now rejects unconsumed roots, mismatched consent epochs,
 widened descendant scopes and future timestamps. The app/subject-locked
 rotation refuses a family with multiple live refresh branches. Focused
