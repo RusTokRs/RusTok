@@ -423,8 +423,11 @@ The storefront package also exposes an authenticated Blog-bound public comment
 composer. Its native and GraphQL write adapters preserve the current tenant,
 require `comments:create`, require an enabled Blog channel, and delegate the
 write through `CommentService::create_public_comment` and the Comments owner
-port. The `hide_comment_form` degraded mode remains planned; it is not runtime-
-verified evidence.
+port. The `hide_comment_form` degraded mode is source-verified: unavailable and
+timeout states preserve the article and explicit availability message while
+hiding the composer. Both storefront transports also suppress cached comment
+items (`cachedSnapshot=false`, empty `items`, and `total=0`) when Comments is
+unavailable or times out. Runtime/browser execution remains pending.
 
 ## Verification
 
