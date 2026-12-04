@@ -607,6 +607,28 @@ Find candidates with `rg -n 'retention|compact|cleanup' crates/modules -g '*.rs'
 and inspect whether eligibility is applied before the batch limit. See the
 [Blog retention regression](../../crates/modules/rustok-blog/src/services/scheduler/retention.rs).
 
+### P-PROJECTION-COUNTER-SETTLEMENT — refuse invalid derived effects
+
+Category: persistence and event projection. Dimensions: bounds, side-effect
+completeness and identity. Blog comment projection used saturating arithmetic,
+which could acknowledge an event even when its counter effect could not be
+represented. The global receipt key was also inserted with a conflict-ignore
+policy after the counter update, although different post locks do not
+serialize collisions on that key.
+
+Validate the counter transition with checked arithmetic and reject a negative
+result. Check a retained receipt's scope before treating it as a replay, and
+use a strict insert in the same transaction as the counter and outbox effects.
+A conflicting insert must abort the transaction.
+
+```rust
+let next = count.checked_add(delta).filter(|value| *value >= 0)
+    .ok_or_else(|| Error::Internal("Projection count out of range".into()))?;
+```
+
+Detect with `rg -n 'saturating_add|do_nothing' crates/modules -g '*projection*.rs'`.
+[Blog handler and regressions](../../crates/modules/rustok-blog/src/services/comment_projection.rs).
+
 ### P-DUPLICATE-LEDGER-INSERT — share the operation reservation
 
 Persistence owns the effect of reserving the idempotency key. Copying the

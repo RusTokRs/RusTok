@@ -51,10 +51,42 @@ thread ordering, reactions and actual Fluent plural rules. The scoped checks
 for the admin and storefront boundaries and the Next.js GraphQL documents
 also passed. Mounted client evidence remains part of the gates below.
 
+### Comment projection causal ordering
+
+The 2026-12-04 source review confirmed two unresolved causal-ordering defects.
+The current event envelope uses a random ULID suffix, so event ID order is not
+a strict per-comment commit order. In addition, CommentUpdated carries no
+visibility state: receiving an edit before an earlier approval can advance the
+shared frontier and drop the approval permanently. Retention and public
+snapshot invalidation depend on the same ledger. A timestamp or sorting by
+delivery time cannot establish owner causality.
+
+The local transaction hardening rejects retained event IDs reused for a different
+tenant/post/comment, uses a strict delivery insert so concurrent collisions roll
+back counter effects, and refuses negative or overflowing counter transitions.
+Regression tests are authored, not executed.
+
+Required next cross-owner implementation:
+
+1. Establish a durable monotonic per-comment revision in Comments, allocated
+   under its mutation lock, and publish authoritative visibility/deletion state
+   for every mutation including body edits. Align the event schema, registry,
+   producers, consumers and fixtures through the owning contract and ADR.
+2. Persist the owner revision in Blog and use it for the causal frontier;
+   keep the Blog post projection revision separate for cache invalidation.
+   Preserve both frontiers during retention and reject conflicting identities.
+3. Reconcile existing projected counts from authoritative Comments state;
+   historical body-only ledger entries cannot reconstruct missing visibility
+   transitions. Do not silently reinterpret historical event IDs as revisions.
+4. Verify all permutations of create/approve/edit/spam/delete, same-millisecond
+   events, clock skew, duplicates, concurrent cross-post collisions, restart,
+   retention, cache invalidation and outbox rollback on PostgreSQL.
+
 ### Remaining acceptance gates
 
 | Priority | Boundary and current evidence | Required result before complete reference acceptance |
 | --- | --- | --- |
+| P0 | Comment projection relies on ULID ordering and body-only events can suppress earlier moderation state | Complete the [causal-ordering cutover](#comment-projection-causal-ordering), reconcile existing counts and execute the PostgreSQL regressions. |
 | P1 | Blog-owned catalog/validation/preview services, REST/GraphQL/native adapters and host preview/property bindings are implemented in source; mounted editor behavior remains unexecuted | Execute catalog, property validation and preview through the real editor. Manifest/registry adapter tests alone cannot satisfy this gate. |
 | P1 | Both editors construct typed partial updates from the loaded locale/revision snapshot; core and native HTTP acknowledgement tests pass, including a write-only actor whose independent read is denied | Exercise fallback, stale-write, navigation and reload-failure behavior in both mounted clients. |
 | P1 | Post creation requires stable command identity. Both editors now persist the frozen command in tab storage | Verify response loss and recovery through both mounted clients, including storage failure, actor/tenant switch and a rejected detail reload after acknowledgement. |

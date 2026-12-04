@@ -8,7 +8,7 @@ use rustok_events::DomainEvent;
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
     TransactionTrait,
-    sea_query::{Expr, OnConflict},
+    sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -109,8 +109,16 @@ fn comment_projection_change(event: &DomainEvent) -> Option<CommentProjectionCha
     }
 }
 
-fn next_comment_count(comment_count: i32, delta: i32) -> i32 {
-    comment_count.saturating_add(delta).max(0)
+fn next_comment_count(comment_count: i32, delta: i32) -> Result<i32, Error> {
+    if comment_count < 0 {
+        return Err(Error::Internal(
+            "Blog comment projection encountered a negative stored count".into(),
+        ));
+    }
+    comment_count
+        .checked_add(delta)
+        .filter(|count| *count >= 0)
+        .ok_or_else(|| Error::Internal("Blog comment projection count is out of range".into()))
 }
 
 /// Projects Comments lifecycle events into Blog-owned reply-count state.
@@ -167,9 +175,27 @@ impl BlogCommentProjectionHandler {
             return Ok(());
         };
 
-        // Event IDs are ULIDs encoded as UUIDs by EventEnvelope::new(), so UUID ordering
-        // preserves event creation order. The Blog projection only needs that ordering
-        // per comment, not globally: independent comments may legitimately interleave.
+        // A retained delivery ID is global, not scoped to the current post lock.
+        // Never acknowledge a different tenant/post/comment as the same delivery.
+        if let Some(delivery) = blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
+            .one(&txn)
+            .await?
+        {
+            if delivery.tenant_id != envelope.tenant_id
+                || delivery.post_id != change.post_id
+                || delivery.comment_id != change.comment_id
+            {
+                return Err(Error::Internal(
+                    "Blog comment projection event identity belongs to another scope".into(),
+                ));
+            }
+            txn.commit().await?;
+            return Ok(());
+        }
+
+        // ULID order is currently the persisted replay frontier, not a proven
+        // producer-side causal sequence. The Comments owner revision cutover
+        // is tracked in the Blog implementation plan.
         let latest = blog_comment_projection_delivery::Entity::find()
             .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
             .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
@@ -208,7 +234,7 @@ impl BlogCommentProjectionHandler {
         let latest_delta = latest.as_ref().map(|delivery| delivery.delta);
         let (applied_delta, counted) = projection_applied_delta(latest_delta, change.counted);
 
-        let next_comment_count = next_comment_count(post.comment_count, applied_delta);
+        let next_comment_count = next_comment_count(post.comment_count, applied_delta)?;
         let post_updated = if applied_delta == 0 {
             false
         } else {
@@ -232,9 +258,9 @@ impl BlogCommentProjectionHandler {
             )));
         }
 
-        // Persist the newest per-comment lifecycle state and monotonic post cursor only after the
-        // derived counter has succeeded. The same post row lock serializes competing comment events
-        // for this post; duplicate delivery remains protected by the event-id primary key.
+        // Persist the delivery in the same transaction as the counter. A
+        // concurrent collision across different post locks must fail the
+        // insert and roll back every effect, not be treated as successful.
         blog_comment_projection_delivery::Entity::insert(
             blog_comment_projection_delivery::ActiveModel {
                 event_id: Set(envelope.id),
@@ -251,11 +277,6 @@ impl BlogCommentProjectionHandler {
                 delta: Set(i32::from(counted)),
                 processed_at: Set(Utc::now().into()),
             },
-        )
-        .on_conflict(
-            OnConflict::column(blog_comment_projection_delivery::Column::EventId)
-                .do_nothing()
-                .to_owned(),
         )
         .exec(&txn)
         .await?;
@@ -428,10 +449,122 @@ mod tests {
         assert_eq!(projection_applied_delta(None, None), (0, false));
     }
 
+    #[tokio::test]
+    async fn retained_event_identity_cannot_be_reused_for_another_post() {
+        use crate::tests::hardening::{
+            create_draft_post, outbox_event_count, setup_hardening_schema,
+        };
+
+        let (db, bus) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let first = create_draft_post(&db, &bus, tenant_id, "projection-first").await;
+        let second = create_draft_post(&db, &bus, other_tenant, "projection-second").await;
+        let comment_id = Uuid::new_v4();
+        let actor_id = Uuid::new_v4();
+        let approval = |post_id| DomainEvent::CommentStatusChanged {
+            comment_id,
+            target_type: BLOG_POST_TARGET_TYPE.to_string(),
+            target_id: post_id,
+            author_id: actor_id,
+            old_status: "pending".into(),
+            new_status: "approved".into(),
+        };
+        let original = EventEnvelope::new(tenant_id, Some(actor_id), approval(first));
+        let before = outbox_event_count(&db, "index.reindex_requested").await;
+        let handler = BlogCommentProjectionHandler::new(db.clone(), bus);
+        handler.handle(&original).await.expect("first delivery");
+        handler.handle(&original).await.expect("exact replay");
+
+        let mut collision = original.clone();
+        collision.tenant_id = other_tenant;
+        collision.event = approval(second);
+        assert!(handler.handle(&collision).await.is_err());
+
+        let first = blog_post::Entity::find_by_id(first)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("first post");
+        let second = blog_post::Entity::find_by_id(second)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("second post");
+        assert_eq!(first.comment_count, 1);
+        assert_eq!(second.comment_count, 0);
+        let receipt = blog_comment_projection_delivery::Entity::find_by_id(original.id)
+            .one(&db)
+            .await
+            .expect("receipt read")
+            .expect("original receipt");
+        assert_eq!(receipt.tenant_id, tenant_id);
+        assert_eq!(receipt.post_id, first.id);
+        assert_eq!(receipt.projection_revision, 1);
+        assert_eq!(
+            outbox_event_count(&db, "index.reindex_requested").await,
+            before + 1
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_counter_rolls_back_without_acknowledging_delivery() {
+        use crate::tests::hardening::{
+            create_draft_post, outbox_event_count, setup_hardening_schema,
+        };
+
+        let (db, bus) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        let post_id = create_draft_post(&db, &bus, tenant_id, "projection-overflow").await;
+        blog_post::Entity::update_many()
+            .col_expr(blog_post::Column::CommentCount, Expr::value(i32::MAX))
+            .filter(blog_post::Column::Id.eq(post_id))
+            .exec(&db)
+            .await
+            .expect("counter fixture");
+
+        let actor_id = Uuid::new_v4();
+        let event = EventEnvelope::new(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::CommentStatusChanged {
+                comment_id: Uuid::new_v4(),
+                target_type: BLOG_POST_TARGET_TYPE.to_string(),
+                target_id: post_id,
+                author_id: actor_id,
+                old_status: "pending".into(),
+                new_status: "approved".into(),
+            },
+        );
+        let before = outbox_event_count(&db, "index.reindex_requested").await;
+        let handler = BlogCommentProjectionHandler::new(db.clone(), bus);
+        assert!(handler.handle(&event).await.is_err());
+        assert!(
+            blog_comment_projection_delivery::Entity::find_by_id(event.id)
+                .one(&db)
+                .await
+                .expect("receipt lookup")
+                .is_none()
+        );
+        let post = blog_post::Entity::find_by_id(post_id)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("post");
+        assert_eq!(post.comment_count, i32::MAX);
+        assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, before);
+    }
+
     #[test]
     fn counter_transition_is_non_negative_and_does_not_touch_business_revision() {
-        assert_eq!(next_comment_count(4, 1), 5);
-        assert_eq!(next_comment_count(0, -1), 0);
-        assert_eq!(next_comment_count(i32::MAX, 1), i32::MAX);
+        assert_eq!(next_comment_count(4, 1).expect("valid count"), 5);
+        assert_eq!(next_comment_count(1, -1).expect("valid decrement"), 0);
+        assert_eq!(
+            next_comment_count(i32::MAX, 0).expect("unchanged count"),
+            i32::MAX
+        );
+        assert!(next_comment_count(0, -1).is_err());
+        assert!(next_comment_count(i32::MAX, 1).is_err());
+        assert!(next_comment_count(-1, 1).is_err());
     }
 }

@@ -493,6 +493,15 @@ extraction.
 
 The following limitations are tracked in the module backlog:
 
+- Comment projection causal ordering is not complete. Event IDs are ULIDs,
+  not durable Comments-owned revisions; events within the same millisecond or
+  across skewed clocks can be inverted. A body-only update can also advance
+  the replay frontier ahead of an undelivered moderation event, losing its
+  counted state. The [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
+  tracks the required cross-owner cutover and reconciliation of existing counts.
+  Retained delivery identities are scope-checked and invalid counter arithmetic
+  fails the transaction rather than acknowledging corrupted state.
+
 - No server-side text search or facets for the post list.
 - The rich-text body has no inline images, tables, or embeds.
 - Readers cannot edit, delete, or report comments, and comments send no
