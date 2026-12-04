@@ -1322,12 +1322,13 @@ unavailable.
 Redis uses millisecond TTLs, and memory/Redis reset headers round up to whole
 seconds so clients are not instructed to retry before the window actually ends.
 
-Database pool settings are validated before connecting: an omitted
-`max_connections` uses the pool default of 10, explicit values may not exceed
-1,024, and `min_connections` may not exceed the effective maximum. Database
-`connect_timeout` is capped at 300,000 ms and `idle_timeout` at 86,400,000 ms.
-Out-of-range values fail startup instead of creating unbounded pool limits or
-timeouts.
+The host validates and builds the database pool options before connecting. An
+omitted or zero `max_connections` uses 10 for PostgreSQL and 1 for SQLite, based
+on the resolved database URI. Explicit values may not exceed 1,024, and
+`min_connections` may not exceed the same effective maximum applied to the
+pool. Database `connect_timeout` is capped at 300,000 ms and `idle_timeout` at
+86,400,000 ms. Zero disables the idle timeout, not the separate connection
+lifetime limit. Out-of-range values fail startup.
 
 OAuth browser-consent forms preserve absent optional `scope` and `state` values
 across GET-to-POST submission. The HMAC also binds the effective scope set

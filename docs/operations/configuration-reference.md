@@ -57,7 +57,7 @@ The executable has no separate `server.host` or `RUSTOK_BASE_URL` setting. The p
 | :--- | :--- | :--- | :--- |
 | `database.uri` | `DATABASE_URL` | `postgres://rustok:rustok@localhost:5432/rustok_dev` | Connection string for PostgreSQL or SQLite (`sqlite://rustok.db?mode=rwc`). Production rejects placeholder credentials, reserved example domains, local/unspecified hosts, and SQLite. |
 | `database.min_connections` | `DATABASE_MIN_CONNECTIONS` | `5` | Minimum idle connections retained in the pool. |
-| `database.max_connections` | `DATABASE_MAX_CONNECTIONS` | `30` | Maximum concurrent connections allowed by SeaORM pool. |
+| `database.max_connections` | `DATABASE_MAX_CONNECTIONS` | `30` | Maximum concurrent pooled connections. Omitted or zero uses 10 for PostgreSQL and 1 for SQLite; explicit values are capped at 1024. |
 | `database.connect_timeout` | `DATABASE_CONNECT_TIMEOUT` | `10000` | Connection/acquisition timeout in milliseconds; positive values are honored up to 300000 ms, while zero selects the 10-second default. |
 | `database.idle_timeout` | `DATABASE_IDLE_TIMEOUT` | `300000` | Connection idle timeout in milliseconds; zero disables the idle timeout and positive values are honored up to 86400000 ms. |
 | `database.enable_logging` | `DATABASE_ENABLE_LOGGING` | `true` | When `true`, logs SQL queries at DEBUG/TRACE level. Accepts `true/false`, `1/0`, `yes/no`, or `on/off`; production startup rejects `true`. |
