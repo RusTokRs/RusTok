@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_query_map};
-use rustok_auth_ui::ui::leptos::hooks::use_auth;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
@@ -26,10 +26,7 @@ where
     let navigate = use_navigate();
     let query = use_query_map();
     let initial_user = auth.user().get_untracked();
-    let initial_session = auth.session().get_untracked();
-    let initial_tenant = initial_session
-        .map(|session| session.tenant)
-        .unwrap_or_default();
+    let initial_tenant = use_tenant().get().unwrap_or_default();
     let initial_email = initial_user.map(|user| user.email).unwrap_or_default();
     let initial_token = query.get_untracked().get("token").unwrap_or_default();
 
