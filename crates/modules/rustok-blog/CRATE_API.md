@@ -394,6 +394,15 @@ Blog consumes Comments through `CommentsThreadPort` and typed `PortContext` /
 `CreateCommentInput.command_id` is the stable logical command identity and must
 be reused by callers across retries so provider idempotency remains stable.
 
+Request-path CommentService calls use the tenant's `comments_port_timeout_ms`
+budget (default 2 seconds, capped at 60 seconds); the event projection uses a
+fixed 2-second budget. Blog enforces both at the consumer boundary because
+`PortContext.deadline_ms` is metadata and does not guarantee cancellation by
+an in-process provider. A caller-side timeout returns HTTP 504
+(`COMMENTS_PROVIDER_TIMEOUT`). A timed-out write may already have committed
+in Comments, so clients must retry with the original command identity rather
+than allocating a new one.
+
 Comment reads and mutations that start from a Comments record revalidate the canonical Blog post in the same Blog service boundary. A stale Comments thread left briefly by asynchronous target-deletion processing is therefore not treated as a valid Blog surface.
 Comment creation also revalidates the canonical post after the external Comments write; if terminal deletion won the race, Blog compensates the created comment with a fresh idempotent delete command and returns post-not-found. The terminal `TargetDeleted` event remains the durable cleanup backstop.
 
