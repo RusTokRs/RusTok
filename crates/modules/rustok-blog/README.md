@@ -165,8 +165,10 @@ list reads return an empty result; tag reads use only Blog-owned usage
 projections and expose fallback labels as display-only. Category and Tag
 create/update/delete/move/reorder/attach operations fail with
 `TAXONOMY_PROVIDER_UNAVAILABLE` (503) until a real provider is attached.
-A standalone Blog with a working Category and Tag lifecycle still needs a real
-provider and a separate storage cutover for its tag foreign keys.
+Category deletion additionally requires a real cleanup port; a missing cleanup
+capability returns `BLOG_CATEGORY_CLEANUP_UNAVAILABLE` (503). A standalone Blog
+with a working Category and Tag lifecycle still needs a real provider and a
+separate storage cutover for its tag foreign keys.
 
 Do not reintroduce a second `blog/category` Translation provider or direct
 localized Blog Category storage. Translation-control-plane work for Category
