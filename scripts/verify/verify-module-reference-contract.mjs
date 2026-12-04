@@ -501,9 +501,9 @@ requireAll("scripts/verify/verify-blog-comments-event-projection.mjs", [
   "authoritative_comment_count",
   "const MAX_PROJECTION_ATTEMPTS: usize = 5",
   "current_revision != observed_revision",
-  "out_of_order_invalidation_convergence",
-  "stale_owner_read_retry",
-  "persisted_count_reconciliation",
+  "out_of_order_events_converge_to_authoritative_owner_state",
+  "stale_owner_read_retries_after_a_newer_projection_commits",
+  "one_time_persisted_comment_count_reconciliation_pending",
 ]);
 
 requireAll("scripts/verify/verify-blog-comments-event-projection.test.mjs", [
