@@ -70,16 +70,7 @@ fn cookie_session_is_same_origin(endpoint: &reqwest::Url, page_origin: &str) -> 
     endpoint.origin().ascii_serialization() == page_origin
 }
 
-fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
-    if !matches!(
-        path,
-        "/api/auth/session/login"
-            | "/api/auth/session/register"
-            | "/api/auth/session/refresh"
-            | "/api/auth/session/logout"
-    ) {
-        return Err(AuthError::Network);
-    }
+fn checked_auth_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
     let endpoint = reqwest::Url::parse(&format!("{}{path}", api_url.trim_end_matches('/')))
         .map_err(|_| AuthError::Network)?;
     if !matches!(endpoint.scheme(), "http" | "https")
@@ -93,8 +84,7 @@ fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, Au
     }
     #[cfg(target_arch = "wasm32")]
     {
-        // Fetch sends same-origin cookies by default. A cross-origin logout could otherwise
-        // return "ok" for an absent cookie while the real session remains live.
+        // Direct browser auth endpoints must stay on the page origin.
         let page_origin = web_sys::window()
             .and_then(|window| window.location().origin().ok())
             .ok_or(AuthError::Network)?;
@@ -103,6 +93,31 @@ fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, Au
         }
     }
     Ok(endpoint)
+}
+
+fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
+    if !matches!(
+        path,
+        "/api/auth/session/login"
+            | "/api/auth/session/register"
+            | "/api/auth/session/refresh"
+            | "/api/auth/session/logout"
+    ) {
+        return Err(AuthError::Network);
+    }
+    checked_auth_endpoint(api_url, path)
+}
+
+fn public_auth_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
+    if !matches!(
+        path,
+        "/api/auth/reset/confirm"
+            | "/api/auth/verify/request"
+            | "/api/auth/verify/confirm"
+    ) {
+        return Err(AuthError::Network);
+    }
+    checked_auth_endpoint(api_url, path)
 }
 
 // Native reqwest follows redirects by default, including credential-bearing
@@ -345,6 +360,55 @@ pub(super) async fn accept_invite_direct(
     Ok(payload.email)
 }
 
+async fn post_public_auth<T: serde::de::DeserializeOwned>(
+    path: &str,
+    tenant: &str,
+    body: serde_json::Value,
+) -> Result<T, AuthError> {
+    let endpoint = public_auth_endpoint(&get_api_url(), path)?;
+    request_session(endpoint, tenant, Some(body), false, false, None).await
+}
+
+pub(super) async fn confirm_password_reset_direct(
+    token: String,
+    password: String,
+    tenant: String,
+) -> Result<(), AuthError> {
+    let response: StatusResponse = post_public_auth(
+        "/api/auth/reset/confirm",
+        &tenant,
+        json!({ "token": token, "password": password }),
+    )
+    .await?;
+    confirmed_logout(response)
+}
+
+pub(super) async fn request_email_verification_direct(
+    email: String,
+    tenant: String,
+) -> Result<(), AuthError> {
+    let response: StatusResponse = post_public_auth(
+        "/api/auth/verify/request",
+        &tenant,
+        json!({ "email": email }),
+    )
+    .await?;
+    confirmed_logout(response)
+}
+
+pub(super) async fn confirm_email_verification_direct(
+    token: String,
+    tenant: String,
+) -> Result<(), AuthError> {
+    let response: StatusResponse = post_public_auth(
+        "/api/auth/verify/confirm",
+        &tenant,
+        json!({ "token": token }),
+    )
+    .await?;
+    confirmed_logout(response)
+}
+
 pub(super) async fn sign_out_cookie(
     tenant: String,
     expected_session_id: Option<String>,
@@ -443,6 +507,26 @@ mod tests {
             assert_eq!(endpoint.path(), format!("/prefix{path}"));
         }
         assert!(cookie_session_endpoint("https://shop.example", "/another-endpoint").is_err());
+    }
+
+    #[test]
+    fn direct_public_auth_allows_only_reset_and_verification_lifecycle_paths() {
+        for path in [
+            "/api/auth/reset/confirm",
+            "/api/auth/verify/request",
+            "/api/auth/verify/confirm",
+        ] {
+            let endpoint = public_auth_endpoint("https://shop.example/prefix/", path).unwrap();
+            assert_eq!(endpoint.path(), format!("/prefix{path}"));
+        }
+        for path in [
+            "/api/auth/reset/request",
+            "/api/auth/login",
+            "/api/auth/session/logout",
+            "/api/auth/admin",
+        ] {
+            assert!(public_auth_endpoint("https://shop.example", path).is_err());
+        }
     }
 
     #[test]
