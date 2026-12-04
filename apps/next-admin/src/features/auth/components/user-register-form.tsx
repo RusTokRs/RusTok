@@ -33,19 +33,24 @@ export default function UserRegisterForm() {
         tenantSlug: tenantSlug.trim(),
         redirect: false
       });
-      if (result?.error) {
-        toast.error(
-          'Account created but sign-in failed. Please sign in manually.'
-        );
-        router.push('/auth/sign-in');
-      } else {
-        toast.success(t('success'));
-        const session = await getSession();
-        router.push(
-          session?.user.emailVerificationRequired ? '/verify-email' : '/dashboard'
-        );
-        router.refresh();
+      if (!result || result.error || !result.ok) {
+        toast.error(t('errorFailed'));
+        return;
       }
+
+      toast.success(t('success'));
+      const session = await getSession().catch(() => null);
+      if (!session?.user?.id) {
+        toast.error(t('sessionUnavailable'));
+        router.push('/auth/sign-in');
+        router.refresh();
+        return;
+      }
+
+      router.push(
+        session.user.emailVerificationRequired ? '/verify-email' : '/dashboard'
+      );
+      router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Registration failed');
     } finally {
