@@ -142,10 +142,10 @@ impl PostService {
             && !has_translation_change
             && !has_relation_change
         {
-            // A request that changes nothing is a successful no-op: it must not
-            // advance the post version, rewrite any column, or publish a
-            // reindex event. Returning Ok keeps retried requests after a lost
-            // response from failing (idempotent command semantics, AGENTS.md §7).
+            // A version-matched empty patch is a successful no-op: it must
+            // not advance the post version, rewrite any column, or publish a
+            // reindex event. Mutating retries still use the optimistic version
+            // contract and must refetch after a lost response.
             return Ok(());
         }
 
