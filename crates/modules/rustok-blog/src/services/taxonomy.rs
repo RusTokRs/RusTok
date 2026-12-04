@@ -17,12 +17,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::entities::blog_tag_usage;
 use async_trait::async_trait;
 use rustok_core::SecurityContext;
 use sea_orm::{
     ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
 };
-use crate::entities::blog_tag_usage;
 use uuid::Uuid;
 
 use crate::error::BlogError;
@@ -656,7 +656,9 @@ mod noop_taxonomy_tests {
             .load_tags_by_ids((&db).into(), tenant_id, &[tag_id], "en", None)
             .await
             .expect("fallback reads should not depend on Taxonomy tables");
-        let snapshot = tags.get(&tag_id).expect("the local tag projection is visible");
+        let snapshot = tags
+            .get(&tag_id)
+            .expect("the local tag projection is visible");
         assert_eq!(snapshot.canonical_key, "visible-tag");
         assert_eq!(snapshot.name, "visible-tag");
         assert_eq!(snapshot.scope_type, "unavailable");
@@ -697,13 +699,7 @@ mod noop_taxonomy_tests {
                 .is_empty()
         );
         let error = port
-            .ensure_module_tags_in_tx(
-                &txn,
-                tenant_id,
-                "en",
-                &["new-tag".to_string()],
-                true,
-            )
+            .ensure_module_tags_in_tx(&txn, tenant_id, "en", &["new-tag".to_string()], true)
             .await
             .expect_err("tag writes must fail closed without the owner provider");
         assert!(matches!(error, BlogError::TaxonomyUnavailable));
@@ -724,6 +720,8 @@ mod noop_taxonomy_tests {
         assert_eq!(public.status, 503);
         assert_eq!(public.code, "TAXONOMY_PROVIDER_UNAVAILABLE");
 
-        txn.rollback().await.expect("read-only transaction should roll back");
+        txn.rollback()
+            .await
+            .expect("read-only transaction should roll back");
     }
 }
