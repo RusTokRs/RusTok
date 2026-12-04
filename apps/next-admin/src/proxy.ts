@@ -36,7 +36,7 @@ export default auth((req) => {
     }
     if (!isAuthenticated) {
       const signInUrl = new URL('/auth/sign-in', nextUrl.origin);
-      signInUrl.searchParams.set('callbackUrl', nextUrl.pathname);
+      signInUrl.searchParams.set('callbackUrl', nextUrl.pathname + nextUrl.search);
       return NextResponse.redirect(signInUrl);
     }
   }

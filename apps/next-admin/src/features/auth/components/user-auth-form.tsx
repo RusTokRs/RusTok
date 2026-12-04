@@ -1,4 +1,5 @@
 'use client';
+import { adminSignInDestination } from '@/shared/api/auth-session';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
@@ -12,13 +13,7 @@ export default function UserAuthForm() {
   const t = useTranslations('auth');
   const router = useRouter();
   const searchParams = useSearchParams();
-  const requestedCallback = searchParams.get('callbackUrl') || '/dashboard';
-  const callbackUrl =
-    requestedCallback.startsWith('/') &&
-    !requestedCallback.startsWith('//') &&
-    !requestedCallback.includes('\\')
-      ? requestedCallback
-      : '/dashboard';
+  const callbackUrl = adminSignInDestination(searchParams.get('callbackUrl'));
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

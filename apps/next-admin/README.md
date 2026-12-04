@@ -1,5 +1,9 @@
 # RusToK Next Admin
 
+When sign-in interrupts dashboard navigation, the admin host resumes the
+original local dashboard URL, including its query parameters. Unrelated or
+external callback destinations fall back to `/dashboard`.
+
 ## Purpose
 
 `apps/next-admin` owns the Next.js-based admin application for RusToK.

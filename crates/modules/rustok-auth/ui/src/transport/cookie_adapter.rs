@@ -12,7 +12,10 @@ use rustok_graphql::TENANT_HEADER;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{get_api_url, now_unix_secs};
+use super::{
+    RestAcceptInviteResponse, RestStatusResponse, access_session_deadline, get_api_url,
+    now_unix_secs,
+};
 use crate::model::{AuthError, AuthSession, AuthUser};
 
 #[derive(Debug, Deserialize)]
@@ -38,20 +41,14 @@ struct CookieUserInfo {
     email_verification_required: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct StatusResponse {
-    status: String,
-}
-
-fn require_ok_status(response: StatusResponse) -> Result<(), AuthError> {
-    if response.status == "ok" {
-        Ok(())
-    } else {
-        Err(AuthError::Network)
+fn to_user_session(
+    payload: CookieSessionResponse,
+    tenant: String,
+) -> Result<(AuthUser, AuthSession), AuthError> {
+    if payload.access_token.is_empty() {
+        return Err(AuthError::Network);
     }
-}
-
-fn to_user_session(payload: CookieSessionResponse, tenant: String) -> (AuthUser, AuthSession) {
+    let expires_at = access_session_deadline(now_unix_secs(), payload.expires_in)?;
     let user = AuthUser {
         id: payload.user.id,
         email: payload.user.email,
@@ -62,10 +59,10 @@ fn to_user_session(payload: CookieSessionResponse, tenant: String) -> (AuthUser,
     };
     let session = AuthSession {
         token: payload.access_token,
-        expires_at: now_unix_secs() + payload.expires_in as i64,
+        expires_at,
         tenant,
     };
-    (user, session)
+    Ok((user, session))
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -114,7 +111,10 @@ fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, Au
 fn public_auth_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
     if !matches!(
         path,
-        "/api/auth/reset/confirm" | "/api/auth/verify/request" | "/api/auth/verify/confirm"
+        "/api/auth/reset/confirm"
+            | "/api/auth/verify/request"
+            | "/api/auth/verify/confirm"
+            | "/api/auth/invite/accept"
     ) {
         return Err(AuthError::Network);
     }
@@ -264,7 +264,7 @@ pub(super) async fn sign_in_cookie(
         None,
     )
     .await?;
-    Ok(to_user_session(payload, tenant))
+    to_user_session(payload, tenant)
 }
 
 pub(super) async fn sign_up_cookie(
@@ -282,7 +282,7 @@ pub(super) async fn sign_up_cookie(
         None,
     )
     .await?;
-    Ok(to_user_session(payload, tenant))
+    to_user_session(payload, tenant)
 }
 
 pub(super) async fn refresh_session_cookie(
@@ -315,17 +315,8 @@ pub(super) async fn refresh_session_cookie(
         }
         other => other?,
     };
-    let (user, session) = to_user_session(payload, tenant);
+    let (user, session) = to_user_session(payload, tenant)?;
     Ok((session, user))
-}
-
-#[derive(Debug, Deserialize)]
-struct AcceptInviteResponse {
-    #[allow(dead_code)]
-    status: String,
-    email: String,
-    #[allow(dead_code)]
-    role: String,
 }
 
 /// Accept an admin-issued invite directly against the REST API.
@@ -337,36 +328,13 @@ pub(super) async fn accept_invite_direct(
     name: Option<String>,
     tenant: String,
 ) -> Result<String, AuthError> {
-    let endpoint = reqwest::Url::parse(&format!(
-        "{}/api/auth/invite/accept",
-        get_api_url().trim_end_matches('/')
-    ))
-    .map_err(|_| AuthError::Network)?;
-    if !matches!(endpoint.scheme(), "http" | "https")
-        || !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-        || endpoint.query().is_some()
-        || endpoint.fragment().is_some()
-        || !endpoint.path().ends_with("/api/auth/invite/accept")
-    {
-        return Err(AuthError::Network);
-    }
-    // Use the same nonredirecting transport as session requests. On wasm
-    // this also enforces SameOrigin and rejects redirects before forwarding.
-    let payload: AcceptInviteResponse = request_session(
-        endpoint,
+    let payload: RestAcceptInviteResponse = post_public_auth(
+        "/api/auth/invite/accept",
         &tenant,
-        Some(json!({
-            "token": invite_token,
-            "password": password,
-            "name": name,
-        })),
-        false,
-        false,
-        None,
+        json!({ "token": invite_token, "password": password, "name": name }),
     )
     .await?;
-    Ok(payload.email)
+    payload.confirmed_email()
 }
 
 async fn post_public_auth<T: serde::de::DeserializeOwned>(
@@ -383,39 +351,39 @@ pub(super) async fn confirm_password_reset_direct(
     password: String,
     tenant: String,
 ) -> Result<(), AuthError> {
-    let response: StatusResponse = post_public_auth(
+    let response: RestStatusResponse = post_public_auth(
         "/api/auth/reset/confirm",
         &tenant,
         json!({ "token": token, "password": password }),
     )
     .await?;
-    require_ok_status(response)
+    response.require_ok()
 }
 
 pub(super) async fn request_email_verification_direct(
     email: String,
     tenant: String,
 ) -> Result<(), AuthError> {
-    let response: StatusResponse = post_public_auth(
+    let response: RestStatusResponse = post_public_auth(
         "/api/auth/verify/request",
         &tenant,
         json!({ "email": email }),
     )
     .await?;
-    require_ok_status(response)
+    response.require_ok()
 }
 
 pub(super) async fn confirm_email_verification_direct(
     token: String,
     tenant: String,
 ) -> Result<(), AuthError> {
-    let response: StatusResponse = post_public_auth(
+    let response: RestStatusResponse = post_public_auth(
         "/api/auth/verify/confirm",
         &tenant,
         json!({ "token": token }),
     )
     .await?;
-    require_ok_status(response)
+    response.require_ok()
 }
 
 pub(super) async fn sign_out_cookie(
@@ -431,9 +399,9 @@ async fn sign_out_cookie_at(
     expected_session_id: Option<&str>,
 ) -> Result<(), AuthError> {
     let endpoint = cookie_session_endpoint(api_url, "/api/auth/session/logout")?;
-    let payload: StatusResponse =
+    let payload: RestStatusResponse =
         request_session(endpoint, &tenant, None, true, false, expected_session_id).await?;
-    require_ok_status(payload)
+    payload.require_ok()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -525,6 +493,7 @@ mod tests {
             "/api/auth/reset/confirm",
             "/api/auth/verify/request",
             "/api/auth/verify/confirm",
+            "/api/auth/invite/accept",
         ] {
             let endpoint = public_auth_endpoint("https://shop.example/prefix/", path).unwrap();
             assert_eq!(endpoint.path(), format!("/prefix{path}"));

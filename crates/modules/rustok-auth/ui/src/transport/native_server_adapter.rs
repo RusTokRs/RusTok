@@ -13,8 +13,8 @@ use crate::{
 
 #[cfg(feature = "ssr")]
 use super::{
-    RestApiErrorPayload, RestAuthResponse, RestStatusResponse, RestUserResponse, get_api_url,
-    rest_payload_to_native,
+    RestAcceptInviteResponse, RestApiErrorPayload, RestAuthResponse, RestStatusResponse,
+    RestUserResponse, get_api_url, rest_payload_to_native,
 };
 #[cfg(feature = "ssr")]
 use rustok_graphql::TENANT_HEADER;
@@ -161,23 +161,28 @@ async fn exchange_refresh_token_at(
             Err(_) => return Err(AuthError::Network),
         };
         let rotated = match credential.rotated(&payload.refresh_token) {
-            Ok(rotated) if !payload.access_token.is_empty() && payload.expires_in > 0 => rotated,
+            Ok(rotated) => rotated,
             _ if attempt == 0 => continue,
             _ => return Err(AuthError::Network),
         };
+        let tenant = credential.tenant().to_owned();
+        let payload = match rest_payload_to_native(payload, tenant) {
+            Ok(payload) => payload,
+            Err(AuthError::Network) if attempt == 0 => continue,
+            Err(error) => return Err(error),
+        };
         if expected_session_id.is_some_and(|expected| {
-            crate::core::session_id_from_access_token(&payload.access_token).as_deref()
+            crate::core::session_id_from_access_token(&payload.session.token).as_deref()
                 != Some(expected)
         }) {
             return Err(AuthError::Http(409));
         }
         if expected_tenant_id.is_some_and(|id| {
-            !crate::core::direct_access_matches(&payload.access_token, id, &payload.user.id)
+            !crate::core::direct_access_matches(&payload.session.token, id, &payload.user.id)
         }) {
             return Err(AuthError::Http(409));
         }
-        let tenant = credential.tenant().to_owned();
-        return Ok((rest_payload_to_native(payload, tenant), rotated));
+        return Ok((payload, rotated));
     }
     Err(AuthError::Network)
 }
@@ -206,8 +211,9 @@ pub(super) async fn sign_in_native(
 
         let credential = RefreshCredential::new(&tenant, &response.refresh_token, seed)
             .map_err(|_| ServerFnError::new("Invalid authentication response"))?;
+        let payload = rest_payload_to_native(response, tenant).map_err(ServerFnError::new)?;
         persist_refresh_cookie(&headers, &credential)?;
-        Ok(rest_payload_to_native(response, tenant))
+        Ok(payload)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -244,8 +250,9 @@ pub(super) async fn sign_up_native(
 
         let credential = RefreshCredential::new(&tenant, &response.refresh_token, seed)
             .map_err(|_| ServerFnError::new("Invalid authentication response"))?;
+        let payload = rest_payload_to_native(response, tenant).map_err(ServerFnError::new)?;
         persist_refresh_cookie(&headers, &credential)?;
-        Ok(rest_payload_to_native(response, tenant))
+        Ok(payload)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -335,16 +342,6 @@ pub(super) async fn refresh_token_native(
     }
 }
 
-#[cfg(feature = "ssr")]
-#[derive(Debug, Deserialize)]
-struct RestAcceptInviteResponse {
-    #[allow(dead_code)]
-    status: String,
-    email: String,
-    #[allow(dead_code)]
-    role: String,
-}
-
 #[server(prefix = "/api/fn", endpoint = "auth/accept-invite")]
 pub(super) async fn accept_invite_native(
     invite_token: String,
@@ -365,7 +362,7 @@ pub(super) async fn accept_invite_native(
             Some(tenant),
         )
         .await?;
-        Ok(response.email)
+        response.confirmed_email().map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -383,7 +380,7 @@ pub(super) async fn forgot_password_native(
 ) -> Result<String, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let _response: RestStatusResponse = auth_rest_post(
+        let response: RestStatusResponse = auth_rest_post(
             "/api/auth/reset/request",
             &json!({
                 "email": email,
@@ -393,6 +390,7 @@ pub(super) async fn forgot_password_native(
         )
         .await?;
 
+        response.require_ok().map_err(ServerFnError::new)?;
         Ok(RESET_REQUEST_MESSAGE.to_string())
     }
     #[cfg(not(feature = "ssr"))]
@@ -412,14 +410,14 @@ pub(super) async fn confirm_password_reset_native(
 ) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let _response: RestStatusResponse = auth_rest_post(
+        let response: RestStatusResponse = auth_rest_post(
             "/api/auth/reset/confirm",
             &json!({ "token": token, "password": password }),
             None,
             Some(tenant),
         )
         .await?;
-        Ok(())
+        response.require_ok().map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -437,14 +435,14 @@ pub(super) async fn request_email_verification_native(
 ) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let _response: RestStatusResponse = auth_rest_post(
+        let response: RestStatusResponse = auth_rest_post(
             "/api/auth/verify/request",
             &json!({ "email": email }),
             None,
             Some(tenant),
         )
         .await?;
-        Ok(())
+        response.require_ok().map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -462,14 +460,14 @@ pub(super) async fn confirm_email_verification_native(
 ) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let _response: RestStatusResponse = auth_rest_post(
+        let response: RestStatusResponse = auth_rest_post(
             "/api/auth/verify/confirm",
             &json!({ "token": token }),
             None,
             Some(tenant),
         )
         .await?;
-        Ok(())
+        response.require_ok().map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -523,11 +521,9 @@ fn api_session_cookie(envelope: &str) -> Result<reqwest::header::HeaderValue, Se
 
 #[cfg(feature = "ssr")]
 fn confirm_cookie_logout(response: RestStatusResponse) -> Result<(), ServerFnError> {
-    if response.status == "ok" {
-        Ok(())
-    } else {
-        Err(ServerFnError::new("Logout could not be confirmed"))
-    }
+    response
+        .require_ok()
+        .map_err(|_| ServerFnError::new("Logout could not be confirmed"))
 }
 
 #[cfg(feature = "ssr")]

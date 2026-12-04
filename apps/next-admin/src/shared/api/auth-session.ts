@@ -182,6 +182,34 @@ export function isRustokAccessTokenExpiring(
   }
 }
 
+/** Only a local dashboard route can be resumed after credentials sign-in. */
+export function adminSignInDestination(value: string | null): string {
+  const fallback = '/dashboard';
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) {
+    return fallback;
+  }
+  if (Array.from(value).some((character) => {
+    const code = character.charCodeAt(0);
+    return code <= 32 || code === 127;
+  })) {
+    return fallback;
+  }
+
+  const base = 'https://admin.invalid';
+  try {
+    const target = new URL(value, base);
+    if (
+      target.origin === base &&
+      (target.pathname === fallback || target.pathname.startsWith(fallback + '/'))
+    ) {
+      return target.pathname + target.search + target.hash;
+    }
+  } catch {
+    // An invalid redirect is equivalent to an absent one.
+  }
+  return fallback;
+}
+
 export function isSameOriginRequest(
   requestUrl: string,
   origin: string | null,

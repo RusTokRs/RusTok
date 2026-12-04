@@ -59,6 +59,12 @@ PostgreSQL lockout deadlines are normalized to the persisted microsecond
 precision before the write and verification. An attempt against an obsolete
 identity does not update the current account's lockout counters.
 
+## Account creation settlement
+
+The transactional runtime account-creation path verifies the final account and
+exact role after writing the registration event. Inconsistent account or
+membership state aborts the transaction instead of returning a stale account.
+
 ## Account recovery settlement
 
 Confirming password-reset or email-verification proofs and creating or
