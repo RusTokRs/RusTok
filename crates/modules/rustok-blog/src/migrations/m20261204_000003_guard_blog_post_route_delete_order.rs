@@ -93,7 +93,11 @@ BEGIN
 END;
 "#
             }
-            _ => return Err(DbErr::Migration("Unsupported Blog route delete backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "Unsupported Blog route delete backend".into(),
+                ));
+            }
         };
         manager.get_connection().execute_unprepared(sql).await?;
         Ok(())
@@ -106,7 +110,11 @@ END;
                  DROP FUNCTION IF EXISTS blog_posts_route_delete_guard();"
             }
             DatabaseBackend::Sqlite => "DROP TRIGGER IF EXISTS blog_posts_route_delete_guard;",
-            _ => return Err(DbErr::Migration("Unsupported Blog route delete backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "Unsupported Blog route delete backend".into(),
+                ));
+            }
         };
         manager.get_connection().execute_unprepared(sql).await?;
         Ok(())

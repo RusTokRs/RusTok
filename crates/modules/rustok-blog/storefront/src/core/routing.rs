@@ -1,4 +1,4 @@
-use rustok_ui_core::{normalize_ui_text, UiRouteQueryIntent};
+use rustok_ui_core::{UiRouteQueryIntent, normalize_ui_text};
 
 pub const DEFAULT_POST_SLUG: &str = "latest";
 pub const DEFAULT_ROUTE_SEGMENT: &str = "blog";
@@ -80,12 +80,8 @@ pub fn canonical_selected_post_slug_intent(
         return None;
     }
     let canonical_slug = canonical_slug.filter(|value| !value.trim().is_empty())?;
-    (requested_slug != canonical_slug).then(|| {
-        UiRouteQueryIntent::replace(
-            SELECTED_POST_QUERY_KEY,
-            canonical_slug.to_string(),
-        )
-    })
+    (requested_slug != canonical_slug)
+        .then(|| UiRouteQueryIntent::replace(SELECTED_POST_QUERY_KEY, canonical_slug.to_string()))
 }
 
 pub fn route_segment_or_default(value: Option<String>, default_segment: &str) -> String {
@@ -166,7 +162,6 @@ pub fn percent_encode(s: &str) -> String {
     }
     result
 }
-
 
 #[cfg(test)]
 mod canonical_slug_tests {

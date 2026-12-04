@@ -18,7 +18,11 @@ const IDENTITIES: &[(&str, &[&str], &str)] = &[
         &["id", "tenant_id"],
         "existing.id = NEW.id OR (existing.tenant_id = NEW.tenant_id AND existing.slug = NEW.slug)",
     ),
-    ("blog_categories", &["id", "tenant_id"], "existing.id = NEW.id"),
+    (
+        "blog_categories",
+        &["id", "tenant_id"],
+        "existing.id = NEW.id",
+    ),
     (
         "blog_post_translations",
         &["id", "post_id", "locale"],
@@ -51,7 +55,15 @@ const IDENTITIES: &[(&str, &[&str], &str)] = &[
     ),
     (
         "blog_comment_projection_deliveries",
-        &["event_id", "tenant_id", "comment_id", "post_id", "delta", "projection_revision", "processed_at"],
+        &[
+            "event_id",
+            "tenant_id",
+            "comment_id",
+            "post_id",
+            "delta",
+            "projection_revision",
+            "processed_at",
+        ],
         "existing.event_id = NEW.event_id",
     ),
 ];

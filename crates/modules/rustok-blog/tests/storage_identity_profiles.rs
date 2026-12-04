@@ -3,10 +3,7 @@ mod support;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use rustok_api::RichTextDocument;
-use rustok_blog::{
-    CreateTagInput, PostService, TagService,
-    dto::CreatePostInput,
-};
+use rustok_blog::{CreateTagInput, PostService, TagService, dto::CreatePostInput};
 use rustok_content_orchestration::in_process_blog_taxonomy_port;
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
@@ -37,7 +34,6 @@ async fn insert_tenant(db: &DatabaseConnection) -> Uuid {
         .unwrap();
     id
 }
-
 
 async fn with_postgres_database<F, Fut>(prefix: &str, scenario: F)
 where
@@ -117,7 +113,6 @@ impl BlogCategoryDeleteCleanupPort for RejectAttachedCleanup {
     }
 }
 
-
 fn draft_post(title: &str) -> CreatePostInput {
     CreatePostInput {
         command_id: Uuid::new_v4(),
@@ -137,7 +132,6 @@ fn draft_post(title: &str) -> CreatePostInput {
         scheduled_at: None,
     }
 }
-
 
 // identity. Exercise the shipped DDL rather than relying on service checks.
 async fn blog_storage_identity_contract(db: DatabaseConnection) {
@@ -299,7 +293,12 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
         ),
         (
             "UPDATE blog_post_tags SET tag_id = $1 WHERE tenant_id = $2 AND post_id = $3 AND tag_id = $4",
-            vec![second_tag.into(), tenant.into(), first.into(), first_tag.into()],
+            vec![
+                second_tag.into(),
+                tenant.into(),
+                first.into(),
+                first_tag.into(),
+            ],
         ),
         (
             "UPDATE blog_tag_usage SET tag_id = $1 WHERE tenant_id = $2 AND tag_id = $3",
@@ -429,7 +428,9 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
                 );
             } else if sql.contains("blog_categories") {
                 assert!(
-                    message.contains("Blog categories cannot be replaced; use the canonical owner update"),
+                    message.contains(
+                        "Blog categories cannot be replaced; use the canonical owner update"
+                    ),
                     "{error}"
                 );
             } else {
