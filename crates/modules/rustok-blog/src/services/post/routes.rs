@@ -386,6 +386,17 @@ impl BlogPostRouteOwner {
                 "Blog redirect source must be <= 512 chars",
             ));
         }
+        if target_kind == BLOG_POST_TARGET_TYPE {
+            let target_exists = blog_post::Entity::find()
+                .filter(blog_post::Column::Id.eq(target_id))
+                .filter(blog_post::Column::TenantId.eq(tenant_id))
+                .one(txn)
+                .await
+                .map_err(BlogError::from)?;
+            if target_exists.is_none() {
+                return Err(BlogError::PostNotFound(target_id));
+            }
+        }
         let now = Utc::now();
         let existing = blog_post_route::Entity::find_by_id((tenant_id, source_route.to_string()))
             .one(txn)

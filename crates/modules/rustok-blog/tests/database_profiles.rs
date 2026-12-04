@@ -633,6 +633,15 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             ],
         ),
         (
+            "UPDATE blog_post_routes SET target_id = $1 WHERE tenant_id = $2 AND source_route = $3",
+            vec![second.into(), tenant.into(), source_route.clone().into()],
+        ),
+        (
+            "INSERT INTO blog_post_routes (tenant_id, source_route, target_kind, target_id) \
+             VALUES ($1, '/modules/blog?slug=foreign-target', 'blog_post', $2)",
+            vec![tenant.into(), second.into()],
+        ),
+        (
             "UPDATE blog_post_channel_visibility SET channel_slug = 'mobile' WHERE id = $1",
             vec![visibility_id.into()],
         ),
