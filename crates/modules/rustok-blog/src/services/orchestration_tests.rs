@@ -261,7 +261,10 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(target_deleted.try_get::<i64>("", "event_count").unwrap(), 1);
+    assert_eq!(
+        target_deleted.try_get::<i64>("", "event_count").unwrap(),
+        1
+    );
 
     // Verify post and translations are gone
     let missing_res = load_post_for_demotion_in_tx(&txn, tenant_id, post_id).await;

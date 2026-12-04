@@ -262,17 +262,19 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
     );
 
     let canonical_route = canonical_post_route("legacy-post");
-    let redirect = BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_route)
-        .await
-        .unwrap()
-        .expect("the canonical Blog route must redirect to the new Forum topic");
+    let redirect =
+        BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_route)
+            .await
+            .unwrap()
+            .expect("the canonical Blog route must redirect to the new Forum topic");
     assert_eq!(redirect.target_kind, "forum_topic");
     assert_eq!(redirect.target_id, result.topic_id);
+
+    let source_post = PostService::new(db.clone(), events)
+        .get_post(tenant_id, security, post_id, "en")
+        .await;
     assert!(
-        PostService::new(db.clone(), events)
-            .get_post(tenant_id, security, post_id, "en")
-            .await
-            .is_err(),
+        source_post.is_err(),
         "the Blog source post must be deleted after the route transfer"
     );
 }

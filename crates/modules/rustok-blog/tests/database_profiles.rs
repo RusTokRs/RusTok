@@ -803,7 +803,9 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             if sql.contains("blog_posts") {
                 assert!(
                     message.contains("Blog identity is immutable")
-                        || message.contains("Blog posts cannot be replaced; use the canonical owner update"),
+                        || message.contains(
+                            "Blog posts cannot be replaced; use the canonical owner update",
+                        ),
                     "{error}"
                 );
             } else if sql.contains("blog_categories") {
@@ -886,7 +888,8 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
             .await
             .unwrap();
 
-        let delete_worker = postgres_waiter_connection(&url, "blog_route_delete_waiter").await;
+        let delete_worker =
+            postgres_waiter_connection(&url, "blog_route_delete_waiter").await;
         let delete = tokio::spawn(async move {
             delete_worker
                 .execute_raw(Statement::from_sql_and_values(
@@ -928,7 +931,8 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
             .await
             .unwrap();
 
-        let insert_worker = postgres_waiter_connection(&url, "blog_route_insert_waiter").await;
+        let insert_worker =
+            postgres_waiter_connection(&url, "blog_route_insert_waiter").await;
         let insert = tokio::spawn(async move {
             insert_worker
                 .execute_raw(Statement::from_sql_and_values(
@@ -962,7 +966,10 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(row.try_get::<i64>("", "orphan_routes").unwrap(), 0);
+        assert_eq!(
+            row.try_get::<i64>("", "orphan_routes").unwrap(),
+            0
+        );
     })
     .await;
 }
