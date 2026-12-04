@@ -38,7 +38,6 @@ export default function UserRegisterForm() {
         return;
       }
 
-      toast.success(t('success'));
       const session = await getSession().catch(() => null);
       if (!session?.user?.id) {
         toast.error(t('sessionUnavailable'));
@@ -47,6 +46,7 @@ export default function UserRegisterForm() {
         return;
       }
 
+      toast.success(t('success'));
       router.push(
         session.user.emailVerificationRequired ? '/verify-email' : '/dashboard'
       );
