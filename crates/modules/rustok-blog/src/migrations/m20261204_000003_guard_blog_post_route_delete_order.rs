@@ -29,7 +29,9 @@ WHERE route.target_kind = 'blog_post'
         .await?
         .ok_or_else(|| DbErr::Migration("Blog route target preflight returned no row".into()))?;
     if row.try_get::<i64>("", "invalid_count")? != 0 {
-        return Err(DbErr::Migration("Blog route delete migration blocked: a Blog redirect points outside its tenant".into()));
+        return Err(DbErr::Migration(
+            "Blog route delete migration blocked: a Blog redirect points outside its tenant".into(),
+        ));
     }
     Ok(())
 }
@@ -42,7 +44,15 @@ impl MigrationTrait for Migration {
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         if manager.get_database_backend() == DatabaseBackend::Postgres {
-            manager.get_connection().execute_unprepared("LOCK TABLE blog_posts IN SHARE ROW EXCLUSIVE MODE; LOCK TABLE blog_post_routes IN SHARE ROW EXCLUSIVE MODE;").await?;
+            manager
+                .get_connection()
+                .execute_unprepared(
+                    r#"
+LOCK TABLE blog_posts IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE blog_post_routes IN SHARE ROW EXCLUSIVE MODE;
+"#,
+                )
+                .await?;
         }
         validate_existing_targets(manager).await?;
         let sql = match manager.get_database_backend() {
