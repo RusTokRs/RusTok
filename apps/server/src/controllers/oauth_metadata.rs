@@ -35,6 +35,7 @@ pub struct OAuthAuthorizationServerMetadata {
     pub token_endpoint_auth_methods_supported: Vec<String>,
     pub revocation_endpoint_auth_methods_supported: Vec<String>,
     pub code_challenge_methods_supported: Vec<String>,
+    pub authorization_response_iss_parameter_supported: bool,
 
     // UserInfo claims actually returned by the server.
     pub claims_supported: Vec<String>,
@@ -87,6 +88,7 @@ fn metadata_for_issuer(issuer: &str) -> Result<OAuthAuthorizationServerMetadata,
         ],
 
         code_challenge_methods_supported: vec!["S256".into()],
+        authorization_response_iss_parameter_supported: issuer_url.scheme() == "https",
 
         claims_supported: vec![
             "sub".into(),
@@ -97,6 +99,15 @@ fn metadata_for_issuer(issuer: &str) -> Result<OAuthAuthorizationServerMetadata,
             "email_verified".into(),
         ],
     })
+}
+
+/// RFC 9207 applies to HTTPS issuers. Preserve the configured spelling so
+/// authorization responses compare byte-for-byte with the discovery document.
+pub(crate) fn authorization_response_issuer(issuer: &str) -> Option<&str> {
+    parse_metadata_issuer(issuer)
+        .ok()
+        .filter(|url| url.scheme() == "https")
+        .map(|_| issuer)
 }
 
 pub(crate) fn parse_metadata_issuer(issuer: &str) -> Result<Url, Error> {
@@ -187,6 +198,14 @@ mod tests {
             "https://api.example.com/api/oauth/authorize"
         );
         let serialized = serde_json::to_value(&metadata).expect("metadata serializes");
+        assert_eq!(
+            serialized["authorization_response_iss_parameter_supported"],
+            serde_json::json!(true)
+        );
+        assert_eq!(
+            authorization_response_issuer(&metadata.issuer),
+            Some("https://api.example.com/")
+        );
         assert!(
             serialized.get("scopes_supported").is_none(),
             "per-application scopes must not be advertised as a false global list"
@@ -288,6 +307,8 @@ mod tests {
                     .contains("/api/oauth/authorize")
             );
             assert!(metadata.token_endpoint.contains("/api/oauth/token"));
+            assert!(!metadata.authorization_response_iss_parameter_supported);
+            assert_eq!(authorization_response_issuer(local_issuer), None);
         }
     }
 }

@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::common::RustokSettings;
 use crate::context::TenantContext;
+use crate::controllers::oauth_metadata::authorization_response_issuer;
 use crate::extractors::auth::{CurrentUser, resolve_current_user_from_access_token};
 use crate::services::oauth_app::{
     AuthorizationSession, OAuthAppService, redirect_response_query_is_unambiguous,
@@ -523,8 +524,7 @@ fn is_form_encoded_content_type(value: &str) -> bool {
     security(("bearer_auth" = [])),
     request_body = AuthorizeRequest,
     responses(
-        (status = 200, description = "Authorization code response"),
-        (status = 302, description = "OAuth redirect"),
+        (status = 200, description = "JSON authorization code response"),
         (status = 400, description = "Invalid authorization request", body = TokenErrorResponse),
         (status = 401, description = "Authentication required", body = TokenErrorResponse),
         (status = 403, description = "Authorization denied", body = TokenErrorResponse)
@@ -602,6 +602,13 @@ async fn authorize_handler_inner(
 
     if let Some(state) = validated.state {
         response["state"] = serde_json::json!(state);
+    }
+
+    if let Some(issuer) = ctx
+        .auth_config()
+        .and_then(|config| authorization_response_issuer(config.issuer()))
+    {
+        response["iss"] = serde_json::json!(issuer);
     }
 
     Ok(Json(response))
@@ -732,6 +739,8 @@ pub(crate) async fn authorize_browser_handler(
                 &validated.redirect_uri,
                 &code,
                 validated.state.as_deref(),
+                ctx.auth_config()
+                    .and_then(|config| authorization_response_issuer(config.issuer())),
                 &headers,
                 addr.ip(),
                 runtime_ctx.settings(),
@@ -877,6 +886,8 @@ pub(crate) async fn consent_handler(
             "access_denied",
             "The user denied the authorization request",
             validated.state.as_deref(),
+            ctx.auth_config()
+                .and_then(|config| authorization_response_issuer(config.issuer())),
             &headers,
             addr.ip(),
             runtime_ctx.settings(),
@@ -906,6 +917,8 @@ pub(crate) async fn consent_handler(
             &validated.redirect_uri,
             &code,
             validated.state.as_deref(),
+            ctx.auth_config()
+                .and_then(|config| authorization_response_issuer(config.issuer())),
             &headers,
             addr.ip(),
             runtime_ctx.settings(),
@@ -1299,6 +1312,7 @@ fn redirect_with_code(
     redirect_uri: &str,
     code: &str,
     state: Option<&str>,
+    issuer: Option<&str>,
     headers: &HeaderMap,
     peer_ip: std::net::IpAddr,
     settings: &RustokSettings,
@@ -1329,6 +1343,9 @@ fn redirect_with_code(
         if let Some(state) = state {
             query.append_pair("state", state);
         }
+        if let Some(issuer) = issuer {
+            query.append_pair("iss", issuer);
+        }
     }
     (
         StatusCode::FOUND,
@@ -1342,11 +1359,13 @@ fn redirect_with_code(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn redirect_with_error(
     redirect_uri: &str,
     error: &str,
     description: &str,
     state: Option<&str>,
+    issuer: Option<&str>,
     headers: &HeaderMap,
     peer_ip: std::net::IpAddr,
     settings: &RustokSettings,
@@ -1377,6 +1396,9 @@ fn redirect_with_error(
         query.append_pair("error_description", description);
         if let Some(state) = state {
             query.append_pair("state", state);
+        }
+        if let Some(issuer) = issuer {
+            query.append_pair("iss", issuer);
         }
     }
     (
@@ -2398,6 +2420,7 @@ mod tests {
             "https://client.example.com/callback",
             "auth-code",
             Some("state-123"),
+            Some("https://api.example.com/"),
             &request_headers,
             peer_ip,
             &settings,
@@ -2405,7 +2428,7 @@ mod tests {
         assert_eq!(status, StatusCode::FOUND);
         assert_eq!(
             headers[0].1,
-            "https://client.example.com/callback?code=auth-code&state=state-123"
+            "https://client.example.com/callback?code=auth-code&state=state-123&iss=https%3A%2F%2Fapi.example.com%2F"
         );
         assert!(headers[1].1.contains("Max-Age=0"));
         assert!(headers[1].1.contains("Secure"));
@@ -2414,17 +2437,20 @@ mod tests {
             "http://127.0.0.1/callback",
             "auth-code",
             None,
+            None,
             &request_headers,
             peer_ip,
             &settings,
         );
         assert!(loopback_headers[1].1.contains("Secure"));
+        assert!(!loopback_headers[0].1.contains("iss="));
 
         let (status, headers) = redirect_with_error(
             "https://client.example.com/callback",
             "access_denied",
             "The user denied access",
             Some("state-123"),
+            Some("https://api.example.com/"),
             &request_headers,
             peer_ip,
             &settings,
@@ -2432,6 +2458,12 @@ mod tests {
         assert_eq!(status, StatusCode::FOUND);
         assert!(headers[0].1.contains("error=access_denied"));
         assert!(headers[0].1.contains("state=state-123"));
+        let callback = Url::parse(&headers[0].1).expect("valid callback");
+        let issuers: Vec<_> = callback
+            .query_pairs()
+            .filter_map(|(name, value)| (name == "iss").then_some(value))
+            .collect();
+        assert_eq!(issuers, vec!["https://api.example.com/"]);
         assert!(headers[1].1.contains("Max-Age=0"));
     }
 
@@ -2445,6 +2477,7 @@ mod tests {
             uri,
             "code-value",
             Some("state-value"),
+            None,
             &headers,
             peer_ip,
             &settings,
@@ -2459,6 +2492,7 @@ mod tests {
             "access_denied",
             "Denied",
             Some("state-value"),
+            None,
             &headers,
             peer_ip,
             &settings,

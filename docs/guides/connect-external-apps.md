@@ -77,6 +77,14 @@ This prints a one-time `client_secret`.
 
 ## 4. Browser Authorization Flow
 
+With an HTTPS issuer, discovery advertises
+`authorization_response_iss_parameter_supported`. The browser callback includes
+`iss` on success and denial. Compare its decoded value exactly with the
+`issuer` from discovery before using the response, as specified by
+[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html). Keep `iss` out of registered
+redirect URI query parameters. Local HTTP development issuers omit this feature.
+
+
 Browser install/login flow uses `GET /api/oauth/authorize`.
 
 Required query parameters:

@@ -2771,7 +2771,7 @@ pub(crate) fn redirect_response_query_is_unambiguous(url: &Url) -> bool {
         && !url.query_pairs().any(|(name, _)| {
             matches!(
                 name.as_ref(),
-                "code" | "state" | "error" | "error_description" | "error_uri"
+                "code" | "state" | "error" | "error_description" | "error_uri" | "iss"
             )
         })
 }
@@ -3197,6 +3197,8 @@ mod tests {
             "error_uri",
             "%63ode",
             "st%61te",
+            "iss",
+            "i%73s",
         ] {
             let uri = format!("https://client.example.com/callback?locale=en&{name}=stale");
             assert!(validate_redirect_uri("third_party", &uri, false).is_err());
