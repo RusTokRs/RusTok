@@ -130,9 +130,13 @@ Overlapping callers reuse a completed observation published after they entered
 the circuit instead of counting it twice. The circuit uses an observation
 sequence for this decision, so equal clock ticks cannot double-count a failure
 or cause a sequential probe to reuse an older result. Independent check names
-remain concurrent. The five-second overall readiness deadline still bounds waiting
-for another check; cancellation releases the per-check guard without recording
-a synthetic outcome or clearing recovery state. This is process-local
+remain concurrent. The five-second overall readiness deadline still bounds
+waiting for checks. Completed results are retained; unfinished work is cancelled
+and each unfinished check reports a timeout with its declared criticality. An
+optional timeout degrades readiness without making it unavailable; an unfinished
+critical check still fails readiness. Required checks enter the bounded queue
+before optional checks. Cancellation releases the per-check guard without
+recording a synthetic breaker observation or clearing recovery state. This is process-local
 readiness observation, not a distributed circuit breaker. Source regression
 tests are authored, not run.
 
