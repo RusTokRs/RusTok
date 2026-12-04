@@ -118,7 +118,11 @@ pub fn password_reset_url(
         ..Default::default()
     };
     let reset_url = rustok_email::EmailService::password_reset_url(&config, token);
-    let mut url = url::Url::parse(&reset_url)
+    add_tenant_to_password_reset_url(&reset_url, tenant_slug)
+}
+
+fn add_tenant_to_password_reset_url(reset_url: &str, tenant_slug: &str) -> Result<String> {
+    let mut url = url::Url::parse(reset_url)
         .map_err(|error| Error::Message(format!("Invalid password reset URL: {error}")))?;
     url.query_pairs_mut().append_pair("tenant", tenant_slug);
     Ok(url.to_string())
@@ -1040,6 +1044,20 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_reset_url_keeps_token_and_adds_tenant_slug() {
+        let url = add_tenant_to_password_reset_url(
+            "https://admin.example.com/reset-password?token=reset-token",
+            "tenant-blue",
+        )
+        .unwrap();
+        let parsed = url::Url::parse(&url).unwrap();
+        let query: std::collections::HashMap<_, _> =
+            parsed.query_pairs().into_owned().collect();
+        assert_eq!(query.get("token").map(String::as_str), Some("reset-token"));
+        assert_eq!(query.get("tenant").map(String::as_str), Some("tenant-blue"));
+    }
 
     #[test]
     fn render_password_reset_en_contains_url() {
