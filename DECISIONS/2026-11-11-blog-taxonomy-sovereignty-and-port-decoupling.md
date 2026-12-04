@@ -130,10 +130,11 @@ Apply the Ports & Adapters (Hexagonal / FBA) architecture pattern to decouple `r
 
 ### Follow-up decision — 2026-12-04
 
-The missing-provider write policy is resolved as fail-closed for Tag operations.
-The Blog-only storage cutover for tag foreign keys remains a separate prerequisite
-for a fully standalone Tag lifecycle; this decision prevents the current fallback
-from mutating Taxonomy tables directly or returning false success in the meantime.
+The missing-provider write policy is resolved as fail-closed for Category and
+Tag operations. The Blog-only storage cutover for tag foreign keys remains a
+separate prerequisite for a fully standalone Tag lifecycle; this decision
+prevents the current fallback from mutating Taxonomy tables directly or returning
+false success in the meantime.
 
 ## Migration and cutover
 
