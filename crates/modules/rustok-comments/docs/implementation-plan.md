@@ -309,7 +309,8 @@ workflow, browser, or CI execution is recorded.
    and real calls; implement and cover the remote adapter separately.
    **Done when:** retained execution proves read/write policy, idempotency,
    deadlines, typed errors, pagination, public visibility, remote parity, and Blog
-   compatibility without promoting planned fallback UI.
+   compatibility while preserving the fail-closed Blog degraded mode: cached
+   comment snapshots are never served on provider unavailability or timeout.
 
 5. **Extend moderation and opt-in integrations through comment ownership.**
    Add a new commentable surface only with explicit target binding, moderation,
