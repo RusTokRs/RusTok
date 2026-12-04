@@ -1,8 +1,21 @@
 mod support;
 
-use std::{error::Error, io, sync::Arc, time::Duration};
+use std::{
+    error::Error,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
+use rustok_api::PortError;
 use rustok_blog::{BlogModule, services::BlogCommentProjectionHandler};
+use rustok_comments::{
+    CommentsThreadRequest, CommentsThreadResponse, CommentsThreadTransport,
+    remote_comments_thread_port,
+};
 use rustok_core::{
     ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions, RusToKModule,
     events::{DispatcherConfig, EventBus, EventDispatcher, EventHandler},
@@ -12,7 +25,7 @@ use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
-use tokio::sync::Barrier;
+use tokio::sync::{Barrier, Notify};
 use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -274,6 +287,129 @@ async fn concurrent_created_events_converge_without_lost_updates() -> TestResult
     );
     // All workers observe the same absolute owner count; only the first
     // transition changes the Search document and emits a reindex request.
+    assert_eq!(count_outbox_events(&test_db.db).await?, 1);
+
+    test_db.cleanup().await
+}
+
+struct DelayedFirstReadTransport {
+    calls: AtomicUsize,
+    entered: Notify,
+    release: Notify,
+}
+
+#[async_trait::async_trait]
+impl CommentsThreadTransport for DelayedFirstReadTransport {
+    async fn execute(
+        &self,
+        request: CommentsThreadRequest,
+    ) -> Result<CommentsThreadResponse, PortError> {
+        if !matches!(
+            request,
+            CommentsThreadRequest::ListPublicCommentsForTarget { .. }
+        ) {
+            return Err(PortError::validation(
+                "blog.test_unexpected_comments_operation",
+                "unexpected Comments projection port request",
+            ));
+        }
+
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let total = if call == 0 {
+            self.entered.notify_one();
+            self.release.notified().await;
+            1
+        } else {
+            2
+        };
+
+        Ok(CommentsThreadResponse::CommentsPage {
+            items: Vec::new(),
+            total,
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL"]
+async fn stale_owner_read_retries_after_newer_projection_on_postgres() -> TestResult<()> {
+    let test_db = PostgresBlogProjectionTestDb::setup("stale_owner_read").await?;
+    let tenant_id = Uuid::new_v4();
+    let post_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    insert_post(&test_db.db, tenant_id, post_id, actor_id, 0, 1).await?;
+
+    let transport = Arc::new(DelayedFirstReadTransport {
+        calls: AtomicUsize::new(0),
+        entered: Notify::new(),
+        release: Notify::new(),
+    });
+    let comments_port = remote_comments_thread_port(transport.clone());
+
+    // Separate pools make the row-lock ordering observable on PostgreSQL rather
+    // than relying on one connection's serialized command queue.
+    let stale_db = test_db.isolated_connection().await?;
+    let current_db = test_db.isolated_connection().await?;
+    let stale_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(stale_db.clone())));
+    let current_bus =
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(current_db.clone())));
+    let stale_handler = Arc::new(BlogCommentProjectionHandler::new(
+        stale_db,
+        stale_bus,
+        Some(comments_port.clone()),
+    ));
+    let current_handler =
+        BlogCommentProjectionHandler::new(current_db, current_bus, Some(comments_port));
+
+    let stale_event = EventEnvelope::new(
+        tenant_id,
+        Some(actor_id),
+        DomainEvent::CommentUpdated {
+            comment_id: Uuid::new_v4(),
+            target_type: "blog_post".to_string(),
+            target_id: post_id,
+            author_id: actor_id,
+        },
+    );
+    let current_event = EventEnvelope::new(
+        tenant_id,
+        Some(actor_id),
+        DomainEvent::CommentStatusChanged {
+            comment_id: Uuid::new_v4(),
+            target_type: "blog_post".to_string(),
+            target_id: post_id,
+            author_id: actor_id,
+            old_status: "pending".to_string(),
+            new_status: "approved".to_string(),
+        },
+    );
+    let stale_event_id = stale_event.id;
+    let current_event_id = current_event.id;
+
+    let stale_task = {
+        let handler = stale_handler.clone();
+        tokio::spawn(async move { handler.handle(&stale_event).await })
+    };
+    tokio::time::timeout(Duration::from_secs(5), transport.entered.notified()).await?;
+
+    // The first read is deliberately stale. A second worker observes the newer
+    // owner count and commits it while the first worker is outside its transaction.
+    current_handler.handle(&current_event).await?;
+    transport.release.notify_one();
+    stale_task.await??;
+
+    assert_eq!(
+        load_post_state(&test_db.db, tenant_id, post_id).await?,
+        (2, 1)
+    );
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(count_delivery(&test_db.db, stale_event_id).await?, 1);
+    assert_eq!(count_delivery(&test_db.db, current_event_id).await?, 1);
+    assert_eq!(count_all_deliveries(&test_db.db).await?, 2);
+    assert_eq!(
+        latest_delivery_projection_revision(&test_db.db, tenant_id, post_id).await?,
+        2
+    );
     assert_eq!(count_outbox_events(&test_db.db).await?, 1);
 
     test_db.cleanup().await
@@ -654,6 +790,26 @@ async fn latest_delivery_event_id(
         .await?
         .expect("latest delivery query should return one row");
     row.try_get("", "event_id")
+}
+
+async fn latest_delivery_projection_revision(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    post_id: Uuid,
+) -> Result<i64, sea_orm::DbErr> {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"
+            SELECT MAX(projection_revision)::bigint AS revision
+            FROM blog_comment_projection_deliveries
+            WHERE tenant_id = $1 AND post_id = $2
+            "#,
+            vec![tenant_id.into(), post_id.into()],
+        ))
+        .await?
+        .expect("projection revision query should return one row");
+    row.try_get("", "revision")
 }
 
 async fn count_outbox_events(db: &DatabaseConnection) -> Result<i64, sea_orm::DbErr> {

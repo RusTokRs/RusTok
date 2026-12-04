@@ -30,6 +30,7 @@ impl AuthLifecycleService {
     ) -> Result<(), AuthLifecycleError> {
         rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tenant_slug = tenants::Entity::find_by_id(tenant_id)
+            .filter(tenants::Column::IsActive.eq(true))
             .one(ctx.db())
             .await
             .map_err(AuthLifecycleError::from)?
@@ -171,16 +172,16 @@ impl AuthLifecycleService {
         )
         .await?;
 
-        let mut expected = current;
-        expected.password_hash = new_hash;
-        expected.password_changed_at =
-            Some(super::auth_lifecycle::recovery_persisted_timestamp(&tx, now)?);
-        expected.recovery_revision = expected.recovery_revision.checked_add(1)
-            .ok_or(AuthLifecycleError::Internal(crate::error::Error::InternalServerError))?;
-        expected.failed_login_count = 0;
-        expected.locked_until = None;
+        let expected =
+            super::auth_lifecycle::expected_password_replacement(&tx, current, new_hash, now)?;
         super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
-        revoked_sessions.verify(&tx).await?;
+        super::auth_lifecycle::verify_recovery_credential_retirement(
+            &tx,
+            tenant_id,
+            user.id,
+            &revoked_sessions,
+        )
+        .await?;
 
         // Recheck the live signing authority after the final async observation.
         // A key retired or a local JWT gate fenced during this transaction
@@ -519,6 +520,49 @@ mod tests {
             metrics_after.password_reset_sessions_revoked_total
                 >= metrics_before.password_reset_sessions_revoked_total + 2
         );
+    }
+
+    #[tokio::test]
+    async fn inactive_tenant_does_not_consume_a_valid_password_reset() {
+        let (db, ctx, config, tenant, user) = setup_user_with_sessions(
+            "tenant-paused-reset",
+            "tenant-paused-reset@example.test",
+            &["tenant-paused-reset-session"],
+        )
+        .await;
+        let token = encode_password_reset_token(&config, &user, 900).unwrap();
+        let mut inactive: tenants::ActiveModel = tenant.clone().into();
+        inactive.is_active = Set(false);
+        let inactive = inactive.update(&db).await.unwrap();
+
+        assert!(matches!(
+            AuthLifecycleService::confirm_bound_password_reset_runtime(
+                &ctx, &config, tenant.id, &token, NEW_PASSWORD,
+            )
+            .await,
+            Err(AuthLifecycleError::InvalidResetToken)
+        ));
+        let stored = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.password_hash, user.password_hash);
+        assert_eq!(stored.recovery_revision, user.recovery_revision);
+        assert_eq!(
+            sessions::Entity::find()
+                .filter(sessions::Column::UserId.eq(user.id))
+                .filter(sessions::Column::RevokedAt.is_null())
+                .count(&db)
+                .await
+                .unwrap(),
+            1
+        );
+
+        let mut active: tenants::ActiveModel = inactive.into();
+        active.is_active = Set(true);
+        active.update(&db).await.unwrap();
+        AuthLifecycleService::confirm_bound_password_reset_runtime(
+            &ctx, &config, tenant.id, &token, NEW_PASSWORD,
+        )
+        .await
+        .expect("confirmation after the tenant is active again");
     }
 
     #[tokio::test]

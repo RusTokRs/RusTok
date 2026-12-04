@@ -457,7 +457,7 @@ fn RbacRolesGridSection(
                         <Button
                             variant=ButtonVariant::Outline
                             size=Size::Sm
-                            on_click=Some(Box::new(move || edit_callback.run(role_for_edit.clone())))
+                            on_click=Box::new(move || edit_callback.run(role_for_edit.clone()))
                         >
                             {edit_label.clone()}
                         </Button>
@@ -465,7 +465,7 @@ fn RbacRolesGridSection(
                             <Button
                                 variant=ButtonVariant::Destructive
                                 size=Size::Sm
-                                on_click=Some(Box::new(move || delete_callback.run(slug_for_delete.clone())))
+                                on_click=Box::new(move || delete_callback.run(slug_for_delete.clone()))
                             >
                                 {delete_label.clone()}
                             </Button>
@@ -506,7 +506,7 @@ fn RbacRolesGridSection(
                         class="w-full sm:w-64"
                     />
                     {can_manage_roles.then(|| view! {
-                        <Button on_click=Some(Box::new(move || open_create.run(())))>
+                        <Button on_click=Box::new(move || open_create.run(()))>
                             {create_label.clone()}
                         </Button>
                     })}
@@ -583,18 +583,18 @@ fn RbacRolesGridSection(
                         <Button
                             disabled=editor_disabled
                             loading=Signal::derive(move || saving.get())
-                            on_click=Some(Box::new(move || save_role.run(())))
+                            on_click=Box::new(move || save_role.run(()))
                         >
                             {save_label.clone()}
                         </Button>
                         <Button
                             variant=ButtonVariant::Outline
                             disabled=editor_disabled
-                            on_click=Some(Box::new(move || {
+                            on_click=Box::new(move || {
                                 set_editor_open.set(false);
                                 set_editing_role.set(None);
                                 set_error.set(None);
-                            }))
+                            })
                         >
                             {cancel_label.clone()}
                         </Button>
@@ -620,17 +620,17 @@ fn RbacRolesGridSection(
                             variant=ButtonVariant::Destructive
                             disabled=Signal::derive(move || saving.get())
                             loading=Signal::derive(move || saving.get())
-                            on_click=Some(Box::new(move || confirm_delete.run(())))
+                            on_click=Box::new(move || confirm_delete.run(()))
                         >
                             {delete_confirm.clone()}
                         </Button>
                         <Button
                             variant=ButtonVariant::Outline
                             disabled=Signal::derive(move || saving.get())
-                            on_click=Some(Box::new(move || {
+                            on_click=Box::new(move || {
                                 set_pending_delete.set(None);
                                 set_error.set(None);
-                            }))
+                            })
                         >
                             {cancel_label.clone()}
                         </Button>

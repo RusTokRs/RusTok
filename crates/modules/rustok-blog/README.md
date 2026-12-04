@@ -497,7 +497,9 @@ The following limitations are tracked in the module backlog:
   preserves the maximum per-post projection revision. Existing persisted counts
   still require one-time reconciliation from authoritative Comments state.
   PostgreSQL execution evidence for the new concurrency/replay/retention behavior
-  is also pending. The [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
+  is also pending. The optional degraded public snapshot path can retain stale
+  comment bodies or moderation state during an owner outage; its safety policy
+  remains unresolved and it must not be treated as authoritative. The [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
   tracks the remaining acceptance work.
 
 - No server-side text search or facets for the post list.

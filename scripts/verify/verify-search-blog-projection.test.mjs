@@ -153,6 +153,19 @@ test("rejects ingestion that goes back to a private Blog projector", () => {
   assert.match(result.stderr, /blog_projector/);
 });
 
+test("rejects draft creation as a Search refresh trigger", () => {
+  const result = rejects((root) =>
+    rewrite(root, ingestionPath, (source) =>
+      source.replace(
+        "DomainEvent::BlogPostPublished { .. }",
+        "DomainEvent::BlogPostCreated { .. } | DomainEvent::BlogPostPublished { .. }",
+      ),
+    ),
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /forbidden DomainEvent::BlogPostCreated/);
+});
+
 test("rejects stale evidence claiming the account table is the author source", () => {
   const result = rejects((root) => {
     const value = JSON.parse(readFileSync(absolute(root, evidencePath), "utf8"));

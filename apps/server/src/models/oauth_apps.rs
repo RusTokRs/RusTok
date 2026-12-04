@@ -565,7 +565,7 @@ async fn hydrate_tenant_default_or_identifier(
 impl Entity {
     /// Security-only OAuth client lookup for token authentication scoped to a tenant.
     pub async fn find_active_security_by_client_id_scoped(
-        db: &DatabaseConnection,
+        db: &impl ConnectionTrait,
         tenant_id: Uuid,
         client_id: Uuid,
     ) -> Result<Option<Model>, DbErr> {

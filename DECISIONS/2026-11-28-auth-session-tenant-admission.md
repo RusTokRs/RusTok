@@ -36,6 +36,11 @@ credential issuance and failed-login state updates.
 - Registration, login, refresh, failed-login lockout mutations, and every auth
   identity insertion path acquire the active tenant fence inside their final
   database transaction before taking user/session locks or inserting user/session rows.
+- Password-reset and email-verification confirmation, email-change challenge
+  issuance, and email-change confirmation also take the active tenant fence
+  before any user or session lock. An inactive tenant cannot use or replace an
+  existing proof. Mailbox reservation reclamation remains separate
+  security-only cleanup, not authorization to issue a new challenge.
 - The fence is held until the transaction commits. PostgreSQL uses a shared row
   lock; SQLite uses the existing no-op update lock protocol.
 - If the tenant is missing or inactive when the fence is acquired, the

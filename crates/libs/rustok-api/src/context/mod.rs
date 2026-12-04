@@ -29,7 +29,7 @@ pub use host_authority::{
     current_host_authority, with_host_authority_scope,
 };
 #[cfg(feature = "server")]
-pub use oauth_scope::scope_matches;
+pub use oauth_scope::{is_oauth_scope_token, parse_oauth_scope_parameter, scope_matches};
 pub use principal_kind::AuthPrincipalKind;
 #[cfg(feature = "server")]
 pub use tenant::{OptionalTenant, TenantContext, TenantContextExt, TenantContextExtension};

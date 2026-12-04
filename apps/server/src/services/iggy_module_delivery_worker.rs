@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -304,6 +305,28 @@ impl IggyModuleDeliveryConfig {
     }
 }
 
+async fn observe_topic_tasks(
+    mut tasks: JoinSet<rustok_core::Result<()>>,
+    failed: &AtomicBool,
+) {
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                failed.store(true, Ordering::Release);
+                tracing::error!(%error, "Iggy module delivery shutdown failed");
+            }
+            Err(error) => {
+                failed.store(true, Ordering::Release);
+                tracing::error!(%error, "Iggy module delivery topic task failed");
+                // Dropping the JoinSet here would also abort healthy topics,
+                // potentially interrupting their admitted work and cursor close.
+                // The host still owns their normal shutdown and bounded drain.
+            }
+        }
+    }
+}
+
 fn start_error(error: impl std::fmt::Display) -> Error {
     Error::Message(format!("Iggy module delivery startup failed: {error}"))
 }
@@ -363,21 +386,46 @@ async fn run_topic(
         let Err(error) = result else {
             return close;
         };
-        if let Err(error) = close {
+        if let Err(error) = &close {
             tracing::warn!(topic, %error, "Could not close the failed Iggy cursor cleanly");
         }
         tracing::warn!(topic, %error, "Iggy module delivery paused and will reopen its cursor");
-        loop {
-            if wait_for_worker_retry_or_stop(RECONCILE_INTERVAL, &mut stop).await {
-                return Ok(());
-            }
-            match reopen_topic(&config, &group, topic, &event_types).await {
-                Ok(opened) => {
-                    delivery = opened;
-                    break;
+        let reopen_config = &config;
+        let reopen_group = group.as_ref();
+        let reopen_types = event_types.as_slice();
+        let Some(opened) =
+            reopen_until_stopped(&mut stop, RECONCILE_INTERVAL, close, move || async move {
+                let result = reopen_topic(reopen_config, reopen_group, topic, reopen_types).await;
+                if let Err(error) = &result {
+                    tracing::warn!(topic, %error, "Could not reopen Iggy module cursor");
                 }
-                Err(error) => tracing::warn!(topic, %error, "Could not reopen Iggy module cursor"),
-            }
+                result
+            })
+            .await?
+        else {
+            return Ok(());
+        };
+        delivery = opened;
+    }
+}
+
+async fn reopen_until_stopped<T, F>(
+    stop: &mut watch::Receiver<bool>,
+    delay: Duration,
+    previous_close: rustok_core::Result<()>,
+    mut reopen: impl FnMut() -> F,
+) -> rustok_core::Result<Option<T>>
+where
+    F: Future<Output = rustok_core::Result<T>>,
+{
+    loop {
+        if wait_for_worker_retry_or_stop(delay, stop).await {
+            // Without a replacement cursor, this is the terminal close result.
+            // Keep it visible to the runtime drain even if the poll also failed.
+            return previous_close.map(|()| None);
+        }
+        if let Ok(cursor) = reopen().await {
+            return Ok(Some(cursor));
         }
     }
 }
@@ -413,4 +461,113 @@ async fn consume_outbox_topic(
         }
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_topic_marks_worker_unready_without_aborting_healthy_topics() {
+        let (crash_tx, crash_rx) = tokio::sync::oneshot::channel();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+        let failed = Arc::new(AtomicBool::new(false));
+        let task_failed = Arc::clone(&failed);
+        let task = tokio::spawn(async move {
+            let mut topics = JoinSet::new();
+            topics.spawn(async move {
+                crash_rx.await.expect("trigger topic panic");
+                panic!("topic panicked");
+            });
+            topics.spawn(async move {
+                stop_rx.await.expect("host requests healthy topic shutdown");
+                closed_tx.send(()).expect("observe healthy topic close");
+                Ok(())
+            });
+            observe_topic_tasks(topics, &task_failed).await;
+        });
+        // A panicking topic may leave its local ready bit set.
+        let handle = IggyModuleDeliveryWorkerHandle {
+            task,
+            ready: vec![
+                Arc::new(AtomicBool::new(true)),
+                Arc::new(AtomicBool::new(true)),
+            ],
+            failed,
+        };
+        assert!(handle.is_ready());
+        crash_tx.send(()).expect("panicking topic remains owned");
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while handle.is_ready() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("topic failure withdraws readiness");
+        assert!(!handle.is_finished(), "healthy topic must stay supervised");
+        stop_tx.send(()).expect("healthy topic still admits stop");
+        let (task, failed) = handle.into_task();
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("supervisor drains healthy topic")
+            .expect("supervisor exits normally");
+        closed_rx.await.expect("healthy topic completed its close");
+        assert!(
+            failed.load(Ordering::Acquire),
+            "drain retains failure evidence"
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_during_reopen_backoff_preserves_the_cursor_close_failure() {
+        let (signal, mut stop) = watch::channel(false);
+        let mut recovering = Box::pin(reopen_until_stopped(
+            &mut stop,
+            Duration::from_secs(60),
+            Err(rustok_core::Error::External("cursor close failed".into())),
+            || async { panic!("shutdown must not reopen the cursor") },
+        ));
+        assert!(futures_util::poll!(&mut recovering).is_pending());
+        signal.send(true).unwrap();
+        let result: rustok_core::Result<Option<()>> = recovering.await;
+        assert!(result.unwrap_err().to_string().contains("cursor close failed"));
+    }
+
+    #[tokio::test]
+    async fn stop_during_backoff_after_a_clean_close_is_not_a_failure() {
+        let (signal, mut stop) = watch::channel(true);
+        let result: rustok_core::Result<Option<()>> =
+            reopen_until_stopped(&mut stop, Duration::ZERO, Ok(()), || async {
+                panic!("shutdown must not reopen the cursor")
+            })
+            .await;
+        assert_eq!(result.unwrap(), None);
+        drop(signal);
+    }
+
+    #[tokio::test]
+    async fn successful_reopen_returns_the_replacement_for_normal_processing() {
+        let (signal, mut stop) = watch::channel(false);
+        let mut attempts = 0;
+        let result = reopen_until_stopped(
+            &mut stop,
+            Duration::ZERO,
+            Err(rustok_core::Error::External("superseded cursor".into())),
+            || {
+                attempts += 1;
+                std::future::ready(if attempts == 1 {
+                    Err(rustok_core::Error::External("retry".into()))
+                } else {
+                    Ok("replacement")
+                })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Some("replacement"));
+        assert_eq!(attempts, 2);
+        drop(signal);
+    }
 }

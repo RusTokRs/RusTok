@@ -1357,6 +1357,16 @@ async fn drain_runtime_workers(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     drop(_dlq_observer_guard);
 
+    #[cfg(feature = "mod-media")]
+    let storage_health_probe_drain = async {
+        if !crate::services::storage_health_probe::drain_storage_health_probe(runtime_ctx).await {
+            failures.record("storage health probe");
+            tracing::warn!("Storage health probe did not finish within its shutdown grace");
+        }
+    };
+    #[cfg(not(feature = "mod-media"))]
+    let storage_health_probe_drain = std::future::ready(());
+
     let rate_limit_cleanup_drain = async {
         // Retain the terminal registry even if shutdown wins before the first
         // initializer. Its mutex serializes the snapshot with publication.
@@ -1994,6 +2004,7 @@ async fn drain_runtime_workers(
     let forum_search_contract_consumer_drain = std::future::ready(());
 
     tokio::join!(
+        storage_health_probe_drain,
         rate_limit_cleanup_drain,
         relay_drain,
         iggy_module_delivery_drain,

@@ -12,16 +12,21 @@ async fn handler() -> SearchIngestionHandler {
 }
 
 #[tokio::test]
-async fn every_blog_post_lifecycle_event_is_owned_by_search_ingestion() {
+async fn search_ingestion_ignores_draft_creation_and_handles_public_lifecycle_events() {
     let handler = handler().await;
     let post_id = Uuid::new_v4();
     let author_id = Uuid::new_v4();
+    let created = DomainEvent::BlogPostCreated {
+        post_id,
+        author_id: Some(author_id),
+        locale: "en".to_string(),
+    };
+    assert!(
+        !handler.handles(&created),
+        "draft creation is not a public Search projection change"
+    );
+
     let events = [
-        DomainEvent::BlogPostCreated {
-            post_id,
-            author_id: Some(author_id),
-            locale: "en".to_string(),
-        },
         DomainEvent::BlogPostPublished {
             post_id,
             author_id: Some(author_id),

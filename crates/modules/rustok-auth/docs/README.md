@@ -51,6 +51,28 @@ locked tenant role in the grant transaction, before generation settlement. A
 failed retirement aborts the owner change; exact role/grant replays do not
 retire credentials. Existing consent is not removed by these role changes.
 
+## Failed-login settlement
+
+The failed-attempt writer accepts only the active identity with the same
+mailbox, recovery revision and password hash as the original lookup.
+PostgreSQL lockout deadlines are normalized to the persisted microsecond
+precision before the write and verification. An attempt against an obsolete
+identity does not update the current account's lockout counters.
+
+## Account recovery settlement
+
+Confirming password-reset or email-verification proofs and creating or
+confirming an email change require the active tenant row before any user lock.
+Losing admission does not consume the proof. Password replacement and mailbox
+confirmation recheck the persisted account, session, delegated OAuth, and
+pending email-change effects after their event write. A missing effect rolls
+back the whole change rather than publishing a partial recovery result.
+Email-change challenge issuance also re-reads the exact stored proof before
+committing; a failed replacement preserves the earlier challenge. The
+best-effort mail dispatcher observes tenant activation along with the proof's
+account state before handing recovery mail to a provider. It does not hold
+locks across delivery; confirmation remains the final authority.
+
 ## Identity email admission
 
 New or changed identity email addresses use `normalize_email`, which trims
@@ -251,6 +273,16 @@ subject-bound. RFC 7009 and security-family revocation revoke access and refresh
 rows together, fencing already-issued access JWTs before their signed TTL.
 Delegated rows also capture the consent epoch so revoke/re-grant cannot resurrect
 older credentials.
+
+The authorization and token endpoints parse a supplied OAuth `scope` using the
+same RFC 6749 §3.3 grammar: nonempty, case-sensitive scope tokens separated by
+single ASCII spaces. Malformed delimiters are rejected as `invalid_scope`;
+only omission selects registered defaults or retains the original refresh scope.
+
+Token exchanges verify the exact locked application's final stored state after
+writing credentials. If a later write changes client policy or erases successful
+usage bookkeeping, issuance and any predecessor consumption roll back together.
+A usage statement that safely rolls back its own savepoint remains nonfatal.
 
 OAuth application presentation copy is canonical in
 `oauth_app_translations`, keyed by tenant, application and locale. The legacy
@@ -829,6 +861,14 @@ OAuth client authentication mode.
 Source regressions unrun.
 
 ## OAuth issuance fences
+
+Application configuration and JWT scope arrays contain individual
+[RFC 6749 scope tokens](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3),
+not scope parameter strings. Whitespace-packed, quoted, escaped or non-ASCII
+elements neither match authorization scopes nor pass OAuth JWT signing or
+admission. Opaque, valid scope names and namespace wildcards keep their
+case-sensitive meaning. Existing invalid application configuration must be
+corrected before those values can be used as default scopes.
 
 Runtime grant admission checks both the registered grant array and the client
 application type through the same model predicate used by authorization-code

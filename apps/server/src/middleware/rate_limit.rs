@@ -29,6 +29,16 @@ struct RateLimitCleanupTaskState {
     tasks: Vec<JoinHandle<()>>,
 }
 
+impl Drop for RateLimitCleanupTaskState {
+    fn drop(&mut self) {
+        // A runtime dropped without the explicit drain still owns these
+        // tasks. Dropping their JoinHandles alone would leave them running.
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
 impl RateLimitCleanupTaskRegistry {
     /// Serialize limiter resolution, publication and cleanup registration
     /// against shutdown. The initializer must be synchronous and must not
@@ -126,6 +136,62 @@ pub async fn cleanup_task(limiter: Arc<RateLimiter>) {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_last_registry_owner_aborts_registered_cleanup() {
+        let registry = RateLimitCleanupTaskRegistry::default();
+        let last_owner = registry.clone();
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        registry
+            .with_open(|tasks| {
+                tasks.push(tokio::spawn(async move {
+                    let _held = held_tx;
+                    started_tx.send(()).expect("observe worker startup");
+                    std::future::pending::<()>().await;
+                }));
+                Ok(())
+            })
+            .expect("register cleanup task");
+        started_rx.await.expect("worker started");
+
+        drop(registry);
+        let mut held_rx = held_rx;
+        assert!(matches!(
+            held_rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+
+        drop(last_owner);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), held_rx)
+                .await
+                .expect("worker dropped promptly")
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn explicitly_taken_cleanup_remains_owned_by_the_drain() {
+        let registry = RateLimitCleanupTaskRegistry::default();
+        let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+        registry
+            .with_open(|tasks| {
+                tasks.push(tokio::spawn(async move {
+                    finish_rx.await.expect("drain controls worker completion");
+                }));
+                Ok(())
+            })
+            .expect("register cleanup task");
+        let tasks = registry.close_and_take_tasks();
+        assert_eq!(tasks.len(), 1);
+        drop(registry);
+
+        finish_tx.send(()).expect("drain still owns worker");
+        for task in tasks {
+            task.await.expect("worker was not aborted by registry drop");
+        }
+    }
 
     #[test]
     fn cleanup_worker_detects_when_only_its_own_arc_remains() {

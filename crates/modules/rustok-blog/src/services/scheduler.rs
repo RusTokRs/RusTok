@@ -11,10 +11,9 @@
 //! - `blog_preview_token_cleanup` removes expired preview tokens of one tenant;
 //! - `blog_route_reconciliation` removes Blog routes whose target post no longer
 //!   exists, which is the safety net for a missed `TargetDeleted` delivery;
-//! - `blog_comment_projection_retention` compacts the per-comment delivery ledger
-//!   of the Comments projection to its causal frontier (the newest event per
-//!   comment), which is all the projection reads; older deliveries of a live post
-//!   are pure storage growth otherwise.
+//! - `blog_comment_projection_retention` compacts exact-event receipts while
+//!   preserving the highest per-post projection generation. Event IDs are
+//!   identities only and never define the projection's causal frontier.
 //!
 //! Every queue is tenant-scoped, like every other platform work item: one tenant's
 //! backlog cannot starve another tenant, and every discovery rotates tenants so a

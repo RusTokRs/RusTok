@@ -52,12 +52,11 @@ fn authoritative_comment_count(total: u64) -> Result<i32, Error> {
 
 /// Projects Comments lifecycle invalidations into Blog-owned reply-count state.
 ///
-/// The Comments owner remains authoritative. While holding the tenant-scoped
-/// Blog post lock, the handler reads the current public total through the
-/// Comments port and writes that absolute value. Event IDs are used only for
-/// exact-delivery identity, never as a causal ordering mechanism. The bounded
-/// owner read and Blog update share the projection transaction; Comments writes
-/// do not synchronously depend on Blog.
+/// The Comments owner remains authoritative. The handler captures the current
+/// per-post projection revision, reads the public total through Comments outside
+/// a Blog transaction, then opens a short transaction and locks the tenant-scoped
+/// post. A changed revision forces a fresh owner read before the absolute count
+/// can be committed. Event IDs are exact-delivery identities, never causal order.
 pub struct BlogCommentProjectionHandler {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
@@ -307,7 +306,14 @@ mod tests {
         remote_comments_thread_port, CommentsThreadRequest, CommentsThreadResponse,
         CommentsThreadTransport,
     };
-    use std::{collections::HashMap, sync::Mutex};
+    use std::{
+        collections::HashMap,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Mutex,
+        },
+    };
+    use tokio::sync::Notify;
 
     struct TestCommentsTransport { counts: Mutex<HashMap<(Uuid, Uuid), u64>> }
     impl TestCommentsTransport {
@@ -334,6 +340,39 @@ mod tests {
         let transport = Arc::new(TestCommentsTransport { counts: Mutex::new(HashMap::new()) });
         (remote_comments_thread_port(transport.clone()), transport)
     }
+    struct DelayedFirstReadTransport {
+        calls: AtomicUsize,
+        entered: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl CommentsThreadTransport for DelayedFirstReadTransport {
+        async fn execute(
+            &self,
+            request: CommentsThreadRequest,
+        ) -> Result<CommentsThreadResponse, PortError> {
+            if !matches!(
+                request,
+                CommentsThreadRequest::ListPublicCommentsForTarget { .. }
+            ) {
+                panic!("unexpected Comments projection port request");
+            }
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            let total = if call == 0 {
+                self.entered.notify_one();
+                self.release.notified().await;
+                1
+            } else {
+                2
+            };
+            Ok(CommentsThreadResponse::CommentsPage {
+                items: Vec::new(),
+                total,
+            })
+        }
+    }
+
     fn id(value: u128) -> Uuid { Uuid::from_u128(value) }
 
     #[test]
@@ -401,6 +440,93 @@ mod tests {
         assert_eq!(deliveries.len(), 2);
         assert_eq!(deliveries.iter().map(|d| d.projection_revision).max(), Some(2));
         assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, before + 1);
+    }
+
+    #[tokio::test]
+    async fn stale_owner_read_retries_after_a_newer_projection_commits() {
+        use crate::tests::hardening::{
+            create_draft_post, outbox_event_count, setup_hardening_schema,
+        };
+
+        let (db, bus) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        let post_id = create_draft_post(&db, &bus, tenant_id, "projection-stale-read").await;
+        let actor_id = Uuid::new_v4();
+        let delayed = Arc::new(DelayedFirstReadTransport {
+            calls: AtomicUsize::new(0),
+            entered: Arc::new(Notify::new()),
+            release: Arc::new(Notify::new()),
+        });
+        let stale_port = remote_comments_thread_port(delayed.clone());
+        let (current_port, current_state) = test_comments_port();
+        current_state.set_count(tenant_id, post_id, 2);
+
+        let mut stale_event = EventEnvelope::new(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::CommentUpdated {
+                comment_id: Uuid::new_v4(),
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: post_id,
+                author_id: actor_id,
+            },
+        );
+        stale_event.id = id(200);
+        let mut current_event = EventEnvelope::new(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::CommentStatusChanged {
+                comment_id: Uuid::new_v4(),
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: post_id,
+                author_id: actor_id,
+                old_status: "pending".into(),
+                new_status: "approved".into(),
+            },
+        );
+        current_event.id = id(100);
+
+        let stale_handler = Arc::new(BlogCommentProjectionHandler::new(
+            db.clone(),
+            bus.clone(),
+            Some(stale_port),
+        ));
+        let stale_task = {
+            let handler = stale_handler.clone();
+            tokio::spawn(async move { handler.handle(&stale_event).await })
+        };
+
+        // The first worker has captured projection revision 0 and is paused
+        // inside its owner read. Let a second worker commit the newer count.
+        delayed.entered.notified().await;
+        let current_handler =
+            BlogCommentProjectionHandler::new(db.clone(), bus, Some(current_port));
+        current_handler
+            .handle(&current_event)
+            .await
+            .expect("newer projection");
+        delayed.release.notify_one();
+        stale_task
+            .await
+            .expect("stale worker task")
+            .expect("stale worker retries");
+
+        let post = blog_post::Entity::find_by_id(post_id)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("post");
+        assert_eq!(post.comment_count, 2);
+        assert_eq!(delayed.calls.load(Ordering::SeqCst), 2);
+        let deliveries = blog_comment_projection_delivery::Entity::find()
+            .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
+            .filter(blog_comment_projection_delivery::Column::PostId.eq(post_id))
+            .all(&db)
+            .await
+            .expect("delivery read");
+        assert_eq!(deliveries.len(), 2);
+        assert_eq!(deliveries.iter().map(|d| d.projection_revision).max(), Some(2));
+        assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, 1);
     }
 
     #[tokio::test]
