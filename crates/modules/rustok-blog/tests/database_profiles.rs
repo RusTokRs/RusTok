@@ -477,7 +477,6 @@ fn tag_aware_posts(db: DatabaseConnection) -> PostService {
     .with_taxonomy_port(taxonomy)
 }
 
-
 // A valid destination tenant/post is not permission to move an existing
 // identity. Exercise the shipped DDL rather than relying on service checks.
 async fn blog_storage_identity_contract(db: DatabaseConnection) {
@@ -537,7 +536,10 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             .execute_raw(Statement::from_sql_and_values(backend, sql, values))
             .await
             .expect_err("stored identity must not be transferable");
-        assert!(error.to_string().contains("Blog identity is immutable"), "{error}");
+        assert!(
+            error.to_string().contains("Blog identity is immutable"),
+            "{error}"
+        );
     }
 
     if backend == DbBackend::Sqlite {
@@ -559,18 +561,27 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
                 .execute_raw(Statement::from_sql_and_values(backend, sql, values))
                 .await
                 .expect_err("REPLACE must not bypass the identity guard");
-            assert!(error.to_string().contains("Blog identity is immutable"), "{error}");
+            assert!(
+                error.to_string().contains("Blog identity is immutable"),
+                "{error}"
+            );
         }
     }
 
     // Ordinary lifecycle writes and credential deletion remain permitted.
-    let original = posts.get_post(tenant, admin.clone(), first, "en").await.unwrap();
+    let original = posts
+        .get_post(tenant, admin.clone(), first, "en")
+        .await
+        .unwrap();
     assert_eq!(original.title, "Identity source");
     assert!(matches!(
         posts.get_post(foreign_tenant, admin.clone(), first, "en").await,
         Err(BlogError::PostNotFound(_))
     ));
-    assert_eq!(tokens.list_tokens(tenant, first, admin.clone()).await.unwrap().len(), 1);
+    assert_eq!(
+        tokens.list_tokens(tenant, first, admin.clone()).await.unwrap().len(),
+        1
+    );
     tokens.revoke_token(tenant, token.id, admin.clone()).await.unwrap();
     posts.publish_post(tenant, first, admin).await.unwrap();
 }
@@ -587,4 +598,68 @@ async fn postgres_blog_storage_identity_is_immutable() {
         blog_storage_identity_contract(db)
     })
     .await;
+}
+
+// Reproduce the predecessor's SQLite parent-side gap, then exercise the
+// upgrade preflight and prove it is non-destructive and retryable.
+#[tokio::test]
+async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
+    use rustok_blog::migrations::m20261204_000001_guard_blog_storage_identity::Migration;
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    let db = rustok_test_utils::setup_test_db().await;
+    support::apply_blog_schema(&db).await.unwrap();
+    let manager = SchemaManager::new(&db);
+    Migration.down(&manager).await.unwrap();
+
+    let tenant = insert_tenant(&db).await;
+    let foreign_tenant = insert_tenant(&db).await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let posts = PostService::new(db.clone(), bus.clone());
+    let post = posts
+        .create_post(tenant, admin.clone(), draft_post("Upgrade source"))
+        .await
+        .unwrap();
+    let tokens = rustok_blog::PreviewTokenService::new(db.clone(), bus);
+    let token = tokens
+        .create_token(tenant, post, admin.clone(), None)
+        .await
+        .unwrap();
+    let move_post = |destination: Uuid| {
+        Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE blog_posts SET tenant_id = $1 WHERE id = $2",
+            [destination.into(), post.into()],
+        )
+    };
+    db.execute_raw(move_post(foreign_tenant)).await.unwrap();
+
+    let error = Migration.up(&manager).await.expect_err("dirty upgrade must stop");
+    assert!(
+        error.to_string().contains("inconsistent blog_preview_tokens tenant relation"),
+        "{error}"
+    );
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS remaining FROM blog_preview_tokens WHERE id = $1",
+            [token.id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("", "remaining").unwrap(), 1);
+
+    db.execute_raw(move_post(tenant)).await.unwrap();
+    Migration.up(&manager).await.unwrap();
+    let error = db
+        .execute_raw(move_post(foreign_tenant))
+        .await
+        .expect_err("the repaired schema must reject another tenant move");
+    assert!(error.to_string().contains("Blog identity is immutable"));
+    assert_eq!(
+        tokens.list_tokens(tenant, post, admin).await.unwrap().len(),
+        1
+    );
 }
