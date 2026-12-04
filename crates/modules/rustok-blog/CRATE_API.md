@@ -206,6 +206,9 @@ and are display-only; they cannot authorize Tag mutations. Tag creation, update,
 deletion, and attachment fail with `TAXONOMY_PROVIDER_UNAVAILABLE` (HTTP 503).
 Blog never reads or writes `taxonomy_terms` directly, and a missing provider
 must not be treated as a successful no-op write.
+Category reads without a provider are empty/not-found rather than invariant
+failures. Category hierarchy mutations also fail with the same 503 until the
+canonical Taxonomy provider is attached.
 
 ## Post input length semantics
 
