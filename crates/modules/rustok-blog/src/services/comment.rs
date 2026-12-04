@@ -686,7 +686,8 @@ fn comments_port_context(
     Ok(context)
 }
 
-/// Enforces the Comments call budget at the consumer boundary. PortContext::deadline_ms is metadata; in-process providers must not be assumed to cancel themselves.
+/// Enforces the Comments call budget at the consumer boundary. `PortContext::deadline_ms`
+/// is metadata; in-process providers must not be assumed to cancel themselves.
 async fn call_comments_port<T, F>(
     tenant_id: Uuid,
     timeout: Duration,
@@ -823,7 +824,6 @@ mod comment_access_tests {
     }
 }
 
-
 #[cfg(test)]
 mod comments_port_timeout_tests {
     use super::*;
@@ -853,7 +853,10 @@ mod comments_port_timeout_tests {
             .expect_err("a stalled Comments provider must time out at the Blog boundary");
 
         assert!(matches!(&error, BlogError::CommentsTimeout));
-        assert!(dropped.load(Ordering::SeqCst), "timeout drops the in-flight provider future");
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "timeout drops the in-flight provider future"
+        );
         let public = crate::error::BlogPublicError::from(error);
         assert_eq!(public.status, 504);
         assert_eq!(public.code, "COMMENTS_PROVIDER_TIMEOUT");
