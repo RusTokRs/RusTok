@@ -35,8 +35,8 @@ last_reviewed: 2026-08-07
 | Task | Status | Deliverable |
 | --- | --- | --- |
 | `REACTIONS-00` | `in_progress` | Neutral API, optional owner module, distribution/server feature selection and provider registries are source-ready; maintainer Cargo/Node verification remains. |
-| `REACTIONS-01` | `in_progress` | Tenant-composite owner schema, immutable catalog snapshots, actor uniqueness and shared Outbox command receipts are source-ready. Regenerate `Cargo.lock` and retain SQLite/PostgreSQL execution evidence. |
-| `REACTIONS-02` | `in_progress` | Actor state, aggregate deltas, typed semantic events and completed shared Outbox receipts now share one transaction. Bounded inspect/repair reconciliation is source-ready; retain rollback, replay, concurrency and repair evidence. |
+| `REACTIONS-01` | `in_progress` | Tenant-composite owner schema, immutable catalog snapshots, actor uniqueness and shared SQL command receipts are source-ready. Regenerate `Cargo.lock` and retain SQLite/PostgreSQL execution evidence. |
+| `REACTIONS-02` | `in_progress` | Owner-local actor state, aggregate deltas and receipt completion share one transaction. Bounded inspect/repair reconciliation is source-ready; retain rollback, replay, concurrency and repair evidence. |
 | `REACTIONS-03` | `in_progress` | Forum topic/reply provider, optional host materialization and executable composition profile tests are source-ready. Reactions stays outside defaults; retained execution evidence remains pending. |
 | `REACTIONS-04` | `in_progress` | Blog `post` producer and Blog+Reactions composition profile are source-ready over Blog-owned publication, channel visibility and owner version. The neutral-contract review now covers Forum and Blog producers; retain Blog provider/host runtime evidence before freezing shared transport or presentation contracts. |
 | `REACTIONS-05` | `in_progress` | Manifest-composed bounded GraphQL read/write transport, producer-neutral module-owned Leptos reaction-bar foundation, bounded Forum selected-topic/selected-reply host composition and Rust Playwright browser-evidence source are ready. Retain schema/runtime/UI/browser execution evidence and add thin Blog storefront composition before freezing the presentation contract; no HTTP transport is frozen by this slice. |
@@ -45,11 +45,10 @@ last_reviewed: 2026-08-07
 ## Ownership
 
 Reactions owns catalog snapshots, actor state, shared-receipt-bound command
-execution, aggregate projections, semantic reaction events and aggregate repair.
-Producer modules own subject existence, current revision, visibility, lifecycle
-and reaction policy. Profiles owns actor presentation. Reputation and
-achievements consume semantic facts but do not mutate reaction state.
-Notifications may consume future events but are not part of command correctness.
+execution, aggregate counts and aggregate repair. Producer modules own subject
+existence, current revision, visibility, lifecycle and reaction policy. Profiles
+owns actor presentation. Reactions has no wired reputation, achievement or
+notification subscriber.
 
 ## Accepted producer-policy cutover
 
@@ -70,36 +69,21 @@ retained Reactions data, and no fabricated zero aggregates. The canonical matrix
 - One actor state exists per tenant/subject/actor.
 - Selection keys remain inside the authorized bounded catalog.
 - Aggregate counts never become negative and change atomically with actor state.
-- Command UUID equals the shared Outbox idempotency key.
+- Command UUID equals the shared operation idempotency key.
 - Producer authorization happens before owner storage access.
 - Reactions never reads producer-private tables.
 
 The initial catalog revision is the producer subject revision. Independent
 catalog revisioning is a later explicit API/migration change.
 
-## Semantic event boundary
+## Delivery boundary
 
-`rustok-events::ReactionsEvent` defines two sealed schema-v1 facts:
+Actor state, aggregate deltas and receipt completion are owner-local. Changes
+and repair execute without event publication. Reactions consumes `TargetDeleted`
+to remove reactions when the source owner deletes the subject.
 
-- `reactions.actor_state.changed` records one committed actor-state transition,
-  the resulting bounded selection and exact added/removed aggregate keys;
-- `reactions.subject.reconciled` records one committed bounded aggregate repair
-  and a bounded/truncated changed-key sample.
-
-The admitted `owner_operation_receipts.id` is the exact typed envelope UUID. A
-changed reaction command writes actor state, aggregate deltas, the semantic event
-and completed shared receipt in one owner transaction. Event conflict or
-unavailability aborts the transaction. Idempotent no-op commands and completed
-receipt replays do not publish another event.
-
-Payloads expose stable tenant-scoped identities through envelope/payload fields,
-positive revisions and bounded reaction keys only. They do not expose producer
-content, visibility denial reasons, profile presentation, claims, roles, locale,
-channel or free-form repair diagnostics.
-
-The typed family is registered in the central closed `ContractEventPayload` and
-schema registry. The committed event-contract digest artifact must be regenerated
-by the maintainer before `--locked` or release evidence is accepted.
+The historical `ReactionsEvent` families remain registered in Events for retained
+messages and replay. See the [Reactions publication cutover](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#reactions-publication-cutover).
 
 ## Bounded reconciliation boundary
 
@@ -109,7 +93,7 @@ requires a non-nil command UUID equal to the write idempotency key.
 
 The request supplies an explicit actor-state bound capped at 1,000. Aggregate
 rows are hard-capped at 128 and reported issues at 64. Inspection is read-only.
-Repair is admitted through the shared Outbox receipt ledger, serializes the owner
+Repair is admitted through the shared operation receipt ledger, serializes the owner
 subject row and reconstructs `reaction_aggregates` only from valid persisted
 actor selections under the immutable current catalog.
 
@@ -118,8 +102,8 @@ has a non-positive revision, corrupt/duplicate selection, selection-limit
 violation or key outside the current catalog. It never mutates actor selections,
 rewrites catalog snapshots, reads producer-private tables or guesses producer
 visibility/lifecycle policy. A clean repair is an idempotent receipt-only no-op;
-a drift repair replaces only aggregate rows and publishes one transactional
-`reactions.subject.reconciled` event.
+a drift repair replaces aggregate rows and completes the receipt in the same
+owner transaction.
 
 ## Forum producer boundary
 
@@ -220,7 +204,7 @@ existing neutral owner ports. The transport is deliberately narrow:
 - the mutation command UUID is also the `PortContext` idempotency key, preserving
   the owner receipt invariant without a transport-local receipt store;
 - producer source/kind/revision checks, catalog authorization, actor state,
-  aggregate mutation and event/receipt atomicity remain inside
+  aggregate mutation and receipt atomicity remain inside
   `ReactionsService` and producer providers rather than GraphQL resolvers;
 - subject revisions, actor-state revisions and aggregate counts are rendered as
   decimal strings so GraphQL integer width cannot truncate owner `u64` values;
@@ -298,9 +282,8 @@ profiles and browser harness. Source presence alone does not promote
 
 ## Immediate next action
 
-Regenerate `Cargo.lock` and the `rustok-events` digest artifact, then retain
-SQLite/PostgreSQL evidence covering changed/no-op/replay event cardinality,
-rollback on event failure, concurrent actor updates, clean/blocked/drift
+Retain SQLite/PostgreSQL evidence covering changed/no-op/replay results,
+transaction rollback, concurrent actor updates, clean/blocked/drift
 reconciliation and receipt replay. Retain Blog provider authorization and
 Blog+Reactions host composition evidence. Retain manifest-composed GraphQL schema
 and runtime evidence for anonymous/authenticated reads, human-user writes,
@@ -339,7 +322,6 @@ cargo test -p rustok-server --no-default-features --features mod-reactions --tes
 cargo test -p rustok-server --no-default-features --features mod-reactions --test reactions_composition_profiles selected_reactions_feature_fails_when_owner_module_is_missing
 cargo test -p rustok-server --no-default-features --features "mod-forum mod-reactions" --test reactions_composition_profiles forum_with_reactions_materializes_topic_and_reply_provider
 cargo test -p rustok-server --no-default-features --features "mod-blog mod-reactions" --test reactions_composition_profiles blog_with_reactions_materializes_post_provider
-cargo run -p rustok-events --example event_contract_digests -- --write
 node scripts/verify/verify-reactions-foundation.mjs
 node scripts/verify/verify-reactions-owner-persistence.mjs
 node scripts/verify/verify-forum-reaction-subject-provider.mjs

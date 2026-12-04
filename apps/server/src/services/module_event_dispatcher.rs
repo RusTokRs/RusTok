@@ -786,6 +786,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     rustok_marketplace_seller::register_marketplace_seller_translation_target_provider(
         &mut extensions,
         db.clone(),
+        crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
     )
     .map_err(|error| {
         Error::Message(format!(

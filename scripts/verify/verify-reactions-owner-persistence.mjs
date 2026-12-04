@@ -36,7 +36,7 @@ const forumPlan = read("crates/modules/rustok-forum/docs/implementation-plan.md"
 
 for (const dependency of [
   "rustok-api",
-  "rustok-outbox",
+  "rustok-outbox-storage",
   "sea-orm",
   "sea-orm-migration",
   "serde_json",
@@ -118,7 +118,7 @@ for (const forbidden of [
 for (const fragment of [
   "| `REACTIONS-01` | `in_progress` |",
   "| `REACTIONS-02` | `in_progress` |",
-  "shared Outbox",
+  "shared operation receipt",
   "`ReactionSubjectProviderFactory`",
   "enabled/disabled runtime evidence",
 ]) {

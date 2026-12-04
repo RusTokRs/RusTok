@@ -33,7 +33,9 @@ use crate::common::settings::EventDeliveryProfile;
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
-use crate::services::iggy_module_delivery_worker::IggyModuleDeliveryConfig;
+use crate::services::iggy_module_delivery_worker::{
+    IggyModuleDeliveryConfig, IggyModuleDeliveryRoute,
+};
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{
@@ -263,8 +265,10 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     let delivery_cache = cache.clone();
                     iggy_module_delivery = Some(IggyModuleDeliveryConfig {
                         db: ctx.db_clone(),
-                        target: target.clone(),
-                        legacy_route,
+                        route: IggyModuleDeliveryRoute::Outbox {
+                            target: target.clone(),
+                            legacy_route,
+                        },
                         listeners: listener_bus.clone(),
                         decorate: Arc::new(move |downstream| {
                             with_delivery_effects(

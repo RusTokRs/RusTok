@@ -121,8 +121,6 @@ advance the security epoch.
 These are workflow-specific partial orders, not a claim that every transaction
 in the repository has been proven deadlock-free.
 
-## Sources of truth and ownership
-
 The tenant row is the parent admission boundary. Auth owns credential
 descendants; RBAC owns static relations, live artifact grants and permission
 invalidation generation; Modules owns platform composition and the security
@@ -206,6 +204,27 @@ is replayed inside the transaction.
 - RBAC migration: `m20261203_000006_fence_rbac_tenant_parent_cascades`.
 - Modules security authorization is split into identity admission before the
   platform slug and RBAC authority after it.
+
+## Non-goals
+
+- This ADR does not make privileged DDL, disabled triggers, superuser writes,
+  or database restore safe.
+- It does not introduce a tenant hard-delete API or event contract.
+- It does not merge the registry witness, Modules security epoch, Auth
+  credential revisions or RBAC invalidation generation.
+- It does not claim global deadlock freedom for unlisted owners or workflows.
+
+## Alternatives considered
+
+- Let cascades wait on child locks. A transaction that already holds a
+  conflicting child lock can wait on a parent or owner fence, so admission
+  rejects contention before entering the cascade.
+- Authenticate the actor only after the Modules composition lock. The accepted
+  order acquires tenant and credential admission before composition and checks
+  current RBAC authority after composition.
+
+## Verification
+
 - Source regressions cover busy Auth/RBAC tenant descendants and relation
   modes, unrelated-tenant isolation, artifact-grant and reserved-role rejection,
   immutable receipt retention, static permission-generation advancement,
@@ -219,17 +238,6 @@ is replayed inside the transaction.
 Busy descendants make a tenant deletion fail promptly. Maintenance callers
 must retry the whole transaction when lock contention clears. Operators must
 explicitly revoke live artifact grants before parent deletion.
-
-## Non-goals
-
-- This ADR does not make privileged DDL, disabled triggers, superuser writes,
-  or database restore safe.
-- It does not introduce a tenant hard-delete API or event contract.
-- It does not merge the registry witness, Modules security epoch, Auth
-  credential revisions or RBAC invalidation generation.
-- It does not claim global deadlock freedom for unlisted owners or workflows.
-
-## Consequences
 
 A contested or incompletely visible child graph makes tenant deletion fail
 fast, with no partial cascade. Module security commands follow the explicit

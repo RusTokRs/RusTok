@@ -552,10 +552,11 @@ async fn run_readiness_checks(
         .unzip();
     let mut finished = Vec::with_capacity(unfinished.len());
     {
-        let active = stream::iter(futures.into_iter().enumerate())
-            .map(|(index, future)| async move { (index, future.await) })
-            .buffer_unordered(READINESS_CONCURRENCY);
-        tokio::pin!(active);
+        let mut waiting = futures.into_iter().enumerate();
+        let mut active = stream::FuturesUnordered::new();
+        for (index, future) in waiting.by_ref().take(READINESS_CONCURRENCY) {
+            active.push(indexed_readiness_check(index, future));
+        }
         let expiry = tokio::time::sleep_until(deadline);
         tokio::pin!(expiry);
         loop {
@@ -569,6 +570,9 @@ async fn run_readiness_checks(
                     Some((index, check)) => {
                         unfinished[index] = None;
                         finished.push(check);
+                        if let Some((index, future)) = waiting.next() {
+                            active.push(indexed_readiness_check(index, future));
+                        }
                     }
                     None => break,
                 },
@@ -582,6 +586,13 @@ async fn run_readiness_checks(
     }
     finished.extend(unfinished.into_iter().flatten());
     finished
+}
+
+async fn indexed_readiness_check(
+    index: usize,
+    check: BoxFuture<'static, ReadinessCheck>,
+) -> (usize, ReadinessCheck) {
+    (index, check.await)
 }
 
 fn marketplace_provider_check(ctx: &ServerRuntimeContext) -> ReadinessCheck {

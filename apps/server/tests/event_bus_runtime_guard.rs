@@ -34,12 +34,14 @@ async fn iggy_delivers_notification_intake_without_outbox()
     use rustok_iggy::{
         BundledConfig, ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
         migrations::{EventEvidenceMigration, JournalCheckpointMigration},
-        module_consumer::IggyModuleConsumer,
         postgres_journal::{PostgresEventJournal, PostgresJournalTransport, ReplicationConfig},
     };
     use rustok_notifications::{NotificationsModule, entities::source_inbox};
     use rustok_server::services::{
         app_lifecycle::StopHandle,
+        iggy_module_delivery_worker::{
+            start_iggy_journal_publisher, start_standalone_iggy_module_delivery,
+        },
         notification_outbox_intake_worker::with_notification_event_intake,
     };
     use sea_orm::{ConnectionTrait, DbBackend, PaginatorTrait, Statement};
@@ -130,6 +132,7 @@ async fn iggy_delivers_notification_intake_without_outbox()
     let broker = Arc::new(IggyTransport::new(config).await?);
     let stop = StopHandle::new().0;
     let mut publisher_task = None;
+    let mut consumer_worker = None;
     let unavailable = Arc::new(AtomicBool::new(true));
     let listeners = EventBus::new();
     let mut dispatcher = EventDispatcher::new(listeners.clone());
@@ -170,23 +173,33 @@ async fn iggy_delivers_notification_intake_without_outbox()
             },
         );
         let id = event.id;
-        let open = || {
-            IggyModuleConsumer::open(
+        let intake_db = db.clone();
+        consumer_worker = Some(
+            start_standalone_iggy_module_delivery(
                 db.clone(),
-                &broker,
-                GROUP,
-                TOPIC,
+                broker.clone(),
+                GROUP.into(),
                 listeners.clone(),
-                |target| with_notification_event_intake(db.clone(), target),
+                move |target| with_notification_event_intake(intake_db.clone(), target),
+                stop.subscribe(),
             )
-        };
-        let mut consumer = open().await?;
-        let publisher = journal.open_publisher(replication, broker.clone()).await?;
-        publisher_task = Some(tokio::spawn(publisher.run(
+            .await?,
+        );
+        let worker = consumer_worker
+            .as_ref()
+            .expect("registered Iggy module delivery");
+        assert!(worker.is_ready());
+        let publisher = start_iggy_journal_publisher(
+            journal.clone(),
+            replication,
+            broker.clone(),
             NonZeroUsize::new(16).unwrap(),
             Duration::from_millis(40),
             stop.subscribe(),
-        )));
+        )
+        .await?;
+        assert!(publisher.is_ready());
+        publisher_task = Some(publisher);
         let rolled_back = db.begin().await?;
         let mut cancelled = event.clone();
         cancelled.id = Uuid::new_v4();
@@ -201,11 +214,13 @@ async fn iggy_delivers_notification_intake_without_outbox()
         let txn = db.begin().await?;
         events.write_event(&txn, event).await?;
         txn.commit().await?;
-        assert!(
-            tokio::time::timeout(Duration::from_secs(10), consumer.process_next())
-                .await?
-                .is_err()
-        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while worker.is_ready() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await?;
+        assert!(!worker.is_finished());
         assert!(
             broker
                 .committed_group_offsets(GROUP, TOPIC)
@@ -217,17 +232,21 @@ async fn iggy_delivers_notification_intake_without_outbox()
             .await?
             .expect("intake committed");
         assert_eq!(inbox_before.source_event_id, topic_id);
-        consumer.shutdown().await?;
-
         unavailable.store(false, Ordering::SeqCst);
-        let mut consumer = open().await?;
-        assert!(tokio::time::timeout(Duration::from_secs(10), consumer.process_next()).await??);
-        assert!(
-            !broker
-                .committed_group_offsets(GROUP, TOPIC)
-                .await?
-                .is_empty()
-        );
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if worker.is_ready()
+                    && !broker
+                        .committed_group_offsets(GROUP, TOPIC)
+                        .await?
+                        .is_empty()
+                {
+                    return Ok::<(), rustok_core::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await??;
         assert_eq!(source_inbox::Entity::find().count(&db).await?, 1);
         let inbox_after = source_inbox::Entity::find()
             .one(&db)
@@ -247,6 +266,28 @@ async fn iggy_delivers_notification_intake_without_outbox()
             .expect("verification query")
             .try_get::<bool>("", "proved")?
         );
+
+        let publisher = publisher_task
+            .as_ref()
+            .expect("registered Iggy journal publisher");
+        let disconnected = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pg_catalog.pg_terminate_backend(active_pid) AS terminated
+             FROM pg_catalog.pg_replication_slots
+             WHERE slot_name::text = $1 AND active_pid IS NOT NULL",
+                [SLOT.into()],
+            ))
+            .await?
+            .expect("active journal slot");
+        assert!(disconnected.try_get::<bool>("", "terminated")?);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while publisher.is_ready() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await?;
+
         let mention = ContractEventEnvelope::new(
             tenant_id,
             None,
@@ -265,44 +306,72 @@ async fn iggy_delivers_notification_intake_without_outbox()
             Ok(mention_id)
         );
         txn.commit().await?;
-        let mut worker = tokio::spawn(consumer.run(stop.subscribe()));
-        let processed = tokio::time::timeout(Duration::from_secs(10), async {
+        let mention_completion = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT partition, first_offset FROM iggy_module_completions
+             WHERE consumer_group = $1 AND topic = $2 AND event_id = $3",
+            [GROUP.into(), TOPIC.into(), mention_id.into()],
+        );
+        tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                if broker.committed_group_offsets(GROUP, TOPIC).await?.get(&1) == Some(&1) {
-                    assert_eq!(source_inbox::Entity::find().count(&db).await?, 2);
-                    break;
+                if publisher.is_ready()
+                    && let Some(completion) = db.query_one_raw(mention_completion.clone()).await?
+                {
+                    let partition = u32::try_from(completion.try_get::<i64>("", "partition")?)?;
+                    let offset = u64::try_from(completion.try_get::<i64>("", "first_offset")?)?;
+                    if broker
+                        .committed_group_offsets(GROUP, TOPIC)
+                        .await?
+                        .get(&partition)
+                        .is_some_and(|ack| *ack >= offset)
+                    {
+                        assert_eq!(source_inbox::Entity::find().count(&db).await?, 2);
+                        break;
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
         })
-        .await;
-        stop.stop().await;
-        let stopped = tokio::time::timeout(Duration::from_secs(5), &mut worker).await;
-        if stopped.is_err() {
-            worker.abort();
-        }
-        stopped???;
-        processed??;
+        .await??;
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     }
     .await;
     stop.stop().await;
     let published = match publisher_task {
-        Some(mut task) => match tokio::time::timeout(Duration::from_secs(5), &mut task).await {
-            Ok(Ok(result)) => result.map_err(Box::<dyn std::error::Error + Send + Sync>::from),
-            Ok(Err(error)) => Err(error.into()),
-            Err(error) => {
-                task.abort();
-                Err(error.into())
+        Some(publisher) => {
+            let mut task = publisher.into_task();
+            match tokio::time::timeout(Duration::from_secs(5), &mut task).await {
+                Ok(Ok(result)) => result.map_err(Box::<dyn std::error::Error + Send + Sync>::from),
+                Ok(Err(error)) => Err(error.into()),
+                Err(error) => {
+                    task.abort();
+                    Err(error.into())
+                }
             }
-        },
+        }
         None => Ok(()),
     };
+    let consumed = async {
+        if let Some(worker) = consumer_worker {
+            let (mut task, failed) = worker.into_task();
+            let stopped = tokio::time::timeout(Duration::from_secs(5), &mut task).await;
+            if stopped.is_err() {
+                task.abort();
+            }
+            stopped??;
+            if failed.load(Ordering::Acquire) {
+                return Err("Iggy module delivery worker failed while closing".into());
+            }
+        }
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    }
+    .await;
     let shutdown = broker.shutdown().await;
     let stopped = dispatcher.stop().await;
     result?;
     published?;
+    consumed?;
     shutdown?;
     stopped?;
     Ok(())

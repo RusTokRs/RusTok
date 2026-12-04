@@ -16,5 +16,191 @@ fn reactions_module_matches_canonical_contract() {
     assert_eq!(module.slug(), "reactions");
     assert_eq!(module.name(), "Reactions");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert_eq!(module.dependencies(), &["events"]);
+}
+
+#[tokio::test]
+async fn apply_replay_repair_and_cleanup_work_without_event_storage() {
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    verify_owner_operations_without_event_storage(db).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh PostgreSQL database"]
+async fn postgres_apply_replay_repair_and_cleanup_work_without_event_storage() {
+    let url =
+        std::env::var("RUSTOK_REACTIONS_TEST_DATABASE_URL").expect("fresh PostgreSQL database URL");
+    let db = sea_orm::Database::connect(url).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    verify_owner_operations_without_event_storage(db).await;
+}
+
+async fn verify_owner_operations_without_event_storage(db: sea_orm::DatabaseConnection) {
+    use std::{sync::Arc, time::Duration};
+
+    use rustok_api::{PortActor, PortContext};
+    use rustok_core::events::{EventEnvelope, EventHandler};
+    use rustok_events::DomainEvent;
+    use rustok_outbox_storage::migration::{
+        create_outbox_owner_receipt_integrity, create_outbox_temporal_clock,
+        create_outbox_temporal_clock_integrity, create_owner_operation_receipts_table,
+    };
+    use sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr};
+    use sea_orm_migration::SchemaManager;
+    use uuid::Uuid;
+
+    use crate::entities::{actor_state, aggregate, subject};
+    use crate::target_lifecycle::ReactionTargetDeletionHandler;
+    use crate::*;
+
+    struct Subjects;
+
+    #[async_trait::async_trait]
+    impl ReactionSubjectProvider for Subjects {
+        fn source(&self) -> ReactionSourceSlug {
+            ReactionSourceSlug::new("forum").unwrap()
+        }
+
+        fn display_name(&self) -> &'static str {
+            "Test subjects"
+        }
+
+        fn supported_kinds(&self) -> Vec<ReactionSubjectKind> {
+            vec![ReactionSubjectKind::new("topic").unwrap()]
+        }
+
+        fn deletion_bindings(&self) -> Vec<ReactionSubjectDeletionBinding> {
+            vec![ReactionSubjectDeletionBinding {
+                source: self.source(),
+                kind: ReactionSubjectKind::new("topic").unwrap(),
+                target_type: "forum_topic".to_string(),
+            }]
+        }
+
+        async fn authorize(
+            &self,
+            _: PortContext,
+            request: ReactionSubjectRequest,
+        ) -> ReactionProviderResult<ReactionSubjectAuthorization> {
+            Ok(ReactionSubjectAuthorization::Allowed {
+                canonical_subject: request.subject,
+                catalog: ReactionCatalog::try_new(
+                    ReactionSelectionPolicy::Single,
+                    vec![ReactionKey::new("like").unwrap()],
+                )
+                .unwrap(),
+            })
+        }
+    }
+
+    let schema = SchemaManager::new(&db);
+    create_owner_operation_receipts_table(&schema)
+        .await
+        .unwrap();
+    create_outbox_temporal_clock(&schema).await.unwrap();
+    create_outbox_temporal_clock_integrity(&schema)
+        .await
+        .unwrap();
+    create_outbox_owner_receipt_integrity(&schema)
+        .await
+        .unwrap();
+    for migration in migrations::migrations() {
+        migration.up(&schema).await.unwrap();
+    }
+    let mut registry = ReactionSubjectRegistry::default();
+    registry.register(Subjects).unwrap();
+    let registry = Arc::new(registry);
+    let reactions = ReactionsService::new(db.clone(), registry.clone());
+
+    let tenant = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    let subject = ReactionSubjectRef::new(
+        tenant,
+        Subjects.source(),
+        ReactionSubjectKind::new("topic").unwrap(),
+        topic,
+        1,
+    )
+    .unwrap();
+    let command_id = Uuid::new_v4();
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(user.to_string()),
+        "en",
+        "reactions-test",
+    )
+    .with_deadline(Duration::from_secs(5));
+    let apply_context = context.clone().with_idempotency_key(command_id.to_string());
+    let command = ApplyReactionCommand::new(
+        ReactionCommandIdentity::new(command_id, user).unwrap(),
+        subject.clone(),
+        ReactionKey::new("like").unwrap(),
+        ReactionAction::Add,
+    );
+    let applied = reactions
+        .apply_reaction(apply_context.clone(), command.clone())
+        .await
+        .unwrap();
+    assert!(applied.changed());
+    assert_eq!(
+        reactions
+            .apply_reaction(apply_context, command)
+            .await
+            .unwrap(),
+        applied
+    );
+
+    aggregate::Entity::update_many()
+        .col_expr(aggregate::Column::Count, Expr::value(5_i64))
+        .exec(&db)
+        .await
+        .unwrap();
+    let repair_id = Uuid::new_v4();
+    let repair = RepairReactionSubjectCommand::new(
+        repair_id,
+        ReactionReconciliationRequest::new(subject.clone(), 10).unwrap(),
+    )
+    .unwrap();
+    let repair_context = context
+        .clone()
+        .with_idempotency_key(repair_id.to_string())
+        .with_claim("reactions:reconcile");
+    let repaired = reactions
+        .repair_reconciliation(repair_context.clone(), repair.clone())
+        .await
+        .unwrap();
+    assert!(repaired.changed);
+    assert_eq!(
+        reactions
+            .repair_reconciliation(repair_context, repair)
+            .await
+            .unwrap(),
+        repaired
+    );
+    let snapshot = reactions
+        .read_reactions(
+            context,
+            ReactionReadRequest::new(subject, Some(user)).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(snapshot.aggregates()[0].count, 1);
+
+    let deletion = ReactionTargetDeletionHandler::new(db.clone(), registry);
+    deletion
+        .handle(&EventEnvelope::new(
+            tenant,
+            None,
+            DomainEvent::TargetDeleted {
+                target_type: "forum_topic".to_string(),
+                target_id: topic,
+            },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(subject::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(actor_state::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(aggregate::Entity::find().count(&db).await.unwrap(), 0);
+    assert!(!schema.has_table("sys_events").await.unwrap());
 }

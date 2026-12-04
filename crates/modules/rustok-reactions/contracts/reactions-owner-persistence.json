@@ -20,7 +20,7 @@
     "non-negative aggregate counts",
     "actor state and aggregates in one transaction",
     "command UUID equals port idempotency key",
-    "shared rustok-outbox owner-operation receipts",
+    "shared SQL owner-operation receipts",
     "producer authorization before owner persistence",
     "no producer-private table reads"
   ],

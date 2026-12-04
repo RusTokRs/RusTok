@@ -14,19 +14,17 @@ The module now provides:
 - immutable catalog snapshots bound to an explicit catalog revision;
 - one bounded actor state per tenant, subject, and actor;
 - aggregate counts updated in the same owner transaction as actor state;
-- durable idempotency through the shared `rustok-outbox` owner-operation receipt
+- durable idempotency through the shared SQL owner-operation receipt
   ledger;
-- sealed `rustok-events` semantic facts for changed actor state and committed
-  aggregate repair;
+- deletion of reaction state when the subject owner emits `TargetDeleted`;
 - bounded owner-only inspection and aggregate reconciliation;
 - transport-neutral `ReactionReadPort` and `ReactionWritePort` implementations.
 
-A reaction command UUID must equal the port idempotency key. The owner admits
-that key through Outbox, authorizes the subject through its producer provider,
-serializes the subject row, applies actor state and aggregate changes, writes one
-semantic event for a real change, completes the receipt in the same transaction,
-and persists a typed terminal failure after rollback when needed. Idempotent
-no-op commands and completed receipt replays do not publish another event.
+A reaction command UUID must equal the port idempotency key. The owner
+authorizes the subject through its provider, serializes the subject row, and
+applies actor state, aggregate changes and receipt completion in one transaction.
+Apply and repair produce no outgoing events. A terminal command failure is
+recorded after rollback when needed.
 
 Reconciliation requires exact tenant scope plus `reactions:reconcile`. Inspection
 is read-only. Repair is idempotent, bounded to one stored subject and rebuilds
@@ -37,7 +35,7 @@ user selections.
 ## Ownership
 
 Reactions owns catalog snapshots, actor reaction state, aggregate projections,
-semantic reaction events and aggregate repair. Producer modules own subject
+and aggregate repair. Producer modules own subject
 existence, current revision, visibility, lifecycle and reaction policy. Profiles
 owns actor presentation. Reputation, achievements and Notifications are
 separate capabilities.

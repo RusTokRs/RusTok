@@ -498,7 +498,7 @@ impl DeltaOfDeltaEncoder {
         let mut bytes = Vec::with_capacity(self.bits.len() * 8 + 1 + 8);
         bytes.extend_from_slice(&postcard::to_allocvec(&self.head_num)?);
         let used = self.last_used_bit.div_ceil(8);
-        bytes.push(if self.last_used_bit % 8 == 0 && self.use_bit {
+        bytes.push(if self.last_used_bit.is_multiple_of(8) && self.use_bit {
             8
         } else {
             self.last_used_bit % 8

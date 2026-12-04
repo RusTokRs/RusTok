@@ -113,20 +113,6 @@ for (const fragment of [
   if (!eventApi.includes(fragment)) fail(`event CRATE_API is missing ${fragment}`);
 }
 
-for (const fragment of [
-  "lease.operation_id",
-  "publish_actor_state_changed(",
-  "ContractEventEnvelope::new_with_envelope_id(",
-  "publish_contract_once_in_tx(transaction, envelope)",
-  "ReactionsEvent::ActorStateChanged",
-  "if changed {",
-  "idempotency::complete(&transaction, lease, &receipt)",
-  "transaction.commit()",
-  "reactions.event_identity_conflict",
-  "reactions.event_unavailable",
-]) {
-  if (!service.includes(fragment)) fail(`transactional command path is missing ${fragment}`);
-}
 const executeApply = section(
   service,
   "async fn execute_apply(",
@@ -135,7 +121,7 @@ const executeApply = section(
 const applyBody = section(
   service,
   "async fn apply_inside_transaction(",
-  "async fn publish_actor_state_changed(",
+  "fn plan_selection(",
 );
 const applyCallIndex = executeApply.indexOf("apply_inside_transaction(");
 const completionIndex = executeApply.indexOf(
@@ -143,16 +129,25 @@ const completionIndex = executeApply.indexOf(
 );
 const commitIndex = executeApply.indexOf("transaction.commit()");
 if (!(applyCallIndex >= 0 && applyCallIndex < completionIndex && completionIndex < commitIndex)) {
-  fail("command mutation/event, receipt completion and commit ordering is not explicit");
+  fail("command mutation, receipt completion and commit ordering is not explicit");
 }
 const mutationIndex = applyBody.indexOf("persist_actor_state(");
 const aggregateIndex = applyBody.indexOf("apply_aggregate_delta(");
-const eventIndex = applyBody.indexOf("publish_actor_state_changed(");
-if (!(mutationIndex >= 0 && mutationIndex < aggregateIndex && aggregateIndex < eventIndex)) {
-  fail("actor state, aggregate and event ordering is not explicit");
+if (!(mutationIndex >= 0 && mutationIndex < aggregateIndex)) {
+  fail("actor state and aggregate ordering is not explicit");
 }
-if (service.includes("ContractEventEnvelope::new(")) {
-  fail("command path must not generate a second random event identity");
+const graphql = read("crates/modules/rustok-reactions/src/graphql.rs");
+const targetLifecycle = read("crates/modules/rustok-reactions/src/target_lifecycle.rs");
+if (contract.event_family.publication !== "retired") {
+  fail("retained Reactions wire types must be marked as retired for publication");
+}
+for (const source of [service, reconciliation, graphql]) {
+  for (const marker of ["TransactionalEventBus", "ReactionsEvent", "publish_contract"]) {
+    if (source.includes(marker)) fail(`Reactions owner operations must not use ${marker}`);
+  }
+}
+if (!targetLifecycle.includes("DomainEvent::TargetDeleted {")) {
+  fail("Reactions must still consume subject deletion for owner-local cleanup");
 }
 
 for (const fragment of [
@@ -166,12 +161,11 @@ for (const fragment of [
   "PortCallPolicy::write()",
   "reactions.reconciliation_command_idempotency_mismatch",
   "idempotency::admit(",
-  "self.execute_repair(lease, actor_id, &command)",
+  "self.execute_repair(lease, &command)",
   "serialize_subject(transaction",
   "ReactionReconciliationStatus::Blocked",
   "reaction aggregate repair is blocked by catalog or actor-state corruption",
   "aggregate::Entity::delete_many()",
-  "ReactionsEvent::SubjectReconciled",
   "idempotency::complete(&transaction, lease, &receipt)",
   "transaction.commit()",
   "row.revision <= 0",
@@ -190,7 +184,7 @@ const repairEntry = section(
   "pub async fn repair_reconciliation(",
   "async fn execute_repair(",
 );
-if (!repairEntry.includes("self.execute_repair(lease, actor_id, &command).await")) {
+if (!repairEntry.includes("self.execute_repair(lease, &command).await")) {
   fail("failure receipt boundary must call the transaction-scoped repair helper");
 }
 if (!repairEntry.includes("idempotency::fail(self.database(), lease, error)")) {
@@ -235,18 +229,16 @@ for (const forbidden of [
 }
 
 for (const fragment of [
-  "typed semantic events and completed shared Outbox receipts now share one transaction",
-  "Bounded inspect/repair reconciliation is source-ready",
-  "Idempotent no-op commands and completed receipt replays do not publish another event",
+  "actor state, aggregate deltas and receipt completion",
+  "TargetDeleted",
   "reactions:reconcile",
-  "event_contract_digests",
   "verify-reactions-events-reconciliation.mjs",
 ]) {
   if (!reactionsPlan.includes(fragment)) fail(`Reactions plan is missing ${fragment}`);
 }
 for (const fragment of [
   "| `FORUM-18` | `in_progress` |",
-  "semantic reaction events",
+  "owner-local reaction commands",
   "bounded aggregate reconciliation",
   "Existing Forum votes remain Forum semantics",
   "verify-reactions-events-reconciliation.mjs",
@@ -254,4 +246,4 @@ for (const fragment of [
   if (!forumPlan.includes(fragment)) fail(`Forum plan is missing ${fragment}`);
 }
 
-console.log("Reactions transactional events and bounded reconciliation verified.");
+console.log("Reactions owner transactions, retained event decoding and bounded reconciliation verified.");

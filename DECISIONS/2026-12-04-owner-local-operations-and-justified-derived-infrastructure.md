@@ -204,6 +204,28 @@ must:
 5. remove obsolete schema, worker and retention machinery only after no consumer
    or replay path depends on it.
 
+### Reactions publication cutover
+
+Reactions owns the actor's selections, aggregate counts and repair results.
+Blog and Forum read and mutate those facts through the existing Reactions
+ports. The repository contains no subscriber for
+`reactions.actor_state.changed` or `reactions.subject.reconciled`.
+Reputation and achievements have no wired subscriptions for these facts.
+
+Apply and repair commit their owner state and idempotency receipt together.
+They stop producing both facts. The host keeps routing the inbound
+`TargetDeleted` event to Reactions so deletion by a subject owner clears the
+corresponding reactions. Existing event definitions remain decodable through
+Events for retained deliveries, export and replay. They have no active owner
+publisher. The cutover changes no owner tables, stored responses or offsets.
+
+Before rolling out to an installation, inspect its registered artifact
+subscriptions and external broker groups for either event family. Resolve any
+installation-specific subscriber through a coordinated owner contract. Use the
+existing drain and retention rules for already accepted deliveries. Verify
+normal apply, retry, repair and deletion with receipts and aggregates intact
+and with no new Reactions publications.
+
 The Blog Comments projection is the first scoped application. Its detailed
 sequence and open decisions are tracked in
 [`rustok-blog` implementation plan](../crates/modules/rustok-blog/docs/implementation-plan.md#projection-simplification-and-infrastructure-budget-2026-12-04).

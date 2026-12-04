@@ -52,6 +52,37 @@ pub async fn execute_command(
         .map_err(Into::into)
 }
 
+#[cfg(feature = "ssr")]
+pub(super) async fn seller_runtime(
+    runtime: &rustok_api::HostRuntimeContext,
+    tenant_id: uuid::Uuid,
+) -> Result<rustok_marketplace_seller::MarketplaceSellerRuntime, ServerFnError> {
+    use rustok_core::RusToKModule;
+    use rustok_marketplace_seller::MarketplaceSellerModule;
+
+    let enabled = rustok_api::is_tenant_module_enabled(
+        runtime.db(),
+        tenant_id,
+        MarketplaceSellerModule.slug(),
+    )
+    .await
+    .map_err(|error| {
+        leptos::logging::error!(
+            "Could not check Marketplace Seller availability for tenant {tenant_id}: {error}"
+        );
+        ServerFnError::new("Marketplace Seller runtime is unavailable")
+    })?;
+    if !enabled {
+        return Err(ServerFnError::new(
+            "Marketplace Seller module is not enabled for this tenant",
+        ));
+    }
+
+    runtime
+        .shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>()
+        .ok_or_else(|| ServerFnError::new("Marketplace Seller runtime is unavailable"))
+}
+
 #[server(prefix = "/api/fn", endpoint = "marketplace-seller/directory")]
 async fn marketplace_seller_directory_native(
     filters: MarketplaceSellerAdminFilters,
@@ -62,9 +93,7 @@ async fn marketplace_seller_directory_native(
         use rustok_api::{
             AuthContext, HostRuntimeContext, Permission, TenantContext, request::RequestContext,
         };
-        use rustok_marketplace_seller::{
-            ListMarketplaceSellersInput, MarketplaceSellerReadPort, MarketplaceSellerService,
-        };
+        use rustok_marketplace_seller::{ListMarketplaceSellersInput, MarketplaceSellerReadPort};
 
         let runtime = expect_context::<HostRuntimeContext>();
         let auth = leptos_axum::extract::<AuthContext>()
@@ -87,9 +116,9 @@ async fn marketplace_seller_directory_native(
 
         let page = filters.page.max(1);
         let per_page = filters.per_page.clamp(1, 100);
-        let service = MarketplaceSellerService::new(runtime.db_clone());
+        let service = seller_runtime(&runtime, tenant.id).await?;
         let response = MarketplaceSellerReadPort::list_sellers(
-            &service,
+            service.read_port(),
             port_context(&auth, &tenant, &request, None),
             ListMarketplaceSellersInput {
                 page,
@@ -141,7 +170,7 @@ async fn marketplace_seller_detail_native(
         };
         use rustok_marketplace_seller::{
             ListMarketplaceSellerMembersRequest, MarketplaceSellerReadPort,
-            MarketplaceSellerService, ReadMarketplaceSellerRequest,
+            ReadMarketplaceSellerRequest,
         };
 
         let runtime = expect_context::<HostRuntimeContext>();
@@ -157,17 +186,17 @@ async fn marketplace_seller_detail_native(
         ensure_permission(&auth, &[Permission::MARKETPLACE_SELLERS_READ])?;
         ensure_tenant(&auth, &tenant)?;
         let seller_id = parse_uuid(seller_id.as_str(), "seller_id")?;
-        let service = MarketplaceSellerService::new(runtime.db_clone());
+        let service = seller_runtime(&runtime, tenant.id).await?;
         let context = port_context(&auth, &tenant, &request, None);
         let seller = MarketplaceSellerReadPort::read_seller(
-            &service,
+            service.read_port(),
             context.clone(),
             ReadMarketplaceSellerRequest { seller_id },
         )
         .await
         .map_err(map_port_error)?;
         let members = MarketplaceSellerReadPort::list_members(
-            &service,
+            service.read_port(),
             context,
             ListMarketplaceSellerMembersRequest { seller_id },
         )
@@ -201,7 +230,7 @@ async fn marketplace_seller_command_native(
         };
         use rustok_marketplace_seller::{
             AddMarketplaceSellerMemberInput, AddMarketplaceSellerMemberRequest,
-            CreateMarketplaceSellerInput, MarketplaceSellerCommandPort, MarketplaceSellerService,
+            CreateMarketplaceSellerInput, MarketplaceSellerCommandPort,
             ReactivateMarketplaceSellerRequest, ReviewMarketplaceSellerOnboardingInput,
             ReviewMarketplaceSellerOnboardingRequest, SubmitMarketplaceSellerOnboardingInput,
             SubmitMarketplaceSellerOnboardingRequest, SuspendMarketplaceSellerInput,
@@ -237,12 +266,12 @@ async fn marketplace_seller_command_native(
         ensure_permission(&auth, &[required])?;
         ensure_tenant(&auth, &tenant)?;
         let context = port_context(&auth, &tenant, &request, Some(idempotency_key));
-        let service = MarketplaceSellerService::new(runtime.db_clone());
+        let service = seller_runtime(&runtime, tenant.id).await?;
 
         match command {
             MarketplaceSellerAdminCommand::Create { draft } => {
                 let seller = MarketplaceSellerCommandPort::create_seller(
-                    &service,
+                    service.command_port(),
                     context,
                     CreateMarketplaceSellerInput {
                         handle: draft.handle,
@@ -258,7 +287,7 @@ async fn marketplace_seller_command_native(
             }
             MarketplaceSellerAdminCommand::UpdateProfile { seller_id, draft } => {
                 let seller = MarketplaceSellerCommandPort::update_seller_profile(
-                    &service,
+                    service.command_port(),
                     context,
                     UpdateMarketplaceSellerProfileRequest {
                         seller_id: parse_uuid(seller_id.as_str(), "seller_id")?,
@@ -278,7 +307,7 @@ async fn marketplace_seller_command_native(
             }
             MarketplaceSellerAdminCommand::SubmitOnboarding { seller_id, note } => {
                 let seller = MarketplaceSellerCommandPort::submit_seller_onboarding(
-                    &service,
+                    service.command_port(),
                     context,
                     SubmitMarketplaceSellerOnboardingRequest {
                         seller_id: parse_uuid(seller_id.as_str(), "seller_id")?,
@@ -297,7 +326,7 @@ async fn marketplace_seller_command_native(
                 note,
             } => {
                 let seller = MarketplaceSellerCommandPort::review_seller_onboarding(
-                    &service,
+                    service.command_port(),
                     context,
                     ReviewMarketplaceSellerOnboardingRequest {
                         seller_id: parse_uuid(seller_id.as_str(), "seller_id")?,
@@ -313,7 +342,7 @@ async fn marketplace_seller_command_native(
             }
             MarketplaceSellerAdminCommand::Suspend { seller_id, reason } => {
                 let seller = MarketplaceSellerCommandPort::suspend_seller(
-                    &service,
+                    service.command_port(),
                     context,
                     SuspendMarketplaceSellerRequest {
                         seller_id: parse_uuid(seller_id.as_str(), "seller_id")?,
@@ -326,7 +355,7 @@ async fn marketplace_seller_command_native(
             }
             MarketplaceSellerAdminCommand::Reactivate { seller_id } => {
                 let seller = MarketplaceSellerCommandPort::reactivate_seller(
-                    &service,
+                    service.command_port(),
                     context,
                     ReactivateMarketplaceSellerRequest {
                         seller_id: parse_uuid(seller_id.as_str(), "seller_id")?,
@@ -338,7 +367,7 @@ async fn marketplace_seller_command_native(
             }
             MarketplaceSellerAdminCommand::AddMember { seller_id, draft } => {
                 let member = MarketplaceSellerCommandPort::add_seller_member(
-                    &service,
+                    service.command_port(),
                     context,
                     AddMarketplaceSellerMemberRequest {
                         seller_id: parse_uuid(seller_id.as_str(), "seller_id")?,
@@ -359,7 +388,7 @@ async fn marketplace_seller_command_native(
                 draft,
             } => {
                 let member = MarketplaceSellerCommandPort::update_seller_member(
-                    &service,
+                    service.command_port(),
                     context,
                     UpdateMarketplaceSellerMemberRequest {
                         seller_id: parse_uuid(seller_id.as_str(), "seller_id")?,

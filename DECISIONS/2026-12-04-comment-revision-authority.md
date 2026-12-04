@@ -1,7 +1,8 @@
 # Durable Comment Revision Authority
 
 - Date: 2026-12-04
-- Decision status: Accepted (amended 2026-12-04)
+- Decision status: Accepted
+- Amended: 2026-12-04
 - Implementation status: In progress
 - Owners: rustok-comments / rustok-blog
 - Extends: [Comments-to-Blog reply count projection](./2026-07-16-comments-blog-event-projection.md)

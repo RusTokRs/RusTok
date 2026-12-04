@@ -64,7 +64,7 @@ for (const fragment of [
   "ReactionsModule",
   "ensure_reaction_subject_registry",
   "ensure_reaction_subject_factory_registry",
-  '&["outbox"]',
+  '&["events"]',
   "impl ReactionReadPort for ReactionsService",
   "impl ReactionWritePort for ReactionsService",
 ]) {
@@ -92,7 +92,7 @@ const manifest = read("crates/modules/rustok-reactions/rustok-module.toml");
 for (const fragment of [
   'slug = "reactions"',
   'entry_type = "ReactionsModule"',
-  'outbox = { version_req = ">=0.1.0" }',
+  'events = { version_req = ">=0.1.0" }',
 ]) {
   if (!manifest.includes(fragment)) fail(`module manifest is missing ${fragment}`);
 }

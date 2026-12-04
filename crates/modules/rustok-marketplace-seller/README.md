@@ -40,8 +40,8 @@ The target lists and reads exact locale rows only. Resource, source-locale, and
 target-locale revisions use the existing semantic SHA-256 owner contract; apply
 is guarded by all three revisions and changes only the requested target locale.
 A real apply commits the localized row, append-only Seller-owned Translation
-change evidence, the canonical `MarketplaceSellerProfileUpdated` outbox event,
-and the durable owner operation receipt in one transaction. Idempotent replay or
+change evidence, the canonical `MarketplaceSellerProfileUpdated` event,
+and the durable owner operation receipt in one transaction through the Events writer selected by the host. Idempotent replay or
 an unchanged target does not manufacture a second owner event or change entry.
 
 Canonical `create_seller` and `update_seller_profile` commands record the same

@@ -20,14 +20,20 @@ async fn setup() -> (MarketplaceSellerTranslationService, DatabaseConnection) {
         .sqlx_logging(false);
     let db = Database::connect(options).await.unwrap();
     let manager = SchemaManager::new(&db);
-    rustok_outbox::SysEventsMigration
+    rustok_outbox_storage::SysEventsMigration
         .up(&manager)
         .await
         .unwrap();
     for migration in rustok_marketplace_seller::migrations::migrations() {
         migration.up(&manager).await.unwrap();
     }
-    (MarketplaceSellerTranslationService::new(db.clone()), db)
+    let events = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+        rustok_outbox_storage::OutboxTransport::new(db.clone()),
+    ));
+    (
+        MarketplaceSellerTranslationService::new(db.clone(), events),
+        db,
+    )
 }
 
 async fn insert_test_seller(db: &DatabaseConnection, tenant_id: Uuid, display_name: &str) -> Uuid {

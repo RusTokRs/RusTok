@@ -33,6 +33,13 @@ an idle PostgreSQL slot and a durable initial checkpoint. Subsequent startups
 verify the existing slot against the saved checkpoint. See the
 [journal startup contract](../../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
 
+The standalone host worker entrypoints supervise the WAL publisher and the
+module consumers separately. Consumer failure leaves the affected topic
+unready while its acknowledged offset is pending. The worker reopens its
+cursor and retries that delivery. Publisher recovery reopens the admitted
+PostgreSQL slot independently. During shutdown the host signals both workers
+and joins them before closing their shared connector.
+
 ## Operator workflow
 
 1. Open **Events** in the administration interface.

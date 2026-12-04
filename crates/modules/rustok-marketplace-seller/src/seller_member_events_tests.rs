@@ -21,7 +21,12 @@ async fn member_commands_commit_one_event_per_receipt_and_bind_locale() {
     let actor_id = Uuid::new_v4();
     let seller_id = insert_seller(&db, tenant_id).await;
     let user_id = Uuid::new_v4();
-    let service = MarketplaceSellerService::new(db.clone());
+    let service = MarketplaceSellerService::new(
+        db.clone(),
+        rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+            rustok_outbox_storage::OutboxTransport::new(db.clone()),
+        )),
+    );
 
     let add = AddMarketplaceSellerMemberInput {
         user_id,
@@ -167,7 +172,7 @@ async fn setup_database() -> DatabaseConnection {
         .sqlx_logging(false);
     let db = Database::connect(options).await.unwrap();
     let manager = SchemaManager::new(&db);
-    rustok_outbox::SysEventsMigration
+    rustok_outbox_storage::SysEventsMigration
         .up(&manager)
         .await
         .unwrap();

@@ -226,10 +226,10 @@ impl<'source> FluentValue<'source> {
         R: Borrow<FluentResource>,
         M: MemoizerKind,
     {
-        if let Some(formatter) = &scope.bundle.formatter {
-            if let Some(val) = formatter(self, &scope.bundle.intls) {
-                return w.write_str(&val);
-            }
+        if let Some(formatter) = &scope.bundle.formatter
+            && let Some(val) = formatter(self, &scope.bundle.intls)
+        {
+            return w.write_str(&val);
         }
         match self {
             FluentValue::String(s) => w.write_str(s),
@@ -248,10 +248,10 @@ impl<'source> FluentValue<'source> {
     where
         M: MemoizerKind,
     {
-        if let Some(formatter) = &scope.bundle.formatter {
-            if let Some(val) = formatter(self, &scope.bundle.intls) {
-                return val.into();
-            }
+        if let Some(formatter) = &scope.bundle.formatter
+            && let Some(val) = formatter(self, &scope.bundle.intls)
+        {
+            return val.into();
         }
         match self {
             FluentValue::String(s) => s.clone(),
@@ -270,10 +270,10 @@ impl<'source> FluentValue<'source> {
     where
         M: MemoizerKind,
     {
-        if let Some(formatter) = &scope.bundle.formatter {
-            if let Some(val) = formatter(&self, &scope.bundle.intls) {
-                return val.into();
-            }
+        if let Some(formatter) = &scope.bundle.formatter
+            && let Some(val) = formatter(&self, &scope.bundle.intls)
+        {
+            return val.into();
         }
         match self {
             FluentValue::String(s) => s,

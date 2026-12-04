@@ -12,10 +12,10 @@ where
         self.skip_blank();
 
         if !self.is_current_byte(b'-') || !self.is_byte_at(b'>', self.ptr + 1) {
-            if let ast::InlineExpression::TermReference { ref attribute, .. } = exp {
-                if attribute.is_some() {
-                    return error!(ErrorKind::TermAttributeAsPlaceable, self.ptr);
-                }
+            if let ast::InlineExpression::TermReference { ref attribute, .. } = exp
+                && attribute.is_some()
+            {
+                return error!(ErrorKind::TermAttributeAsPlaceable, self.ptr);
             }
             return Ok(ast::Expression::Inline(exp));
         }

@@ -45,8 +45,9 @@ macro_rules! fluent_args {
             ::core::result::Result::Err(error) => {
                 let mut args = $crate::FluentArgs::new();
                 let invalid = match error {
-                    $crate::FluentArgumentError::InvalidNumber =>
-                        $crate::FluentValue::from(::core::f64::NAN),
+                    $crate::FluentArgumentError::InvalidNumber => {
+                        $crate::FluentValue::from(f64::NAN)
+                    }
                     _ => $crate::FluentValue::Error,
                 };
                 args.set("", invalid);

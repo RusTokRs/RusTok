@@ -101,12 +101,16 @@ for (const marker of [
   "resolved_locale: value.resolved_locale",
   "MarketplaceSellerReadPort::list_members",
   "MarketplaceSellerCommandPort::create_seller",
+  "shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>()",
+  "service.command_port()",
+  "is_tenant_module_enabled(",
   "ensure_permission",
   "ensure_tenant",
   "idempotency_key",
 ]) contains(nativeAdapter, marker, files.nativeAdapter);
 forbids(nativeAdapter, "tenant.default_locale.clone()", files.nativeAdapter);
 forbids(nativeAdapter, "entities::", files.nativeAdapter);
+forbids(nativeAdapter, "MarketplaceSellerService::new", files.nativeAdapter);
 
 for (const marker of [
   "marketplaceSellers",

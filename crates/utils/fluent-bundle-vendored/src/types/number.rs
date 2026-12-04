@@ -156,7 +156,7 @@ impl FluentNumber {
                 {
                     return val.into();
                 }
-                val.extend(std::iter::repeat('0').take(missing));
+                val.extend(std::iter::repeat_n('0', missing));
             } else if minfd != 0 {
                 let padding = minfd.saturating_add(1);
                 if padding > MAX_FORMATTED_BYTES.saturating_sub(val.len())
@@ -165,7 +165,7 @@ impl FluentNumber {
                     return val.into();
                 }
                 val.push('.');
-                val.extend(std::iter::repeat('0').take(minfd));
+                val.extend(std::iter::repeat_n('0', minfd));
             }
         }
         val.into()
@@ -265,7 +265,7 @@ impl TryFrom<&FluentNumber> for PluralOperands {
                 fraction
                     .try_reserve(padding)
                     .map_err(|_| "Fluent number fraction allocation failed")?;
-                fraction.extend(std::iter::repeat('0').take(padding));
+                fraction.extend(std::iter::repeat_n('0', padding));
             }
         }
 

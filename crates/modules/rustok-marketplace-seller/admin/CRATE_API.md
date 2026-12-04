@@ -68,7 +68,7 @@ It provides seller profile directory views, detail records, onboarding approvals
 
 ### Events / Outbox Side Effects
 
-- UI triggers domain commands that emit outbox events within the owning backend service (e.g. `seller.created`, `seller.activated`, `seller.suspended`).
+- Native and GraphQL transports require tenant enablement and call the host-composed seller ports. Commands publish through the selected Events writer, including `marketplace.seller.created`, `marketplace.seller.onboarding_approved`, and `marketplace.seller.suspended`.
 
 ### Errors / Failure Codes
 

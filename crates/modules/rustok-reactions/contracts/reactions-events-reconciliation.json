@@ -11,15 +11,13 @@
       "reactions.subject.reconciled"
     ],
     "envelope_identity": "owner_operation_receipts.id",
-    "write_once": true,
-    "transactional": true
+    "publication": "retired"
   },
   "command_event_invariants": [
-    "actor state, aggregate deltas, semantic event and completed owner receipt share one transaction",
-    "one changed command emits one actor-state event",
-    "idempotent no-op and completed receipt replay emit no new event",
-    "event persistence failure rolls back actor state, aggregates and receipt completion",
-    "payload contains stable identities, bounded reaction keys and revisions only"
+    "actor state, aggregate deltas and completed owner receipt share one transaction",
+    "reaction commands and aggregate repair produce no outgoing events",
+    "TargetDeleted remains an inbound event for subject cleanup",
+    "the retired event family remains decodable for retained deliveries and replay"
   ],
   "reconciliation": {
     "scope": "one tenant-scoped subject per request",
@@ -58,19 +56,14 @@
     "scripts/verify/verify-reactions-events-reconciliation.mjs"
   ],
   "deliberate_limits": [
-    "no GraphQL, REST or native transport",
-    "no admin or storefront UI",
     "no background reconciliation worker or scheduler",
-    "no second producer adapter",
     "no notification, reputation or achievement consumer",
-    "no runtime execution claim",
-    "event contract digest regeneration remains maintainer-run"
+    "no runtime execution claim"
   ],
   "validation": [
     "cargo test -p rustok-events reactions",
     "cargo test -p rustok-reactions",
     "cargo check -p rustok-reactions --all-targets",
-    "cargo run -p rustok-events --example event_contract_digests -- --write",
     "node scripts/verify/verify-reactions-events-reconciliation.mjs",
     "git diff --check"
   ]

@@ -93,7 +93,7 @@ mod tests {
         let resource = FluentResource::try_new(SOURCE.to_string()).expect("valid resource");
         let mut bundle: FluentBundle<FluentResource> =
             FluentBundle::new(vec!["en".parse().unwrap()]);
-        bundle.add_resource(&resource).expect("resource registration");
+        bundle.add_resource(resource).expect("resource registration");
         let message = bundle.get_message("items").expect("message");
         let pattern = message.value().expect("message value");
 

@@ -68,6 +68,7 @@ impl MarketplaceSellerService {
 
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,
@@ -197,6 +198,7 @@ impl MarketplaceSellerService {
 
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,
@@ -280,6 +282,7 @@ impl MarketplaceSellerService {
         )?;
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,
@@ -374,6 +377,7 @@ impl MarketplaceSellerService {
         )?;
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,
@@ -480,6 +484,7 @@ impl MarketplaceSellerService {
         )?;
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,
@@ -564,6 +569,7 @@ impl MarketplaceSellerService {
         )?;
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,
@@ -661,6 +667,7 @@ impl MarketplaceSellerService {
         let hash = command_request_hash("add_seller_member", actor_id, &normalized)?;
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,
@@ -761,6 +768,7 @@ impl MarketplaceSellerService {
         let hash = command_request_hash("update_seller_member", actor_id, &normalized)?;
         match admit_command(
             self.database(),
+            &self.events,
             tenant_id,
             actor_id,
             key,

@@ -31,6 +31,10 @@ impl RusToKModule for MarketplaceSellerModule {
         env!("CARGO_PKG_VERSION")
     }
 
+    fn dependencies(&self) -> &[&'static str] {
+        &["events"]
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::MARKETPLACE_SELLERS_CREATE,

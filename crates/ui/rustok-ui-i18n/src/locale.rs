@@ -247,7 +247,7 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
     if langid
         .script
         .as_ref()
-        .is_some_and(|script| script.to_string() == "Zzzz")
+        .is_some_and(|script| *script == "Zzzz")
     {
         langid.script = None;
         removed_unknown_marker = true;
@@ -255,7 +255,7 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
     if langid
         .region
         .as_ref()
-        .is_some_and(|region| region.to_string() == "ZZ")
+        .is_some_and(|region| *region == "ZZ")
     {
         langid.region = None;
         removed_unknown_marker = true;
@@ -328,7 +328,7 @@ fn push_regional_equivalent(
 
     if langid.script.is_none() {
         let mut equivalent = langid.clone();
-        equivalent.script = regional_script.script.clone();
+        equivalent.script = regional_script.script;
         push_langid_candidate(candidates, &equivalent);
     } else if langid.script == regional_script.script {
         let mut equivalent = langid.clone();

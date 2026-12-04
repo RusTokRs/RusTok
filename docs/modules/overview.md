@@ -82,7 +82,7 @@ It is important to distinguish:
 | `product_bundles` | `rustok-product-bundles` | `product` |
 | `profiles` | `rustok-profiles` | `media`, `social_graph`, `taxonomy` |
 | `social_graph` | `rustok-social-graph` | `index`, `outbox` |
-| `reactions` | `rustok-reactions` | `outbox` |
+| `reactions` | `rustok-reactions` | `events` |
 | `groups` | `rustok-groups` | — |
 | `region` | `rustok-region` | — |
 | `pricing` | `rustok-pricing` | `product`, `region` |
@@ -91,7 +91,7 @@ It is important to distinguish:
 | `payment` | `rustok-payment` | — |
 | `fulfillment` | `rustok-fulfillment` | — |
 | `commerce` | `rustok-commerce` | `tenant`, `cart`, `customer`, `product`, `region`, `pricing`, `inventory`, `order`, `payment`, `fulfillment` |
-| `marketplace_seller` | `rustok-marketplace-seller` | — |
+| `marketplace_seller` | `rustok-marketplace-seller` | `events` |
 | `marketplace_listing` | `rustok-marketplace-listing` | `marketplace_seller`, `product` |
 | `marketplace_allocation` | `rustok-marketplace-allocation` | `order`, `marketplace_seller`, `marketplace_listing` |
 | `marketplace_commission` | `rustok-marketplace-commission` | `marketplace_allocation` |

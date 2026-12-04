@@ -86,21 +86,21 @@ impl<'bundle> ResolveValue<'bundle> for ast::Pattern<&'bundle str> {
     {
         let len = self.elements.len();
 
-        if len == 1 {
-            if let ast::PatternElement::TextElement { value } = self.elements[0] {
-                if !scope.consume_step() {
-                    return FluentValue::Error;
-                }
-                let value = scope.bundle.transform.map_or_else(
-                    || std::borrow::Cow::Borrowed(value),
-                    |transform| transform(value),
-                );
-                if value.len() > MAX_FORMATTED_BYTES {
-                    scope.fail_output_limit();
-                    return FluentValue::Error;
-                }
-                return value.into();
+        if len == 1
+            && let ast::PatternElement::TextElement { value } = self.elements[0]
+        {
+            if !scope.consume_step() {
+                return FluentValue::Error;
             }
+            let value = scope.bundle.transform.map_or_else(
+                || std::borrow::Cow::Borrowed(value),
+                |transform| transform(value),
+            );
+            if value.len() > MAX_FORMATTED_BYTES {
+                scope.fail_output_limit();
+                return FluentValue::Error;
+            }
+            return value.into();
         }
 
         let mut result = String::new();

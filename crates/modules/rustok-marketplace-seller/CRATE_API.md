@@ -30,14 +30,14 @@ It maintains tenant-scoped seller profiles, membership roles, and localized disp
 - **RusToK Module Interface**: Implements `RusToKModule` with slug `"marketplace_seller"`, registering permissions for seller creation, reads, updates, deletion, listing, and management.
 - **Migration Source**: Implements `MigrationSource` registering database schema migrations for seller tables, member rosters, receipts, events, and translations.
 - **Translation Provider Binding**: Registers `MarketplaceSellerTranslationTargetProvider` for the `marketplace_seller/seller_presentation` target.
-- **Transactional Events**: Emits lifecycle domain events (`MarketplaceSellerCreated`, `MarketplaceSellerProfileUpdated`, `MarketplaceSellerOnboardingSubmitted`, `MarketplaceSellerOnboardingReviewed`, `MarketplaceSellerSuspended`, `MarketplaceSellerReactivated`, `MarketplaceSellerMemberAdded`, `MarketplaceSellerMemberUpdated`).
+- **Transactional Events**: Emits lifecycle domain events (`MarketplaceSellerCreated`, `MarketplaceSellerProfileUpdated`, `MarketplaceSellerOnboardingSubmitted`, `MarketplaceSellerOnboardingApproved` / `MarketplaceSellerOnboardingRejected`, `MarketplaceSellerSuspended`, `MarketplaceSellerReactivated`, `MarketplaceSellerMemberAdded`, `MarketplaceSellerMemberUpdated`).
 
 ## Domain Collaborations
 
 - **`rustok-marketplace`**: Orchestrates marketplace flows and queries seller details and membership.
 - **`rustok-marketplace-listing`**: Validates seller existence and active state before approving product listings.
 - **`rustok-translation`**: Integrates for exact-locale translation export and import via the neutral target provider.
-- **Events** defines the seller publication boundary. Seller command and translation adapters currently use an Outbox writer.
+- **Events** defines the seller publication boundary. The host injects the selected transactional Events writer into both seller commands and the translation provider. Translation operation receipts use the shared SQL receipt store.
 
 ## Minimum Contract Set
 
@@ -66,7 +66,7 @@ It maintains tenant-scoped seller profiles, membership roles, and localized disp
 - `MarketplaceSellerCreated`: Emitted upon new seller entity creation and owner membership assignment.
 - `MarketplaceSellerProfileUpdated`: Emitted upon profile or localized display name modification.
 - `MarketplaceSellerOnboardingSubmitted`: Emitted when onboarding is submitted for platform review.
-- `MarketplaceSellerOnboardingReviewed`: Emitted when review is approved or rejected.
+- `MarketplaceSellerOnboardingApproved` / `MarketplaceSellerOnboardingRejected`: Emitted when review is approved or rejected.
 - `MarketplaceSellerSuspended` / `MarketplaceSellerReactivated`: Emitted on lifecycle status shifts.
 - `MarketplaceSellerMemberAdded` / `MarketplaceSellerMemberUpdated`: Emitted on roster mutations.
 

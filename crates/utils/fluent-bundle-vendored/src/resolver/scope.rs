@@ -257,10 +257,10 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if matches!(result, FluentValue::Error) {
             self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
         }
-        if let FluentValue::String(value) = &result {
-            if !self.charge_argument_bytes(value.len()) {
-                return Some(FluentValue::Error);
-            }
+        if let FluentValue::String(value) = &result
+            && !self.charge_argument_bytes(value.len())
+        {
+            return Some(FluentValue::Error);
         }
         Some(result)
     }

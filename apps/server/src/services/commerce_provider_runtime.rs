@@ -342,11 +342,14 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-marketplace_seller")]
     let host = {
-        let runtime = server
+        let runtime = host
             .shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>()
+            .or_else(|| server.shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>())
             .unwrap_or_else(|| {
+                let events = super::event_bus::transactional_event_bus_from_context(server);
                 let service = Arc::new(rustok_marketplace_seller::MarketplaceSellerService::new(
                     server.db_clone(),
+                    events,
                 ));
                 let read_port: Arc<dyn rustok_marketplace_seller::MarketplaceSellerReadPort> =
                     service.clone();

@@ -3,9 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{ReactionCatalog, ReactionKey, ReactionSubjectRef};
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_core::events::TransactionalEventBus;
-use rustok_events::{MAX_REACTIONS_EVENT_KEYS, ReactionsEvent};
-use rustok_outbox::idempotency;
+use rustok_outbox_storage::idempotency;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
@@ -16,7 +14,6 @@ use uuid::Uuid;
 
 use crate::ReactionsService;
 use crate::entities::{actor_state, aggregate, catalog, subject};
-use crate::service::publish_event_once;
 
 pub const MAX_REACTION_RECONCILIATION_ACTOR_STATES: u32 = 1_000;
 pub const MAX_REACTION_RECONCILIATION_ISSUES: usize = 64;
@@ -141,7 +138,6 @@ struct ReconciliationAnalysis {
     reaction_subject_id: Uuid,
     expected: BTreeMap<ReactionKey, u64>,
     changed_key_count: u64,
-    changed_key_sample: Vec<String>,
 }
 
 impl ReactionsService {
@@ -191,8 +187,7 @@ impl ReactionsService {
             idempotency::Admission::ReplayError(error) => return Err(error),
         };
 
-        let actor_id = Uuid::parse_str(&context.actor.id).ok();
-        let result = self.execute_repair(lease, actor_id, &command).await;
+        let result = self.execute_repair(lease, &command).await;
         if let Err(error) = &result
             && let Err(receipt_error) = idempotency::fail(self.database(), lease, error).await
         {
@@ -208,18 +203,10 @@ impl ReactionsService {
     async fn execute_repair(
         &self,
         lease: idempotency::Lease,
-        actor_id: Option<Uuid>,
         command: &RepairReactionSubjectCommand,
     ) -> Result<ReactionReconciliationReceipt, PortError> {
         let transaction = self.database().begin().await.map_err(database_error)?;
-        let receipt = repair_inside_transaction(
-            &self.events,
-            &transaction,
-            lease.operation_id,
-            actor_id,
-            command,
-        )
-        .await?;
+        let receipt = repair_inside_transaction(&transaction, command).await?;
         idempotency::complete(&transaction, lease, &receipt).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(receipt)
@@ -227,10 +214,7 @@ impl ReactionsService {
 }
 
 async fn repair_inside_transaction(
-    events: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
-    event_envelope_id: Uuid,
-    actor_id: Option<Uuid>,
     command: &RepairReactionSubjectCommand,
 ) -> Result<ReactionReconciliationReceipt, PortError> {
     serialize_subject(transaction, &command.request.subject).await?;
@@ -295,49 +279,6 @@ async fn repair_inside_transaction(
             "reaction reconciliation aggregate row count exceeds u64",
         )
     })?;
-
-    let event = ReactionsEvent::SubjectReconciled {
-        repair_command_id: command.command_id,
-        source_slug: command.request.subject.source().to_string(),
-        subject_kind: command.request.subject.kind().to_string(),
-        subject_id: command.request.subject.subject_id(),
-        subject_revision: u64_to_i64(
-            command.request.subject.subject_revision(),
-            "reconciliation subject revision",
-        )?,
-        catalog_revision: u64_to_i64(
-            analysis.report.catalog_revision,
-            "reconciliation catalog revision",
-        )?,
-        actor_states_scanned: u64_to_i64(
-            analysis.report.actor_states_scanned,
-            "reconciliation actor-state count",
-        )?,
-        aggregate_rows_before: u64_to_i64(
-            aggregate_rows_before,
-            "reconciliation aggregate rows before",
-        )?,
-        aggregate_rows_after: u64_to_i64(
-            aggregate_rows_after,
-            "reconciliation aggregate rows after",
-        )?,
-        changed_key_count: u64_to_i64(
-            analysis.changed_key_count,
-            "reconciliation changed-key count",
-        )?,
-        changed_keys: analysis.changed_key_sample.clone(),
-        changed_keys_truncated: analysis.changed_key_count
-            > u64::try_from(analysis.changed_key_sample.len()).unwrap_or(u64::MAX),
-    };
-    publish_event_once(
-        events,
-        transaction,
-        event_envelope_id,
-        command.request.subject.tenant_id(),
-        actor_id,
-        event,
-    )
-    .await?;
 
     Ok(ReactionReconciliationReceipt {
         command_id: command.command_id,
@@ -473,7 +414,6 @@ where
                 reaction_subject_id: stored_subject.id,
                 expected: BTreeMap::new(),
                 changed_key_count: 0,
-                changed_key_sample: Vec::new(),
             });
         }
         Some(row) => match serde_json::from_value::<ReactionCatalog>(row.catalog_json) {
@@ -502,7 +442,6 @@ where
                     reaction_subject_id: stored_subject.id,
                     expected: BTreeMap::new(),
                     changed_key_count: 0,
-                    changed_key_sample: Vec::new(),
                 });
             }
         },
@@ -670,10 +609,6 @@ where
                 "reaction reconciliation changed-key count overflowed",
             )
         })?;
-    let changed_key_sample = changed_keys
-        .into_iter()
-        .take(MAX_REACTIONS_EVENT_KEYS)
-        .collect::<Vec<_>>();
     let status = if blocked {
         ReactionReconciliationStatus::Blocked
     } else if repairable_drift {
@@ -696,7 +631,6 @@ where
         reaction_subject_id: stored_subject.id,
         expected,
         changed_key_count,
-        changed_key_sample,
     })
 }
 

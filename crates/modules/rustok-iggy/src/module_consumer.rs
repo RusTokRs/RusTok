@@ -85,24 +85,25 @@ impl IggyModuleConsumer {
     /// Listens for shutdown while receiving. After an effect is admitted,
     /// finish its durable completion and cursor acknowledgement before closing.
     /// A delivery received during shutdown is left for its next owner.
-    pub async fn run(self, mut stop: watch::Receiver<bool>) -> Result<()> {
-        let result = async {
-            loop {
-                let event = tokio::select! {
-                    biased;
-                    _ = stop.wait_for(|stopped| *stopped) => break,
-                    event = self.group.receive() => event?,
-                };
-                if stop.has_changed().is_err() || *stop.borrow() {
-                    break;
-                }
-                let event = event
-                    .ok_or_else(|| Error::External("Iggy module delivery stream ended".into()))?;
-                self.deliver(&event).await?;
+    pub async fn consume_until_stop(&mut self, stop: &mut watch::Receiver<bool>) -> Result<()> {
+        loop {
+            let event = tokio::select! {
+                biased;
+                _ = stop.wait_for(|stopped| *stopped) => break,
+                event = self.group.receive() => event?,
+            };
+            if stop.has_changed().is_err() || *stop.borrow() {
+                break;
             }
-            Ok(())
+            let event =
+                event.ok_or_else(|| Error::External("Iggy module delivery stream ended".into()))?;
+            self.deliver(&event).await?;
         }
-        .await;
+        Ok(())
+    }
+
+    pub async fn run(mut self, mut stop: watch::Receiver<bool>) -> Result<()> {
+        let result = self.consume_until_stop(&mut stop).await;
         let closed = self.shutdown().await;
         if let (Err(_), Err(error)) = (&result, &closed) {
             tracing::error!(topic = self.topic, %error, "Could not close failed Iggy consumer");

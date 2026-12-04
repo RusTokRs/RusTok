@@ -56,7 +56,7 @@ impl RusToKModule for ReactionsModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
+        &["events"]
     }
 
     async fn health(&self) -> HealthStatus {
@@ -107,7 +107,7 @@ mod tests {
         assert_eq!(module.slug(), "reactions");
         assert_eq!(module.name(), "Reactions");
         assert_eq!(module.kind(), ModuleKind::Optional);
-        assert_eq!(module.dependencies(), &["outbox"]);
+        assert_eq!(module.dependencies(), &["events"]);
         assert_eq!(module.migrations().len(), 1);
         assert_eq!(module.migration_dependencies().len(), 1);
     }

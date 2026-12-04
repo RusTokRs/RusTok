@@ -1,9 +1,10 @@
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use chrono::Utc;
 use rustok_api::PortError;
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::MarketplaceSellerEvent;
-use rustok_outbox::{OutboxTransport, TransactionalEventBus, idempotency};
+use rustok_outbox_storage::idempotency;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -114,8 +115,7 @@ pub struct MarketplaceSellerTranslationService {
 }
 
 impl MarketplaceSellerTranslationService {
-    pub fn new(db: DatabaseConnection) -> Self {
-        let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self { db, event_bus }
     }
 

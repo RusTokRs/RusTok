@@ -213,9 +213,10 @@ Contract tests cover public event-contract use cases.
    dependencies on Outbox with the requirements of the selected profile. The
    publisher and consumer support a host stop signal, checkpointing admitted
    work and closing their cursors. Host startup now checks Iggy consumer
-   admission independently of Outbox relay startup. Register the journal
-   publisher and standalone consumer in Events startup and readiness
-   for the standalone profile before exposing that profile in the settings UI.
+   admission independently of Outbox relay startup. The standalone publisher
+   and topic consumers have host worker entrypoints with independent retry,
+   readiness and shutdown handles. Wire those handles into profile selection,
+   host readiness and drain before exposing the profile in the settings UI.
    The journal verifies the replication connection against the writer database
    and the slot position during startup. A durable checkpoint covers slot
    continuity across publisher stops and is written before WAL feedback. The
@@ -235,8 +236,10 @@ Contract tests cover public event-contract use cases.
    The host selects the delivery runtime before providers capture the writer.
    Standalone Flex, the Flex field-definition registry, and static module
    settings mutations use the selected writer.
-   Reactions GraphQL and the mounted Taxonomy translation provider use the
-   host-selected publisher. RBAC artifact permission assignments use its
+   The mounted Taxonomy translation provider uses the host-selected publisher.
+   Reactions commands and repair write owner state and receipts directly.
+   Reactions depends on Events for inbound subject deletion.
+   RBAC artifact permission assignments use its
    publisher port and the module has no required Outbox dependency.
    The host composes Tenant locale-policy writes with the selected publisher.
    Tenant creation uses the same transactional contract, with explicit Outbox
@@ -253,6 +256,12 @@ Contract tests cover public event-contract use cases.
    topics, Taxonomy translation, and listener follow-up events. Its runtime
    module depends on Events. The post creation receipt still uses the shared
    SQL owner-operation storage.
+   Marketplace Seller command receipts and Translation apply use the
+   host-selected publisher. The native admin and GraphQL adapters share the
+   composed seller ports and tenant enablement gate. Translation retains the
+   shared SQL operation receipts. Before a fresh Iggy deployment can start
+   without the Outbox schema, the shared receipts and their database clock
+   need profile-independent initialization and retention.
    Messenger HTTP, WebSocket and GraphQL sends use the host-selected publisher.
    The module has no required Outbox dependency.
    Flex validates values in the owner operation. The field-definition cache

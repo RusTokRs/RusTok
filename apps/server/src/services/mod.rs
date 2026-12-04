@@ -86,7 +86,7 @@ pub mod graphql_schema;
 pub mod host_runtime;
 pub mod iggy_connector_control_adapter;
 pub mod iggy_connector_settings_service;
-pub(crate) mod iggy_module_delivery_worker;
+pub mod iggy_module_delivery_worker;
 pub mod index_replay_runtime_composition;
 pub mod marketplace_catalog;
 pub mod marketplace_catalog_adapter;

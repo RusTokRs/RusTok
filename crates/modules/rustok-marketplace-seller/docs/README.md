@@ -13,7 +13,9 @@
 ## Integration
 
 - Implements FBA ports consumed by `rustok-marketplace` and `rustok-commerce`;
-- Coordinates via transactional events.
+- Seller commands and Translation apply publish through the host-selected
+  Events writer in their owner transaction. Both admin transports use the
+  host-composed seller ports.
 
 ## Verification
 

@@ -64,7 +64,7 @@ event additionally requires canonical identity.
   revision, one bounded projection target type, and a target identity only when
   the scope is a category or topic. The exact legacy root envelope identity is
   carried in typed-envelope `causation_id`, not in the payload.
-- `ReactionsEvent` defines v1 `reactions.actor_state.changed` for one committed
+- The retained `ReactionsEvent` wire family defines v1 `reactions.actor_state.changed` for one committed
   actor-state transition plus bounded aggregate deltas, and
   `reactions.subject.reconciled` for one committed bounded aggregate repair.
   Tenant and actor are envelope metadata. Owner command/repair identities,

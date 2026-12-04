@@ -1,3 +1,4 @@
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder,
@@ -20,11 +21,12 @@ pub(crate) use crate::localized_sellers::{
 
 pub struct MarketplaceSellerService {
     db: DatabaseConnection,
+    pub(crate) events: TransactionalEventBus,
 }
 
 impl MarketplaceSellerService {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
+        Self { db, events }
     }
 
     pub fn database(&self) -> &DatabaseConnection {

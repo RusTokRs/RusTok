@@ -11,9 +11,7 @@ use crate::{
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
-use rustok_core::events::{ContractEventWriteOnceError, TransactionalEventBus};
-use rustok_events::{ContractEventEnvelope, ReactionsEvent};
-use rustok_outbox::{OutboxTransport, idempotency};
+use rustok_outbox_storage::idempotency;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
@@ -32,37 +30,11 @@ const ACT_AS_ACTOR_CLAIM: &str = "reactions:act_as_actor";
 pub struct ReactionsService {
     database: DatabaseConnection,
     subjects: Arc<ReactionSubjectRegistry>,
-    pub(crate) events: TransactionalEventBus,
 }
 
 impl ReactionsService {
     pub fn new(database: DatabaseConnection, subjects: Arc<ReactionSubjectRegistry>) -> Self {
-        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone())));
-        Self::with_event_bus(database, subjects, events)
-    }
-
-    pub fn with_event_bus(
-        database: DatabaseConnection,
-        subjects: Arc<ReactionSubjectRegistry>,
-        events: TransactionalEventBus,
-    ) -> Self {
-        Self {
-            database,
-            subjects,
-            events,
-        }
-    }
-
-    pub fn from_runtime_extensions(
-        database: DatabaseConnection,
-        extensions: &rustok_core::ModuleRuntimeExtensions,
-    ) -> Self {
-        let subjects = crate::reaction_subject_registry_from_extensions(extensions)
-            .unwrap_or_else(|| Arc::new(ReactionSubjectRegistry::default()));
-        match extensions.get::<TransactionalEventBus>() {
-            Some(events) => Self::with_event_bus(database, subjects, events.clone()),
-            None => Self::new(database, subjects),
-        }
+        Self { database, subjects }
     }
 
     pub fn database(&self) -> &DatabaseConnection {
@@ -193,9 +165,7 @@ impl ReactionsService {
     ) -> Result<ReactionWriteReceipt, PortError> {
         let transaction = self.database.begin().await.map_err(database_error)?;
         let result = apply_inside_transaction(
-            &self.events,
             &transaction,
-            lease.operation_id,
             command,
             canonical_subject,
             catalog_revision,
@@ -314,9 +284,7 @@ impl ReactionWritePort for ReactionsService {
 }
 
 async fn apply_inside_transaction(
-    events: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
-    event_envelope_id: Uuid,
     command: &ApplyReactionCommand,
     canonical_subject: ReactionSubjectRef,
     catalog_revision: u64,
@@ -370,7 +338,6 @@ async fn apply_inside_transaction(
     selected = next_selected;
 
     deltas.retain(|_, delta| *delta != 0);
-    let event_deltas = deltas.clone();
     let next_revision = if changed {
         current_revision.checked_add(1).ok_or_else(|| {
             PortError::invariant_violation(
@@ -405,17 +372,6 @@ async fn apply_inside_transaction(
             )
             .await?;
         }
-        publish_actor_state_changed(
-            events,
-            transaction,
-            event_envelope_id,
-            command,
-            &canonical_subject,
-            next_revision,
-            &selected,
-            &event_deltas,
-        )
-        .await?;
     }
 
     ReactionWriteReceipt::new(
@@ -428,97 +384,6 @@ async fn apply_inside_transaction(
         next_revision,
     )
     .map_err(contract_error_to_port_error)
-}
-
-async fn publish_actor_state_changed(
-    events: &TransactionalEventBus,
-    transaction: &DatabaseTransaction,
-    envelope_id: Uuid,
-    command: &ApplyReactionCommand,
-    subject: &ReactionSubjectRef,
-    state_revision: u64,
-    selected: &[ReactionKey],
-    deltas: &BTreeMap<ReactionKey, i64>,
-) -> Result<(), PortError> {
-    let action = match command.action() {
-        ReactionAction::Add => "add",
-        ReactionAction::Remove => "remove",
-    };
-    let added_keys = deltas
-        .iter()
-        .filter(|(_, delta)| **delta > 0)
-        .map(|(reaction, _)| reaction.to_string())
-        .collect();
-    let removed_keys = deltas
-        .iter()
-        .filter(|(_, delta)| **delta < 0)
-        .map(|(reaction, _)| reaction.to_string())
-        .collect();
-    let event = ReactionsEvent::ActorStateChanged {
-        command_id: command.identity().command_id(),
-        source_slug: subject.source().to_string(),
-        subject_kind: subject.kind().to_string(),
-        subject_id: subject.subject_id(),
-        subject_revision: u64_to_i64(
-            subject.subject_revision(),
-            "reaction event subject revision",
-        )?,
-        actor_id: command.identity().actor_id(),
-        requested_reaction: command.reaction().to_string(),
-        action: action.to_string(),
-        state_revision: u64_to_i64(state_revision, "reaction event state revision")?,
-        selected_keys: selected.iter().map(ToString::to_string).collect(),
-        added_keys,
-        removed_keys,
-    };
-
-    publish_event_once(
-        events,
-        transaction,
-        envelope_id,
-        subject.tenant_id(),
-        Some(command.identity().actor_id()),
-        event,
-    )
-    .await
-}
-
-pub(crate) async fn publish_event_once(
-    events: &TransactionalEventBus,
-    transaction: &DatabaseTransaction,
-    envelope_id: Uuid,
-    tenant_id: Uuid,
-    actor_id: Option<Uuid>,
-    event: ReactionsEvent,
-) -> Result<(), PortError> {
-    let envelope = ContractEventEnvelope::new_with_envelope_id(
-        envelope_id,
-        tenant_id,
-        actor_id.filter(|id| !id.is_nil()),
-        event,
-    )
-    .map_err(|error| {
-        tracing::error!(%envelope_id, %error, "Failed to build reaction event envelope");
-        reaction_event_unavailable()
-    })?;
-    match events
-        .publish_contract_once_in_tx(transaction, envelope)
-        .await
-    {
-        Ok(_) => Ok(()),
-        Err(ContractEventWriteOnceError::Conflict) => Err(PortError::conflict(
-            "reactions.event_identity_conflict",
-            "reaction semantic event identity is already bound to different facts",
-        )),
-        Err(ContractEventWriteOnceError::Unavailable) => Err(reaction_event_unavailable()),
-    }
-}
-
-fn reaction_event_unavailable() -> PortError {
-    PortError::unavailable(
-        "reactions.event_unavailable",
-        "reaction semantic event could not be persisted",
-    )
 }
 
 fn plan_selection(

@@ -1,8 +1,5 @@
-use std::sync::Arc;
-
 use chrono::Utc;
-use rustok_core::generate_id;
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_core::{events::TransactionalEventBus, generate_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
     QueryFilter, Set, TransactionTrait,
@@ -75,6 +72,7 @@ pub(crate) fn command_request_hash<T: Serialize>(
 
 pub(crate) async fn admit_command(
     db: &DatabaseConnection,
+    events: &TransactionalEventBus,
     tenant_id: Uuid,
     actor_id: Uuid,
     idempotency_key: String,
@@ -117,7 +115,7 @@ pub(crate) async fn admit_command(
             actor_id,
             idempotency_key,
             command_kind: command_kind.to_string(),
-            event_bus: TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+            event_bus: events.clone(),
         })),
         Err(error) if is_unique_constraint(&error) => {
             transaction.rollback().await?;

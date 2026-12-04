@@ -2,7 +2,7 @@
 
 - Date: 2026-11-28
 - Decision status: Accepted
-- Implementation status: Implemented; verification pending
+- Implementation status: Implemented
 - Owners: Auth / Server
 - Extends: [Proof-bound direct session refresh recovery](./2026-11-26-session-refresh-retry-proof.md), [OAuth browser authorization CSRF boundary](./2026-11-25-oauth-browser-authorization-csrf.md), and [Invite static module policy binding](./2026-11-27-auth-invite-module-policy-binding.md)
 - Supersedes: None

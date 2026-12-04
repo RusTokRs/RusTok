@@ -45,15 +45,8 @@ pub fn attach_schema_data(
                 "Reactions subject registry is not registered in host runtime".to_string(),
             )
         })?;
-    let events = inputs
-        .shared_get::<rustok_core::events::TransactionalEventBus>()
-        .ok_or_else(|| {
-            ReactionsGraphqlRuntimeError(
-                "Reactions requires the host transactional event publisher".to_string(),
-            )
-        })?;
     Ok(ReactionsGraphqlRuntimeData {
-        service: ReactionsService::with_event_bus(inputs.db_clone(), subjects, events),
+        service: ReactionsService::new(inputs.db_clone(), subjects),
     })
 }
 

@@ -16,16 +16,16 @@ Deliberate public modules and exports:
 - **Module Slug**: `reactions`
 - **Module Name**: `Reactions`
 - **Module Kind**: `ModuleKind::Optional`
-- **Dependencies**: `["outbox"]`
+- **Dependencies**: `["events"]`
 - **Runtime Extensions**:
   - `ensure_reaction_subject_registry` registers shared reaction subject provider registry
   - `ensure_reaction_subject_factory_registry` registers reaction subject factory registry
 - **Event Listeners**:
   - `ReactionTargetDeletionHandler`: Listens for domain subject deletion events to cascade clean reaction records.
-- **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs` with dependency on `outbox`.
+- **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs`.
 
 ## Domain Collaborations
-- **Outbox**: Publishes reaction events through `rustok_outbox::TransactionalEventBus`.
+- **Events**: Reactions consumes `TargetDeleted` for subject cleanup. Idempotency uses the shared SQL receipt store.
 - **Subject Providers**: Modules owning revisioned content (e.g. `blog`, `forum`, `comments`) implement `ReactionSubjectProvider` to validate reaction rules and permissions.
 - **GraphQL**: Exposes `ReactionsQuery` and `ReactionsMutation` with schema attachment.
 
@@ -48,8 +48,8 @@ Deliberate public modules and exports:
 - **Cascading Target Deletion**: Deleting the owning entity automatically marks or purges associated reactions.
 
 ### Events / Outbox Side Effects
-- `ReactionRecorded`: Emitted when an actor reacts to a subject.
-- `ReactionRevoked`: Emitted when an actor removes a reaction from a subject.
+- Apply and repair write owner state and receipts without publishing events.
+- `TargetDeleted` removes reactions scoped to the deleted subject and tenant.
 
 ### Errors / Failure Codes
 - `ReactionError::SubjectNotFound`: Target entity does not exist or provider is missing.

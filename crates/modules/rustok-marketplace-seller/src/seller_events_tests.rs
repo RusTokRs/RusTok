@@ -1,11 +1,14 @@
+use std::{any::Any, sync::Arc};
+
+use rustok_core::events::{EventTransport, ReliabilityLevel, TransactionalEventBus};
+use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend,
-    DatabaseConnection, EntityTrait, QueryFilter, Set, Statement,
+    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, Set, Statement,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
 
-use crate::MarketplaceSellerService;
 use crate::dto::{
     MarketplaceSellerEventKind, MarketplaceSellerEventProvenance,
     MarketplaceSellerOnboardingStatus, MarketplaceSellerStatus,
@@ -13,6 +16,10 @@ use crate::dto::{
 };
 use crate::entities::{seller, seller_command_receipt, seller_event, seller_translation};
 use crate::error::MarketplaceSellerError;
+use crate::{
+    MarketplaceSellerService, MarketplaceSellerTranslationExactLocaleApply,
+    MarketplaceSellerTranslationService,
+};
 
 #[tokio::test]
 async fn seller_event_timeline_is_bounded_newest_first_and_tenant_scoped() {
@@ -49,7 +56,12 @@ async fn seller_event_timeline_is_bounded_newest_first_and_tenant_scoped() {
     )
     .await;
 
-    let service = MarketplaceSellerService::new(db.clone());
+    let service = MarketplaceSellerService::new(
+        db.clone(),
+        rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+            rustok_outbox_storage::OutboxTransport::new(db.clone()),
+        )),
+    );
     let events = service.list_events(tenant_id, seller_id, 1).await.unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event_kind, MarketplaceSellerEventKind::Suspended);
@@ -108,10 +120,19 @@ async fn seller_event_attribution_constraint_accepts_truthful_provenance_only() 
 #[tokio::test]
 async fn lifecycle_commands_commit_one_event_with_state_and_receipt() {
     let db = setup_database().await;
+    rustok_outbox_storage::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let seller_id = insert_seller_with_state(&db, tenant_id, "draft", "submitted").await;
-    let service = MarketplaceSellerService::new(db.clone());
+    let service = MarketplaceSellerService::new(
+        db.clone(),
+        rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+            rustok_outbox_storage::OutboxTransport::new(db.clone()),
+        )),
+    );
 
     let review = ReviewMarketplaceSellerOnboardingInput {
         approved: true,
@@ -234,6 +255,115 @@ async fn lifecycle_commands_commit_one_event_with_state_and_receipt() {
     assert!(receipts.iter().all(|receipt| receipt.status == "completed"));
 }
 
+struct SelectedTestTransport;
+
+#[async_trait::async_trait]
+impl EventTransport for SelectedTestTransport {
+    async fn publish(&self, _: EventEnvelope) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::External(
+            "seller events must publish in the command transaction".to_string(),
+        ))
+    }
+
+    fn supports_transactional_writes(&self) -> bool {
+        true
+    }
+
+    async fn write_contract_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        event: ContractEventEnvelope,
+    ) -> rustok_core::Result<()> {
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO test_selected_events (event_type) VALUES (?)",
+                [event.event_type().to_string().into()],
+            ))
+            .await?;
+        Ok(())
+    }
+
+    fn reliability_level(&self) -> ReliabilityLevel {
+        ReliabilityLevel::Streaming
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[tokio::test]
+async fn seller_writes_commit_through_the_selected_writer_without_outbox() {
+    let db = setup_database().await;
+    db.execute_unprepared("CREATE TABLE test_selected_events (event_type TEXT NOT NULL)")
+        .await
+        .unwrap();
+    let tenant_id = Uuid::new_v4();
+    let seller_id = insert_seller_with_state(&db, tenant_id, "draft", "submitted").await;
+    let actor_id = Uuid::new_v4();
+    let events = TransactionalEventBus::new(Arc::new(SelectedTestTransport));
+    let service = MarketplaceSellerService::new(db.clone(), events.clone());
+
+    for _ in 0..2 {
+        let seller = service
+            .review_onboarding_with_receipt(
+                tenant_id,
+                actor_id,
+                "review-submitted-seller",
+                "en",
+                seller_id,
+                ReviewMarketplaceSellerOnboardingInput {
+                    approved: true,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(seller.status, MarketplaceSellerStatus::Active);
+    }
+
+    let translations = MarketplaceSellerTranslationService::new(db.clone(), events);
+    let before = translations
+        .read_exact_locale(tenant_id, seller_id, "en", "fr")
+        .await
+        .unwrap();
+    let applied = translations
+        .apply_exact_locale(
+            tenant_id,
+            seller_id,
+            MarketplaceSellerTranslationExactLocaleApply {
+                source_locale: "en".to_string(),
+                target_locale: "fr".to_string(),
+                display_name: "Boutique test".to_string(),
+                expected_resource_revision: before.resource_revision,
+                expected_source_revision: before.source_revision,
+                expected_target_revision: before.target_revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied.target.display_name, "Boutique test");
+
+    let event_types = db
+        .query_all_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT event_type FROM test_selected_events ORDER BY event_type",
+        ))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.try_get::<String>("", "event_type").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        [
+            "marketplace.seller.onboarding_approved",
+            "marketplace.seller.profile_updated"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn event_insert_failure_rolls_back_state_and_pending_receipt() {
     let db = setup_database().await;
@@ -247,7 +377,12 @@ async fn event_insert_failure_rolls_back_state_and_pending_receipt() {
     .await
     .unwrap();
 
-    let service = MarketplaceSellerService::new(db.clone());
+    let service = MarketplaceSellerService::new(
+        db.clone(),
+        rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+            rustok_outbox_storage::OutboxTransport::new(db.clone()),
+        )),
+    );
     let result = service
         .review_onboarding_with_receipt(
             tenant_id,
@@ -297,10 +432,6 @@ async fn setup_database() -> DatabaseConnection {
         .sqlx_logging(false);
     let db = Database::connect(options).await.unwrap();
     let manager = SchemaManager::new(&db);
-    rustok_outbox::SysEventsMigration
-        .up(&manager)
-        .await
-        .unwrap();
     for migration in crate::migrations::migrations() {
         migration.up(&manager).await.unwrap();
     }

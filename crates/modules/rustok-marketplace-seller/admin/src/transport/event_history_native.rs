@@ -43,7 +43,7 @@ async fn marketplace_seller_event_history_native(
             AuthContext, HostRuntimeContext, Permission, TenantContext, request::RequestContext,
         };
         use rustok_marketplace_seller::{
-            ListMarketplaceSellerEventsRequest, MarketplaceSellerReadPort, MarketplaceSellerService,
+            ListMarketplaceSellerEventsRequest, MarketplaceSellerReadPort,
         };
 
         let runtime = expect_context::<HostRuntimeContext>();
@@ -59,9 +59,9 @@ async fn marketplace_seller_event_history_native(
         ensure_permission(&auth, Permission::MARKETPLACE_SELLERS_READ)?;
         ensure_tenant(&auth, &tenant)?;
         let seller_id = parse_uuid(seller_id.as_str(), "seller_id")?;
-        let service = MarketplaceSellerService::new(runtime.db_clone());
+        let service = super::native_server_adapter::seller_runtime(&runtime, tenant.id).await?;
         let events = MarketplaceSellerReadPort::list_seller_events(
-            &service,
+            service.read_port(),
             port_context(&auth, &tenant, &request),
             ListMarketplaceSellerEventsRequest {
                 seller_id,

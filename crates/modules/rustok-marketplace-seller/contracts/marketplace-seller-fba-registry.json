@@ -324,6 +324,6 @@
         ]
       }
     ],
-    "known_gap": "legacy snapshot backfill/removal, transactional outbox publication, compiled clean/upgraded SQLite and PostgreSQL migrations, contention, mounted native and GraphQL execution, and remote-profile evidence are not yet retained"
+    "known_gap": "legacy snapshot backfill/removal, end-to-end transactional Events delivery, compiled clean/upgraded SQLite and PostgreSQL migrations, contention, mounted native and GraphQL execution, and remote-profile evidence are not yet retained"
   }
 }

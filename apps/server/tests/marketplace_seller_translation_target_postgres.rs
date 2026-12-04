@@ -7,7 +7,7 @@ use std::{error::Error, io, sync::Arc, time::Duration};
 
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
-use rustok_core::ModuleRegistry;
+use rustok_core::{ModuleRegistry, events::TransactionalEventBus};
 use rustok_marketplace_seller::entities::{seller, seller_translation};
 use rustok_marketplace_seller::{
     CreateMarketplaceSellerInput, MarketplaceSellerCommandPort, MarketplaceSellerModule,
@@ -87,7 +87,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     verify_translation_journal_backfill(&seed_connection, backfill_tenant_id).await?;
 
-    let owner = MarketplaceSellerService::new(seed_connection.clone());
+    let events = TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(
+        seed_connection.clone(),
+    )));
+    let owner = MarketplaceSellerService::new(seed_connection.clone(), events.clone());
     let created = owner
         .create_seller(
             owner_context(
@@ -109,7 +112,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let seller_id = created.id;
 
     let other_actor_id = Uuid::new_v4();
-    let other_owner = MarketplaceSellerService::new(seed_connection.clone());
+    let other_owner = MarketplaceSellerService::new(seed_connection.clone(), events);
     let other_seller = other_owner
         .create_seller(
             owner_context(

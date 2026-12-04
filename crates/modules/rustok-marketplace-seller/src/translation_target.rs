@@ -5,8 +5,10 @@ use std::{
 
 use async_trait::async_trait;
 use rustok_api::{Action, PortContext, PortError, Resource, TenantLocale};
-use rustok_core::{ModuleRuntimeExtensions, PermissionScope, SecurityContext};
-use rustok_outbox::idempotency::{self, Admission};
+use rustok_core::{
+    ModuleRuntimeExtensions, PermissionScope, SecurityContext, events::TransactionalEventBus,
+};
+use rustok_outbox_storage::idempotency::{self, Admission};
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
@@ -133,11 +135,12 @@ impl MarketplaceSellerTranslationTargetProvider {
 pub fn register_marketplace_seller_translation_target_provider(
     extensions: &mut ModuleRuntimeExtensions,
     db: DatabaseConnection,
+    events: TransactionalEventBus,
 ) -> Result<(), TranslationTargetRegistryError> {
     register_translation_target_provider(
         extensions,
         MarketplaceSellerTranslationTargetProvider::new(Arc::new(
-            MarketplaceSellerTranslationService::new(db),
+            MarketplaceSellerTranslationService::new(db, events),
         )),
     )
 }

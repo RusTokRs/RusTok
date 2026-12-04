@@ -1430,7 +1430,7 @@ integrate them instead of cloning their data models.
 The Reactions owner now has neutral bounded API contracts, unique source
 provider/factory registries, PostgreSQL/SQLite-compatible tenant-composite
 persistence, immutable catalog snapshots, shared Outbox command receipts,
-atomic actor-state/aggregate updates, sealed semantic reaction events and
+atomic actor-state/aggregate updates, owner-local reaction commands and
 bounded aggregate reconciliation. Forum publishes a source-ready `topic`/`reply`
 provider factory with exact active-state, visibility and current-revision
 authorization plus a bounded single-`like` v1 catalog. Blog now supplies the
@@ -1516,7 +1516,7 @@ is deferred to the final production-validation phase.
 | `FORUM-15` | `in_progress` | Profiles supplies `ProfilesReader`; FORUM-15A through 15E provide member-card owner service, user stats, GraphQL/native transport, and privacy-aware storefront UI composition. Retain live runtime evidence. |
 | `FORUM-16` | `in_progress` | FORUM-16A-F add tenant-scoped monotonic topic read state, bounded unread projections, resumable category-subtree/all-read owner commands, REST/GraphQL contracts, authenticated visible-topic storefront composition and a source-ready PostgreSQL concurrency/query-plan proof; maintainer execution/output capture and visibility-scoped storefront bulk commands remain. |
 | `FORUM-17` | `planned` | Forum drafts/bookmarks with optional Notifications reminders and Media references. |
-| `FORUM-18` | `in_progress` | Neutral API, optional owner registration/selection, tenant-composite persistence, shared receipts, atomic actor aggregates, semantic reaction events, bounded aggregate reconciliation, Forum topic/reply provider, Blog second producer, host materialization, composition-test source, bounded Reactions GraphQL transport, separate module-owned Reactions storefront controls, dual-path generic visibility-gated Forum topic/reply current-revision transport, bounded selected-topic/selected-reply host UI composition and Rust Playwright browser-evidence source are ready. Retain the browser execution plus event-digest, owner/event/repair/Forum+Blog/GraphQL/UI/runtime evidence and release lockfile verification; Forum votes remain separate and no reaction ownership moves into Forum. |
+| `FORUM-18` | `in_progress` | Neutral API, optional owner registration/selection, tenant-composite persistence, shared receipts, atomic actor aggregates, owner-local reaction commands, bounded aggregate reconciliation, Forum topic/reply provider, Blog second producer, host materialization, composition-test source, bounded Reactions GraphQL transport, separate module-owned Reactions storefront controls, dual-path generic visibility-gated Forum topic/reply current-revision transport, bounded selected-topic/selected-reply host UI composition and Rust Playwright browser-evidence source are ready. Retain the browser execution plus event-digest, owner/event/repair/Forum+Blog/GraphQL/UI/runtime evidence and release lockfile verification; Forum votes remain separate and no reaction ownership moves into Forum. |
 | `FORUM-19` | `done` | Bounded Forum/Moderation integration is complete: neutral topic/reply adapters, Forum-owned revision fencing and exact supported effects, Moderation-owned durable dispatch/scheduler/audit/recovery, dedicated `moderation_cases` RBAC, authorized recovery GraphQL transport, replay-safe fresh-revision new-case/new-decision re-review, and retained PostgreSQL/SQLite/host/concurrency/lost-response/accounting evidence are present. `Unpublished`, temporary restrictions and broader neutral effects remain separate future feature scope rather than lossy approximations. Deployment/promotion evidence is deferred to `PROD-FORUM-19`; Moderation keeps cases, decisions, appeals and audit. |
 | `FORUM-20` | `in_progress` | FORUM-20A-G provide rich visibility and recipient-aware source/inbox slices; FORUM-20A-AO provide the notification inbox/group owner plane with authenticated storefront ports and native/GraphQL transport parity; FORUM-20A-AS provide exact topic-create audience enforcement with shared Channel, Groups and trust facts adapters; FORUM-20A-AU provide the inherited category reply-create layer and its owner enforcement; FORUM-20A-AZ provide inherited category moderation audience, existing solution-route composition and the synchronized ledger through FORUM-20BA. Reply anchoring on the Next.js surfaces is delivered through the `?reply=<uuid>` route contract (`DECISIONS/2026-10-11-forum-reply-anchor-route-contract.md`); remaining: an owner-side read for the page containing a reply, remaining reads, reconciliation, delivery and PostgreSQL evidence. |
 | `FORUM-21` | `in_progress` | A-X provide move/merge/split/fork/range owners, transports and UI. Retained runtime evidence remains. |
@@ -1600,7 +1600,7 @@ revisioned reconciled projection. Forum never stores copied profile source data.
 
 Existing Forum votes remain Forum semantics and must be hardened independently.
 `rustok-reactions` owns reusable reaction catalogs, actor state, shared-receipt
-command execution, aggregate projections, semantic reaction events and bounded
+command execution, aggregate counts and bounded
 aggregate repair. Forum owns topic/reply existence, current revision, visibility
 and reaction-policy authorization through its provider.
 
@@ -1632,9 +1632,8 @@ Reactions owner. Executable source evidence exists for these profiles and the
 selected-feature/missing-owner failure, but retained execution evidence remains
 pending.
 
-A changed Reactions command commits actor state, aggregate deltas, one sealed
-`reactions.actor_state.changed` event and its completed owner receipt atomically.
-No-op and receipt replay do not publish another fact. Reactions repair is bounded
+Reactions commits actor state, aggregate deltas and its completed owner receipt
+atomically. Forum calls the owner ports for reads and commands. Reactions repair is bounded
 to one exact stored subject and rebuilds only aggregate projection rows from
 valid actor selections under the immutable current catalog. Missing/corrupt
 catalog or actor-state corruption blocks repair; the repair never mutates Forum
@@ -2212,7 +2211,7 @@ Hosts register/mount packages and do not absorb policy.
 2. Reactions owner persistence/atomic aggregates: source-ready, lockfile and runtime evidence pending.
 3. Forum `topic`/`reply` provider factory and disabled Forum profile: source-ready, maintainer verification pending.
 4. Optional distribution/server selection and host materialization after Forum facts: source-ready, maintainer verification pending.
-5. Executable composition profiles, sealed semantic reaction events and bounded aggregate reconciliation: source-ready; retain execution, rollback, replay and repair evidence.
+5. Executable composition profiles, owner-local reaction commands and bounded aggregate reconciliation: source-ready; retain execution, rollback, replay and repair evidence.
 6. Second producer and neutral-contract review: Blog `post` source and Blog+Reactions composition profile are source-ready; retain provider/host execution evidence before freezing shared presentation contracts.
 7. Bounded Reactions GraphQL transport, separate module-owned Reactions storefront controls, dual-path generic visibility-gated Forum topic/reply current-revision transport, bounded selected-topic/selected-reply neutral host composition and Rust Playwright browser-evidence harness are source-ready. Execute and retain the browser/runtime evidence without adding Reactions functionality to Forum.
 8. Introduce Reputation/Achievements only after at least two producers agree.

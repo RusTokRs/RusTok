@@ -20,8 +20,7 @@
   values.
 - Define sealed `TranslationWorkflowEvent` contracts for content-free
   Translation control-plane lifecycle evidence.
-- Define sealed `ReactionsEvent` contracts for committed actor-state changes and
-  bounded aggregate repair without exposing producer content or presentation.
+- Decode retained `ReactionsEvent` actor-state changes and aggregate repairs.
 
 ## Entry points
 
