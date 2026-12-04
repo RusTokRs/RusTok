@@ -326,7 +326,10 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
             "/modules/blog?slug=foreign-draft",
         )
         .await;
-    assert!(matches!(cross_tenant_target, Err(BlogError::PostNotFound(_))));
+    assert!(matches!(
+        cross_tenant_target,
+        Err(BlogError::PostNotFound(_))
+    ));
     txn.rollback().await.unwrap();
 
     let txn = db.begin().await.unwrap();
@@ -363,11 +366,13 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
         .await
         .unwrap();
     assert!(remaining_routes.is_empty());
-    assert!(blog_post::Entity::find_by_id(post_id)
-        .one(&db)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        blog_post::Entity::find_by_id(post_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
