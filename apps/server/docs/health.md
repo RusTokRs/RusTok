@@ -124,6 +124,11 @@ readiness:
 Exceeding the threshold moves `/health/ready` to `degraded`, but not to `unhealthy`: lag requires operator action,
 but by itself does not mean the process should be removed from service discovery as hard failure.
 
+A metrics scrape refreshes health and counters for the same four configured
+rate-limit namespaces as readiness: API, Auth, OAuth and Search. These
+observations run concurrently, so a slow namespace does not defer the others.
+Scrapes do not replace readiness's circuit or report missing limiters as healthy.
+
 ### Dependency circuit recovery
 
 Guarded dependency and module checks share a breaker per runtime and check

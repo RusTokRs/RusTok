@@ -30,7 +30,7 @@ use std::time::Instant;
 
 use crate::middleware::locale::{TenantLocaleCacheStats, tenant_locale_cache_stats};
 use crate::middleware::rate_limit::{
-    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter,
+    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter,
 };
 use crate::middleware::tenant::{TenantCacheStats, tenant_cache_stats};
 use crate::services::auth_lifecycle::AuthLifecycleService;
@@ -130,23 +130,34 @@ async fn render_jwt_operational_metrics(ctx: &ServerRuntimeContext) -> String {
 }
 
 async fn sync_rate_limit_metrics(ctx: &ServerRuntimeContext) {
-    if let Some(shared) = ctx.shared_get::<SharedApiRateLimiter>()
-        && shared.0.sync_runtime_metrics().await.is_err()
-    {
-        warn!(namespace = "api", "failed to sync rate-limit metrics");
-    }
-
-    if let Some(shared) = ctx.shared_get::<SharedAuthRateLimiter>()
-        && shared.0.sync_runtime_metrics().await.is_err()
-    {
-        warn!(namespace = "auth", "failed to sync rate-limit metrics");
-    }
-
-    if let Some(shared) = ctx.shared_get::<SharedOAuthRateLimiter>()
-        && shared.0.sync_runtime_metrics().await.is_err()
-    {
-        warn!(namespace = "oauth", "failed to sync rate-limit metrics");
-    }
+    let limiters = [
+        (
+            "api",
+            ctx.shared_get::<SharedApiRateLimiter>().map(|shared| shared.0),
+        ),
+        (
+            "auth",
+            ctx.shared_get::<SharedAuthRateLimiter>().map(|shared| shared.0),
+        ),
+        (
+            "oauth",
+            ctx.shared_get::<SharedOAuthRateLimiter>().map(|shared| shared.0),
+        ),
+        (
+            "search",
+            ctx.shared_get::<SharedSearchRateLimiter>().map(|shared| shared.0),
+        ),
+    ];
+    // A slow backend observation for one namespace must not prevent the
+    // scrape from starting other independently configured observations.
+    futures_util::future::join_all(limiters.into_iter().map(|(namespace, limiter)| async move {
+        if let Some(limiter) = limiter
+            && limiter.sync_runtime_metrics().await.is_err()
+        {
+            warn!(namespace, "failed to sync rate-limit metrics");
+        }
+    }))
+    .await;
 }
 
 async fn render_cache_service_metrics(ctx: &ServerRuntimeContext) -> String {
@@ -861,6 +872,27 @@ mod tests {
     };
     use rustok_cache::CacheService;
     use rustok_outbox::RelayMetricsSnapshot;
+
+    #[tokio::test]
+    async fn scrape_refreshes_the_search_rate_limiter_when_it_is_the_only_one_installed() {
+        use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter, SharedSearchRateLimiter};
+        use rustok_telemetry::metrics::RATE_LIMIT_BACKEND_STATUS;
+        use std::sync::Arc;
+
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let namespace = "search_rate_limit_scrape_regression";
+        let limiter = RateLimiter::new_with_namespace(RateLimitConfig::default(), namespace);
+        let health = RATE_LIMIT_BACKEND_STATUS.with_label_values(&[namespace, "memory"]);
+        health.set(0);
+        ctx.shared_insert(SharedSearchRateLimiter(Arc::new(limiter)));
+
+        super::sync_rate_limit_metrics(&ctx).await;
+
+        assert_eq!(health.get(), 1);
+    }
 
     fn assert_metric_line(payload: &str, metric_name: &str) {
         let has_exact_line = payload.lines().any(|line| {
