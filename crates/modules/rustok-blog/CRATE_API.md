@@ -431,7 +431,9 @@ port. The `hide_comment_form` degraded mode is source-verified: unavailable and
 timeout states preserve the article and explicit availability message while
 hiding the composer. Both storefront transports also suppress cached comment
 items (`cachedSnapshot=false`, empty `items`, and `total=0`) when Comments is
-unavailable or times out. Runtime/browser execution remains pending.
+unavailable or times out. Snapshot cache reads and writes are best-effort and
+capped at 250ms so a slow cache cannot extend the public Comments response.
+Runtime/browser execution remains pending.
 
 ## Verification
 
