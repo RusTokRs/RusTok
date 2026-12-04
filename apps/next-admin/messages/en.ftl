@@ -148,6 +148,7 @@ auth-demoLink = Open demo dashboard →
 auth-emailLabel = Email
 auth-errorDemoDisabled = Demo login is disabled. Use server auth or enable RUSTOK_DEMO_MODE.
 auth-errorRequired = Please fill in all fields
+auth-errorSignInFailed = Sign-in failed. Check your email, password and workspace, or verify your email.
 auth-footer = Need access? Contact a security administrator to activate.
 auth-heroListSubtitle = Login, roles, activity charts, and module control.
 auth-heroListTitle = Included in v1.0
