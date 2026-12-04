@@ -81,6 +81,7 @@ where
         });
     });
 
+    let auth_for_confirm = auth.clone();
     let on_confirm = Callback::new(move |_| {
         let tenant_value = tenant.get().trim().to_string();
         let token_value = token.get().trim().to_string();
@@ -100,6 +101,10 @@ where
             .await
             {
                 Ok(()) => {
+                    // A registration flow may already have a refresh cookie. Once the
+                    // address is verified, rotate it so the existing browser session
+                    // becomes usable without requiring another password entry.
+                    let _ = auth_for_confirm.refresh_session().await;
                     set_form_state.set(FormState::idle());
                     set_confirmed.set(true);
                     set_success_message.set(Some(t_local(
