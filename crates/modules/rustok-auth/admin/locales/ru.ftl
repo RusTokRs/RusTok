@@ -236,6 +236,8 @@ profile-emailChangeConfirmed = Адрес электронной почты об
 
 auth-verifyEmailLink = Подтвердить email
 acceptInvite-verifyEmail = Подтвердить email
+acceptInvite-acceptedNotice = Приглашение принято. Если требуется подтверждение email, подтвердите адрес перед входом.
+verifyEmail-confirmedLoginRequired = Адрес электронной почты подтверждён. Войдите, чтобы продолжить.
 reset-confirmRequired = Нужны tenant, токен сброса и новый пароль.
 reset-passwordMismatch = Пароли не совпадают.
 reset-confirmSuccess = Пароль обновлён. Теперь можно войти.
