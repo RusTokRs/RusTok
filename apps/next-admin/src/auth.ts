@@ -2,10 +2,12 @@ import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { fetchCurrentTenant } from '@/shared/api/tenant-api';
 import { handleConfirmedLogout } from '@/shared/api/auth-session';
+import { prepareAuthJsLogoutCookies } from '@/shared/api/auth-logout-cookies';
 import {
   clearRustokSessionCookies,
   createRustokSession,
   persistRustokSessionCookies,
+  prepareRustokLogoutCookies,
   readRustokSessionCookies,
   revokeRustokSession
 } from '@/shared/api/auth-server';
@@ -153,8 +155,7 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
 
 export { handlers, signIn, auth };
 
-// The raw Auth.js signOut helper stays private. The route admits the caller
-// before any mutation; Auth.js cleanup runs only after owner confirmation.
+// The ambient Auth.js signOut helper is private to password-reset cleanup.
 // Password reset revokes every server-side session before returning success.
 // Clear the corresponding browser credentials locally without attempting a second
 // revocation against an already-revoked session.
@@ -184,15 +185,9 @@ export async function confirmedSignOut(request: Request): Promise<Response> {
     },
     readCookies: readRustokSessionCookies,
     revoke: revokeRustokSession,
-    async clearApplicationSession() {
-      const target = await clearAuthJsSession({ redirect: false, redirectTo: '/auth/sign-in' });
-      // The supported server helper returns the target URL when redirect is
-      // false. An Auth.js error redirect is not local cleanup confirmation.
-      if (typeof target !== 'string' ||
-          new URL(target, request.url).href !== new URL('/auth/sign-in', request.url).href) {
-        throw new Error('Auth.js sign-out was not confirmed');
-      }
-    },
-    clearRustokCookies: clearRustokSessionCookies
+    async prepareCookieCleanup() {
+      const authJsExpirations = await prepareAuthJsLogoutCookies(request, handlers);
+      return [...authJsExpirations, ...prepareRustokLogoutCookies()];
+    }
   });
 }

@@ -474,8 +474,9 @@ expected ID through CSR/hydrate and Next Admin pins Auth.js to the direct
 session, compares tenant/subject/lineage before dispatch, and avoids clearing
 cookies on rejected refresh. Next Admin explicit logout is now source-wired:
 the closed credentials-only Auth.js route admits same-origin POST with a
-frozen expected lineage, revokes through Auth before any cookie cleanup,
-then invokes the private Auth.js sign-out helper and clears Rustok cookies.
+frozen expected lineage and revokes through Auth before any cookie cleanup.
+It stages Auth.js and Rustok expirations and publishes both sets only in the
+confirmed response, preserving retry state on local preparation failure.
 UI header/sidebar and credential-change flows share the transport; failures
 are localized and do not repeat a committed credential change. Failed login
 does not clear unrelated cookies. Generic Auth.js signout bypass is removed.

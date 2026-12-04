@@ -336,17 +336,21 @@ and handles POST signout itself. Exact same-origin Origin and the frozen
 expected session ID are required. The authenticated identity, tenant UUID
 and refresh envelope must be present and match the owner precondition.
 An ambiguous or rejected revocation leaves both cookie sets untouched.
-After owner confirmation, the private Auth.js server helper clears its
-session and the host clears the Rustok cookies. The browser requires HTTP 200
+After owner confirmation, the host stages the Auth.js session expirations
+through its CSRF-validated handler and stages Rustok cookie expirations without
+writing either set to the ambient cookie store. It emits both sets only on the
+confirmed response. If either set cannot be prepared, the failure response
+emits neither set and the same admitted session can retry. The browser requires HTTP 200
 with `status: ok`, rejects redirects, and navigates to sign-in only on
 confirmation. Header/sidebar and credential-change flows use the shared
 hook; localized failures do not imply a committed password/email change
 failed. Rejected sign-in does not clear another existing session.
 
-This does not make cookie delivery transactional. Cleanup errors after
-revocation, expired Auth.js identity with a remaining Rustok cookie,
-concurrent login/logout and stale domain intent remain recovery gates.
-Mounted verification with the locked Auth.js dependency is pending.
+Staging prevents partial responses assembled by the host, but does not make
+browser cookie delivery transactional. A previously expired Auth.js identity
+with a remaining Rustok cookie, concurrent login/logout and stale responses
+remain separate recovery gates. Mounted verification with the locked Auth.js
+dependency is pending.
 
 ### Accept-Language field bounds
 

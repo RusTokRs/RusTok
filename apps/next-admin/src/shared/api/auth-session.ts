@@ -251,8 +251,7 @@ interface ConfirmedLogoutDependencies {
   readIdentity(): Promise<LogoutIdentity | null>;
   readCookies(): Promise<RustokHostCookies>;
   revoke(credential: RustokRefreshCredential, tenantSlug: string, sessionId: string, tenantId: string): Promise<void>;
-  clearApplicationSession(): Promise<void>;
-  clearRustokCookies(): Promise<void>;
+  prepareCookieCleanup(): Promise<readonly string[]>;
 }
 
 function logoutResponse(status: number, code: string): Response {
@@ -295,11 +294,17 @@ export async function handleConfirmedLogout(
       }
       return logoutResponse(503, 'SESSION_REVOCATION_UNCONFIRMED');
     }
-    // Both writes belong to this response. An ambiguous revocation leaves
-    // both credentials intact, allowing a repeat against the same lineage.
-    await dependencies.clearApplicationSession();
-    await dependencies.clearRustokCookies();
-    return logoutResponse(200, 'OK');
+    // Stage all expirations before publishing any. A preparation failure
+    // must leave the browser able to repeat its exact, owner-confirmed logout.
+    const expirations = await dependencies.prepareCookieCleanup();
+    if (expirations.length === 0) {
+      throw new Error('Logout cookie cleanup was not prepared');
+    }
+    const response = logoutResponse(200, 'OK');
+    for (const expiration of expirations) {
+      response.headers.append('set-cookie', expiration);
+    }
+    return response;
   } catch {
     return logoutResponse(503, 'SESSION_LOGOUT_UNCONFIRMED');
   }

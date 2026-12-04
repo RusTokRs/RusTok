@@ -2,7 +2,8 @@ import {
   expect,
   test as baseTest,
   type BrowserContext,
-  type Page
+  type Page,
+  type Response
 } from '@playwright/test';
 import {
   RUSTOK_ACCESS_COOKIE_NAME,
@@ -100,6 +101,21 @@ async function signOut(page: Page, email: string) {
   return logout;
 }
 
+async function expectCleanupResponse(response: Response) {
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject({ status: 'ok' });
+  const expiredNames = (await response.headerValues('set-cookie'))
+    .filter((cookie) => /;\s*max-age=0(?:;|$)/i.test(cookie))
+    .map((cookie) => cookie.slice(0, cookie.indexOf('=')));
+  expect(expiredNames).toContain(RUSTOK_ACCESS_COOKIE_NAME);
+  expect(expiredNames).toContain(RUSTOK_SESSION_COOKIE_NAME);
+  expect(
+    expiredNames.some((name) =>
+      /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/.test(name)
+    )
+  ).toBe(true);
+}
+
 async function expectSignedOut(page: Page, context: BrowserContext) {
   await expect(page).toHaveURL(/\/auth\/sign-in(?:\?|$)/);
   expect(await currentIdentity(page)).toBeNull();
@@ -180,8 +196,7 @@ test('two tabs recover one session after a lost refresh response, then sign out'
 
   await page.goto('/dashboard?locale=en');
   const logout = await signOut(page, email);
-  expect(logout.status()).toBe(200);
-  expect(await logout.json()).toMatchObject({ status: 'ok' });
+  await expectCleanupResponse(logout);
   expect(faultProxy.snapshot().logoutStatuses).toEqual([200]);
   await expectSignedOut(page, context);
 
@@ -205,6 +220,7 @@ test('an explicit logout retry recovers a lost owner confirmation', async ({
   faultProxy.arm('logout');
   const uncertain = await signOut(page, email);
   expect(uncertain.status()).toBe(503);
+  expect(await uncertain.headerValues('set-cookie')).toEqual([]);
   expect(await uncertain.json()).toMatchObject({
     status: 'rejected',
     code: 'SESSION_REVOCATION_UNCONFIRMED'
@@ -229,8 +245,7 @@ test('an explicit logout retry recovers a lost owner confirmation', async ({
   expect(await currentIdentity(page)).toEqual(identity);
 
   const confirmed = await signOut(page, email);
-  expect(confirmed.status()).toBe(200);
-  expect(await confirmed.json()).toMatchObject({ status: 'ok' });
+  await expectCleanupResponse(confirmed);
   expect(faultProxy.snapshot()).toMatchObject({
     logoutStatuses: [200, 200],
     dropped: 1

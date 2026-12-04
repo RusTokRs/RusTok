@@ -157,7 +157,17 @@ function logoutRequest({origin='https://admin.example.test', expected=logoutSess
   if (expected !== null) headers.set('x-rustok-expected-session-id',expected);
   return new Request('https://admin.example.test/api/auth/signout',{method,headers});
 }
-function logoutDependencies({revocationError, identity, invalid=false, missing=false, cleanupError=false}={}) {
+const stagedLogoutCookies = [
+  'authjs.session-token.0=; Path=/; Max-Age=0; HttpOnly',
+  'authjs.session-token.1=; Path=/; Max-Age=0; HttpOnly',
+  'rustok-session=; Path=/api; Max-Age=0; HttpOnly',
+  'rustok-access=; Path=/api/rustok; Max-Age=0; HttpOnly'
+];
+
+function logoutDependencies({
+  revocationError, identity, invalid=false, missing=false, cleanupError=false,
+  cleanupCookies=stagedLogoutCookies
+}={}) {
   const calls = [];
   return {
     calls,
@@ -178,21 +188,22 @@ function logoutDependencies({revocationError, identity, invalid=false, missing=f
         assert.equal(tenantId,logoutTenantId);
         if (revocationError) throw revocationError;
       },
-      async clearApplicationSession() {
-        calls.push('authjs');
+      async prepareCookieCleanup() {
+        calls.push('prepare-cleanup');
         if (cleanupError) throw new Error('failed');
-      },
-      async clearRustokCookies() { calls.push('rustok'); }
+        return cleanupCookies;
+      }
     }
   };
 }
-test('logout confirms owner revocation before either cookie cleanup', async () => {
+test('logout publishes all cookie expirations only after owner confirmation', async () => {
   const {calls,dependencies}=logoutDependencies();
   const response=await handleConfirmedLogout(logoutRequest(),dependencies);
   assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{status:'ok'});
   assert.equal(response.headers.get('cache-control'),'no-store');
-  assert.deepEqual(calls,['identity','cookies','revoke','authjs','rustok']);
+  assert.deepEqual(response.headers.getSetCookie(), stagedLogoutCookies);
+  assert.deepEqual(calls,['identity','cookies','revoke','prepare-cleanup']);
 });
 test('logout rejects cross-origin, malformed, duplicate and stale intent before side effects', async () => {
   for (const [request,status] of [
@@ -219,9 +230,21 @@ test('unconfirmed or conflicting revocation never clears cookies and can be retr
     assert.equal((await handleConfirmedLogout(logoutRequest(),dependencies)).status,409);
     assert.ok(!calls.includes('revoke'));
   }
-  const {calls,dependencies}=logoutDependencies({cleanupError:true});
-  assert.equal((await handleConfirmedLogout(logoutRequest(),dependencies)).status,503);
-  assert.deepEqual(calls,['identity','cookies','revoke','authjs']);
+});
+
+test('failed cleanup preparation or serialization never emits a partial cookie batch', async () => {
+  for (const options of [
+    {cleanupError:true},
+    {cleanupCookies:[]},
+    {cleanupCookies:[stagedLogoutCookies[0], 'invalid\nheader']}
+  ]) {
+    const {calls,dependencies}=logoutDependencies(options);
+    const response=await handleConfirmedLogout(logoutRequest(),dependencies);
+    assert.equal(response.status,503);
+    assert.deepEqual(await response.json(),{status:'rejected',code:'SESSION_LOGOUT_UNCONFIRMED'});
+    assert.deepEqual(response.headers.getSetCookie(),[]);
+    assert.deepEqual(calls,['identity','cookies','revoke','prepare-cleanup']);
+  }
 });
 
 
