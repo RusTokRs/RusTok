@@ -114,9 +114,7 @@ fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, Au
 fn public_auth_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
     if !matches!(
         path,
-        "/api/auth/reset/confirm"
-            | "/api/auth/verify/request"
-            | "/api/auth/verify/confirm"
+        "/api/auth/reset/confirm" | "/api/auth/verify/request" | "/api/auth/verify/confirm"
     ) {
         return Err(AuthError::Network);
     }
@@ -127,9 +125,11 @@ fn public_auth_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthE
 // POST bodies on 307/308. Reject redirects before forwarding anything.
 #[cfg(not(target_arch = "wasm32"))]
 static HTTP_CLIENT: std::sync::LazyLock<Result<reqwest::Client, reqwest::Error>> =
-    std::sync::LazyLock::new(|| reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build());
+    std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+    });
 
 #[cfg(not(target_arch = "wasm32"))]
 fn http_client() -> Result<&'static reqwest::Client, AuthError> {
@@ -338,8 +338,10 @@ pub(super) async fn accept_invite_direct(
     tenant: String,
 ) -> Result<String, AuthError> {
     let endpoint = reqwest::Url::parse(&format!(
-        "{}/api/auth/invite/accept", get_api_url().trim_end_matches('/')
-    )).map_err(|_| AuthError::Network)?;
+        "{}/api/auth/invite/accept",
+        get_api_url().trim_end_matches('/')
+    ))
+    .map_err(|_| AuthError::Network)?;
     if !matches!(endpoint.scheme(), "http" | "https")
         || !endpoint.username().is_empty()
         || endpoint.password().is_some()
@@ -352,14 +354,18 @@ pub(super) async fn accept_invite_direct(
     // Use the same nonredirecting transport as session requests. On wasm
     // this also enforces SameOrigin and rejects redirects before forwarding.
     let payload: AcceptInviteResponse = request_session(
-        endpoint, &tenant,
+        endpoint,
+        &tenant,
         Some(json!({
             "token": invite_token,
             "password": password,
             "name": name,
         })),
-        false, false, None,
-    ).await?;
+        false,
+        false,
+        None,
+    )
+    .await?;
     Ok(payload.email)
 }
 
@@ -575,7 +581,11 @@ mod tests {
 
     #[tokio::test]
     async fn direct_cookie_logout_does_not_accept_a_redirected_ok() {
-        for status in ["302 Found", "307 Temporary Redirect", "308 Permanent Redirect"] {
+        for status in [
+            "302 Found",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ] {
             let (target, mut target_request) = mock_api("200 OK", r#"{"status":"ok"}"#, "").await;
             let headers = format!("location: {target}/another-endpoint\r\n");
             let (url, request) = mock_api(status, "", &headers).await;
@@ -584,8 +594,12 @@ mod tests {
                 Err(AuthError::Network)
             );
             assert!(request.await.unwrap().starts_with("POST "));
-            assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut target_request)
-                .await.is_err(), "redirect target must receive no request");
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(100), &mut target_request)
+                    .await
+                    .is_err(),
+                "redirect target must receive no request"
+            );
             target_request.abort();
         }
     }
