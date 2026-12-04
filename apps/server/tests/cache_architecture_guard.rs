@@ -115,10 +115,20 @@ fn redis_rate_limit_operations_are_bounded_and_redacted() {
         rate_limit.contains("Sha256::digest(identity.as_bytes())"),
         "Redis rate-limit keys must not contain raw IP, tenant or OAuth identity"
     );
-    assert!(
-        rate_limit.contains("bounded_redis_window_seconds"),
-        "Redis EXPIRE arguments must not overflow when converting to i64"
-    );
+    for required in [
+        ".clamp(MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW)",
+        "window.as_millis().clamp(1, i64::MAX as u128) as i64",
+        "let window_ms = bounded_redis_window_millis(self.config.window)",
+        ".arg(window_ms)",
+        "redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')",
+        "redis.call('PEXPIRE', KEYS[1], ARGV[1])",
+        "decode_redis_rate_limit_result(current, ttl, window_ms)?",
+    ] {
+        assert!(
+            rate_limit.contains(required),
+            "Redis rate-limit TTL must stay bounded and validated in milliseconds: {required}"
+        );
+    }
 }
 
 #[test]
