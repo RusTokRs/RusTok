@@ -43,7 +43,6 @@ use crate::services::runtime_guardrails::{
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_cache::CacheService;
 use rustok_telemetry::metrics::update_queue_depth;
-use rustok_tenant::entities::tenant::{Column as TenantsColumn, Entity as TenantsEntity};
 use tracing::warn;
 
 static RBAC_CONSISTENCY_QUERY_FAILURES_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -223,25 +222,29 @@ rustok_tenant_locale_cache_entries {entries}\n",
 }
 
 async fn render_tenant_activity_metrics(ctx: &ServerRuntimeContext) -> String {
-    let active_total = TenantsEntity::find()
-        .filter(TenantsColumn::IsActive.eq(true))
-        .count(ctx.db())
-        .await;
-
-    let inactive_total = TenantsEntity::find()
-        .filter(TenantsColumn::IsActive.eq(false))
-        .count(ctx.db())
-        .await;
-
-    match (active_total, inactive_total) {
-        (Ok(active_total), Ok(inactive_total)) => {
-            format_tenant_activity_metrics(active_total, inactive_total)
-        }
-        _ => {
-            warn!("failed to collect tenant activity metrics");
-            "rustok_tenant_activity_metrics_collection_status 0\nrustok_tenant_active_total NaN\nrustok_tenant_inactive_total NaN\nrustok_tenant_total NaN\n".to_string()
-        }
-    }
+    // A tenant can change state between two independent count statements.
+    // Sample both counters in the same database statement snapshot.
+    let stmt = Statement::from_string(
+        ctx.db().get_database_backend(),
+        "SELECT COUNT(CASE WHEN is_active = TRUE THEN 1 END) AS active_total, \
+         COUNT(CASE WHEN is_active = FALSE THEN 1 END) AS inactive_total FROM tenants",
+    );
+    let counts = ctx
+        .db()
+        .query_one_raw(stmt)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|row| {
+            let active = row.try_get::<i64>("", "active_total").ok()?;
+            let inactive = row.try_get::<i64>("", "inactive_total").ok()?;
+            Some((u64::try_from(active).ok()?, u64::try_from(inactive).ok()?))
+        });
+    let Some((active_total, inactive_total)) = counts else {
+        warn!("failed to collect tenant activity metrics");
+        return "rustok_tenant_activity_metrics_collection_status 0\nrustok_tenant_active_total NaN\nrustok_tenant_inactive_total NaN\nrustok_tenant_total NaN\n".to_string();
+    };
+    format_tenant_activity_metrics(active_total, inactive_total)
 }
 
 fn format_tenant_activity_metrics(active_total: u64, inactive_total: u64) -> String {
@@ -1486,6 +1489,34 @@ mod tests {
         assert!(payload.contains("rustok_search_metrics_collection_status 0"));
         assert!(payload.contains("rustok_search_documents_total NaN"));
         assert!(payload.contains("rustok_search_max_lag_seconds NaN"));
+    }
+
+    #[tokio::test]
+    async fn tenant_activity_metrics_count_one_snapshot_and_report_unavailable_data() {
+        use sea_orm::{ConnectionTrait, Database};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let ctx = ServerRuntimeContext::new(db, Default::default());
+        let unavailable = super::render_tenant_activity_metrics(&ctx).await;
+        assert!(unavailable.contains("rustok_tenant_activity_metrics_collection_status 0\n"));
+        assert!(unavailable.contains("rustok_tenant_total NaN\n"));
+
+        ctx.db()
+            .execute_unprepared("CREATE TABLE tenants (is_active BOOLEAN NOT NULL)")
+            .await
+            .unwrap();
+        let empty = super::render_tenant_activity_metrics(&ctx).await;
+        assert!(empty.contains("rustok_tenant_activity_metrics_collection_status 1\n"));
+        assert!(empty.contains("rustok_tenant_total 0\n"));
+
+        ctx.db()
+            .execute_unprepared("INSERT INTO tenants (is_active) VALUES (TRUE), (TRUE), (FALSE)")
+            .await
+            .unwrap();
+        let observed = super::render_tenant_activity_metrics(&ctx).await;
+        assert!(observed.contains("rustok_tenant_active_total 2\n"));
+        assert!(observed.contains("rustok_tenant_inactive_total 1\n"));
+        assert!(observed.contains("rustok_tenant_total 3\n"));
     }
 
     #[test]
