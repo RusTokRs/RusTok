@@ -390,6 +390,7 @@ impl BlogPostRouteOwner {
             let target_exists = blog_post::Entity::find()
                 .filter(blog_post::Column::Id.eq(target_id))
                 .filter(blog_post::Column::TenantId.eq(tenant_id))
+                .lock_exclusive()
                 .one(txn)
                 .await
                 .map_err(BlogError::from)?;

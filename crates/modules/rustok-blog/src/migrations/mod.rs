@@ -4,6 +4,7 @@ pub mod m20261030_000002_add_blog_list_indexes;
 pub mod m20261204_000001_guard_blog_storage_identity;
 pub mod m20261204_000002_guard_blog_route_target_tenant;
 pub mod m20261204_000003_guard_blog_post_route_delete_order;
+pub mod m20261204_000004_lock_blog_route_targets;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -16,6 +17,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261204_000001_guard_blog_storage_identity::Migration),
         Box::new(m20261204_000002_guard_blog_route_target_tenant::Migration),
         Box::new(m20261204_000003_guard_blog_post_route_delete_order::Migration),
+        Box::new(m20261204_000004_lock_blog_route_targets::Migration),
     ]
 }
 
@@ -47,6 +49,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261204_000003_guard_blog_post_route_delete_order",
             vec!["m20261204_000002_guard_blog_route_target_tenant"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261204_000004_lock_blog_route_targets",
+            vec!["m20261204_000003_guard_blog_post_route_delete_order"],
         ),
     ]
 }
