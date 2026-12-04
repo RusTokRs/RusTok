@@ -61,7 +61,15 @@ where
             {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
-                    navigate("/verify-email", Default::default());
+                    let verification_required = auth
+                        .user()
+                        .get_untracked()
+                        .is_some_and(|user| user.email_verification_required);
+                    if verification_required {
+                        navigate("/verify-email", Default::default());
+                    } else {
+                        navigate("/dashboard", Default::default());
+                    }
                 }
                 Err(e) => {
                     set_form_state.set(FormState::with_form_error(format!("{}", e)));
