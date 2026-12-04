@@ -114,7 +114,19 @@ pub fn email_verification_url(
     token: &str,
     tenant_slug: &str,
 ) -> Result<String> {
-    let mut url = url::Url::parse(&ctx.settings().email.reset_base_url)
+    email_verification_url_from_base(
+        &ctx.settings().email.reset_base_url,
+        token,
+        tenant_slug,
+    )
+}
+
+fn email_verification_url_from_base(
+    base_url: &str,
+    token: &str,
+    tenant_slug: &str,
+) -> Result<String> {
+    let mut url = url::Url::parse(base_url)
         .map_err(|error| Error::Message(format!("Invalid email verification URL: {error}")))?;
     let reset_path = url.path().trim_end_matches('/');
     let base_path = reset_path
@@ -1093,6 +1105,29 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_verification_url_uses_configured_origin_and_tenant_slug() {
+        let url = email_verification_url_from_base(
+            "https://admin.example.test/control/reset-password?legacy=ignored",
+            "verification-token",
+            "tenant-green",
+        )
+        .unwrap();
+        let parsed = url::Url::parse(&url).unwrap();
+        assert_eq!(parsed.path(), "/control/verify-email");
+        let query: std::collections::HashMap<_, _> =
+            parsed.query_pairs().into_owned().collect();
+        assert_eq!(
+            query.get("token").map(String::as_str),
+            Some("verification-token")
+        );
+        assert_eq!(
+            query.get("tenant").map(String::as_str),
+            Some("tenant-green")
+        );
+        assert!(!query.contains_key("legacy"));
+    }
 
     #[test]
     fn password_reset_url_keeps_token_and_adds_tenant_slug() {
