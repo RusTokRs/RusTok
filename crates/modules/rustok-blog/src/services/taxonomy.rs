@@ -166,7 +166,7 @@ impl BlogCategoryDeleteCleanupPort for NoopBlogCategoryDeleteCleanupPort {
         _tenant_id: Uuid,
         _category_id: Uuid,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::CategoryCleanupUnavailable)
     }
 }
 
