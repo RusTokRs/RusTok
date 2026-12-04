@@ -12,6 +12,7 @@ export interface OAuthApp {
   redirectUris: string[];
   scopes: string[];
   grantTypes: string[];
+  grantedPermissions: string[];
   manifestRef?: string;
   autoCreated: boolean;
   managedByManifest: boolean;
@@ -35,6 +36,7 @@ export interface CreateOAuthAppInput {
   redirectUris?: string[];
   scopes: string[];
   grantTypes: string[];
+  grantedPermissions: string[];
 }
 
 export interface UpdateOAuthAppInput {
@@ -44,6 +46,7 @@ export interface UpdateOAuthAppInput {
   redirectUris: string[];
   scopes: string[];
   grantTypes: string[];
+  grantedPermissions: string[];
 }
 
 export interface CreateOAuthAppResult {

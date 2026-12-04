@@ -932,6 +932,7 @@ fn oauth_app_from_mutation_record(record: rustok_auth::OAuthAppMutationRecord) -
         redirect_uris: record.redirect_uris,
         scopes: record.scopes,
         grant_types: record.grant_types,
+        granted_permissions: record.granted_permissions,
         manifest_ref: record.manifest_ref.clone(),
         auto_created: record.auto_created,
         managed_by_manifest: record.auto_created && record.manifest_ref.is_some(),
@@ -1133,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn oauth_transport_preserves_rotate_capability_from_authoritative_record() {
+    fn oauth_transport_preserves_permissions_and_rotate_capability() {
         let record = OAuthAppMutationRecord {
             id: Uuid::new_v4(),
             name: "Test app".to_string(),
@@ -1145,7 +1146,7 @@ mod tests {
             redirect_uris: vec![],
             scopes: vec![],
             grant_types: vec!["client_credentials".to_string()],
-            granted_permissions: vec![],
+            granted_permissions: vec!["catalog:read".to_string()],
             manifest_ref: None,
             auto_created: false,
             managed_by_manifest: false,
@@ -1160,5 +1161,6 @@ mod tests {
 
         let app = oauth_app_from_mutation_record(record);
         assert!(!app.can_rotate_secret);
+        assert_eq!(app.granted_permissions, vec!["catalog:read".to_string()]);
     }
 }

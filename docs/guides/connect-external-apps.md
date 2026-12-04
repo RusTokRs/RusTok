@@ -153,6 +153,12 @@ For `client_credentials`:
 - RusToK domain access is resolved separately from `oauth_apps.granted_permissions`.
 - The server reads `granted_permissions` live on every service-token request, so app deactivation or permission edits apply immediately.
 
+Both admin clients let you configure **Granted Permissions** separately from
+**Scopes** and preload the stored permissions when editing a connection. For a
+service app, enter at least one permission you are authorized to delegate.
+Manual third-party clients must supply their own HTTPS callback URL.
+
+
 Related endpoints:
 
 - `POST /api/oauth/revoke`

@@ -278,6 +278,7 @@ pub fn CreateAppForm(
     let (redirect_uris, set_redirect_uris) = signal(initial_defaults.redirect_uris.to_string());
     let (scopes, set_scopes) = signal(String::new());
     let (grant_types, set_grant_types) = signal(initial_defaults.grant_types.to_string());
+    let (granted_permissions, set_granted_permissions) = signal(String::new());
     let (submitting, set_submitting) = signal(false);
     let (error, set_error) = signal(None::<String>);
 
@@ -297,7 +298,16 @@ pub fn CreateAppForm(
             redirect_uris: redirect_uris.get_untracked(),
             scopes: scopes.get_untracked(),
             grant_types: grant_types.get_untracked(),
+            granted_permissions: granted_permissions.get_untracked(),
         });
+        if input.grant_types.iter().any(|grant| grant == "client_credentials")
+            && input.granted_permissions.is_empty()
+        {
+            set_error.set(Some(
+                "Client credentials require at least one granted permission.".to_string(),
+            ));
+            return;
+        }
         let on_success = on_success.clone();
 
         set_submitting.set(true);
@@ -342,6 +352,7 @@ pub fn CreateAppForm(
                         let defaults = oauth_app_type_defaults(&next);
                         set_redirect_uris.set(defaults.redirect_uris.to_string());
                         set_grant_types.set(defaults.grant_types.to_string());
+                        set_granted_permissions.set(String::new());
                     }
                 >
                     <option value="ThirdParty">"Third Party"</option>
@@ -355,6 +366,7 @@ pub fn CreateAppForm(
                 <textarea
                     class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
                     prop:value=redirect_uris
+                    placeholder="One URI per line; use HTTPS for web apps"
                     on:input=move |ev| set_redirect_uris.set(event_target_value(&ev))
                 />
             </div>
@@ -375,6 +387,21 @@ pub fn CreateAppForm(
                     prop:value=grant_types
                     on:input=move |ev| set_grant_types.set(event_target_value(&ev))
                 />
+            </div>
+
+
+            <div class="flex flex-col gap-2">
+                <label class="text-sm font-medium" for="oauth-granted-permissions">
+                    "Granted Permissions"
+                </label>
+                <textarea
+                    id="oauth-granted-permissions"
+                    class="min-h-20 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
+                    prop:value=granted_permissions
+                    placeholder="One permission per line (resource:action)"
+                    on:input=move |ev| set_granted_permissions.set(event_target_value(&ev))
+                />
+                <p class="text-sm text-muted-foreground">"Required for client_credentials. Scopes are configured separately."</p>
             </div>
 
             <Show when=move || error.get().is_some()>
@@ -415,6 +442,8 @@ pub fn EditAppForm(
     let (redirect_uris, set_redirect_uris) = signal(app.redirect_uris.join("\n"));
     let (scopes, set_scopes) = signal(app.scopes.join("\n"));
     let (grant_types, set_grant_types) = signal(app.grant_types.join("\n"));
+    let (granted_permissions, set_granted_permissions) =
+        signal(app.granted_permissions.join("\n"));
     let (submitting, set_submitting) = signal(false);
     let (error, set_error) = signal(None::<String>);
 
@@ -433,7 +462,17 @@ pub fn EditAppForm(
             redirect_uris.get_untracked(),
             scopes.get_untracked(),
             grant_types.get_untracked(),
+            granted_permissions.get_untracked(),
         );
+        if input.grant_types.iter().any(|grant| grant == "client_credentials")
+            && input.granted_permissions.is_empty()
+        {
+            set_error.set(Some(
+                "Client credentials require at least one granted permission.".to_string(),
+            ));
+            return;
+        }
+
 
         set_submitting.set(true);
         set_error.set(None);
@@ -471,6 +510,7 @@ pub fn EditAppForm(
                 <textarea
                     class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
                     prop:value=redirect_uris
+                    placeholder="One URI per line; use HTTPS for web apps"
                     on:input=move |ev| set_redirect_uris.set(event_target_value(&ev))
                 />
             </div>
@@ -491,6 +531,21 @@ pub fn EditAppForm(
                     prop:value=grant_types
                     on:input=move |ev| set_grant_types.set(event_target_value(&ev))
                 />
+            </div>
+
+
+            <div class="flex flex-col gap-2">
+                <label class="text-sm font-medium" for="oauth-granted-permissions">
+                    "Granted Permissions"
+                </label>
+                <textarea
+                    id="oauth-granted-permissions"
+                    class="min-h-20 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
+                    prop:value=granted_permissions
+                    placeholder="One permission per line (resource:action)"
+                    on:input=move |ev| set_granted_permissions.set(event_target_value(&ev))
+                />
+                <p class="text-sm text-muted-foreground">"Required for client_credentials. Scopes are configured separately."</p>
             </div>
 
             <Show when=move || error.get().is_some()>

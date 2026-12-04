@@ -251,6 +251,7 @@ query OAuthApps($limit: Int) {
     redirectUris
     scopes
     grantTypes
+    grantedPermissions
     manifestRef
     autoCreated
     managedByManifest
@@ -1000,6 +1001,7 @@ mutation CreateOAuthApp($input: CreateOAuthAppInput!) {
       redirectUris
       scopes
       grantTypes
+      grantedPermissions
       manifestRef
       autoCreated
       managedByManifest
@@ -1029,6 +1031,7 @@ mutation UpdateOAuthApp($id: UUID!, $input: UpdateOAuthAppInput!) {
     redirectUris
     scopes
     grantTypes
+    grantedPermissions
     manifestRef
     autoCreated
     managedByManifest
@@ -1057,6 +1060,7 @@ mutation RotateOAuthAppSecret($id: UUID!) {
       redirectUris
       scopes
       grantTypes
+      grantedPermissions
       manifestRef
       autoCreated
       managedByManifest
