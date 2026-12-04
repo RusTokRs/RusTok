@@ -1,8 +1,10 @@
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { auth } from '@/auth';
 import VerifyEmailView from '@/features/auth/components/verify-email-view';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { referrer: 'no-referrer' };
 
 export default async function VerifyEmailPage() {
   const session = await auth();
