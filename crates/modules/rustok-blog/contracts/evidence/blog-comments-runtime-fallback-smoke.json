@@ -135,7 +135,7 @@
         ],
         "degraded_mode": "hide_comment_form",
         "mode_status": "source_verified_no_compile",
-        "expected_consumer_behavior": "The authenticated create-comment surface is rendered only while Comments is AVAILABLE; unavailable and timeout states hide the composer. Runtime execution remains pending."
+        "expected_consumer_behavior": "The active storefront has an authenticated create-comment surface only while Comments is AVAILABLE; unavailable and timeout states hide the composer. Runtime execution remains pending."
       },
       {
         "operation": "list_comments_for_target",
