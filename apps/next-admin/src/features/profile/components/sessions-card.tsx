@@ -131,11 +131,16 @@ export function SessionsCard({ tenantSlug }: SessionsCardProps) {
         { revokeSession: { success: boolean; revoked: boolean } }
       >(REVOKE_SESSION_MUTATION, { sessionId }, undefined, tenantSlug);
 
-      if (data.revokeSession.success) {
+      if (data.revokeSession.success && data.revokeSession.revoked) {
         toast.success('Session revoked successfully');
         setSessions((prev) => prev.filter((s) => s.id !== sessionId));
       } else {
-        toast.error('Could not revoke session');
+        toast.error(
+          data.revokeSession.success
+            ? 'Session was not active anymore; refreshing the session list'
+            : 'Could not revoke session'
+        );
+        await fetchSessions();
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Unknown error';
