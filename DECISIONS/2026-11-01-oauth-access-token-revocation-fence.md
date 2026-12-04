@@ -41,7 +41,10 @@ consent-presence check alone could not distinguish an old epoch from a new grant
    granted permissions invalidates all of its existing tokens, pending codes
    and active consents in the same app-locked transaction. Equivalent policy
    sets and presentation-only edits preserve credentials. Both manual and
-   first-party manifest policy writers enforce this rule.
+   first-party manifest policy writers enforce this rule and re-read the
+   persisted app policy and credential retirement after writing the app and
+   its translation journal. App lifecycle entries reflect the successor state,
+   not the pre-update snapshot.
 7. Consent re-grant durably revokes the previous subject's tokens and pending
    codes before publishing the replacement grant, even when the clock repeats
    the previous consent timestamp. Revocation history remains intact.

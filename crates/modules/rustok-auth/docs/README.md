@@ -28,6 +28,14 @@ removes unused mobile hashes and prevents new ones. Stop old mobile registration
 writers before applying the migration; existing mobile PKCE credentials do not
 depend on those hashes.
 
+Manual and manifest OAuth policy updates verify the persisted app and the
+exact credential retirement after the owner writes. Redirect, scope, grant,
+and permission changes retire outstanding tokens, codes and consent; an
+equivalent policy or copy-only edit does not. App deactivation and manifest
+reactivation publish the resulting lifecycle to the Translation change
+journal in the same transaction, without changing the copy revision solely
+because of a lifecycle transition.
+
 Secret rotation retires service tokens for first-party apps, but preserves
 their public PKCE tokens. Service and third-party app rotation retires all
 existing token registrations for that client; pending codes and consents are
