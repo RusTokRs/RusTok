@@ -259,7 +259,10 @@ pub async fn list_public_comments_with_snapshot(
                     per_page,
                     projection_revision,
                 );
-                if load_snapshot_best_effort(store.as_ref(), &identity).await.is_some() {
+                if load_snapshot_best_effort(store.as_ref(), &identity)
+                    .await
+                    .is_some()
+                {
                     tracing::debug!(
                         tenant_id = %tenant_id,
                         post_id = %post_id,
@@ -648,7 +651,6 @@ mod tests {
         assert_eq!(degraded_availability(&validation), None);
     }
 }
-
 
 #[cfg(test)]
 mod degraded_read_tests {
