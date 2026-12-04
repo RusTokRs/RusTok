@@ -169,6 +169,32 @@ and surface read errors. Runtime and browser verification remain required.
 - HMAC-SHA256/HKDF-SHA256 and Argon2id are not JWT signing alternatives; the
   backend JWT runtime is RS256-only.
 
+### Two-tab session regression
+
+Use a disposable local Rust server and a verified test admin account; do not
+point this suite at a production or shared API. With app dependencies and
+Chromium installed, stop any Next dev process using the same checkout and
+set `RUSTOK_AUTH_E2E_TENANT`, `RUSTOK_AUTH_E2E_EMAIL`, and
+`RUSTOK_AUTH_E2E_PASSWORD` in your shell. Run from the repository root:
+
+```sh
+npm --prefix apps/next-admin run test:e2e:auth
+```
+
+The runner starts Next on loopback port 3517 and a test-only loopback proxy
+on port 3516. It forwards to the live Rust API at `http://127.0.0.1:5150`
+or `RUSTOK_AUTH_E2E_API_ORIGIN` (an explicit HTTP origin on IPv4 loopback).
+The fixture uses two tabs in one browser context and removes only the
+short-lived access cookie to trigger refresh without waiting for TTL. It
+waits for the two refresh requests, drops one already-successful owner
+response, then checks both authenticated reads, the unchanged session identity,
+and confirmed logout through the UI. The proxy records only status codes and
+counters. Traces, screenshots, and videos are disabled for this suite.
+
+The test is authored but no run is recorded here. It uses one owner instance
+and does not cover cross-replica timing, a response arriving after logout, or
+failure during local cookie cleanup.
+
 ## Ownership contract for module UI
 
 - If a module supplies admin UI, it remains a module-owned package alongside the module or in `packages/*`.
