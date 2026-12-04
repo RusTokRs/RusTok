@@ -921,6 +921,7 @@ mod tests {
             email: "user@example.test".into(),
             name: None,
             role: "user".into(),
+            email_verification_required: false,
             permissions: Vec::new(),
         }
     }
