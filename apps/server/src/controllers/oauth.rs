@@ -16,7 +16,7 @@ use axum::{
     routing::{get, post},
 };
 use reqwest::Url;
-use rustok_api::AuthPrincipalKind;
+use rustok_api::{AuthPrincipalKind, context::parse_oauth_scope_parameter};
 pub use rustok_auth::{
     AuthorizeRequest, BrowserAuthorizeRequest, BrowserSessionResponse, ConsentRequest,
     RevokeRequest, TokenErrorResponse, TokenRequest, TokenResponse,
@@ -1078,7 +1078,11 @@ fn validate_authorization_scopes(
 ) -> Result<Vec<String>, TokenErrorResponse> {
     let requested_scopes = match requested {
         None => allowed_scopes.to_vec(),
-        Some(value) => value.split_whitespace().map(str::to_string).collect(),
+        Some(value) => parse_oauth_scope_parameter(value).ok_or_else(|| TokenErrorResponse {
+            error: "invalid_scope".to_string(),
+            error_description: "scope must contain tokens separated by a single ASCII space"
+                .to_string(),
+        })?,
     };
 
     if requested_scopes.is_empty() {
@@ -1996,9 +2000,21 @@ mod tests {
             validate_authorization_scopes(Some("profile"), &allowed).unwrap(),
             vec!["profile".to_string()]
         );
-        for empty in ["", "   \t"] {
+        assert_eq!(
+            validate_authorization_scopes(Some("profile catalog:read"), &allowed).unwrap(),
+            allowed
+        );
+        for invalid in [
+            "",
+            "   \t",
+            " profile",
+            "profile ",
+            "profile  catalog:read",
+            "profile\tcatalog:read",
+            "profile\u{00a0}catalog:read",
+        ] {
             assert_eq!(
-                validate_authorization_scopes(Some(empty), &allowed)
+                validate_authorization_scopes(Some(invalid), &allowed)
                     .unwrap_err()
                     .error,
                 "invalid_scope"

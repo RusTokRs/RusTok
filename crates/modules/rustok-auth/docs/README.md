@@ -274,6 +274,11 @@ rows together, fencing already-issued access JWTs before their signed TTL.
 Delegated rows also capture the consent epoch so revoke/re-grant cannot resurrect
 older credentials.
 
+The authorization and token endpoints parse a supplied OAuth `scope` using the
+same RFC 6749 §3.3 grammar: nonempty, case-sensitive scope tokens separated by
+single ASCII spaces. Malformed delimiters are rejected as `invalid_scope`;
+only omission selects registered defaults or retains the original refresh scope.
+
 OAuth application presentation copy is canonical in
 `oauth_app_translations`, keyed by tenant, application and locale. The legacy
 `oauth_apps.name` and `oauth_apps.description` columns are migration/backfill

@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use chrono::Utc;
-use rustok_api::context::scope_matches;
+use rustok_api::context::{parse_oauth_scope_parameter, scope_matches};
 use rustok_auth::{AuthRefreshRetryKey, OauthAccessTokenInput, TokenRequest, TokenResponse};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
@@ -530,8 +530,12 @@ async fn authenticate_client(
     }
 }
 
-fn parse_requested_scopes(value: &str) -> Vec<String> {
-    value.split_whitespace().map(str::to_string).collect()
+fn parse_requested_scopes(value: &str) -> Result<Vec<String>, OAuthTokenProtocolError> {
+    parse_oauth_scope_parameter(value).ok_or_else(|| {
+        OAuthTokenProtocolError::invalid_scope(
+            "scope must contain tokens separated by a single ASCII space",
+        )
+    })
 }
 
 fn validate_requested_scopes(
@@ -540,7 +544,7 @@ fn validate_requested_scopes(
 ) -> Result<Vec<String>, OAuthTokenProtocolError> {
     let allowed = app.scopes_list();
     let requested = match requested {
-        Some(requested) => parse_requested_scopes(requested),
+        Some(requested) => parse_requested_scopes(requested)?,
         None => allowed.clone(),
     };
     if requested.is_empty() {
@@ -557,7 +561,7 @@ fn scopes_for_refresh(
     requested: Option<&str>,
 ) -> Result<Vec<String>, OAuthTokenProtocolError> {
     let narrowed = match requested {
-        Some(requested) => parse_requested_scopes(requested),
+        Some(requested) => parse_requested_scopes(requested)?,
         None => current.to_vec(),
     };
     if narrowed.is_empty() {
@@ -4865,9 +4869,17 @@ mod tests {
             validate_requested_scopes(&app, Some("catalog:read")).unwrap(),
             vec!["catalog:read".to_string()]
         );
-        for empty in ["", "   \t"] {
+        for invalid in [
+            "",
+            "   \t",
+            " profile",
+            "profile ",
+            "profile  catalog:read",
+            "profile\rcatalog:read",
+            "profile\u{00a0}catalog:read",
+        ] {
             assert_eq!(
-                validate_requested_scopes(&app, Some(empty))
+                validate_requested_scopes(&app, Some(invalid))
                     .unwrap_err()
                     .error,
                 "invalid_scope"
@@ -5040,9 +5052,17 @@ mod tests {
                 .error,
             "invalid_scope"
         );
-        for empty in ["", "   \t"] {
+        for invalid in [
+            "",
+            "   \t",
+            " profile:read",
+            "profile:read ",
+            "profile:read  email:read",
+            "profile:read\nemail:read",
+            "profile:read\u{00a0}email:read",
+        ] {
             assert_eq!(
-                scopes_for_refresh(&original, Some(empty))
+                scopes_for_refresh(&original, Some(invalid))
                     .unwrap_err()
                     .error,
                 "invalid_scope"

@@ -7,6 +7,16 @@ pub fn is_oauth_scope_token(scope: &str) -> bool {
             .all(|byte| byte.is_ascii_graphic() && !matches!(byte, 0x22 | 0x5c))
 }
 
+/// Parse the RFC 6749 section 3.3 wire value: one or more scope tokens
+/// separated by exactly one ASCII space. An omitted value is handled by
+/// the caller; an empty or malformed supplied value is not a default.
+pub fn parse_oauth_scope_parameter(value: &str) -> Option<Vec<String>> {
+    value
+        .split(' ')
+        .map(|scope| is_oauth_scope_token(scope).then(|| scope.to_owned()))
+        .collect()
+}
+
 /// Check whether a requested OAuth scope is admitted by an allowed scope list.
 ///
 /// Wildcards are namespace-aware: `ai:*` admits `ai:providers:read`, while
