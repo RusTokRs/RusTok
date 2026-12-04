@@ -224,7 +224,8 @@ impl PostService {
         let channel_is_public_visible = if can_read_any_post {
             true
         } else {
-            self.channel_is_public_visible(tenant_id, channel_slug).await?
+            self.channel_is_public_visible(tenant_id, channel_slug)
+                .await?
         };
         if !slug_read_is_allowed(
             can_read_any_post,
@@ -264,7 +265,6 @@ impl PostService {
         Ok(versions.get(&response.id) == Some(&response.version))
     }
 }
-
 
 fn slug_read_is_allowed(
     can_read_any_post: bool,
