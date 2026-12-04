@@ -102,7 +102,11 @@ export function PreviewTokenModal({
     if (!isOpen) {
       // Invalidate an in-flight mint as well as clearing an already-issued
       // secret. A late response must never repopulate a closed dialog.
-      clearPendingPreview();
+      requestGeneration.current += 1;
+      activeRequestGeneration.current = null;
+      setToken(null);
+      setTtlHours('168');
+      setLoading(false);
     }
   }, [isOpen]);
 
