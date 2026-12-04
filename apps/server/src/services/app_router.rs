@@ -517,10 +517,26 @@ pub fn mount_application_shell(
     };
 
     if let Some(storefront_router) = storefront_router {
-        router.merge(storefront_router)
+        router.merge(storefront_router.layer(axum_middleware::from_fn(reserve_server_api_paths)))
     } else {
         router
     }
+}
+
+async fn reserve_server_api_paths(
+    request: axum::extract::Request,
+    next: axum_middleware::Next,
+) -> Response {
+    // The storefront's locale routes also match literals such as `api` when
+    // the server has no explicit route. Respond with the canonical API miss
+    // before entering storefront SSR, without wrapping real server routes.
+    let first_segment = request.uri().path().split('/').nth(1);
+    if matches!(first_segment, Some("api" | "graphql")) {
+        return crate::routes::not_found_fallback(request.uri().clone())
+            .await
+            .into_response();
+    }
+    next.run(request).await
 }
 
 async fn dispatch_embedded_admin_fallback(
@@ -1511,6 +1527,49 @@ mod tests {
                 .unwrap(),
             "storefront-en"
         );
+    }
+
+    #[tokio::test]
+    async fn storefront_locale_routes_do_not_consume_unmatched_server_api_paths() {
+        let api = AxumRouter::new().route("/api/known", get(|| async { "real API" }));
+        let storefront = AxumRouter::new()
+            .route("/{locale}", get(|| async { "storefront document" }))
+            .route(
+                "/{locale}/blog/{slug}",
+                get(|| async { "storefront article" }),
+            );
+        let admin = AxumRouter::new().fallback(|| async { "admin document" });
+        let app = mount_application_shell(api, Some(admin), Some(storefront));
+
+        for path in ["/api", "/api/blog/article", "/graphql"] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let error: rustok_web::ErrorBody = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(error.code, "not_found", "{path}");
+        }
+
+        for (path, expected) in [
+            ("/api/known", "real API"),
+            ("/en/blog/article", "storefront article"),
+            ("/apiary", "storefront document"),
+            ("/admin", "admin document"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                to_bytes(response.into_body(), 4096).await.unwrap(),
+                expected
+            );
+        }
     }
 
     #[cfg(feature = "embed-admin-assets")]

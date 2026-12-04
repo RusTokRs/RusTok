@@ -42,6 +42,9 @@ database or task-drain operations.
   Missing assets and browser subresource requests do not fall back to the SPA
   document. Extensionless SPA navigation still works, and fallback responses
   vary on Sec-Fetch-Dest so caches keep navigation and asset misses separate.
+- Keep `/api` and `/graphql` reserved for the server. Requests not handled by
+  any server path return the JSON 404 rather than being treated as a
+  localized storefront route.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points
