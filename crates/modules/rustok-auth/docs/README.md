@@ -799,11 +799,19 @@ expiries beyond its ten-minute window. Source regressions unrun.
 ## OAuth revocation client fence
 
 RFC 7009 revocation rechecks the authenticated client snapshot under the app
-mutation lock before inspecting the token. Concurrent secret or client policy
-changes invalidate the preflight authentication; unknown tokens still succeed
+mutation lock before inspecting the token. A change to the client identity,
+type, or secret invalidates the preflight authentication; unknown tokens still succeed
 for an authenticated client. Authorization-code and refresh-token replay
 revocation revalidate the active client snapshot and grant under the same
 app mutation lock, rejecting stale authentication before changing a family.
+Token exchange and revocation use the same client authentication policy.
+A public client authorization covers only user-delegated credentials. On the
+hybrid first-party application, the browser can still revoke its delegated
+tokens without a secret, but the SSR backend must authenticate with its current
+client secret to revoke service tokens. An explicitly supplied first-party
+revocation secret is verified, not ignored. Revocation outside the authenticated
+scope is indistinguishable from an unknown token. Embedded applications have no
+OAuth client authentication mode.
 Source regressions unrun.
 
 ## OAuth issuance fences

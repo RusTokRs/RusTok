@@ -144,6 +144,10 @@ Related endpoints:
 - `GET /.well-known/oauth-authorization-server`
 - `GET /.well-known/openid-configuration`
 
+Revoking a service token requires confidential client authentication with the
+current secret. For a first-party app that has both browser and SSR flows, a
+secretless revocation is limited to the browser's delegated user tokens.
+
 ## 6. Operational Rules
 
 - `authorization_code` apps must have at least one `redirect_uri`.

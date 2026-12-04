@@ -31,7 +31,9 @@ use crate::extractors::auth::{CurrentUser, resolve_current_user_from_access_toke
 use crate::services::oauth_app::{
     AuthorizationSession, OAuthAppService, redirect_response_query_is_unambiguous,
 };
-use crate::services::oauth_token_service::{OAuthTokenProtocolError, OAuthTokenService};
+use crate::services::oauth_token_service::{
+    OAuthTokenProtocolError, OAuthTokenService, authenticate_revocation_client,
+};
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 
 const OAUTH_BROWSER_SESSION_COOKIE: &str = "rustok_oauth_browser_session";
@@ -1463,24 +1465,11 @@ fn escape_attr(value: &str) -> String {
     escape_html(value)
 }
 
-/// Public PKCE clients do not authenticate revocation with a secret. Service
-/// clients always do; other confidential clients require a configured secret.
-fn oauth_client_verification_error(error: crate::error::Error) -> TokenErrorResponse {
-    let protocol_error = OAuthTokenProtocolError::client_secret_verification_failed(error);
+fn oauth_client_auth_error(error: OAuthTokenProtocolError) -> TokenErrorResponse {
     TokenErrorResponse {
-        error: protocol_error.error.to_string(),
-        error_description: protocol_error.description,
+        error: error.error.to_string(),
+        error_description: error.description,
     }
-}
-
-fn oauth_revocation_requires_client_secret(app: &crate::models::oauth_apps::Model) -> bool {
-    if app.app_type == "service" {
-        return true;
-    }
-    if matches!(app.app_type.as_str(), "first_party" | "mobile") {
-        return false;
-    }
-    app.client_secret_hash.is_some()
 }
 
 /// Token Revocation Endpoint (RFC 7009).
@@ -1573,28 +1562,9 @@ async fn revoke_handler_inner(
                 error_description: "Unknown client_id".to_string(),
             })?;
 
-    // First-party/mobile PKCE clients use public-client semantics for revocation.
-    // Service clients always require one; other confidential clients require it
-    // whenever a secret hash is configured.
-    if oauth_revocation_requires_client_secret(&app) {
-        let secret_hash = app.client_secret_hash.as_deref().ok_or_else(|| {
-            oauth_invalid_client_error("Confidential client credentials are required")
-        })?;
-        let client_secret = req
-            .client_secret
-            .as_deref()
-            .filter(|secret| !secret.is_empty())
-            .ok_or_else(|| oauth_invalid_client_error("client_secret is required"))?;
-        let valid = OAuthAppService::verify_client_secret_async(
-            client_secret.to_string(),
-            secret_hash.to_string(),
-        )
+    let authority = authenticate_revocation_client(&app, req.client_secret.as_deref())
         .await
-        .map_err(oauth_client_verification_error)?;
-        if !valid {
-            return Err(oauth_invalid_client_error("Invalid client credentials"));
-        }
-    }
+        .map_err(oauth_client_auth_error)?;
 
     if req.token.trim().is_empty() || req.token.chars().any(char::is_whitespace) {
         return Err(oauth_invalid_request_error("A non-empty token is required"));
@@ -1605,17 +1575,22 @@ async fn revoke_handler_inner(
     // stored hash for either token kind.
     let token_hash = crate::auth::hash_refresh_token(&req.token);
 
-    OAuthAppService::revoke_authenticated_token_by_hash(ctx.db(), &token_hash, &app, tenant_ctx.id)
-        .await
-        .map_err(|error| match error {
-            crate::error::Error::Unauthorized(_) => {
-                oauth_invalid_client_error("Invalid client credentials")
-            }
-            _ => TokenErrorResponse {
-                error: "server_error".to_string(),
-                error_description: "Failed to revoke token".to_string(),
-            },
-        })?;
+    OAuthAppService::revoke_authenticated_token_by_hash(
+        ctx.db(),
+        &token_hash,
+        &authority,
+        tenant_ctx.id,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::error::Error::Unauthorized(_) => {
+            oauth_invalid_client_error("Invalid client credentials")
+        }
+        _ => TokenErrorResponse {
+            error: "server_error".to_string(),
+            error_description: "Failed to revoke token".to_string(),
+        },
+    })?;
 
     // RFC 7009: always return 200 OK regardless of whether token existed
     Ok(axum::http::StatusCode::OK)
@@ -2719,32 +2694,15 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
         ] {
-            let body = oauth_client_verification_error(error);
+            let body = oauth_client_auth_error(
+                OAuthTokenProtocolError::client_secret_verification_failed(error),
+            );
             assert_eq!(body.error, expected);
             let response = add_basic_auth_challenge(oauth_error_response(body));
             assert_eq!(response.status(), status);
             assert!(response.headers().get(WWW_AUTHENTICATE).is_none());
             assert_eq!(response.headers().get(CACHE_CONTROL).unwrap(), "no-store");
         }
-    }
-
-    #[test]
-    fn oauth_revocation_secret_policy_matches_public_and_confidential_clients() {
-        let mut app = sample_app("first_party");
-        assert!(!oauth_revocation_requires_client_secret(&app));
-
-        app.app_type = "mobile".to_string();
-        assert!(!oauth_revocation_requires_client_secret(&app));
-
-        app.app_type = "third_party".to_string();
-        assert!(oauth_revocation_requires_client_secret(&app));
-        app.client_secret_hash = None;
-        assert!(!oauth_revocation_requires_client_secret(&app));
-
-        app.app_type = "service".to_string();
-        assert!(oauth_revocation_requires_client_secret(&app));
-        app.client_secret_hash = None;
-        assert!(oauth_revocation_requires_client_secret(&app));
     }
 
     #[test]

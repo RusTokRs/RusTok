@@ -221,6 +221,19 @@ app/consent admin mutations, RBAC role-definition writes, artifact permissions,
 all tenant activity races or global cross-module deadlock freedom. SQLite
 regression authored, compile and live PostgreSQL contention tests unrun.
 
+## Public and confidential revocation authority
+
+The OAuth revocation endpoint shares the token service's client authentication
+policy. Its owner-specific authority binds the app snapshot to the verified
+mode. Public authentication may retire only delegated user credential families.
+For the hybrid first-party registration, service-family revocation requires
+successful verification of the currently configured SSR secret. A supplied
+first-party revocation secret cannot fall back to public mode on failure.
+Check the existing client snapshot under the app lock before selecting a
+family, and treat a family outside the admitted mode like a missing token.
+This preserves the original secretless PKCE flow and does not expose whether
+an out-of-scope token exists. Embedded applications do not participate.
+
 ## OAuth administration owner-transaction extension (2026-11-27)
 
 All six OAuth admin writes now enter the host provider's common authority

@@ -9,6 +9,7 @@ use crate::models::oauth_consents::{
 };
 use crate::models::oauth_tokens::{self, Entity as OAuthTokens};
 use crate::models::{tenants, users};
+use crate::services::oauth_token_service::{AUTHORIZATION_CODE_GRANT, OAuthRevocationAuthority};
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
@@ -1165,15 +1166,15 @@ impl OAuthAppService {
     pub(crate) async fn revoke_authenticated_token_by_hash(
         db: &DatabaseConnection,
         token_hash: &str,
-        authenticated_app: &oauth_apps::Model,
+        authority: &OAuthRevocationAuthority<'_>,
         tenant_id: Uuid,
     ) -> Result<()> {
         Self::revoke_token_by_hash_inner(
             db,
             token_hash,
-            authenticated_app.id,
+            authority.app().id,
             tenant_id,
-            Some(authenticated_app),
+            Some(authority),
         )
         .await
     }
@@ -1193,7 +1194,7 @@ impl OAuthAppService {
         token_hash: &str,
         app_id: Uuid,
         tenant_id: Uuid,
-        authenticated_app: Option<&oauth_apps::Model>,
+        authority: Option<&OAuthRevocationAuthority<'_>>,
     ) -> Result<()> {
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
         // A hidden token is not an unknown token. Apply the same deny-filtering
@@ -1207,7 +1208,8 @@ impl OAuthAppService {
         let current_app = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
             .await
             .map_err(|_| Error::InternalServerError)?;
-        if let Some(authenticated) = authenticated_app {
+        if let Some(authority) = authority {
+            let authenticated = authority.app();
             // Secret verification is intentionally outside the transaction.
             // The app snapshot must still describe the same authenticated
             // client under the mutation fence, even for an unknown token.
@@ -1225,10 +1227,17 @@ impl OAuthAppService {
                 ));
             }
         }
-        let token = OAuthTokens::find()
+        let mut token_lookup = OAuthTokens::find()
             .filter(oauth_tokens::Column::TokenHash.eq(token_hash))
             .filter(oauth_tokens::Column::AppId.eq(app_id))
-            .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
+            .filter(oauth_tokens::Column::TenantId.eq(tenant_id));
+        if authority.is_some_and(|authority| authority.delegated_only()) {
+            // Keep the RFC 7009 no-op response for out-of-scope targets.
+            token_lookup = token_lookup
+                .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
+                .filter(oauth_tokens::Column::UserId.is_not_null());
+        }
+        let token = token_lookup
             .one(&tx)
             .await
             .map_err(|_| Error::InternalServerError)?;
@@ -1239,7 +1248,8 @@ impl OAuthAppService {
             let mut family_scope = sea_orm::Condition::all()
                 .add(oauth_tokens::Column::AppId.eq(app_id))
                 .add(oauth_tokens::Column::TenantId.eq(tenant_id))
-                .add(oauth_tokens::Column::FamilyId.eq(family_id));
+                .add(oauth_tokens::Column::FamilyId.eq(family_id))
+                .add(oauth_tokens::Column::GrantType.eq(token.grant_type));
             family_scope = match token.user_id {
                 Some(user_id) => family_scope.add(oauth_tokens::Column::UserId.eq(user_id)),
                 None => family_scope.add(oauth_tokens::Column::UserId.is_null()),
@@ -4266,14 +4276,16 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn revocation_rechecks_client_credentials_under_app_lock() {
+        use crate::services::oauth_token_service::authenticate_revocation_client;
+
         let (db, tenant) = test_db_with_tenant().await;
         let app = insert_revocation_app(&db, tenant.id, "revoke-client-fence").await;
         let token = insert_revocation_token(&db, &app, "revoke-client-fence-token", None).await;
+        let original_authority = authenticate_revocation_client(&app, None).await.unwrap();
+        let secret = "current-oauth-client-test-secret";
+        let hash = auth::hash_password(secret).expect("hash fixture credential");
         oauth_apps::Entity::update_many()
-            .col_expr(
-                oauth_apps::Column::ClientSecretHash,
-                Expr::value("new-secret-hash"),
-            )
+            .col_expr(oauth_apps::Column::ClientSecretHash, Expr::value(hash))
             .filter(oauth_apps::Column::Id.eq(app.id))
             .exec(&db)
             .await
@@ -4281,7 +4293,7 @@ mod tests {
         let rejected = OAuthAppService::revoke_authenticated_token_by_hash(
             &db,
             &token.token_hash,
-            &app,
+            &original_authority,
             tenant.id,
         )
         .await;
@@ -4297,10 +4309,13 @@ mod tests {
                 .await
                 .expect("read client")
                 .expect("active client");
+        let current_authority = authenticate_revocation_client(&current, Some(secret))
+            .await
+            .expect("authenticate the current client");
         OAuthAppService::revoke_authenticated_token_by_hash(
             &db,
             &token.token_hash,
-            &current,
+            &current_authority,
             tenant.id,
         )
         .await
@@ -4314,7 +4329,7 @@ mod tests {
         OAuthAppService::revoke_authenticated_token_by_hash(
             &db,
             "unknown-token",
-            &current,
+            &current_authority,
             tenant.id,
         )
         .await

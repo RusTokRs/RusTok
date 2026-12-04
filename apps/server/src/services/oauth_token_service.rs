@@ -23,7 +23,7 @@ use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerAuthRuntime;
 
 const CLIENT_CREDENTIALS_GRANT: &str = "client_credentials";
-const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
+pub(super) const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
 const REFRESH_TOKEN_GRANT: &str = "refresh_token";
 const SERVICE_ACCESS_TOKEN_TTL_SECS: u64 = 60 * 60;
 const USER_ACCESS_TOKEN_TTL_SECS: u64 = 15 * 60;
@@ -182,7 +182,12 @@ impl OAuthTokenService {
         let (prepared, scopes, recovery) = match request.grant_type.as_str() {
             CLIENT_CREDENTIALS_GRANT => {
                 require_grant(&app, CLIENT_CREDENTIALS_GRANT)?;
-                authenticate_client(&app, request, true).await?;
+                authenticate_client(
+                    &app,
+                    request.client_secret.as_deref(),
+                    OAuthClientOperation::ClientCredentials,
+                )
+                .await?;
                 let tx = db.begin().await.map_err(|_| {
                     OAuthTokenProtocolError::server_error(
                         "Failed to begin client-credentials exchange",
@@ -206,7 +211,12 @@ impl OAuthTokenService {
             }
             AUTHORIZATION_CODE_GRANT => {
                 require_grant(&app, AUTHORIZATION_CODE_GRANT)?;
-                authenticate_client(&app, request, false).await?;
+                authenticate_client(
+                    &app,
+                    request.client_secret.as_deref(),
+                    OAuthClientOperation::DelegatedExchange,
+                )
+                .await?;
                 let code = required(request.code.as_deref(), "code is required")?;
                 let redirect_uri =
                     required(request.redirect_uri.as_deref(), "redirect_uri is required")?;
@@ -254,7 +264,12 @@ impl OAuthTokenService {
             }
             REFRESH_TOKEN_GRANT => {
                 require_grant(&app, REFRESH_TOKEN_GRANT)?;
-                authenticate_client(&app, request, false).await?;
+                authenticate_client(
+                    &app,
+                    request.client_secret.as_deref(),
+                    OAuthClientOperation::DelegatedExchange,
+                )
+                .await?;
                 let raw_refresh_token = required(
                     request.refresh_token.as_deref(),
                     "refresh_token is required",
@@ -413,30 +428,92 @@ fn require_grant(
     }
 }
 
-async fn authenticate_client(
-    app: &oauth_apps::Model,
-    request: &TokenRequest,
-    secret_required: bool,
-) -> Result<(), OAuthTokenProtocolError> {
-    // First-party clients intentionally combine a browser PKCE flow with a
-    // confidential SSR flow. PKCE proves the browser exchange; only the
-    // client_credentials grant authenticates with the optional client secret.
-    if matches!(app.app_type.as_str(), "first_party" | "mobile") && !secret_required {
-        return Ok(());
+#[derive(Clone, Copy)]
+enum OAuthClientOperation {
+    ClientCredentials,
+    DelegatedExchange,
+    Revocation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClientAuthentication {
+    Public,
+    Confidential,
+}
+
+/// Only the revocation-specific admission path can construct this proof. The
+/// locked mutation must recheck the same app snapshot before using the scope.
+pub(crate) struct OAuthRevocationAuthority<'a> {
+    app: &'a oauth_apps::Model,
+    authentication: ClientAuthentication,
+}
+
+impl OAuthRevocationAuthority<'_> {
+    pub(crate) fn app(&self) -> &oauth_apps::Model {
+        self.app
     }
 
-    let Some(secret_hash) = app.client_secret_hash.as_deref() else {
-        return if secret_required {
-            Err(OAuthTokenProtocolError::invalid_client(
-                "Confidential client credentials are required",
-            ))
-        } else {
-            Ok(())
-        };
-    };
-    let secret = request
-        .client_secret
-        .as_deref()
+    pub(crate) fn delegated_only(&self) -> bool {
+        self.authentication == ClientAuthentication::Public
+    }
+}
+
+pub(crate) async fn authenticate_revocation_client<'a>(
+    app: &'a oauth_apps::Model,
+    client_secret: Option<&str>,
+) -> Result<OAuthRevocationAuthority<'a>, OAuthTokenProtocolError> {
+    let authentication =
+        authenticate_client(app, client_secret, OAuthClientOperation::Revocation).await?;
+    Ok(OAuthRevocationAuthority {
+        app,
+        authentication,
+    })
+}
+
+fn client_authentication_policy(
+    app: &oauth_apps::Model,
+    operation: OAuthClientOperation,
+    secret_supplied: bool,
+) -> Result<ClientAuthentication, OAuthTokenProtocolError> {
+    use ClientAuthentication::{Confidential, Public};
+    use OAuthClientOperation::{ClientCredentials, DelegatedExchange, Revocation};
+    match (app.app_type.as_str(), operation) {
+        ("first_party" | "service", ClientCredentials) | ("service", Revocation) => {
+            Ok(Confidential)
+        }
+        // The same first-party registration serves a public browser and a
+        // confidential SSR backend. An explicit revocation secret is verified,
+        // never silently downgraded to the browser's delegated-only scope.
+        ("first_party", Revocation) if secret_supplied => Ok(Confidential),
+        ("first_party" | "mobile", DelegatedExchange | Revocation) => Ok(Public),
+        // Existing third-party PKCE registrations without a stored secret
+        // retain their public-client policy; they cannot obtain service grants.
+        ("third_party", DelegatedExchange | Revocation) => {
+            if app.client_secret_hash.is_some() {
+                Ok(Confidential)
+            } else {
+                Ok(Public)
+            }
+        }
+        _ => Err(OAuthTokenProtocolError::invalid_client(
+            "Client type does not support this OAuth operation",
+        )),
+    }
+}
+
+async fn authenticate_client(
+    app: &oauth_apps::Model,
+    client_secret: Option<&str>,
+    operation: OAuthClientOperation,
+) -> Result<ClientAuthentication, OAuthTokenProtocolError> {
+    let authentication = client_authentication_policy(app, operation, client_secret.is_some())?;
+    if authentication == ClientAuthentication::Public {
+        return Ok(authentication);
+    }
+    let secret_hash = app.client_secret_hash.as_deref().ok_or_else(|| {
+        OAuthTokenProtocolError::invalid_client("Confidential client credentials are required")
+    })?;
+    let secret = client_secret
         .filter(|value| !value.is_empty())
         .ok_or_else(|| OAuthTokenProtocolError::invalid_client("client_secret is required"))?;
     let valid =
@@ -445,7 +522,7 @@ async fn authenticate_client(
             .map_err(OAuthTokenProtocolError::client_secret_verification_failed)?;
 
     if valid {
-        Ok(())
+        Ok(authentication)
     } else {
         Err(OAuthTokenProtocolError::invalid_client(
             "Invalid client credentials",
@@ -2578,8 +2655,8 @@ fn required<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        PreparedOAuthTokens, REFRESH_TOKEN_GRANT, USER_REFRESH_FAMILY_ABSOLUTE_LIFETIME_DAYS,
-        authenticate_client, commit_refresh_rotation, lock_active_oauth_subject,
+        ClientAuthentication, OAuthClientOperation, PreparedOAuthTokens, REFRESH_TOKEN_GRANT,
+        USER_REFRESH_FAMILY_ABSOLUTE_LIFETIME_DAYS, authenticate_client, commit_refresh_rotation, lock_active_oauth_subject,
         refresh_family_deadline, require_grant, resolve_client, scopes_for_refresh,
         validate_requested_scopes,
     };
@@ -2755,18 +2832,16 @@ mod tests {
         app.app_type = "first_party".to_string();
         app.client_secret_hash = Some("stored-ssr-secret-hash".to_string());
 
-        let request = TokenRequest {
-            grant_type: "authorization_code".to_string(),
-            client_id: Some(app.client_id.to_string()),
-            client_secret: None,
-            scope: None,
-            code: None,
-            redirect_uri: None,
-            code_verifier: None,
-            refresh_token: None,
-        };
-
-        assert!(authenticate_client(&app, &request, false).await.is_ok());
+        assert_eq!(
+            authenticate_client(
+                &app,
+                None,
+                OAuthClientOperation::DelegatedExchange,
+            )
+            .await
+            .unwrap(),
+            ClientAuthentication::Public
+        );
     }
 
     #[tokio::test]
@@ -2778,18 +2853,59 @@ mod tests {
         app.app_type = "first_party".to_string();
         app.client_secret_hash = None;
 
-        let request = TokenRequest {
-            grant_type: "client_credentials".to_string(),
-            client_id: Some(app.client_id.to_string()),
-            client_secret: None,
-            scope: None,
-            code: None,
-            redirect_uri: None,
-            code_verifier: None,
-            refresh_token: None,
-        };
+        assert!(
+            authenticate_client(
+                &app,
+                None,
+                OAuthClientOperation::ClientCredentials,
+            )
+            .await
+            .is_err()
+        );
+    }
 
-        assert!(authenticate_client(&app, &request, true).await.is_err());
+    #[test]
+    fn revocation_policy_distinguishes_public_and_confidential_admission() {
+        use super::client_authentication_policy;
+
+        let mut client = app(serde_json::json!(["profile"]), serde_json::json!([]));
+        for (kind, has_hash, supplies_secret, expected) in [
+            ("first_party", true, false, Some(ClientAuthentication::Public)),
+            (
+                "first_party",
+                true,
+                true,
+                Some(ClientAuthentication::Confidential),
+            ),
+            ("mobile", false, false, Some(ClientAuthentication::Public)),
+            (
+                "service",
+                false,
+                false,
+                Some(ClientAuthentication::Confidential),
+            ),
+            ("third_party", false, false, Some(ClientAuthentication::Public)),
+            (
+                "third_party",
+                true,
+                false,
+                Some(ClientAuthentication::Confidential),
+            ),
+            ("embedded", false, false, None),
+        ] {
+            client.app_type = kind.to_string();
+            client.client_secret_hash = has_hash.then(|| "credential-fixture".to_string());
+            assert_eq!(
+                client_authentication_policy(
+                    &client,
+                    OAuthClientOperation::Revocation,
+                    supplies_secret,
+                )
+                .ok(),
+                expected,
+                "{kind}"
+            );
+        }
     }
 
     #[test]
