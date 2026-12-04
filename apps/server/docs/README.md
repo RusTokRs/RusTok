@@ -349,7 +349,9 @@ covers subsequent requests. Transport shutdown stops accepting, closes the
 listener, requests graceful shutdown on existing connections and waits for
 one configured drain budget shared by connections and Hyper executor tasks.
 The serving future continuously reaps both task sets, including when no new
-stream is submitted. An unexpected task panic or cancellation stops
+stream is submitted. A socket accept error delays only the next accept attempt
+by 250 ms; shutdown and task completions remain observable during that delay.
+An unexpected task panic or cancellation stops
 transport admission and triggers the same ordered drain; ordinary peer
 protocol/IO errors remain connection-local. After connections finish,
 executor admission closes atomically and residual tasks receive the

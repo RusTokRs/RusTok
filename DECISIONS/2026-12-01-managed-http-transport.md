@@ -75,8 +75,9 @@ ordering is retained after HTTP drain.
 Malformed explicit transport settings or OS shutdown-handler registration
 fail startup. A shutdown signal stream failure is a host error: drain
 accepted work and preserve the original failure. Unix requires both SIGINT
-and SIGTERM handlers. Accept errors retry with
-bounded backoff. Connection-local Hyper protocol/IO errors remain isolated.
+and SIGTERM handlers. Accept errors retry with bounded backoff on the accept
+branch only; both task registries and shutdown remain polled during the delay.
+Connection-local Hyper protocol/IO errors remain isolated.
 Unexpected connection/executor task panic or cancellation is terminal.
 One graceful deadline covers connection and executor drain; expiry aborts
 both remaining task groups and a separate abort-join deadline bounds

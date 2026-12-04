@@ -31,6 +31,7 @@ use crate::{
 };
 
 const ABORT_JOIN_GRACE: Duration = Duration::from_secs(2);
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 pub(super) struct TransportPolicy {
@@ -422,6 +423,37 @@ async fn connection(
     }
 }
 
+enum TransportEvent {
+    Stop,
+    TaskFinished(&'static str, std::result::Result<(), JoinError>),
+    Accepted(io::Result<(AcceptedIo, SocketAddr)>),
+}
+
+async fn next_transport_event(
+    shutdown: &HttpShutdown,
+    connections: &mut JoinSet<()>,
+    registry: &StreamTasks,
+    accept_retry_at: Option<Instant>,
+    accept_connection: impl Future<Output = io::Result<(AcceptedIo, SocketAddr)>>,
+) -> TransportEvent {
+    tokio::select! {
+        biased;
+        _ = shutdown.wait() => TransportEvent::Stop,
+        Some(result) = connections.join_next(), if !connections.is_empty() => {
+            TransportEvent::TaskFinished(CONNECTION_TASK_FAILURE, result)
+        }
+        result = registry.next_finished() => {
+            TransportEvent::TaskFinished(STREAM_TASK_FAILURE, result)
+        }
+        accepted = async {
+            if let Some(deadline) = accept_retry_at {
+                tokio::time::sleep_until(deadline).await;
+            }
+            accept_connection.await
+        } => TransportEvent::Accepted(accepted),
+    }
+}
+
 pub(super) async fn serve(
     listener: TcpListener,
     router: Router,
@@ -433,39 +465,44 @@ pub(super) async fn serve(
     let executor = ScopedExecutor(Arc::downgrade(&registry));
     let mut connections = JoinSet::new();
     let mut failures = TransportFailures::default();
+    let mut accept_retry_at = None;
     loop {
-        tokio::select! {
-            biased;
-            _ = shutdown.wait() => break,
-            result = connections.join_next(), if !connections.is_empty() => {
-                if let Some(result) = result {
-                    failures.observe_task(CONNECTION_TASK_FAILURE, result, false);
-                    if failures.first.is_some() {
-                        break;
-                    }
-                }
-            }
-            result = registry.next_finished() => {
-                failures.observe_task(STREAM_TASK_FAILURE, result, false);
+        // Back off only the socket accept. The owner must keep observing
+        // task failures and shutdown while it waits for the next attempt.
+        match next_transport_event(
+            &shutdown,
+            &mut connections,
+            &registry,
+            accept_retry_at,
+            accept(&listener, Arc::clone(&permits)),
+        )
+        .await
+        {
+            TransportEvent::Stop => break,
+            TransportEvent::TaskFinished(worker, result) => {
+                failures.observe_task(worker, result, false);
                 if failures.first.is_some() {
                     break;
                 }
             }
-            accepted = accept(&listener, Arc::clone(&permits)) => {
-                match accepted {
-                    Ok((io, peer)) => {
-                        if shutdown.is_stopping() { break; }
-                        connections.spawn(connection(io, peer, router.clone(), shutdown.clone(), policy, executor.clone(), Instant::now()));
-                    }
-                    Err(error) => {
-                        tracing::warn!(kind = ?error.kind(), "HTTP socket accept failed");
-                        tokio::select! {
-                            biased;
-                            _ = shutdown.wait() => break,
-                            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
-                        }
-                    }
+            TransportEvent::Accepted(Ok((io, peer))) => {
+                if shutdown.is_stopping() {
+                    break;
                 }
+                accept_retry_at = None;
+                connections.spawn(connection(
+                    io,
+                    peer,
+                    router.clone(),
+                    shutdown.clone(),
+                    policy,
+                    executor.clone(),
+                    Instant::now(),
+                ));
+            }
+            TransportEvent::Accepted(Err(error)) => {
+                tracing::warn!(kind = ?error.kind(), "HTTP socket accept failed");
+                accept_retry_at = Some(Instant::now() + ACCEPT_RETRY_DELAY);
             }
         }
     }
@@ -505,6 +542,58 @@ mod tests {
         }
         assert_eq!(parse_limit("LIMIT", None, 15, 120).unwrap(), 15);
         assert_eq!(parse_limit("LIMIT", Some("120"), 15, 120).unwrap(), 120);
+    }
+
+    #[tokio::test]
+    async fn accept_backoff_keeps_observing_http_task_failures() {
+        for failing_worker in [CONNECTION_TASK_FAILURE, STREAM_TASK_FAILURE] {
+            let stop = shutdown();
+            let registry = Arc::new(StreamTasks::new());
+            let mut connections = JoinSet::new();
+            if failing_worker == CONNECTION_TASK_FAILURE {
+                connections.spawn(async { panic!("test connection task failure") });
+            } else {
+                ScopedExecutor(Arc::downgrade(&registry))
+                    .execute(async { panic!("test executor task failure") });
+            }
+
+            let result = tokio::time::timeout(
+                Duration::from_secs(1),
+                next_transport_event(
+                    &stop,
+                    &mut connections,
+                    &registry,
+                    Some(Instant::now() + Duration::from_secs(60)),
+                    async { panic!("the socket accept retry is not due yet") },
+                ),
+            )
+            .await
+            .expect("task failure must be observed before the socket retry");
+            match result {
+                TransportEvent::TaskFinished(worker, Err(error)) => {
+                    assert_eq!(worker, failing_worker);
+                    assert!(error.is_panic());
+                }
+                _ => panic!("a failed task must wake the serving owner"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn ready_socket_retry_does_not_override_shutdown() {
+        let stop = shutdown();
+        stop.begin().await;
+        let mut connections = JoinSet::new();
+        let registry = StreamTasks::new();
+        let result = next_transport_event(
+            &stop,
+            &mut connections,
+            &registry,
+            Some(Instant::now()),
+            async { panic!("socket accept must not run after shutdown") },
+        )
+        .await;
+        assert!(matches!(result, TransportEvent::Stop));
     }
 
     #[tokio::test]
