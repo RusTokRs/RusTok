@@ -25,6 +25,7 @@ without evidence of a failure is recorded separately below.
 
 | Pattern | Observed defect and fix | Evidence |
 | --- | --- | --- |
+| `P-UNJUSTIFIED-DERIVED-INFRASTRUCTURE` | A live owner read can be made unnecessarily dependent on an event projection, while a redundant secondary index adds write cost without a distinct query. Keep live reads on the owner port; admit events only for named durable asynchronous consumers and indexes only for measured query plans. Do not remove existing projection state until all consumers have crossed a coordinated cutover. Detect candidates with `rg -n 'publish_(in_tx|contract_in_tx)|create_index|Index::create|ProjectionRevision' crates/modules`. Category: architecture and persistence. Dimensions: ownership, source of truth, side-effect completeness and performance. | [Comments public read](../../crates/modules/rustok-comments/src/public_read.rs), [Blog projection](../../crates/modules/rustok-blog/src/services/comment_projection.rs), [Blog index migration](../../crates/modules/rustok-blog/src/migrations/m20261030_000002_add_blog_list_indexes.rs), [ADR](../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) |
 | `P-IGGY-WAL-READER-AUTHORITY` | The journal accepted a matching slot name from a separately configured endpoint. PostgreSQL clusters can reuse slot names. Read the slot from the writer database, validate the gated replication session with `identify_system()`, then verify that its backend PID holds that slot at the unchanged position. Detect with `rg -n -e connect_gated -e identify_system -e wait_started crates/modules/rustok-iggy/src/postgres_journal.rs`. Category: event delivery. Dimensions: identity and startup ordering. | [Journal](../../crates/modules/rustok-iggy/src/postgres_journal.rs), [PostgreSQL fixture](../../crates/modules/rustok-iggy/tests/postgres_journal.rs) |
 | `P-OUTBOX-DRAIN-RELAY-RETIREMENT` | The relay route transition accepts fresh pending events because a relay still delivers them afterward. Stopping Outbox would strand those rows. For relay retirement call `IggyCutover::verify_standalone_drain` with deployment-wide publisher quiescence. Check every pending or failed row, open attempt, unsettled cursor, and required acknowledgement. Reuse the retention consumer predicate so route and receipt-time checks agree. Detect with `rg -n -e verify_drained -e verify_standalone_drain crates/modules/rustok-outbox/src/iggy_cutover.rs`. Category: event delivery. Dimensions: state transitions and side-effect completeness. | [Drain check](../../crates/modules/rustok-outbox/src/iggy_cutover.rs), [Drain fixtures](../../crates/modules/rustok-outbox/src/iggy_cutover/tests.rs) |
 | `P-OUTBOX-CAUSAL-EVIDENCE` | Product Index loaded the exact root event and actor from `sys_events`. Retention or selecting Iggy could leave its owner refresh ledger without causal proof. Persist the scope and actor with `record_refresh_cause_in_tx` in the transaction that publishes the root and captures the refresh targets. The refresh writer validates that record and calls `publish_contract_once_in_tx`. Detect source-store lookups with `rg -n 'SysEvents::find_by_id\|FROM sys_events' crates/modules/*/src/services`. Category: source of truth. Dimensions: side-effect completeness and recovery. | [Capture](../../crates/modules/rustok-product/src/services/write_transaction.rs), [Publication](../../crates/modules/rustok-product/src/services/index_refresh_publication.rs) |
@@ -3870,3 +3871,66 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 - **Evidence:** Fluent 0.16.0 numeric variant comparison included the entire formatting options object, so a valid exact value could fail to match an authored numeric key after padding or scale changes.
 - **Remediation:** Compare numeric value in the selector matcher only; keep public equality, plural operands, and source-order evaluation unchanged. A release-pinned local dependency patch isolates the correction.
 - **Detection:** Inspect `FluentValue::matches` in [vendored Fluent](../../crates/utils/fluent-bundle-vendored/src/types/mod.rs) and the [regression](../../crates/ui/rustok-ui-i18n/tests/decimal_format_tests.rs). Regression authored, unrun.
+
+## 6. Event and derived-infrastructure hygiene
+
+### P-UNJUSTIFIED-DERIVED-INFRASTRUCTURE — Require a real consumer or measured query before adding infrastructure
+
+- **Observed evidence:** Blog's public Comments page has an authoritative owner-port
+  read and now obtains thread identity, approved membership, total and localized
+  bodies from one owner database snapshot. That live response does not need to be
+  reconstructed from Blog's event ledger. The ledger remains separately required
+  for the current persisted count, Search payload and degraded snapshot contract;
+  it is not evidence that every read needs events. Blog also removed the redundant
+  `idx_blog_preview_tokens_token` index because the token's UNIQUE constraint
+  already supplied the lookup index.
+- **Root cause / failure mode:** Treating an available owner query as a projection
+  problem, or adding indexes/outbox/ledgers by convention, duplicates state and
+  creates write amplification, stale-read paths, retention work and additional
+  recovery boundaries. Blindly deleting existing infrastructure is the opposite
+  error: it breaks real consumers and replay guarantees.
+- **Canonical correction:** Classify the operation before implementation:
+  owner-local read/write -> owner query/transaction; cross-owner read or immediate
+  command -> typed owner port; durable asynchronous cross-owner effect -> typed
+  event in the owner transaction. Add a projection only for a named latency,
+  throughput or availability requirement with rebuild/reconciliation. Add a
+  relational index only for a concrete query whose representative PostgreSQL
+  plan justifies its read benefit over write/storage/migration cost. Reuse the
+  host-selected Events writer and existing Search/Cache capabilities. Preserve
+  existing accepted contracts until a coordinated replacement is deployed and
+  reconciled.
+- **Canonical implementation (schematic Rust):**
+
+  ```rust
+  // Owner-local work: no external consumer, no event.
+  let txn = db.begin().await?;
+  let current = load_owner_row_for_update(&txn, tenant_id, id).await?;
+  let change = validate_and_apply(&txn, current, command).await?;
+  if change.is_changed() {
+      change.persist(&txn).await?;
+  }
+  txn.commit().await?;
+
+  // Cross-owner read: use the owner's public port, not an event projection.
+  let (items, total) = comments_port
+      .list_public_comments_for_target(context, "blog_post".into(), post_id, filter, fallback)
+      .await?;
+
+  // Only a real external asynchronous obligation is published with the mutation.
+  event_bus
+      .publish_contract_in_tx(&txn, tenant_id, actor_id, typed_event)
+      .await?;
+  ```
+
+- **Index review:** Match the proposed index to its actual WHERE/JOIN/ORDER BY/keyset
+  query; inspect existing primary/unique/composite indexes and leading-prefix
+  overlap; compare representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` plans;
+  record write amplification, storage and migration impact. Do not add one merely
+  because a column is a foreign key, tenant key, status or timestamp.
+- **Detection:** `rg -n 'publish_(in_tx|contract_in_tx)|create_index|Index::create|ProjectionRevision' crates/modules`.
+  Every candidate needs manual consumer/query tracing; a text match alone is not
+  proof of an unnecessary event or index.
+- **Evidence:** [Comments public read](../../crates/modules/rustok-comments/src/public_read.rs),
+  [Blog projection](../../crates/modules/rustok-blog/src/services/comment_projection.rs),
+  [Blog index migration](../../crates/modules/rustok-blog/src/migrations/m20261030_000002_add_blog_list_indexes.rs),
+  [Owner-local infrastructure ADR](../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md).

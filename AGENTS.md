@@ -264,6 +264,160 @@ Rules:
 - Cross-crate dependencies and imports MUST comply with `scripts/architecture_rules.toml`. When a change touches crate/layer boundaries, run `python scripts/architecture_dependency_guard.py` or the current canonical replacement documented by the verification runbook.
 - New native modules and major native-module source refactors MUST follow the canonical physical layout in `docs/backend/module-backend-implementation.md`. `rustok-blog` is the initial strict reference; enrolled reference modules MUST pass `npm run verify:module-source-layout`. Do not treat historical per-module layout as an alternate convention.
 
+### Choosing owner-local operations and justified infrastructure
+
+The default is the simplest operation that preserves the owner contract. Do not copy
+the transaction, event, queue, indexing or projection machinery of Orders, Payments,
+Accounting or Inventory into ordinary content and collaboration features unless
+the same durability, audit, concurrency or regulatory requirement actually exists.
+
+| Requirement | Canonical mechanism | Do not substitute |
+| --- | --- | --- |
+| Read or mutate state owned by this module | Owner query/service and one database transaction where needed | An event round-trip, a local outbox, or a read-side projection |
+| Read another module's state | Its typed owner port, with explicit tenant/policy/context | SQL against its private tables or waiting for an event projection |
+| Command another owner and require an immediate result | The owner's request/response port contract | Fire-and-forget event followed by polling |
+| Durable asynchronous effect for a named external consumer | A typed event through the host-selected transactional Events writer, committed with the owner mutation | Best-effort callback, synchronous side-effect chain, or a second queue |
+| Repeated expensive read with a proven latency/throughput need | One owner-owned, rebuildable projection with explicit freshness and reconciliation | A projection added merely to avoid writing a straightforward owner query |
+| Relational lookup/sort/pagination | An evidence-backed database index for the exact query shape | One index per column, foreign key, filter or sort field by habit |
+| Full-text/discovery search | The canonical Search/Index capability and its owner projection contract | Ad-hoc search tables or confusing a B-tree index with a search document |
+
+#### Event and Outbox admission
+
+An event is justified only when all of the following are true:
+
+1. There is at least one named, current consumer outside the producer's owner boundary.
+2. The consumer needs a committed domain fact asynchronously, independently of the
+   producer request, with durable retry/replay or independent deployment semantics.
+3. The fact cannot be more simply and correctly obtained through an owner read port
+   at the time it is needed.
+4. The event has a stable typed contract, tenant/target identity, explicit version
+   or causal semantics where ordering matters, and an idempotent consumer.
+5. Publication is atomic with the owner mutation through the host-selected
+   `rustok_core::events::TransactionalEventBus`.
+
+MUST NOT publish events for reads, validation steps, SQL statements, position
+allocation, local counter/revision maintenance, intermediate state inside one
+owner transaction, or no-op commands. Publish only after a real domain mutation
+and only for the external fact the consumer needs. One committed domain fact is
+not one event per changed column or internal helper call.
+
+A cross-owner query is a port read, not an event. A request/response command whose
+contract requires an immediate answer is a port command. Use asynchronous events
+for effects that genuinely need independent durable delivery; do not make a
+synchronous HTTP/RPC chain stand in for that delivery.
+
+Domain modules MUST NOT create module-specific Outbox tables, relay workers,
+retry queues, delivery ledgers or direct `sys_events` readers when the canonical
+Events runtime already owns delivery. Inject and use the neutral transactional
+Events capability; deployment selects Outbox or Iggy. Command idempotency receipts
+are a separate owner capability and MUST NOT be removed or conflated with event
+delivery merely to reduce dependencies.
+
+Before adding an event, record its producer, concrete consumers, exact fact,
+failure/retry semantics, retention/replay requirements and removal/cutover plan.
+If any item has no current answer, do not add the event yet. An accepted event
+contract is not deleted until all consumers have been migrated and a coordinated
+ADR cutover is complete.
+
+#### Projection and cache admission
+
+A projection, denormalized counter, cache generation, invalidation ledger or
+retention worker MUST have a concrete current read/availability requirement that
+cannot be met acceptably by the owner query/port. Its documentation MUST identify:
+
+- the canonical owner and source fields;
+- every actual consumer and the query/latency/availability requirement;
+- permitted staleness and visibility/privacy constraints;
+- deterministic rebuild or authoritative reconciliation;
+- idempotency, causal revision, replay and retention semantics;
+- behavior when the owner or projection is unavailable.
+
+A projection is never a substitute for the owner's live read when that read is
+available and meets the contract. Do not use event UUIDs, timestamps, delivery
+order or process-local counters as causal revisions. Do not add a second
+invalidation index, cache-key scanner, duplicate ledger or parallel event stream
+to repair a projection that should instead use the owner's existing generation
+or a direct owner read. Cache invalidation MUST use the canonical cache
+capability and one documented owner generation/tag strategy.
+
+#### Database and search index admission
+
+Every new relational index MUST name the exact production query it serves:
+tenant predicate, filters, sort direction, keyset/cursor columns, limit, and any
+partial/unique predicate. Review existing primary/unique/foreign-key and
+composite indexes first, including leading-prefix overlap. A foreign key,
+`tenant_id`, status, timestamp or sort field does NOT automatically justify a
+standalone index.
+
+Before adding an index, obtain a representative PostgreSQL query plan
+(`EXPLAIN (ANALYZE, BUFFERS)` on a disposable representative dataset where safe)
+and explain the expected improvement, selectivity, read/write tradeoff, storage
+cost, migration lock/build impact and rollback. SQLite schema tests do not prove
+PostgreSQL index usefulness. If the plan cannot be measured, record the missing
+evidence and defer the index instead of presenting a guess as an optimization.
+Do not retain a narrower duplicate index merely because it existed historically;
+prove that it serves a distinct query or remove it in a safe migration.
+
+A Search document/index is a separate derived product, not a relational index.
+Use the canonical Search/Index owner and add it only for a real search/discovery
+requirement. Do not materialize ordinary list/detail reads into Search or another
+index engine.
+
+#### Canonical implementation examples
+
+The following is the reference decision flow. Owner-specific entity and command
+names are illustrative; the transaction and publication ordering are normative.
+
+Owner-local mutation (no external consumer, therefore no event):
+
+```rust
+let txn = db.begin().await?;
+let current = load_owner_row_for_update(&txn, tenant_id, entity_id).await?;
+let change = validate_and_apply_owner_command(&txn, current, command).await?;
+
+if change.is_changed() {
+    change.persist(&txn).await?;
+    // Local counters, revisions and dependent rows stay in this transaction.
+    // No event is created merely because these rows changed.
+}
+
+txn.commit().await?;
+```
+
+Cross-owner read (request/response through the authoritative port):
+
+```rust
+let (items, total) = comments_port
+    .list_public_comments_for_target(
+        port_context,
+        "blog_post".to_owned(),
+        post_id,
+        filter,
+        fallback_locale,
+    )
+    .await?;
+```
+
+Real cross-owner asynchronous effect (only after a real mutation and only when
+a named consumer exists):
+
+```rust
+let txn = db.begin().await?;
+let change = apply_and_persist_owner_command(&txn, tenant_id, command).await?;
+
+if change.is_changed() && change.requires_external_delivery() {
+    event_bus
+        .publish_contract_in_tx(&txn, tenant_id, actor_id, change.typed_event())
+        .await?;
+}
+
+txn.commit().await?;
+```
+
+The event write MUST be inside the same transaction as the state it describes.
+The example does not authorize inventing a generic event type or publishing when
+`requires_external_delivery()` has no concrete consumer.
+
 ### Frontend and UI architecture (Fluid Frontend Architecture — FFA)
 
 All UI applications (`apps/*`), module-owned UI packages (`crates/modules/*/admin`, `crates/modules/*/storefront`), and UI libraries (`crates/ui/*`) follow Fluid Frontend Architecture (FFA, `docs/UI/module-package-architecture.md`):
@@ -351,7 +505,7 @@ Every domain module in RusToK MUST reuse the canonical platform libraries, core 
 - **`rustok-rbac`**: Role-based access control, permissions, and policy checks.
   *Invariants:* MUST NOT hardcode role checks (`if role == "admin"`) or local permission tables.
 - **`rustok-outbox` & `rustok-events-module`**: Reliable transactional outbox dispatching and system event wiring.
-  *Invariants:* MUST NOT perform synchronous cross-module HTTP/RPC calls for side-effects. All inter-module side-effects execute via transactional outbox events.
+  *Invariants:* MUST NOT use synchronous cross-module HTTP/RPC chains to emulate asynchronous side-effects. Durable asynchronous cross-module effects MUST use the host-selected transactional Events writer. Owner-local CRUD, reads, counters, revisions and validation MUST remain owner-local; cross-owner reads and request/response commands use owner ports. Events are not a generic history of every SQL mutation, and domain modules MUST NOT select or instantiate a concrete Outbox/Iggy transport.
 - **`rustok-cache`**: Multi-tier caching (L1 in-memory + L2 distributed) with tag-based invalidation.
   *Invariants:* MUST NOT directly instantiate Redis or in-memory cache clients inside domain modules.
 - **`rustok-search` & `rustok-index`**: Full-text search engine and search projections.

@@ -109,7 +109,100 @@ Required next cross-owner implementation:
    events, clock skew, duplicates, concurrent cross-post collisions, restart,
    retention, cache invalidation and outbox rollback on PostgreSQL.
 
-### Remaining acceptance gates
+### Projection simplification and infrastructure budget (2026-12-04)
+
+This work follows the platform rule in
+[AGENTS.md](../../../../AGENTS.md#choosing-owner-local-operations-and-justified-infrastructure)
+and the accepted
+[owner-local operations ADR](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md).
+The goal is not to remove reliable delivery where a real consumer depends on it.
+The goal is to stop using event infrastructure as a substitute for ordinary owner
+queries and to reduce derived state only after its consumers and failure contracts
+have been accounted for.
+
+#### Current boundary
+
+- Live public comment pages are read from the Comments owner port in one owner
+  database snapshot. This is the authoritative live read; Blog's event ledger is
+  not used to construct the live page.
+- Blog currently maintains `blog_post.comment_count`, includes it in its Search
+  projection payload, and advances a public snapshot generation through the
+  comment delivery ledger. The public snapshot is also the degraded read path
+  when Comments is unavailable.
+- The projection handler emits the existing Blog reindex request only when the
+  public count actually changes. Body edits and other events that do not change
+  the count must not create redundant Search refresh work.
+- The accepted
+  [Durable Comment Revision Authority ADR](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
+  remains authoritative for owner causality. Do not replace its per-comment
+  revision with event-ID, timestamp or delivery-order comparisons.
+- Existing lifecycle events, delivery evidence, retention and reindex publication
+  MUST NOT be deleted in isolation: they still serve the count, Search and
+  degraded-snapshot consumers. The Comments idempotency receipt is separate from
+  event delivery and is not part of this projection simplification.
+
+#### Required simplification sequence
+
+1. **Inventory consumers before changing storage.** Trace every read of
+   `blog_post.comment_count`, every Search payload consumer, every public snapshot
+   load/write, the projection cursor, and every event handler registration.
+   Record which consumer needs a count, which needs a public-content freshness
+   fence, and which only needs live Comments data.
+2. **Keep live reads direct.** Public and authenticated comment list/detail paths
+   MUST use the Comments owner port with the appropriate public/moderator policy.
+   Do not route a live response through the Blog delivery ledger or create an
+   event to answer a read.
+3. **Make the degraded snapshot an explicit product decision.** Retain it only if
+   serving a bounded, privacy-safe stale snapshot during Comments unavailability
+   is a real availability requirement. If that requirement is not worth the
+   invalidation and retention machinery, remove the fallback through a coordinated
+   contract cutover and return the documented unavailable state. Never serve a
+   stale moderation/body snapshot merely to avoid an unavailable response.
+4. **Keep the count only for a demonstrated consumer.** Compare the existing
+   event-maintained `comment_count` with an authoritative bounded/batch Comments
+   owner-port read. A batch read may be considered; an N+1 per-post port loop is
+   not an acceptable replacement. Preserve Search/list response contracts or
+   version them deliberately.
+5. **Complete the causal revision cutover before simplifying the ledger.** Add
+   the accepted complete owner state fact, apply owner revisions in Blog, reconcile
+   existing counts from authoritative Comments snapshots, and prove replay,
+   retention and restart behavior. Do not infer missing approval/deletion facts
+   from historical body-only events. Do not introduce a second event stream or
+   another outbox for the cutover.
+6. **Keep Search refresh proportional to actual Search changes.** Continue using
+   the canonical Search/Events contract. Publish a reindex request only when the
+   indexed Blog document actually changes; use an existing Search coalescing or
+   batching capability if one exists. Do not create a Blog-specific search queue,
+   refresh ledger or duplicate index.
+7. **Audit the ledger indexes from their actual queries.** Capture PostgreSQL
+   plans for the per-comment latest-state lookup, per-post projection-revision
+   lookup, retention candidate scan and tenant/post cleanup. Specifically review
+   the leading-prefix overlap between
+   `idx_blog_comment_projection_deliveries_tenant_post` and
+   `idx_blog_comment_projection_deliveries_tenant_post_revision`, and whether
+   `idx_blog_comment_projection_deliveries_comment` serves the real
+   tenant/post/comment/event-order predicate. The retention
+   `(tenant_id, processed_at)` index must be justified by the worker's bounded
+   scan. These are review targets, not pre-decided removals or additions: use
+   `EXPLAIN (ANALYZE, BUFFERS)` with representative PostgreSQL data before
+   changing the schema.
+8. **Remove only proven-obsolete machinery.** After a replacement is deployed,
+   reconciled and observed, remove the superseded delivery rows/indexes/workers
+   in a safe migration. Preserve the latest owner revision and post snapshot
+   generation until every dependent consumer has crossed the cutover.
+
+#### Infrastructure budget
+
+This phase MUST NOT add a new Outbox table, event relay, delivery ledger, cache
+invalidation index, projection table, retention worker or database index unless
+the consumer inventory or measured query plan demonstrates a missing capability.
+Reuse the existing neutral transactional Events writer, owner port, cache
+capability and Search projection. Any proposal to add durable infrastructure must
+state its named consumer, correctness/availability requirement, write amplification,
+storage/retention cost, retry/recovery behavior and migration plan before code is
+written.
+
+### Remaining acceptance gates### Remaining acceptance gates
 
 | Priority | Boundary and current evidence | Required result before complete reference acceptance |
 | --- | --- | --- |

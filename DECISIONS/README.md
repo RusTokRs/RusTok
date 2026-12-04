@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-04](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) | Owner-Local Operations and Justified Derived Infrastructure | Accepted | Implemented | Extends [Durable Comment Revision Authority](./2026-12-04-comment-revision-authority.md) and [Separate Outbox and Iggy delivery profiles](./2026-12-03-separate-outbox-and-iggy-profiles.md) |
 | [2026-12-04](./2026-12-04-comment-revision-authority.md) | Durable Comment Revision Authority | Accepted | In progress | Supersedes [Comments-to-Blog Monotonic Snapshot Cursor](./2026-09-22-comments-blog-monotonic-snapshot-cursor.md) |
 | [2026-12-03](./2026-12-03-separate-outbox-and-iggy-profiles.md) | Separate Outbox and Iggy delivery profiles | Accepted | In progress | Extends [Acknowledged local root-event delivery](./2026-11-18-acknowledged-root-event-delivery.md) |
 | [2026-12-03](./2026-12-03-index-query-graph.md) | Query Graph execution inside rustok-index | Proposed | Not started | Extends [Index Engine](./2026-07-23-index-engine-rewrite.md) and [Distribution owner reads](./2026-11-08-distribution-index-owner-read-contracts.md) |
