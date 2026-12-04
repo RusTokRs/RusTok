@@ -1806,6 +1806,8 @@ export type AppMessageKey =
   | 'register.verifyTokenRequired'
   | 'reset-badge'
   | 'reset.badge'
+  | 'reset-confirmationUnconfirmed'
+  | 'reset.confirmationUnconfirmed'
   | 'reset-confirmPasswordLabel'
   | 'reset.confirmPasswordLabel'
   | 'reset-emailLabel'
@@ -4504,6 +4506,8 @@ export interface AppMessageArgs {
   'register.verifyTokenRequired'?: Record<string, never>;
   'reset-badge'?: Record<string, never>;
   'reset.badge'?: Record<string, never>;
+  'reset-confirmationUnconfirmed'?: Record<string, never>;
+  'reset.confirmationUnconfirmed'?: Record<string, never>;
   'reset-confirmPasswordLabel'?: Record<string, never>;
   'reset.confirmPasswordLabel'?: Record<string, never>;
   'reset-emailLabel'?: Record<string, never>;
@@ -7203,6 +7207,8 @@ export interface AppMessages {
   'register.verifyTokenRequired': Record<string, never>;
   'reset-badge': Record<string, never>;
   'reset.badge': Record<string, never>;
+  'reset-confirmationUnconfirmed': Record<string, never>;
+  'reset.confirmationUnconfirmed': Record<string, never>;
   'reset-confirmPasswordLabel': Record<string, never>;
   'reset.confirmPasswordLabel': Record<string, never>;
   'reset-emailLabel': Record<string, never>;

@@ -390,8 +390,3 @@ export function prepareRustokLogoutCookies(): string[] {
   for (const cookie of rustokCookieExpirations()) response.cookies.set(cookie);
   return response.headers.getSetCookie();
 }
-
-export async function clearRustokSessionCookies(): Promise<void> {
-  const store = await cookies();
-  for (const cookie of rustokCookieExpirations()) store.set(cookie);
-}

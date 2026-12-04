@@ -1487,4 +1487,5 @@ iggy-tls-domain = Имя сервера TLS (необязательно)
 iggy-check-and-save = Проверить подключение и сохранить
 auth-verifyEmailLink = Подтвердить email
 reset-confirmPasswordLabel = Подтвердите новый пароль
+reset-confirmationUnconfirmed = Не удалось подтвердить смену пароля. Сначала попробуйте войти с новым паролем. Если не получится, запросите новое письмо для сброса.
 reset-passwordMismatch = Пароли не совпадают.

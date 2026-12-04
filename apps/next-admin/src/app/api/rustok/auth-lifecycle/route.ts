@@ -1,7 +1,8 @@
-import { clearLocalAuthAfterPasswordReset } from '@/auth';
-import { RUSTOK_API_BASE_URL } from '@/shared/api/gateway-server';
 import { isSameOriginRequest } from '@/shared/api/auth-session';
-import { readBoundedBody } from '@/shared/api/gateway-server';
+import {
+  readBoundedBody,
+  RUSTOK_API_BASE_URL
+} from '@/shared/api/gateway-server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,8 +31,10 @@ function parseAction(value: unknown): ParsedAction | null {
   if (!value || typeof value !== 'object') return null;
   const body = value as Record<string, unknown>;
   const action = body.action;
-  const tenantSlug = typeof body.tenantSlug === 'string' ? body.tenantSlug.trim() : '';
-  if (!tenantSlug || tenantSlug.length > 128 || /\s/.test(tenantSlug)) return null;
+  const tenantSlug =
+    typeof body.tenantSlug === 'string' ? body.tenantSlug.trim() : '';
+  if (!tenantSlug || tenantSlug.length > 128 || /\s/.test(tenantSlug))
+    return null;
 
   const email = typeof body.email === 'string' ? body.email.trim() : '';
   const token = typeof body.token === 'string' ? body.token.trim() : '';
@@ -63,7 +66,12 @@ function parseAction(value: unknown): ParsedAction | null {
         payload: { email }
       };
     case 'confirm-password-reset':
-      if (!token || token.length > 8192 || !password || password.length > 1024) {
+      if (
+        !token ||
+        token.length > 8192 ||
+        !password ||
+        password.length > 1024
+      ) {
         return null;
       }
       return {
@@ -78,11 +86,13 @@ function parseAction(value: unknown): ParsedAction | null {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  if (!isSameOriginRequest(
-    request.url,
-    request.headers.get('origin'),
-    request.headers.get('referer')
-  )) {
+  if (
+    !isSameOriginRequest(
+      request.url,
+      request.headers.get('origin'),
+      request.headers.get('referer')
+    )
+  ) {
     return json(403, { status: 'rejected', code: 'FORBIDDEN' });
   }
 
@@ -112,6 +122,10 @@ export async function POST(request: Request): Promise<Response> {
     return json(400, { status: 'rejected', code: 'INVALID_REQUEST' });
   }
 
+  const passwordConfirmation = action.action === 'confirm-password-reset';
+  const unconfirmedReset = (status: 502 | 503) =>
+    json(status, { status: 'unconfirmed', code: 'PASSWORD_RESET_UNCONFIRMED' });
+
   let upstream: Response;
   try {
     const upstreamHeaders = new Headers({
@@ -131,13 +145,26 @@ export async function POST(request: Request): Promise<Response> {
       signal: AbortSignal.timeout(10_000)
     });
   } catch {
-    return json(503, { status: 'rejected', code: 'AUTH_SERVICE_UNAVAILABLE' });
+    return passwordConfirmation
+      ? unconfirmedReset(503)
+      : json(503, { status: 'rejected', code: 'AUTH_SERVICE_UNAVAILABLE' });
+  }
+
+  // Recovery is a single-use write. A lost or invalid acknowledgement does
+  // not prove that it failed, and an accepted-but-incomplete reply is not success.
+  if (
+    passwordConfirmation &&
+    upstream.status !== 200 &&
+    (upstream.status < 400 || upstream.status >= 500 || upstream.status === 408)
+  ) {
+    return unconfirmedReset(
+      upstream.status >= 500 || upstream.status === 408 ? 503 : 502
+    );
   }
 
   if (!upstream.ok) {
-    const status = upstream.status >= 400 && upstream.status <= 599
-      ? upstream.status
-      : 502;
+    const status =
+      upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502;
     return json(status, {
       status: 'rejected',
       code: action.action.startsWith('confirm-')
@@ -150,7 +177,9 @@ export async function POST(request: Request): Promise<Response> {
   try {
     upstreamBody = await upstream.json();
   } catch {
-    return json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
+    return passwordConfirmation
+      ? unconfirmedReset(502)
+      : json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
   }
   if (
     !upstreamBody ||
@@ -158,18 +187,12 @@ export async function POST(request: Request): Promise<Response> {
     !('status' in upstreamBody) ||
     upstreamBody.status !== 'ok'
   ) {
-    return json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
+    return passwordConfirmation
+      ? unconfirmedReset(502)
+      : json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
   }
 
-  if (action.action === 'confirm-password-reset') {
-    // The backend has already invalidated all sessions. A second revocation
-    // would be rejected, so clear the now-stale local Auth.js/Rustok cookies.
-    try {
-      await clearLocalAuthAfterPasswordReset();
-    } catch {
-      console.warn('Could not clear the local session after a confirmed password reset');
-    }
-  }
-
+  // The owner invalidated sessions for the account named by the reset token.
+  // Its public acknowledgement cannot authorize changes to browser cookies.
   return json(200, { status: 'ok' });
 }

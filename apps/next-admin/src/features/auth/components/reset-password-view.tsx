@@ -1,12 +1,13 @@
 'use client';
 
-import { useSearchParams, useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useRef, useState } from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { toast } from 'sonner';
 
 import {
   confirmPasswordReset,
+  PasswordResetUnconfirmedError,
   requestPasswordReset
 } from '@/shared/api/auth-lifecycle';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -15,15 +16,20 @@ import { Label } from '@/shared/ui/shadcn/label';
 
 export default function ResetPasswordView() {
   const t = useTranslations('reset');
-  const router = useRouter();
   const searchParams = useSearchParams();
   const initialToken = searchParams.get('token') ?? '';
-  const [tenantSlug, setTenantSlug] = useState(searchParams.get('tenant') ?? 'demo');
+  const [tenantSlug, setTenantSlug] = useState(
+    searchParams.get('tenant') ?? 'demo'
+  );
   const [email, setEmail] = useState(searchParams.get('email') ?? '');
   const [token, setToken] = useState(initialToken);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const confirming = useRef(false);
+  const [outcome, setOutcome] = useState<'confirmed' | 'unconfirmed' | null>(
+    null
+  );
   const confirmationMode = initialToken.trim().length > 0;
 
   const onRequest = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -46,6 +52,7 @@ export default function ResetPasswordView() {
 
   const onConfirm = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (confirming.current || outcome) return;
     if (!tenantSlug.trim() || !token.trim() || !password) {
       toast.error(t('tokenRequired'));
       return;
@@ -55,17 +62,32 @@ export default function ResetPasswordView() {
       return;
     }
 
+    confirming.current = true;
     setIsLoading(true);
+    let result: 'confirmed' | 'unconfirmed';
     try {
       await confirmPasswordReset(tenantSlug.trim(), token.trim(), password);
-      toast.success(t('updated'));
-      router.push('/auth/sign-in');
-      router.refresh();
+      result = 'confirmed';
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('tokenExpired'));
+      if (!(error instanceof PasswordResetUnconfirmedError)) {
+        toast.error(error instanceof Error ? error.message : t('tokenExpired'));
+        confirming.current = false;
+        return;
+      }
+      result = 'unconfirmed';
     } finally {
       setIsLoading(false);
     }
+
+    // Do not offer to replay a single-use operation after an ambiguous result.
+    setOutcome(result);
+    setToken('');
+    setPassword('');
+    setConfirmPassword('');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('token');
+    url.searchParams.delete('email');
+    window.history.replaceState(null, '', url.pathname + url.search);
   };
 
   return (
@@ -73,14 +95,32 @@ export default function ResetPasswordView() {
       <section className='w-full max-w-md space-y-6 rounded-xl border bg-card p-8 shadow-sm'>
         <div className='space-y-2'>
           <h1 className='text-2xl font-semibold'>
-            {confirmationMode ? t('tokenTitle') : t('title')}
+            {confirmationMode || outcome ? t('tokenTitle') : t('title')}
           </h1>
-          <p className='text-sm text-muted-foreground'>
-            {confirmationMode ? t('tokenSubtitle') : t('subtitle')}
-          </p>
+          {!outcome && (
+            <p className='text-sm text-muted-foreground'>
+              {confirmationMode ? t('tokenSubtitle') : t('subtitle')}
+            </p>
+          )}
         </div>
 
-        {confirmationMode ? (
+        {outcome ? (
+          <div className='space-y-3 text-sm'>
+            <p role='status'>
+              {outcome === 'confirmed'
+                ? t('updated')
+                : t('confirmationUnconfirmed')}
+            </p>
+            {outcome === 'unconfirmed' && (
+              <a
+                href='/reset-password'
+                className='text-primary underline underline-offset-4'
+              >
+                {t('title')}
+              </a>
+            )}
+          </div>
+        ) : confirmationMode ? (
           <form onSubmit={onConfirm} className='space-y-4'>
             <div className='space-y-2'>
               <Label htmlFor='tenant'>{t('tenantLabel')}</Label>
@@ -116,7 +156,9 @@ export default function ResetPasswordView() {
               />
             </div>
             <div className='space-y-2'>
-              <Label htmlFor='confirm-password'>{t('confirmPasswordLabel')}</Label>
+              <Label htmlFor='confirm-password'>
+                {t('confirmPasswordLabel')}
+              </Label>
               <Input
                 id='confirm-password'
                 type='password'
@@ -161,7 +203,10 @@ export default function ResetPasswordView() {
         )}
 
         <div className='text-center text-sm'>
-          <a href='/auth/sign-in' className='text-primary underline underline-offset-4'>
+          <a
+            href='/auth/sign-in'
+            className='text-primary underline underline-offset-4'
+          >
             {t('loginLink')}
           </a>
         </div>

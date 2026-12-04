@@ -4,7 +4,6 @@ import { fetchCurrentTenant } from '@/shared/api/tenant-api';
 import { handleConfirmedLogout } from '@/shared/api/auth-session';
 import { prepareAuthJsLogoutCookies } from '@/shared/api/auth-logout-cookies';
 import {
-  clearRustokSessionCookies,
   createRustokSession,
   persistRustokSessionCookies,
   prepareRustokLogoutCookies,
@@ -16,7 +15,7 @@ function asString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
+const { handlers, signIn, auth } = NextAuth({
   providers: [
     Credentials({
       credentials: {
@@ -154,24 +153,6 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
 });
 
 export { handlers, signIn, auth };
-
-// The ambient Auth.js signOut helper is private to password-reset cleanup.
-// Password reset revokes every server-side session before returning success.
-// Clear the corresponding browser credentials locally without attempting a second
-// revocation against an already-revoked session.
-export async function clearLocalAuthAfterPasswordReset(): Promise<void> {
-  try {
-    const target = await clearAuthJsSession({
-      redirect: false,
-      redirectTo: '/auth/sign-in'
-    });
-    if (typeof target !== 'string') {
-      throw new Error('Auth.js local session cleanup was not confirmed');
-    }
-  } finally {
-    await clearRustokSessionCookies();
-  }
-}
 
 export async function confirmedSignOut(request: Request): Promise<Response> {
   return handleConfirmedLogout(request, {

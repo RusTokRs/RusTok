@@ -173,6 +173,17 @@ and surface read errors. Runtime and browser verification remain required.
 - HMAC-SHA256/HKDF-SHA256 and Argon2id are not JWT signing alternatives; the
   backend JWT runtime is RS256-only.
 
+### Password reset acknowledgement
+
+The public reset response confirms only that Auth changed the recovery
+account's password and revoked that account's server sessions. The Next Admin
+proxy never clears the browser's cookies in response; it cannot bind the reset
+token's account to the session currently open in the browser. Fresh sign-in
+replaces the local credentials. A lost response, timeout or invalid owner
+acknowledgement is unconfirmed, not a definitive rejection. The reset screen
+clears the submitted token and password, removes the token from the URL and
+offers sign-in rather than replaying the old confirmation.
+
 ### Two-tab session regression
 
 Use a disposable local Rust server and a verified test admin account; do not

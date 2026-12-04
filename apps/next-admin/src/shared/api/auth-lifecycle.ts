@@ -10,37 +10,67 @@ type LifecyclePayload = {
   password?: string;
 };
 
+export class PasswordResetUnconfirmedError extends Error {
+  constructor() {
+    super('The password reset could not be confirmed.');
+    this.name = 'PasswordResetUnconfirmedError';
+  }
+}
+
 async function postLifecycle(payload: LifecyclePayload): Promise<void> {
-  const response = await fetch('/api/rustok/auth-lifecycle', {
-    method: 'POST',
-    credentials: 'same-origin',
-    mode: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(15_000)
-  });
+  const passwordConfirmation = payload.action === 'confirm-password-reset';
+  let response: Response;
+  try {
+    response = await fetch('/api/rustok/auth-lifecycle', {
+      method: 'POST',
+      credentials: 'same-origin',
+      mode: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15_000)
+    });
+  } catch (error) {
+    if (passwordConfirmation) throw new PasswordResetUnconfirmedError();
+    throw error;
+  }
 
   let body: unknown;
   try {
     body = await response.json();
   } catch {
+    if (passwordConfirmation) throw new PasswordResetUnconfirmedError();
     throw new Error('The authentication service returned an invalid response.');
   }
 
+  const acknowledgement =
+    body && typeof body === 'object' && 'status' in body ? body.status : null;
+
   if (
     response.status !== 200 ||
-    !body ||
-    typeof body !== 'object' ||
-    !('status' in body) ||
-    body.status !== 'ok'
+    response.redirected ||
+    acknowledgement !== 'ok'
   ) {
+    if (
+      passwordConfirmation &&
+      (response.redirected ||
+        response.status < 400 ||
+        response.status >= 500 ||
+        response.status === 408 ||
+        acknowledgement !== 'rejected')
+    ) {
+      throw new PasswordResetUnconfirmedError();
+    }
     if (response.status === 401) {
-      throw new Error('The token is invalid, expired, or has already been used.');
+      throw new Error(
+        'The token is invalid, expired, or has already been used.'
+      );
     }
     if (response.status === 400 || response.status === 422) {
-      throw new Error('Check the token and password requirements, then try again.');
+      throw new Error(
+        'Check the token and password requirements, then try again.'
+      );
     }
     if (response.status === 429) {
       throw new Error('Too many requests. Please wait before trying again.');
@@ -100,7 +130,9 @@ export async function signOutAfterEmailVerification(
 ): Promise<void> {
   if (
     expectedSessionId.length !== 36 ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(expectedSessionId) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      expectedSessionId
+    ) ||
     expectedSessionId === '00000000-0000-0000-0000-000000000000'
   ) {
     throw new Error('The current session identity is unavailable.');

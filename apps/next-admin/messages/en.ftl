@@ -1497,4 +1497,5 @@ iggy-tls-domain = TLS server name (optional)
 iggy-check-and-save = Check connection and save
 auth-verifyEmailLink = Verify email
 reset-confirmPasswordLabel = Confirm new password
+reset-confirmationUnconfirmed = We could not confirm whether your password changed. Try signing in with the new password first. If that does not work, request a new reset email.
 reset-passwordMismatch = Passwords do not match.
