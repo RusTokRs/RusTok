@@ -6,6 +6,8 @@ import { InfobarProvider } from '@/shared/ui/shadcn/infobar';
 import { SidebarInset, SidebarProvider } from '@/shared/ui/shadcn/sidebar';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { auth } from '@/auth';
 
 export const metadata: Metadata = {
   title: 'RusTok Admin',
@@ -17,6 +19,11 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const session = await auth();
+  if (session?.user.emailVerificationRequired) {
+    redirect('/verify-email');
+  }
+
   const cookieStore = await cookies();
   const defaultOpen = cookieStore.get('sidebar_state')?.value === 'true';
 
