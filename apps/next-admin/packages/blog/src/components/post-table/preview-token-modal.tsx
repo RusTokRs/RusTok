@@ -29,16 +29,15 @@ import {
  * secret out of request logs, proxies and referrers.
  *
  * The storefront origin is not known to this admin host in every deployment, so
- * the absolute link only appears when `NEXT_PUBLIC_STOREFRONT_URL` (or the
- * server-side `STOREFRONT_URL`) is configured; otherwise the editor copies the
- * path and prepends the storefront origin manually.
+ * the absolute link only appears when `NEXT_PUBLIC_STOREFRONT_URL` is configured;
+ * otherwise the editor copies the path and prepends the storefront origin manually.
  */
 
 const TTL_PRESETS = [
-  { hours: 24, label: '24 hours' },
-  { hours: 72, label: '3 days' },
-  { hours: 168, label: '7 days (default)' },
-  { hours: 720, label: '30 days' }
+  { hours: 24 },
+  { hours: 72 },
+  { hours: 168 },
+  { hours: 720 }
 ] as const;
 
 interface PreviewTokenModalProps {
@@ -189,7 +188,7 @@ export function PreviewTokenModal({
               {t('categories.cancel')}
             </Button>
             <Button disabled={loading} onClick={onGenerate}>
-              {loading ? 'Generating…' : 'Generate link'}
+              {loading ? t('preview.generating') : t('preview.generateLink')}
             </Button>
           </div>
         </div>
