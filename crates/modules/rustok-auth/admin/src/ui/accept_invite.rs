@@ -114,6 +114,10 @@ where
         let navigate = navigate.clone();
         Callback::new(move |_| navigate("/login", Default::default()))
     };
+    let go_verify_email = {
+        let navigate = navigate.clone();
+        Callback::new(move |_| navigate("/verify-email", Default::default()))
+    };
 
     view! {
         <section class="grid min-h-screen grid-cols-1 lg:grid-cols-[1.2fr_1fr]">
@@ -160,6 +164,9 @@ where
                                 <div class="rounded-md bg-primary/10 border border-primary/20 px-4 py-2 text-sm text-foreground">
                                     {move || accepted_notice.get().unwrap_or_default()}
                                 </div>
+                                <Button on_click=go_verify_email>
+                                    {t_local("acceptInvite.verifyEmail", "Verify email")}
+                                </Button>
                                 <Button on_click=go_login>
                                     {t_local("acceptInvite.goLogin", "Go to sign in")}
                                 </Button>
