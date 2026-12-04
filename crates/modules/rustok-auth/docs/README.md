@@ -951,8 +951,11 @@ binds it from the common extractor; the GraphQL lifecycle provider binds it
 from the exact authenticated request scope. The profile transaction fences
 active tenant, user and current session in that order, rejects stale or
 expired evidence, and rechecks the deadline after the transactional event.
-Omitted and unchanged names cause no profile update or event; a supplied
-blank name clears the name. Password changes share that same direct-session binding and deadline check.
+After publishing the transactional event, the service rereads the persisted
+name and verifies that account authority and the proving session are unchanged.
+A mismatch rolls back the update. Omitted and unchanged names cause no profile
+update or event; a supplied blank name clears the name. Password changes share
+that same direct-session binding and deadline check.
 Password verification/hashing occurs before the independently persisted clock
 admission and tenant -> user -> session locks. The locked hash and original
 recovery revision must both still match. The original access ceiling is

@@ -1080,10 +1080,12 @@ impl AuthLifecycleService {
 
         // Omitted and unchanged names do not produce a profile update or event.
         // A blank supplied name still explicitly clears the stored value.
-        let updated = if let Some(next_name) = next_name.filter(|next| user.name != *next) {
-            let mut active: users::ActiveModel = user.into();
-            active.name = Set(next_name);
-            let updated = active.update(&tx).await.map_err(AuthLifecycleError::from)?;
+        let mut expected = user;
+        if let Some(next_name) = next_name.filter(|next| expected.name != *next) {
+            let mut active: users::ActiveModel = expected.clone().into();
+            active.name = Set(next_name.clone());
+            expected.name = next_name;
+            active.update(&tx).await.map_err(AuthLifecycleError::from)?;
             Self::publish_user_event_in_tx(
                 ctx,
                 &tx,
@@ -1092,12 +1094,28 @@ impl AuthLifecycleService {
                 DomainEvent::UserUpdated { user_id },
             )
             .await?;
-            updated
-        } else {
-            user
-        };
+        }
 
-        // Include time spent persisting the profile and transactional event
+        // RETURNING can precede AFTER triggers. Resolve the response from
+        // the persisted candidate, not from the statement result.
+        let updated = verify_recovery_user_settlement(&tx, &expected).await?;
+        if updated.name != expected.name {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "Profile settlement did not retain the requested name".into(),
+            )));
+        }
+        let stored_session = sessions::Entity::find_by_id(session_id)
+            .filter(sessions::Column::TenantId.eq(tenant_id))
+            .filter(sessions::Column::UserId.eq(user_id))
+            .one(&tx)
+            .await?;
+        if stored_session.as_ref() != Some(&session) {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "Profile settlement changed the proving session".into(),
+            )));
+        }
+
+        // Include time spent persisting and verifying the profile and event
         // in the original credential's exclusive admission deadline.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
         Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
@@ -4625,6 +4643,88 @@ mod tests {
             .expect("user");
         assert_eq!(persisted.name, user.name);
         assert_eq!(persisted.updated_at, user.updated_at);
+    }
+
+    #[tokio::test]
+    async fn profile_update_rolls_back_if_name_or_credential_state_does_not_settle() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Profile settlement", "profile-settlement")
+            .insert(&db)
+            .await
+            .unwrap();
+        let user = AuthLifecycleService::create_user_db(
+            &db,
+            tenant.id,
+            "profile-settlement@example.test",
+            "Password123!",
+            Some("Original".to_string()),
+            rustok_core::UserRole::Customer,
+            None,
+            rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+        )
+        .await
+        .unwrap();
+        let authority = profile_authority(&db, &user).await;
+        let rustok_auth::CredentialAuthority::DirectSession { session_id, .. } = &authority
+        else {
+            panic!("direct session fixture");
+        };
+        let session = sessions::Entity::find_by_id(*session_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+
+        for effect in [
+            "UPDATE users SET name = OLD.name WHERE id = NEW.id;",
+            "UPDATE users SET password_hash = 'unexpected-fixture-hash' WHERE id = NEW.id;",
+            "UPDATE sessions SET revoked_at = created_at WHERE user_id = NEW.id;",
+        ] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER rewrite_profile AFTER UPDATE OF name ON users
+                 WHEN NEW.name = 'Changed' BEGIN {effect} END;"
+            ))
+            .await
+            .unwrap();
+
+            let result = AuthLifecycleService::update_profile_runtime(
+                &ctx,
+                tenant.id,
+                user.id,
+                authority.clone(),
+                Some("Changed".to_string()),
+            )
+            .await;
+            assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+            let persisted = users::Entity::find_by_id(user.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(persisted, user);
+            let persisted_session = sessions::Entity::find_by_id(*session_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(persisted_session == session);
+
+            db.execute_unprepared("DROP TRIGGER rewrite_profile")
+                .await
+                .unwrap();
+        }
+
+        let updated = AuthLifecycleService::update_profile_runtime(
+            &ctx,
+            tenant.id,
+            user.id,
+            authority,
+            Some("Changed".to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated.name.as_deref(), Some("Changed"));
     }
 
     #[tokio::test]
