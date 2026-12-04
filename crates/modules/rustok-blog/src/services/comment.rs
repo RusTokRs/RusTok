@@ -608,7 +608,7 @@ fn comments_read_port_context(
     )
 }
 
-fn comments_public_read_port_context(
+pub(crate) fn comments_public_read_port_context(
     tenant_id: Uuid,
     locale: &str,
     post_id: Uuid,

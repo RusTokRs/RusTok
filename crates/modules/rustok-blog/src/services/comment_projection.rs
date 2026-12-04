@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_api::{PortActor, PortContext};
+use rustok_api::PLATFORM_FALLBACK_LOCALE;
 use rustok_comments::{CommentsThreadPort, ListCommentsFilter};
+use crate::services::comment::comments_public_read_port_context;
 use rustok_core::Error;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
@@ -134,25 +135,24 @@ impl BlogCommentProjectionHandler {
                 .map(|delivery| delivery.projection_revision)
                 .unwrap_or(0);
 
-            let port_context = PortContext::new(
-                envelope.tenant_id.to_string(),
-                PortActor::service("blog-comment-projection"),
-                "en",
-                format!("blog-comment-projection:{}:{}", envelope.id, attempt),
+            let port_context = comments_public_read_port_context(
+                envelope.tenant_id,
+                PLATFORM_FALLBACK_LOCALE,
+                change.post_id,
+                Duration::from_secs(2),
             )
-            .with_causation_id(envelope.id.to_string())
-            .with_deadline(Duration::from_secs(2));
+            .with_causation_id(envelope.id.to_string());
             let (_, owner_total) = comments_thread_port
                 .list_public_comments_for_target(
                     port_context,
                     BLOG_POST_TARGET_TYPE.to_string(),
                     change.post_id,
                     ListCommentsFilter {
-                        locale: "en".to_string(),
+                        locale: PLATFORM_FALLBACK_LOCALE.to_string(),
                         page: 1,
                         per_page: 1,
                     },
-                    Some("en".to_string()),
+                    Some(PLATFORM_FALLBACK_LOCALE.to_string()),
                 )
                 .await
                 .map_err(|error| {
