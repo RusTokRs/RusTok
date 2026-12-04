@@ -67,6 +67,7 @@ fn new_comment(
         parent_comment_id: Set(None),
         status: Set(CommentStatus::Approved),
         position: Set(supplied_position),
+        revision: Set(1),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
         deleted_at: Set(None),

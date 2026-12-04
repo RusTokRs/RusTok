@@ -27,6 +27,10 @@
 
 - the module is registered in the workspace, `modules.toml` and optional server wiring;
 - module-owned schema `comment_threads`, `comments`, `comment_bodies` is implemented;
+- `comments.revision` persists the positive owner mutation revision. Create,
+  changed body/status and soft deletion update it transactionally; the
+  [revision authority decision](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
+  tracks the pending authoritative event and Blog projection cutover;
 - `rustok-blog` has already been migrated to `rustok-comments` for the comment read/write path;
 - the in-process `CommentsThreadPort` source profile is retained as
   `source_verified_no_compile` by

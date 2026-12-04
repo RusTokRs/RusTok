@@ -17,6 +17,8 @@ pub struct Model {
     pub parent_comment_id: Option<Uuid>,
     pub status: CommentStatus,
     pub position: i64,
+    /// Monotonic Comments-owned mutation revision, independent of event identity.
+    pub revision: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub deleted_at: Option<DateTimeWithTimeZone>,
@@ -101,6 +103,7 @@ impl ActiveModelBehavior for ActiveModel {
             .transpose()?
             .unwrap_or(1);
         self.position = Set(next_position);
+        self.revision = Set(1);
 
         Ok(self)
     }

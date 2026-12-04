@@ -33,6 +33,7 @@ Component-local documents live in `apps/*/docs/`, `crates/{libs,modules,ui,utils
 
 - [Architecture Quick Reference](../ARCHITECTURE.md)
 - [ADR Registry](../DECISIONS/README.md)
+- [ADR: Durable Comment Revision Authority](../DECISIONS/2026-12-04-comment-revision-authority.md) — Comments-owned revision and authoritative visibility facts, Blog-owned cache generation and reconciliation.
 - [Proposed ADR: Workflow cron durable scheduling and recovery](../DECISIONS/2026-11-23-workflow-cron-durable-scheduling-and-recovery.md) — workflow-owned schedule cursors, per-firing claims, conservative recovery and operator evidence.
 - [ADR: Proof-bound direct session refresh recovery](../DECISIONS/2026-11-26-session-refresh-retry-proof.md) — retain rotated digests and recover only the current successor with the original secret operation proof during grace.
 - [ADR: Tenant admission fence for auth identity and session credential issuance](../DECISIONS/2026-11-28-auth-session-tenant-admission.md) — linearize auth identity creation and register/login/refresh issuance with tenant deactivation, while preserving replay-only revocation after admission is lost.

@@ -47,6 +47,18 @@ struct CommentEventContext {
 const MODULE: &str = "comments";
 const LIBRARY_PATH: &str = "library";
 
+/// Revisions are owner state, never timestamps or caller-supplied sequence
+/// numbers. Every mutation allocates its successor while holding the comment
+/// row lock. An exhausted or corrupt revision must abort the transaction.
+fn next_comment_revision(current: i64) -> CommentsResult<i64> {
+    if current <= 0 {
+        return Err(sea_orm::DbErr::Custom("Invalid stored comment revision".into()).into());
+    }
+    current.checked_add(1).ok_or_else(|| {
+        sea_orm::DbErr::Custom("Comment revision exhausted".into()).into()
+    })
+}
+
 #[cfg(test)]
 fn test_document(text: &str) -> rustok_api::RichTextDocument {
     serde_json::from_value(serde_json::json!({
@@ -263,6 +275,7 @@ impl CommentsService {
             parent_comment_id: Set(input.parent_comment_id),
             status: Set(status),
             position: Set(position),
+            revision: Set(1),
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
             deleted_at: Set(None),
@@ -404,25 +417,25 @@ impl CommentsService {
                     target_id: Uuid::nil(),
                 })?;
 
-            self.upsert_body_in_tx(txn, comment_id, &locale, body)
+            if self.upsert_body_in_tx(txn, comment_id, &locale, body).await? {
+                let mut active: comment::ActiveModel = existing.clone().into();
+                active.revision = Set(next_comment_revision(existing.revision)?);
+                active.updated_at = Set(Utc::now().into());
+                active.update(txn).await?;
+
+                self.publish_comment_updated_in_tx(
+                    txn,
+                    CommentEventContext {
+                        tenant_id,
+                        actor_id: security.user_id,
+                        comment_id,
+                        target_type: thread.target_type,
+                        target_id: thread.target_id,
+                        author_id: existing.author_id,
+                    },
+                )
                 .await?;
-
-            let mut active: comment::ActiveModel = existing.clone().into();
-            active.updated_at = Set(Utc::now().into());
-            active.update(txn).await?;
-
-            self.publish_comment_updated_in_tx(
-                txn,
-                CommentEventContext {
-                    tenant_id,
-                    actor_id: security.user_id,
-                    comment_id,
-                    target_type: thread.target_type,
-                    target_id: thread.target_id,
-                    author_id: existing.author_id,
-                },
-            )
-            .await?;
+            }
         } else {
             let existing = self
                 .find_comment_in_tx(txn, tenant_id, comment_id, false)
@@ -531,7 +544,9 @@ impl CommentsService {
                 target_id: Uuid::nil(),
             })?;
 
+        let revision = next_comment_revision(existing.revision)?;
         let mut active: comment::ActiveModel = existing.into();
+        active.revision = Set(revision);
         active.deleted_at = Set(Some(Utc::now().into()));
         active.updated_at = Set(Utc::now().into());
         active.update(txn).await?;
@@ -1070,6 +1085,7 @@ impl CommentsService {
                 })?;
 
             let mut active: comment::ActiveModel = existing.clone().into();
+            active.revision = Set(next_comment_revision(existing.revision)?);
             active.status = Set(status);
             active.updated_at = Set(Utc::now().into());
             active.update(txn).await?;
@@ -1324,7 +1340,7 @@ impl CommentsService {
         comment_id: Uuid,
         locale: &str,
         body: String,
-    ) -> CommentsResult<()> {
+    ) -> CommentsResult<bool> {
         let existing = comment_body::Entity::find()
             .filter(comment_body::Column::CommentId.eq(comment_id))
             .filter(comment_body::Column::Locale.eq(locale))
@@ -1332,6 +1348,7 @@ impl CommentsService {
             .await?;
 
         match existing {
+            Some(existing) if existing.body == body => return Ok(false),
             Some(existing) => {
                 let mut active: comment_body::ActiveModel = existing.into();
                 active.body = Set(body);
@@ -1352,7 +1369,7 @@ impl CommentsService {
             }
         }
 
-        Ok(())
+        Ok(true)
     }
 
     async fn update_thread_counters_in_tx(
@@ -1551,6 +1568,132 @@ mod richtext_validation_tests {
                 .expect("comments migration should apply");
         }
         CommentsService::new(db)
+    }
+
+    #[tokio::test]
+    async fn comment_revision_advances_only_on_real_mutations() {
+        use crate::dto::CommentStatus;
+
+        let service = setup_comments_service().await;
+        let tenant_id = Uuid::new_v4();
+        let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let created = service
+            .create_comment(
+                tenant_id,
+                author.clone(),
+                CreateCommentInput {
+                    target_type: "blog_post".into(),
+                    target_id: Uuid::new_v4(),
+                    locale: "en".into(),
+                    body: test_document("first"),
+                    parent_comment_id: None,
+                    status: CommentStatus::Pending,
+                },
+            )
+            .await
+            .expect("create comment");
+        let load = || async {
+            comment::Entity::find_by_id(created.id)
+                .one(&service.db)
+                .await
+                .expect("read comment")
+                .expect("comment exists")
+        };
+        assert_eq!(load().await.revision, 1);
+
+        service
+            .update_comment(
+                tenant_id, author.clone(), created.id,
+                UpdateCommentInput { locale: "en".into(), body: Some(test_document("first")) },
+            )
+            .await
+            .expect("identical body");
+        service
+            .set_comment_status(
+                tenant_id, author.clone(), created.id, CommentStatus::Pending, "en", None,
+            )
+            .await
+            .expect("identical status");
+        assert_eq!(load().await.revision, 1);
+
+        service
+            .set_comment_status(
+                tenant_id, author.clone(), created.id, CommentStatus::Approved, "en", None,
+            )
+            .await
+            .expect("approve");
+        assert_eq!(load().await.revision, 2);
+
+        service
+            .update_comment(
+                tenant_id, author.clone(), created.id,
+                UpdateCommentInput { locale: "en".into(), body: Some(test_document("second")) },
+            )
+            .await
+            .expect("edit body");
+        assert_eq!(load().await.revision, 3);
+
+        service
+            .delete_comment(tenant_id, author, created.id)
+            .await
+            .expect("soft delete");
+        let deleted = load().await;
+        assert_eq!(deleted.revision, 4);
+        assert!(deleted.deleted_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn exhausted_comment_revision_rolls_back_body_mutation() {
+        use crate::dto::CommentStatus;
+
+        let service = setup_comments_service().await;
+        let tenant_id = Uuid::new_v4();
+        let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let created = service
+            .create_comment(
+                tenant_id,
+                author.clone(),
+                CreateCommentInput {
+                    target_type: "blog_post".into(),
+                    target_id: Uuid::new_v4(),
+                    locale: "en".into(),
+                    body: test_document("before"),
+                    parent_comment_id: None,
+                    status: CommentStatus::Pending,
+                },
+            )
+            .await
+            .expect("create comment");
+        comment::Entity::update_many()
+            .col_expr(comment::Column::Revision, sea_orm::sea_query::Expr::value(i64::MAX))
+            .filter(comment::Column::Id.eq(created.id))
+            .filter(comment::Column::TenantId.eq(tenant_id))
+            .exec(&service.db)
+            .await
+            .expect("exhausted revision fixture");
+        assert!(service
+            .update_comment(
+                tenant_id, author.clone(), created.id,
+                UpdateCommentInput { locale: "en".into(), body: Some(test_document("after")) },
+            )
+            .await
+            .is_err());
+        let current = service
+            .get_comment(tenant_id, author, created.id, "en", None)
+            .await
+            .expect("read after failed mutation");
+        assert_eq!(current.body_text, created.body_text);
+        let row = comment::Entity::find_by_id(created.id)
+            .one(&service.db).await.expect("read revision").expect("comment exists");
+        assert_eq!(row.revision, i64::MAX);
+    }
+
+    #[test]
+    fn comment_revision_rejects_invalid_or_exhausted_predecessors() {
+        assert_eq!(next_comment_revision(1).expect("next revision"), 2);
+        assert!(next_comment_revision(0).is_err());
+        assert!(next_comment_revision(-1).is_err());
+        assert!(next_comment_revision(i64::MAX).is_err());
     }
 
     #[tokio::test]

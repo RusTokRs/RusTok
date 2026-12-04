@@ -38,6 +38,7 @@ Deliberate public modules and exports:
 - `GetThreadDetailFilter`: query thread summary and comments.
 
 ### Domain Invariants
+- Comments owns a positive `comments.revision` BIGINT: creation starts at 1; body changes, moderation transitions and soft deletion advance it under the owner mutation lock. Identical body/status requests are no-ops. The revision is internal owner state and is not exposed as a caller-edit token.
 - Comment position allocation is strictly transactional: `comment::ActiveModelBehavior` serializes on the tenant thread row and allocates the next monotonic position.
 - Unique constraint on `(thread_id, position)` prevents gap/race duplications.
 - Thread identity uniqueness: `(tenant_id, target_type, target_id)` has persistent identity locks preventing duplicate threads.
@@ -46,7 +47,7 @@ Deliberate public modules and exports:
 - Non-moderators cannot set status directly to `Spam` or `Trash`.
 
 ### Events / Outbox Side Effects
-- Outbox events: comment created, comment updated, comment deleted, comment status changed.
+- Outbox events: comment created, comment updated, comment deleted, comment status changed. The published payloads remain unchanged and do not yet carry the owner revision. The [revision authority cutover](../../../DECISIONS/2026-12-04-comment-revision-authority.md) is in progress.
 - Inbound event handling: listens for `DomainEvent::TargetDeleted` and cleans up associated comment threads.
 - Durable idempotency receipts for `CommentsThreadPort` write operations.
 

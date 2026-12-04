@@ -51,6 +51,24 @@ framework-agnostic row view-model and renders it through the shared
 collapses moderation content to a plain-text node, does not own a direct HTML
 sink, and does not load the editor runtime for read-only moderation.
 
+## Comment revision authority
+
+See [the accepted decision](../../../../DECISIONS/2026-12-04-comment-revision-authority.md).
+The first implementation slice adds `comments.revision`, a positive BIGINT
+baseline initialized to 1 without discarding existing data. The owner
+allocates a checked successor on body change, status transition and soft
+deletion while holding the comment row lock. No-op body/status operations
+do not advance it. The storage and service regressions are authored, unrun.
+
+The next slice must define the new owner state event without mutating a
+published event schema, regenerate the canonical event contract digests
+using the repository Rust generator, and integrate the producer and consumer.
+The current connector environment cannot perform that generation. Blog
+frontier migration, cache invalidation, retention and reconciliation of
+existing counts are tracked in the
+[Blog plan](../../rustok-blog/docs/implementation-plan.md#comment-projection-causal-ordering).
+No wire contract or remote readiness promotion is made by the storage slice.
+
 ## Accepted consumer-capability cutover
 
 The static `blog -> comments` edge is removed without moving comment storage into Blog.

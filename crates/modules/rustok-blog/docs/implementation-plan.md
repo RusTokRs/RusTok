@@ -66,6 +66,13 @@ tenant/post/comment, uses a strict delivery insert so concurrent collisions roll
 back counter effects, and refuses negative or overflowing counter transitions.
 Regression tests are authored, not executed.
 
+The accepted [owner revision ADR](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
+now governs the cutover. The initial storage slice implements positive
+Comments-owned revisions on create, body change, moderation and soft deletion.
+The published event shape is unchanged: the canonical digest generator cannot
+run in the current GitHub connector environment. The consumer, retention and
+count reconciliation below remain pending.
+
 Required next cross-owner implementation:
 
 1. Establish a durable monotonic per-comment revision in Comments, allocated
