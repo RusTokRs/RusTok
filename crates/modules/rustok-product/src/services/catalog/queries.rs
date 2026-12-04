@@ -221,7 +221,12 @@ impl CatalogService {
             .load_product_tag_map(tenant_id, &products, locale, Some(fallback_locale), None)
             .await?;
         let media_summaries = self
-            .load_storefront_product_list_media(product_ids.as_slice(), locale, fallback_locale)
+            .load_storefront_product_list_media(
+                tenant_id,
+                product_ids.as_slice(),
+                locale,
+                fallback_locale,
+            )
             .await?;
         let variants = if product_ids.is_empty() {
             Vec::new()
@@ -575,16 +580,38 @@ pub(crate) fn product_title_search_condition(
     ))
 }
 
+fn storefront_primary_images_query(
+    tenant_id: Uuid,
+    product_ids: &[Uuid],
+) -> sea_orm::Select<entities::product_image::Entity> {
+    use sea_orm::sea_query::{Expr, Query};
+
+    // Start from the bounded page of parent products. Each parent contributes
+    // at most one image ID, using the existing (product_id, position) index.
+    let primary_ids = Query::select()
+        .expr(Expr::cust(
+            "(SELECT candidate.id FROM product_images AS candidate
+              WHERE candidate.product_id = products.id
+              ORDER BY candidate.position ASC, candidate.id ASC LIMIT 1)",
+        ))
+        .from(entities::product::Entity)
+        .and_where(Expr::col(entities::product::Column::TenantId).eq(tenant_id))
+        .and_where(Expr::col(entities::product::Column::Id).is_in(product_ids.iter().copied()))
+        .to_owned();
+    entities::product_image::Entity::find()
+        .filter(entities::product_image::Column::Id.in_subquery(primary_ids))
+}
+
 impl CatalogService {
     /// Loads the lowest-position image of every listed product together with
     /// its locale-resolved alt text.
     ///
     /// The storefront list contract owns this projection so catalog cards can
-    /// render real media instead of placeholders. One batched image query and
-    /// one batched translation query cover the whole page, so the page cost does
-    /// not grow with `per_page`.
+    /// render real media instead of placeholders. SQL returns at most one
+    /// image per displayed Product; a second query loads only their translations.
     async fn load_storefront_product_list_media(
         &self,
+        tenant_id: Uuid,
         product_ids: &[Uuid],
         locale: &str,
         fallback_locale: &str,
@@ -593,21 +620,10 @@ impl CatalogService {
             return Ok(HashMap::new());
         }
 
-        let images = entities::product_image::Entity::find()
-            .filter(entities::product_image::Column::ProductId.is_in(product_ids.to_vec()))
-            .order_by_asc(entities::product_image::Column::Position)
-            .order_by_asc(entities::product_image::Column::Id)
+        let images = storefront_primary_images_query(tenant_id, product_ids)
             .all(&self.db)
             .await?;
-
-        let mut primary_by_product = HashMap::<Uuid, entities::product_image::Model>::new();
-        for image in images {
-            primary_by_product.entry(image.product_id).or_insert(image);
-        }
-        let image_ids = primary_by_product
-            .values()
-            .map(|image| image.id)
-            .collect::<Vec<_>>();
+        let image_ids = images.iter().map(|image| image.id).collect::<Vec<_>>();
         let translations = if image_ids.is_empty() {
             Vec::new()
         } else {
@@ -629,21 +645,20 @@ impl CatalogService {
                 .push(translation);
         }
 
-        Ok(primary_by_product
+        Ok(images
             .into_iter()
-            .map(|(product_id, image)| {
+            .map(|image| {
                 let alt_text = translations_by_image
                     .get(&image.id)
-                    .map(|translations| {
+                    .and_then(|translations| {
                         projection::resolve_image_alt_text(
                             translations.as_slice(),
                             locale,
                             Some(fallback_locale),
                         )
-                    })
-                    .unwrap_or(None);
+                    });
                 (
-                    product_id,
+                    image.product_id,
                     StorefrontProductListImage {
                         media_id: image.media_id,
                         url: helpers::format_product_media_url(image.media_id),
@@ -708,5 +723,80 @@ mod catalog_page_offset_tests {
                 Err(CommerceError::Validation(_))
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod storefront_primary_image_tests {
+    use super::*;
+    use sea_orm::{Database, DbBackend, Statement};
+
+    #[tokio::test]
+    async fn selects_only_the_first_image_of_each_requested_tenant_product() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE products (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE product_images (
+                 id BLOB PRIMARY KEY, product_id BLOB NOT NULL,
+                 media_id BLOB NOT NULL, position INTEGER NOT NULL
+             );",
+        )
+        .await
+        .unwrap();
+
+        let tenant_id = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let imageless = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let off_page = Uuid::new_v4();
+        for (id, owner) in [
+            (first, tenant_id),
+            (second, tenant_id),
+            (imageless, tenant_id),
+            (foreign, Uuid::new_v4()),
+            (off_page, tenant_id),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO products (id, tenant_id) VALUES (?, ?)",
+                [id.into(), owner.into()],
+            ))
+            .await
+            .unwrap();
+        }
+
+        let first_image = Uuid::from_u128(1);
+        let second_image = Uuid::from_u128(2);
+        for (id, product_id, position) in [
+            (Uuid::from_u128(3), first, 4),
+            (Uuid::from_u128(4), first, 1),
+            (first_image, first, 1),
+            (second_image, second, 0),
+            (Uuid::from_u128(5), foreign, 0),
+            (Uuid::from_u128(6), off_page, 0),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO product_images (id, product_id, media_id, position) VALUES (?, ?, ?, ?)",
+                [id.into(), product_id.into(), Uuid::new_v4().into(), position.into()],
+            ))
+            .await
+            .unwrap();
+        }
+
+        let images = storefront_primary_images_query(tenant_id, &[first, second, imageless, foreign])
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(images.len(), 2);
+        let actual = images
+            .into_iter()
+            .map(|image| (image.product_id, image.id))
+            .collect::<HashMap<_, _>>();
+        assert_eq!(
+            actual,
+            HashMap::from([(first, first_image), (second, second_image)])
+        );
     }
 }

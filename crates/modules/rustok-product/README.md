@@ -386,6 +386,9 @@ tenant/locale data before retrying a refused migration.
   page/per-page input as one Product query contract across native and GraphQL
   transports. All SQL-backed catalog lists reject offsets outside the signed
   64-bit database range before querying; deep representable pages are not clamped.
+- Storefront catalog cards read at most one image per listed Product directly
+  from SQL, then load alt-text translations only for those images. The image
+  with the lowest position wins; equal positions use image ID as a tie breaker.
 
 ## Interactions
 
