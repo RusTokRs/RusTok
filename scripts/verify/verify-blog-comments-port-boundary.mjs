@@ -472,7 +472,7 @@ for (const marker of [
 
 for (const marker of [
   'storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending',
-  'degraded-read decision is fail-closed',
+  'degraded public-snapshot policy is fail-closed',
   'cachedSnapshot=false',
   'both storefront transports suppress cached items',
   'projection_revision',
