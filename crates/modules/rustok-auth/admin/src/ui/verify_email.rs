@@ -26,9 +26,18 @@ where
     let navigate = use_navigate();
     let query = use_query_map();
     let initial_user = auth.user().get_untracked();
-    let initial_tenant = use_tenant().get().unwrap_or_default();
-    let initial_email = initial_user.map(|user| user.email).unwrap_or_default();
-    let initial_token = query.get_untracked().get("token").unwrap_or_default();
+    let tenant_from_context = use_tenant().get().unwrap_or_default();
+    let query_values = query.get_untracked();
+    let initial_tenant = query_values
+        .get("tenant")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(tenant_from_context);
+    let initial_email = query_values
+        .get("email")
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| initial_user.map(|user| user.email))
+        .unwrap_or_default();
+    let initial_token = query_values.get("token").unwrap_or_default();
 
     let (tenant, set_tenant) = signal(initial_tenant);
     let (email, set_email) = signal(initial_email);
