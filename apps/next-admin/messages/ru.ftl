@@ -1166,6 +1166,11 @@ blog-table-restore = Вернуть в черновики
 blog-table-archive = Архивировать
 blog-table-pin = Закрепить
 blog-table-unpin = Открепить
+blog-dashboard-posts = Статьи блога
+blog-dashboard-loadingCounters = Загрузка статистики…
+blog-dashboard-unavailable = Недоступно — проверьте вход в систему
+blog-dashboard-publishedDraftCounts = Опубликовано: { $published } · черновики: { $draft }
+
 blog-preview-title = Ссылка предпросмотра
 blog-table-sortField = Сортировать по
 blog-table-sortOrder = Порядок сортировки
