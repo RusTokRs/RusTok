@@ -938,8 +938,12 @@ OAuth code issuance, standalone consent grants and token issuance/rotation/recov
 also reserve the active tenant before app and subject locks, retaining that fence
 through commit. Both standalone consent entrypoints use the same strict grant
 path. Protective replay revocation can still invalidate an inactive tenant's
-credentials. Browser confirmation issuance and verification use the same clock; the
-verified MAC expiry is retained as an exclusive deadline through locked
+credentials. Browser confirmation binds the original account recovery revision
+as well as the direct session. Account credential changes require a fresh
+confirmation even when the same session is preserved, and code issuance checks
+the admitted revision under the user lock. Open confirmation forms issued
+before this binding was added must be reopened. Issuance and verification use
+the same clock; the verified MAC expiry remains an exclusive deadline through locked
 session/consent checks and code persistence. New consent uses the sampled
 admission time. The code's own expiry is checked before commit and after its
 acknowledgement; no code is published if the gate closes after commit (the

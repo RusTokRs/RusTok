@@ -105,6 +105,7 @@ fn consent_csrf_mac(
     tenant_id: Uuid,
     user_id: Uuid,
     session_id: Uuid,
+    recovery_revision: i64,
     client_id: &str,
     redirect_uri: &str,
     scope: Option<&str>,
@@ -114,10 +115,11 @@ fn consent_csrf_mac(
     expires_at: i64,
 ) -> Option<String> {
     let mut payload = Vec::new();
-    payload.extend_from_slice(b"rustok:oauth:consent-csrf");
+    payload.extend_from_slice(b"rustok:oauth:consent-csrf:v2");
     append_csrf_mac_field(&mut payload, &tenant_id.to_string());
     append_csrf_mac_field(&mut payload, &user_id.to_string());
     append_csrf_mac_field(&mut payload, &session_id.to_string());
+    payload.extend_from_slice(&recovery_revision.to_be_bytes());
     append_csrf_mac_field(&mut payload, client_id);
     append_csrf_mac_field(&mut payload, redirect_uri);
     append_optional_csrf_mac_field(&mut payload, scope);
@@ -153,6 +155,7 @@ fn issue_consent_csrf(
     tenant_id: Uuid,
     user_id: Uuid,
     session_id: Uuid,
+    recovery_revision: i64,
     client_id: &str,
     redirect_uri: &str,
     scope: Option<&str>,
@@ -160,7 +163,7 @@ fn issue_consent_csrf(
     state: Option<&str>,
     code_challenge: &str,
 ) -> Option<String> {
-    if tenant_id.is_nil() || user_id.is_nil() || session_id.is_nil() {
+    if tenant_id.is_nil() || user_id.is_nil() || session_id.is_nil() || recovery_revision < 0 {
         return None;
     }
     let expires_at = config
@@ -173,6 +176,7 @@ fn issue_consent_csrf(
         tenant_id,
         user_id,
         session_id,
+        recovery_revision,
         client_id,
         redirect_uri,
         scope,
@@ -193,6 +197,7 @@ fn verify_consent_csrf(
     tenant_id: Uuid,
     user_id: Uuid,
     session_id: Uuid,
+    recovery_revision: i64,
     client_id: &str,
     redirect_uri: &str,
     scope: Option<&str>,
@@ -226,6 +231,7 @@ fn verify_consent_csrf(
     if tenant_id.is_nil()
         || user_id.is_nil()
         || session_id.is_nil()
+        || recovery_revision < 0
         || expires_at <= now
         || expires_at > now.saturating_add(CONSENT_CSRF_TTL_SECS)
     {
@@ -236,6 +242,7 @@ fn verify_consent_csrf(
         tenant_id,
         user_id,
         session_id,
+        recovery_revision,
         client_id,
         redirect_uri,
         scope,
@@ -743,6 +750,7 @@ pub(crate) async fn authorize_browser_handler(
         tenant_ctx.id,
         current_user.user.id,
         current_user.session_id,
+        current_user.user.recovery_revision,
         &req.client_id,
         &req.redirect_uri,
         req.scope.as_deref(),
@@ -842,6 +850,7 @@ pub(crate) async fn consent_handler(
             tenant_ctx.id,
             current_user.user.id,
             current_user.session_id,
+            current_user.user.recovery_revision,
             &req.client_id,
             &req.redirect_uri,
             req.scope.as_deref(),
@@ -1162,6 +1171,7 @@ async fn issue_authorization_code(
             user_id: current_user.user.id,
             session_id: current_user.session_id,
             access_expires_at: current_user.access_token_expires_at,
+            recovery_revision: current_user.user.recovery_revision,
             require_email_verification: ctx.runtime_ctx().settings().features.email_verification,
             confirmation_deadline,
         },
@@ -1762,21 +1772,24 @@ mod tests {
         let tenant = Uuid::new_v4();
         let user = Uuid::new_v4();
         let session = Uuid::new_v4();
+        let revision = 17;
         let client = Uuid::new_v4().to_string();
         let redirect = "https://example.com/callback";
         let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
         let allowed = vec!["profile".to_string(), "catalog:read".to_string()];
         let displayed = validate_authorization_scopes(None, &allowed).unwrap();
         let token = issue_consent_csrf(
-            &config, tenant, user, session, &client, redirect, None, &displayed, None, challenge,
+            &config, tenant, user, session, revision, &client, redirect, None, &displayed, None,
+            challenge,
         )
         .unwrap();
-        let verify = |effective: &[String]| {
+        let verify = |effective: &[String], revision| {
             verify_consent_csrf(
                 &config,
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 None,
@@ -1787,13 +1800,18 @@ mod tests {
             )
             .is_some()
         };
-        assert!(verify(&displayed));
+        assert!(verify(&displayed, revision));
+        assert!(
+            !verify(&displayed, revision + 1),
+            "a preserved session cannot carry confirmation across account recovery revisions"
+        );
         let (expiry, tag) = token.split_once('.').unwrap();
         let verified_deadline = verify_consent_csrf(
             &config,
             tenant,
             user,
             session,
+            revision,
             &client,
             redirect,
             None,
@@ -1818,6 +1836,7 @@ mod tests {
                     tenant,
                     user,
                     session,
+                    revision,
                     &client,
                     redirect,
                     None,
@@ -1836,7 +1855,7 @@ mod tests {
         ] {
             assert!(
                 issue_consent_csrf(
-                    &config, t, u, s, &client, redirect, None, &displayed, None, challenge,
+                    &config, t, u, s, revision, &client, redirect, None, &displayed, None, challenge,
                 )
                 .is_none()
             );
@@ -1846,6 +1865,7 @@ mod tests {
                     t,
                     u,
                     s,
+                    revision,
                     &client,
                     redirect,
                     None,
@@ -1875,6 +1895,7 @@ mod tests {
                 tenant,
                 user,
                 Uuid::new_v4(),
+                revision,
                 &client,
                 redirect,
                 None,
@@ -1890,7 +1911,7 @@ mod tests {
         let future_token = format!(
             "{future}.{}",
             consent_csrf_mac(
-                &config, tenant, user, session, &client, redirect, None, &displayed, None,
+                &config, tenant, user, session, revision, &client, redirect, None, &displayed, None,
                 challenge, future,
             )
             .unwrap()
@@ -1901,6 +1922,7 @@ mod tests {
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 None,
@@ -1919,11 +1941,11 @@ mod tests {
             "catalog:write".to_string(),
         ];
         let expanded = validate_authorization_scopes(None, &expanded).unwrap();
-        assert!(!verify(&expanded), "new scopes require a new confirmation");
+        assert!(!verify(&expanded, revision), "new scopes require a new confirmation");
 
         let narrowed = validate_authorization_scopes(None, &allowed[..1]).unwrap();
         assert!(
-            !verify(&narrowed),
+            !verify(&narrowed, revision),
             "a changed scope set requires a new confirmation"
         );
 
@@ -1933,7 +1955,7 @@ mod tests {
             "profile".to_string(),
         ];
         assert!(
-            verify(&reordered),
+            verify(&reordered, revision),
             "equivalent scope sets have the same binding"
         );
 
@@ -1945,6 +1967,7 @@ mod tests {
             tenant,
             user,
             session,
+            revision,
             &client,
             redirect,
             Some("profile"),
@@ -1960,6 +1983,7 @@ mod tests {
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 Some("profile"),
@@ -1976,6 +2000,7 @@ mod tests {
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 None,
