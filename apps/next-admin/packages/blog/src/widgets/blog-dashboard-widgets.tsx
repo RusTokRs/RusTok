@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
 import { StatCard } from '@/widgets/stats-card';
 import { IconDatabase } from '@tabler/icons-react';
 import type { AdminRenderContext } from '@/modules/types';
@@ -14,12 +15,17 @@ export function BlogMetricsWidget({
 }) {
   const [stats, setStats] = React.useState<BlogStats | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const t = useTranslations('blog');
 
   const expectedSessionId = context.expectedSessionId;
   const tenantSlug = context.tenantSlug;
   const tenantId = context.tenantId;
 
   React.useEffect(() => {
+    // Never keep another tenant/session's metrics visible while the next
+    // owner-scoped request is pending or its context is incomplete.
+    setStats(null);
+    setFailed(false);
     if (!expectedSessionId || !tenantSlug || !tenantId) {
       setFailed(true);
       return;
@@ -46,14 +52,17 @@ export function BlogMetricsWidget({
       ? '—'
       : '…';
   const helper = stats
-    ? `published ${stats.published.toLocaleString()} · draft ${stats.draft.toLocaleString()}`
+    ? t('dashboard.publishedDraftCounts', {
+        published: stats.published.toLocaleString(),
+        draft: stats.draft.toLocaleString()
+      })
     : failed
-      ? 'unavailable — check sign-in'
-      : 'loading counters';
+      ? t('dashboard.unavailable')
+      : t('dashboard.loadingCounters');
 
   return (
     <StatCard
-      title='Blog posts'
+      title={t('dashboard.posts')}
       value={value}
       helper={helper}
       icon={<IconDatabase className='size-5' />}
