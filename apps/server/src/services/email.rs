@@ -116,7 +116,12 @@ pub fn email_verification_url(
 ) -> Result<String> {
     let mut url = url::Url::parse(&ctx.settings().email.reset_base_url)
         .map_err(|error| Error::Message(format!("Invalid email verification URL: {error}")))?;
-    url.set_path("/verify-email");
+    let reset_path = url.path().trim_end_matches('/');
+    let base_path = reset_path
+        .rsplit_once('/')
+        .map(|(prefix, _)| prefix)
+        .unwrap_or_default();
+    url.set_path(&format!("{base_path}/verify-email"));
     url.set_query(None);
     url.set_fragment(None);
     url.query_pairs_mut()
@@ -1181,6 +1186,8 @@ mod tests {
         let rendered = render_email_verification("en", "verify-token-123", "https://admin.example.test/verify-email?token=verify-token-123&tenant=demo").unwrap();
         assert!(rendered.html.contains("verify-token-123"));
         assert!(rendered.text.contains("verify-token-123"));
+        assert!(rendered.html.contains("https://admin.example.test/verify-email?token=verify-token-123&amp;tenant=demo"));
+        assert!(rendered.text.contains("https://admin.example.test/verify-email?token=verify-token-123&tenant=demo"));
         assert!(!rendered.subject.is_empty());
     }
 
