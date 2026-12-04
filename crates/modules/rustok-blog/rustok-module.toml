@@ -83,7 +83,7 @@ provider_contracts = ["comments.thread.v1"]
 context = "rustok_api::ports::PortContext"
 error = "rustok_api::ports::PortError"
 fallback_profiles = []
-degraded_modes = ["hide_comment_form", "show_cached_thread_snapshot"]
+degraded_modes = ["hide_comment_form", "suppress_cached_thread_items"]
 
 [fba.builder_consumer]
 provider_module = "page-builder"
