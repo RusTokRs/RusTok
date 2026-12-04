@@ -5,7 +5,7 @@
 use axum::{
     Json,
     body::Bytes,
-    extract::{ConnectInfo, Extension, Form, FromRequest, Query, Request, State},
+    extract::{ConnectInfo, Extension, FromRequest, RawQuery, Request, State},
     http::{
         HeaderMap, StatusCode,
         header::{
@@ -514,7 +514,7 @@ impl<'de> serde::Deserialize<'de> for UniqueOAuthParameters {
     }
 }
 
-fn decode_oauth_form_body(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+fn decode_oauth_form_parameters(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
     let mut fields = serde_json::Map::new();
     for parameter in bytes.split(|byte| *byte == b'&').filter(|part| !part.is_empty()) {
         let mut pair = parameter.splitn(2, |byte| *byte == b'=');
@@ -527,35 +527,66 @@ fn decode_oauth_form_body(bytes: &[u8]) -> Option<serde_json::Map<String, serde_
     Some(fields)
 }
 
-async fn parse_oauth_client_request<T: serde::de::DeserializeOwned>(
+enum OAuthBodyFormat {
+    FormOrJson,
+    Form,
+    Json,
+}
+
+async fn read_oauth_body(
     request: Request,
-) -> Result<T, TokenErrorResponse> {
-    let invalid_request = || oauth_invalid_request_error("Invalid OAuth client request body");
-    let headers = request.headers().clone();
-    let mut content_types = headers.get_all(CONTENT_TYPE).iter();
+    format: OAuthBodyFormat,
+) -> Result<serde_json::Map<String, serde_json::Value>, TokenErrorResponse> {
+    let invalid = || oauth_invalid_request_error("Invalid OAuth request body");
+    let mut content_types = request.headers().get_all(CONTENT_TYPE).iter();
     let content_type = content_types
         .next()
         .and_then(|value| value.to_str().ok())
-        .ok_or_else(invalid_request)?;
+        .ok_or_else(invalid)?;
     if content_types.next().is_some() || content_type.contains(',') {
-        return Err(invalid_request());
+        return Err(invalid());
     }
-
-    let mut fields = if is_form_encoded_content_type(content_type) {
-        let bytes = Bytes::from_request(request, &())
-            .await
-            .map_err(|_| invalid_request())?;
-        decode_oauth_form_body(&bytes).ok_or_else(invalid_request)?
-    } else {
-        let Json(UniqueOAuthParameters(fields)) =
-            Json::<UniqueOAuthParameters>::from_request(request, &())
+    match (format, is_form_encoded_content_type(content_type)) {
+        (OAuthBodyFormat::Form | OAuthBodyFormat::FormOrJson, true) => {
+            let bytes = Bytes::from_request(request, &())
                 .await
-                .map_err(|_| invalid_request())?;
-        fields
-    };
+                .map_err(|_| invalid())?;
+            decode_oauth_form_parameters(&bytes).ok_or_else(invalid)
+        }
+        (OAuthBodyFormat::Json | OAuthBodyFormat::FormOrJson, false) => {
+            let Json(UniqueOAuthParameters(fields)) =
+                Json::<UniqueOAuthParameters>::from_request(request, &())
+                    .await
+                    .map_err(|_| invalid())?;
+            Ok(fields)
+        }
+        _ => Err(invalid()),
+    }
+}
 
+fn deserialize_oauth_parameters<T: serde::de::DeserializeOwned>(
+    fields: serde_json::Map<String, serde_json::Value>,
+) -> Result<T, TokenErrorResponse> {
+    serde_json::from_value(serde_json::Value::Object(fields))
+        .map_err(|_| oauth_invalid_request_error("Invalid OAuth request parameters"))
+}
+
+fn parse_browser_authorization_query(
+    raw_query: Option<&str>,
+) -> Result<BrowserAuthorizeRequest, TokenErrorResponse> {
+    let fields = raw_query
+        .and_then(|query| decode_oauth_form_parameters(query.as_bytes()))
+        .ok_or_else(|| oauth_invalid_request_error("Invalid OAuth authorization query"))?;
+    deserialize_oauth_parameters(fields)
+}
+
+async fn parse_oauth_client_request<T: serde::de::DeserializeOwned>(
+    request: Request,
+) -> Result<T, TokenErrorResponse> {
+    let headers = request.headers().clone();
+    let mut fields = read_oauth_body(request, OAuthBodyFormat::FormOrJson).await?;
     apply_basic_client_credentials(&headers, &mut fields)?;
-    serde_json::from_value(serde_json::Value::Object(fields)).map_err(|_| invalid_request())
+    deserialize_oauth_parameters(fields)
 }
 
 fn is_form_encoded_content_type(value: &str) -> bool {
@@ -584,9 +615,16 @@ pub(crate) async fn authorize_handler(
     State(ctx): State<ServerAuthRuntime>,
     tenant_ctx: TenantContext,
     current_user: CurrentUser,
-    Json(req): Json<AuthorizeRequest>,
+    request: Request,
 ) -> axum::response::Response {
     tracing::debug!("oauth::authorize_handler entry");
+    let req = match read_oauth_body(request, OAuthBodyFormat::Json)
+        .await
+        .and_then(deserialize_oauth_parameters)
+    {
+        Ok(req) => req,
+        Err(error) => return oauth_error_response(error),
+    };
     match authorize_handler_inner(ctx, tenant_ctx, current_user, req).await {
         Ok(response) => response.into_response(),
         Err(error) => oauth_error_response(error),
@@ -690,13 +728,17 @@ pub(crate) async fn authorize_browser_handler(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     tenant_ctx: TenantContext,
     headers: HeaderMap,
-    Query(req): Query<BrowserAuthorizeRequest>,
+    RawQuery(raw_query): RawQuery,
     csp_nonce: Option<Extension<CspNonce>>,
 ) -> axum::response::Response {
     let csp_nonce = csp_nonce
         .map(|Extension(nonce)| nonce.as_str().to_owned())
         .unwrap_or_default();
     tracing::debug!("oauth::authorize_browser_handler entry");
+    let req = match parse_browser_authorization_query(raw_query.as_deref()) {
+        Ok(req) => req,
+        Err(error) => return oauth_error_response(error),
+    };
     let runtime_ctx = ctx.runtime_ctx();
     let validated = match validate_authorize_request(
         runtime_ctx,
@@ -854,14 +896,21 @@ pub(crate) async fn consent_handler(
     State(ctx): State<ServerAuthRuntime>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     tenant_ctx: TenantContext,
-    headers: HeaderMap,
     csp_nonce: Option<Extension<CspNonce>>,
-    Form(req): Form<ConsentRequest>,
+    request: Request,
 ) -> axum::response::Response {
     let csp_nonce = csp_nonce
         .map(|Extension(nonce)| nonce.as_str().to_owned())
         .unwrap_or_default();
     tracing::debug!("oauth::consent_handler entry");
+    let headers = request.headers().clone();
+    let req: ConsentRequest = match read_oauth_body(request, OAuthBodyFormat::Form)
+        .await
+        .and_then(deserialize_oauth_parameters)
+    {
+        Ok(req) => req,
+        Err(error) => return oauth_error_response(error),
+    };
     let runtime_ctx = ctx.runtime_ctx();
     let validated = match validate_authorize_request(
         runtime_ctx,
@@ -2807,6 +2856,68 @@ mod tests {
                 "invalid_request",
             );
         }
+    }
+
+    #[tokio::test]
+    async fn authorization_and_consent_share_strict_parameter_decoding() {
+        use axum::body::Body;
+
+        let shared = "client_id=fixture&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&code_challenge=fixture&state=a%2Bb";
+        let query = format!("response_type=code&{shared}");
+        let authorization = parse_browser_authorization_query(Some(&query)).unwrap();
+        assert_eq!(authorization.state.as_deref(), Some("a+b"));
+        for invalid_tail in [
+            "st%61te=second",
+            "extension=%FF",
+            "extension=%",
+            "flag=one&flag=two",
+        ] {
+            let invalid_query = format!("{query}&{invalid_tail}");
+            let error = parse_browser_authorization_query(Some(&invalid_query)).unwrap_err();
+            assert_eq!(error.error, "invalid_request");
+        }
+
+        let form = "application/x-www-form-urlencoded";
+        let consent_body = format!("action=approve&{shared}");
+        let request = |content_type: &str, body: String| {
+            Request::builder()
+                .method("POST")
+                .header(CONTENT_TYPE, content_type)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let fields = read_oauth_body(request(form, consent_body.clone()), OAuthBodyFormat::Form)
+            .await
+            .unwrap();
+        let consent: ConsentRequest = deserialize_oauth_parameters(fields).unwrap();
+        assert_eq!(authorization.redirect_uri, consent.redirect_uri);
+        assert_eq!(authorization.state, consent.state);
+        assert!(authorization.scope.is_none());
+        assert!(consent.scope.is_none());
+
+        let mut duplicate_type = request(form, consent_body.clone());
+        duplicate_type
+            .headers_mut()
+            .append(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        for request in [
+            request(form, format!("{consent_body}&ac%74ion=approve")),
+            request(form, format!("{consent_body}&extension=%FF")),
+            request("application/json", "{}".to_string()),
+            duplicate_type,
+        ] {
+            let error = read_oauth_body(request, OAuthBodyFormat::Form)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error, "invalid_request");
+        }
+        let json = request(
+            "application/json",
+            r#"{"response_type":"code","response_type":"code"}"#.to_string(),
+        );
+        let error = read_oauth_body(json, OAuthBodyFormat::Json)
+            .await
+            .unwrap_err();
+        assert_eq!(error.error, "invalid_request");
     }
 
     #[tokio::test]

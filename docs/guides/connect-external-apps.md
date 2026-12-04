@@ -77,6 +77,11 @@ This prints a one-time `client_secret`.
 
 ## 4. Browser Authorization Flow
 
+The authorization query and consent form require UTF-8 with valid percent
+encoding and a single value for each parameter. The JSON authorization
+endpoint requires an object with unique top-level keys. Malformed or
+duplicate values are rejected before looking up the application.
+
 With an HTTPS issuer, discovery advertises
 `authorization_response_iss_parameter_supported`. The browser callback includes
 `iss` on success and denial. Compare its decoded value exactly with the
