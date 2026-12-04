@@ -9,7 +9,10 @@ use crate::models::oauth_consents::{
 };
 use crate::models::oauth_tokens::{self, Entity as OAuthTokens};
 use crate::models::{tenants, users};
-use crate::services::oauth_token_service::{AUTHORIZATION_CODE_GRANT, OAuthRevocationAuthority};
+use crate::services::oauth_token_service::{
+    AUTHORIZATION_CODE_GRANT, CLIENT_CREDENTIALS_GRANT, OAuthRevocationAuthority,
+    revoke_oauth_token_scope_in_tx,
+};
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
@@ -607,7 +610,8 @@ impl OAuthAppService {
             .map_err(|_| Error::InternalServerError)
     }
 
-    /// Rotate client_secret — generates a new secret, returns plaintext once
+    /// Rotate the secret and retire tokens issued under the previous client
+    /// authentication. The committed replacement is returned as plaintext once.
     pub async fn rotate_secret(
         db: &DatabaseConnection,
         tenant_id: Uuid,
@@ -627,7 +631,13 @@ impl OAuthAppService {
         }
 
         let prepared = Self::prepare_secret(&app).await?;
-        let tx = db.begin().await?;
+        rustok_auth::application_clock::admit_now(db).await?;
+        let tx = if db.get_database_backend() == DbBackend::Postgres {
+            db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+                .await?
+        } else {
+            db.begin().await?
+        };
         let locked = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
             .await?
             .ok_or(Error::NotFound)?;
@@ -668,7 +678,7 @@ impl OAuthAppService {
                 "This OAuth app does not support client secret rotation".to_string(),
             ));
         }
-        let updated_at = Utc::now();
+        let updated_at = rustok_auth::application_clock::verified_now(tx).await?;
         if !replace_oauth_secret_if_current(
             tx,
             app.tenant_id,
@@ -683,10 +693,36 @@ impl OAuthAppService {
                 "OAuth client secret changed during rotation; retry the operation".to_string(),
             ));
         }
+        let token_scope = sea_orm::Condition::all()
+            .add(oauth_tokens::Column::TenantId.eq(app.tenant_id))
+            .add(oauth_tokens::Column::AppId.eq(app.id));
+        let token_scope = if app.app_type == "first_party" {
+            // The browser PKCE half of this hybrid registration does not
+            // use the confidential SSR secret. Leave its delegation intact.
+            token_scope.add(oauth_tokens::Column::GrantType.eq(CLIENT_CREDENTIALS_GRANT))
+        } else {
+            token_scope
+        };
+        revoke_oauth_token_scope_in_tx(tx, token_scope, updated_at).await?;
+
         app.client_secret_hash = Some(prepared.secret_hash);
-        app.updated_at = updated_at.into();
+        app.updated_at = super::auth_lifecycle::recovery_persisted_timestamp(tx, updated_at)
+            .map_err(|_| Error::InternalServerError)?;
+        let stored = OAuthApps::find_by_id(app.id)
+            .filter(oauth_apps::Column::TenantId.eq(app.tenant_id))
+            .one(tx)
+            .await?
+            .ok_or(Error::InternalServerError)?;
+        if stored != app {
+            tracing::error!(
+                app_id = %app.id,
+                tenant_id = %app.tenant_id,
+                "OAuth client secret rotation did not persist its expected successor"
+            );
+            return Err(Error::InternalServerError);
+        }
         Ok(RotateSecretResult {
-            app,
+            app: stored,
             client_secret: prepared.client_secret,
         })
     }
@@ -2764,8 +2800,11 @@ mod tests {
                             .into_iter()
                             .filter(|migration| {
                                 migration.name().contains("_oauth_")
-                                    || migration.name()
-                                        == "m20260713_000001_create_auth_invite_consumptions"
+                                    || matches!(
+                                        migration.name(),
+                                        "m20260713_000001_create_auth_invite_consumptions"
+                                            | "m20261126_000062_create_auth_application_clock"
+                                    )
                             }),
                     )
                     .map(|migration| migration.name().to_owned())
@@ -5458,6 +5497,47 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn secret_rotation_rolls_back_when_the_replacement_does_not_persist() {
+        let (db, tenant) = test_db_with_tenant().await;
+        assert_eq!(db.get_database_backend(), DbBackend::Sqlite);
+        let app = insert_revocation_app(&db, tenant.id, "rotation-postcondition").await;
+        let token = insert_revocation_token(&db, &app, "rotation-postcondition-token", None).await;
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_rotated_secret AFTER UPDATE OF client_secret_hash ON oauth_apps
+             WHEN NEW.client_secret_hash IS NOT NULL
+             BEGIN UPDATE oauth_apps SET client_secret_hash = NULL WHERE id = NEW.id; END;",
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            OAuthAppService::rotate_secret(&db, tenant.id, app.id).await,
+            Err(Error::InternalServerError)
+        ));
+        let stored = OAuthApps::find_by_id(app.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.client_secret_hash, app.client_secret_hash);
+        let token = OAuthTokens::find_by_id(token.id).one(&db).await.unwrap().unwrap();
+        assert!(token.revoked_at.is_none());
+
+        db.execute_unprepared("DROP TRIGGER rewrite_rotated_secret")
+            .await
+            .unwrap();
+        let rotated = OAuthAppService::rotate_secret(&db, tenant.id, app.id)
+            .await
+            .expect("rotation after removing the failed postcondition");
+        assert!(
+            OAuthAppService::verify_client_secret(
+                &rotated.client_secret,
+                rotated.app.client_secret_hash.as_deref().unwrap(),
+            )
+            .unwrap()
+        );
+        let token = OAuthTokens::find_by_id(token.id).one(&db).await.unwrap().unwrap();
+        assert!(token.revoked_at.is_some());
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn manifest_managed_apps_are_read_only_but_secret_rotation_still_works() {
         let (db, tenant) = test_db_with_tenant().await;
         let secret = generate_client_secret().expect("generate client secret");
@@ -5533,9 +5613,61 @@ mod tests {
             .expect("managed app remains present");
         assert_eq!(unchanged.client_secret_hash, managed.client_secret_hash);
 
+        let user = users::ActiveModel::new(
+            tenant.id,
+            "rotation-delegation@example.test",
+            "unused-password-hash",
+        )
+        .insert(&db)
+        .await
+        .expect("insert delegated subject");
+        let service_token = Uuid::new_v4();
+        let pkce_token = Uuid::new_v4();
+        let issued_at = Utc::now();
+        for (id, owner, grant, kind) in [
+            (
+                service_token,
+                None,
+                CLIENT_CREDENTIALS_GRANT,
+                oauth_tokens::TOKEN_KIND_ACCESS,
+            ),
+            (
+                pkce_token,
+                Some(user.id),
+                AUTHORIZATION_CODE_GRANT,
+                oauth_tokens::TOKEN_KIND_REFRESH,
+            ),
+        ] {
+            oauth_tokens::ActiveModel {
+                id: Set(id),
+                app_id: Set(managed.id),
+                user_id: Set(owner),
+                tenant_id: Set(tenant.id),
+                token_hash: Set(id.to_string()),
+                family_id: Set(id),
+                authorization_code_id: Set(None),
+                grant_type: Set(grant.to_string()),
+                token_kind: Set(kind.to_string()),
+                consent_granted_at: Set(None),
+                scopes: Set(serde_json::json!(["admin:*"])),
+                expires_at: Set((issued_at + chrono::Duration::minutes(15)).into()),
+                revoked_at: Set(None),
+                last_used_at: Set(None),
+                created_at: Set(issued_at.into()),
+                updated_at: Set(issued_at.into()),
+            }
+            .insert(&db)
+            .await
+            .expect("register fixture credential");
+        }
+
         let rotated = OAuthAppService::rotate_secret(&db, tenant.id, managed.id)
             .await
             .expect("managed app secret rotation");
+        for (id, should_revoke) in [(service_token, true), (pkce_token, false)] {
+            let token = OAuthTokens::find_by_id(id).one(&db).await.unwrap().unwrap();
+            assert_eq!(token.revoked_at.is_some(), should_revoke);
+        }
         let rotated_hash = rotated
             .app
             .client_secret_hash

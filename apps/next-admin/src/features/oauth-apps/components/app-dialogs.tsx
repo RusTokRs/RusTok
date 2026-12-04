@@ -628,7 +628,8 @@ export function RotateSecretDialog({
           <DialogDescription>
             Rotate the client secret for{' '}
             <span className='font-semibold'>{app.name}</span>. The old secret
-            stops working immediately.
+            stops working immediately. Tokens for confidential access are
+            revoked. First-party browser sign-ins are not affected.
           </DialogDescription>
         </DialogHeader>
         {error ? <p className='text-destructive text-sm'>{error}</p> : null}

@@ -22,7 +22,7 @@ use crate::services::oauth_app::{OAuthAppService, lock_oauth_app_for_mutation};
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerAuthRuntime;
 
-const CLIENT_CREDENTIALS_GRANT: &str = "client_credentials";
+pub(super) const CLIENT_CREDENTIALS_GRANT: &str = "client_credentials";
 pub(super) const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
 const REFRESH_TOKEN_GRANT: &str = "refresh_token";
 const SERVICE_ACCESS_TOKEN_TTL_SECS: u64 = 60 * 60;

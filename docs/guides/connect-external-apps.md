@@ -35,7 +35,10 @@ Rules:
 - `embedded` apps are created automatically when the surface is embedded into the server.
 - standalone `first_party` admin/storefront apps are created automatically with `authorization_code` and `client_credentials`.
 - manual edits and revocation are blocked for manifest-managed apps in both admin UIs.
-- client secret rotation is allowed for standalone `first_party` apps.
+- client secret rotation is allowed for standalone `first_party` apps. It
+  revokes their service tokens but keeps public browser PKCE tokens.
+- rotating a service or third-party client secret revokes that app's existing
+  OAuth tokens. Reacquire them after installing the new secret.
 
 App reconciliation runs:
 

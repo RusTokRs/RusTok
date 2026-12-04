@@ -246,7 +246,14 @@ module-policy-filtered. For app create/update/rotate/revoke require both the
 original request and current settings authority; create/update and rotation
 also check the corresponding delegation ceiling. App/tenant-bound prepared
 secret material is hashed outside the SQL transaction; rotation preserves CAS.
-Response projection and final credential time checks occur before commit.
+Rotation retires previously issued token registrations in the same app-locked
+transaction. For a hybrid first-party client, this is limited to its service
+grant; its public PKCE delegation never depends on the SSR secret. For service
+and third-party clients, all existing token registrations are retired. This is
+not a consent or redirect-policy change, so codes and consent remain intact.
+The transaction verifies the exact retired scope and the persisted secret
+successor before returning a plaintext result. Response projection and final
+credential time checks occur before commit.
 
 Acquire tenant FK protection before UUID-ordered issuer and target OAuth app
 locks, then actor user and direct session or OAuth registration, then module

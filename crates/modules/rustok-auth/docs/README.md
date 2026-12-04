@@ -28,6 +28,12 @@ removes unused mobile hashes and prevents new ones. Stop old mobile registration
 writers before applying the migration; existing mobile PKCE credentials do not
 depend on those hashes.
 
+Secret rotation retires service tokens for first-party apps, but preserves
+their public PKCE tokens. Service and third-party app rotation retires all
+existing token registrations for that client; pending codes and consents are
+unchanged. Both the new secret hash and the exact token revocation scope must
+settle under the app lock, in one transaction, before returning plaintext.
+
 An effective account-status transition, including reactivation, revokes old
 direct sessions and delegated OAuth credentials. A user role replacement retires
 the user's delegated access/refresh tokens and pending authorization codes

@@ -559,7 +559,9 @@ pub fn RotateSecretDialog(
             <p class="text-sm text-slate-500">
                 "Rotate the secret for "<span class="font-semibold">{name}</span>"."
                 <br/>
-                "The old secret stops working immediately."
+                "The old secret stops working immediately. Tokens for confidential access are revoked."
+                <br/>
+                "First-party browser sign-ins are not affected."
             </p>
 
             <Show when=move || error.get().is_some()>
