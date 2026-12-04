@@ -86,7 +86,12 @@ export async function POST(request: Request): Promise<Response> {
     return json(403, { status: 'rejected', code: 'FORBIDDEN' });
   }
 
-  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+  const contentType = request.headers
+    .get('content-type')
+    ?.split(';', 1)[0]
+    ?.trim()
+    .toLowerCase();
+  if (contentType !== 'application/json') {
     return json(415, { status: 'rejected', code: 'UNSUPPORTED_MEDIA_TYPE' });
   }
 
@@ -109,12 +114,17 @@ export async function POST(request: Request): Promise<Response> {
 
   let upstream: Response;
   try {
+    const upstreamHeaders = new Headers({
+      'content-type': 'application/json',
+      'x-tenant-slug': action.tenantSlug
+    });
+    for (const name of ['x-rustok-effective-locale', 'accept-language']) {
+      const value = request.headers.get(name);
+      if (value) upstreamHeaders.set(name, value);
+    }
     upstream = await fetch(RUSTOK_API_BASE_URL + action.path, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-tenant-slug': action.tenantSlug
-      },
+      headers: upstreamHeaders,
       body: JSON.stringify(action.payload),
       cache: 'no-store',
       redirect: 'error',
