@@ -39,8 +39,8 @@ const TARGET_TYPE_BLOG_POST: &str = "blog_post";
 const PUBLIC_COMMENTS_PORT_ACTOR: &str = "rustok-blog.public-comments";
 
 /// Default budget for a single Comments-port call when no tenant override is
-/// configured. The public read path degrades to a cached snapshot on this
-/// budget, so it must be generous enough for ordinary provider latency.
+/// configured. Public reads fail closed to an explicit unavailable/timeout state
+/// with empty items when this budget is exceeded; no cached comment body is served.
 const DEFAULT_COMMENTS_PORT_TIMEOUT_MS: u64 = 2000;
 /// Bounded upper limit for a tenant-configured Comments-port timeout.
 const MAX_COMMENTS_PORT_TIMEOUT_MS: u64 = 60_000;
@@ -109,10 +109,10 @@ impl CommentService {
 
     /// Resolves the Comments-port call budget from the tenant's Blog settings.
     ///
-    /// The public read path degrades to a cached snapshot when this budget is
-    /// exceeded, so it is configurable per tenant. A missing or invalid value
-    /// falls back to the module default rather than failing the operation: the
-    /// timeout is a performance knob, not a correctness gate.
+    /// The public read path returns an explicit unavailable/timeout state with
+    /// empty items when this budget is exceeded; cached comment bodies are never
+    /// served. The budget is configurable per tenant. A missing or invalid value
+    /// falls back to the module default: it is a performance knob, not a correctness gate.
     async fn comments_port_timeout(&self, tenant_id: Uuid) -> std::time::Duration {
         let Some(reader) = self.settings_reader.as_ref() else {
             return std::time::Duration::from_millis(DEFAULT_COMMENTS_PORT_TIMEOUT_MS);
