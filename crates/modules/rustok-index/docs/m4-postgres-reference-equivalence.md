@@ -18,10 +18,9 @@ execution and admission remain explicit repository-owner actions.
 
 ## Fixture execution boundary
 
-The fixture runs only when `RUSTOK_INDEX_TEST_DATABASE_URL`, or the repository-wide
-`DATABASE_URL` fallback, contains a PostgreSQL URL. Without one it prints an explicit
-skip marker and succeeds without connecting to PostgreSQL. The retained capture rejects
-that skipped-success path.
+Cargo marks the fixture as ignored by default. The retained capture explicitly enables it
+and requires a PostgreSQL URL from `RUSTOK_INDEX_TEST_DATABASE_URL` or the `DATABASE_URL`
+fallback. Missing or invalid configuration fails the fixture.
 
 Each real fixture run:
 
@@ -158,7 +157,7 @@ Suggested commands:
 
 ```bash
 RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-index postgres_query_port_matches_reference_fixture -- --nocapture
+  cargo test -p rustok-index --lib postgres_query_port_matches_reference_fixture -- --include-ignored --nocapture
 
 INDEX_QUERY_EQUIVALENCE_ALLOW_CAPTURE=1 \
 RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... \

@@ -1,7 +1,8 @@
 [package]
 name = "rustok-e2e-rust"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "BUSL-1.1"
 publish = false
 
@@ -9,3 +10,6 @@ publish = false
 anyhow.workspace = true
 playwright-rs.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

@@ -12,6 +12,9 @@ description = "Operational install and seed command adapter for the RusToK insta
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true

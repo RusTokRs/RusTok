@@ -135,21 +135,27 @@ For failed Cargo checks or event digest comparisons, see the `Index CI diagnosti
 and the full job log. These checks do not replace retained deployment evidence or an authenticated
 browser run.
 
-Run locally with the repository toolchain and a disposable PostgreSQL database. Without a
-PostgreSQL URL the real-engine tests skip. Keep the tests serial on a shared test database:
-the test schemas are separate, but PostgreSQL advisory lock keys are database-wide. The three
-integration targets still run if one fails; Cargo returns a failing status for the combined step.
+Run locally with the repository toolchain and a disposable PostgreSQL database.
+Cargo reports the database tests as ignored by default. The commands below enable them
+explicitly. They fail if both `RUSTOK_INDEX_TEST_DATABASE_URL` and its `DATABASE_URL` fallback
+are missing, or if the selected URL is invalid. Keep tests serial on a shared database because
+PostgreSQL advisory lock keys are database-wide. Cargo runs all selected integration targets
+even if one fails and reports the combined step as failed.
 CI also runs the independent Outbox, Distribution, server and event contract checks after a
 failure in another package. Tests that require a failed compilation are skipped, and every
 failed step still fails the aggregate gate.
 
 ```sh
-RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... cargo test --locked -p rustok-index --lib -- --test-threads=1
+RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... cargo test --locked -p rustok-index --lib -- --include-ignored --test-threads=1
 RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... cargo test --locked -p rustok-index --no-fail-fast \
+  --test drift_finding_locale_scope_postgres_test \
+  --test drift_finding_writer_postgres_test \
   --test drift_repair_concrete_execution_postgres_test \
+  --test drift_repair_postgres_environment_test \
   --test drift_repair_recovery_postgres_test \
+  --test drift_snapshot_reader_postgres_test \
   --test source_reconciliation_dead_letter_admission_postgres_test \
-  -- --test-threads=1
+  -- --include-ignored --test-threads=1
 cargo test --locked -p rustok-index-admin --no-default-features --features ssr
 cargo check --locked -p rustok-admin --bin rustok-admin --no-default-features --features ssr
 for profile in hydrate csr; do

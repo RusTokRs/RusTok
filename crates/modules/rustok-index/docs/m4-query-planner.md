@@ -306,7 +306,7 @@ cargo test -p rustok-social-graph --features index module_publishes_its_index_sc
 cargo test -p rustok-distribution source_schema_catalog_materializes_after_all_modules_register -- --nocapture
 cargo test -p rustok-server host_materializes_index_query_runtime_after_source_registry -- --nocapture
 RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-index postgres_query_port_matches_reference_fixture -- --nocapture
+  cargo test -p rustok-index --lib postgres_query_port_matches_reference_fixture -- --include-ignored --nocapture
 INDEX_QUERY_EQUIVALENCE_ALLOW_CAPTURE=1 \
 RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... \
 INDEX_QUERY_EQUIVALENCE_COMMIT=<40-char-head-commit> \

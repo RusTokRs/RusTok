@@ -30,6 +30,17 @@ const DESCRIPTOR_FILE: &str = "equivalence.json";
 const MAX_LOG_BYTES: usize = 2 * 1024 * 1024;
 const TEST_FILTER: &str = "postgres_query_port_matches_reference_fixture";
 const TEST_PACKAGE: &str = "rustok-index";
+const TEST_ARGS: [&str; 9] = [
+    "test",
+    "-p",
+    TEST_PACKAGE,
+    "--lib",
+    TEST_FILTER,
+    "--",
+    "--include-ignored",
+    "--nocapture",
+    "--test-threads=1",
+];
 const SCENARIOS: [&str; 6] = [
     "root_filter_desc_keyset_first_page",
     "root_filter_desc_keyset_continuation",
@@ -298,15 +309,7 @@ fn git_output<const N: usize>(workspace_root: &Path, args: [&str; N]) -> Result<
 fn run_equivalence_test(config: &QueryEquivalenceCaptureConfig) -> Result<Output> {
     Command::new(&config.cargo_program)
         .current_dir(&config.workspace_root)
-        .args([
-            "test",
-            "-p",
-            TEST_PACKAGE,
-            TEST_FILTER,
-            "--",
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(TEST_ARGS)
         .env(DATABASE_ENV, &config.database_url)
         .env("CARGO_TERM_COLOR", "never")
         .output()
@@ -347,16 +350,9 @@ fn validate_test_output(output: &Output) -> Result<()> {
 }
 
 fn equivalence_command(config: &QueryEquivalenceCaptureConfig) -> Vec<String> {
-    vec![
-        config.cargo_program.clone(),
-        "test".to_owned(),
-        "-p".to_owned(),
-        TEST_PACKAGE.to_owned(),
-        TEST_FILTER.to_owned(),
-        "--".to_owned(),
-        "--nocapture".to_owned(),
-        "--test-threads=1".to_owned(),
-    ]
+    std::iter::once(config.cargo_program.clone())
+        .chain(TEST_ARGS.map(str::to_owned))
+        .collect()
 }
 
 async fn read_database_identity(

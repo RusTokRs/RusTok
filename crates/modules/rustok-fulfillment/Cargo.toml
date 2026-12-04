@@ -2,6 +2,7 @@
 name = "rustok-fulfillment"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Fulfillment domain module extracted from rustok-commerce"
 

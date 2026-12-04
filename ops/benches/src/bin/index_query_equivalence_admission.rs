@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_benchmarks::index_storage::{
     QueryEquivalenceAdmissionConfig, admit_query_equivalence_bundle,
 };

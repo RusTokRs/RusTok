@@ -2,6 +2,7 @@
 name = "rustok-messenger"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Highload distributed team messaging, channels, threads, and E2EE engine for RusToK"
 repository.workspace = true

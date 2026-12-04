@@ -12,6 +12,9 @@ description = "Vendored Swagger UI static assets for embedded OpenAPI documentat
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [lib]
 path = "src/lib.rs"
 

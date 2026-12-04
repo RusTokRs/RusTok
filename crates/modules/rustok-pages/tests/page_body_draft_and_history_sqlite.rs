@@ -493,6 +493,13 @@ async fn older_receipts_remain_tombstones_after_full_response_expiration() -> Te
         revisions(&db, tenant_id, page_id).await?.len(),
         revisions_before
     );
+    assert!(
+        service
+            .document_save_receipt(tenant_id, user.clone(), page_id, "fly:receipt-1")
+            .await?
+            .is_some(),
+        "the oldest of the 64 retained acknowledgements remains replayable"
+    );
     let recent = service
         .document_save_receipt(tenant_id, user, page_id, "fly:receipt-64")
         .await?

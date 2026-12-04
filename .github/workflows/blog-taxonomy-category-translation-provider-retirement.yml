@@ -52,16 +52,16 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
-          toolchain: "1.96.0"
+          toolchain: "1.100.1"
           components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Check scoped Rust formatting
-        run: rustfmt +1.96.0 --edition 2024 --check crates/modules/rustok-blog/tests/category_taxonomy_translation_provider_retirement.rs
+        run: rustfmt +1.100.1 --edition 2024 --check crates/modules/rustok-blog/tests/category_taxonomy_translation_provider_retirement.rs
       - name: Run Category Translation provider retirement contract
-        run: cargo +1.96.0 test --locked -p rustok-blog --test category_taxonomy_translation_provider_retirement -- --nocapture
+        run: cargo +1.100.1 test --locked -p rustok-blog --test category_taxonomy_translation_provider_retirement -- --nocapture
       - name: Compile Blog owner surface with warnings denied
         env:
           RUSTFLAGS: -Dwarnings
-        run: cargo +1.96.0 check --locked -p rustok-blog --lib
+        run: cargo +1.100.1 check --locked -p rustok-blog --lib
       - name: Compile server host composition
-        run: cargo +1.96.0 check --locked -p rustok-server --no-default-features --features mod-blog
+        run: cargo +1.100.1 check --locked -p rustok-server --no-default-features --features mod-blog

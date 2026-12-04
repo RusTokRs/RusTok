@@ -12,6 +12,9 @@ description = "Platform-level command provider for the RusToK CLI"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true

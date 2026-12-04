@@ -12,6 +12,9 @@ description = "Global SeaORM migration orchestrator and schema definitions for R
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "rustok-migrate"
 path = "src/bin/rustok_migrate.rs"

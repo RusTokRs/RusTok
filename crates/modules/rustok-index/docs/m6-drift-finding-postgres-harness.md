@@ -16,7 +16,7 @@ crates/modules/rustok-index/tests/drift_finding_writer_postgres_test.rs
 ```
 
 It reads `RUSTOK_INDEX_TEST_DATABASE_URL`, with PostgreSQL `DATABASE_URL` as a fallback.
-When no PostgreSQL URL is available, the target reports a skip and succeeds.
+Cargo marks the test as ignored by default. An explicit run fails if the PostgreSQL URL is missing or invalid.
 
 For every invocation the harness:
 
@@ -55,7 +55,7 @@ This harness does not add or claim:
 RUSTOK_INDEX_TEST_DATABASE_URL=postgresql://... \
   cargo test -p rustok-index \
   --test drift_finding_writer_postgres_test \
-  -- --nocapture --test-threads=1
+  -- --include-ignored --nocapture --test-threads=1
 
 node scripts/verify/verify-index-drift-finding-postgres-harness.mjs
 cargo check -p rustok-index --all-targets

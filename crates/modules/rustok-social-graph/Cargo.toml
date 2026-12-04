@@ -2,6 +2,7 @@
 name = "rustok-social-graph"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Tenant-scoped social relation owner for blocks, mutes, follows, and friendship policy"
 repository.workspace = true

@@ -359,10 +359,9 @@ flowchart TD
 | `rustok-ui-i18n` | `crates/ui/rustok-ui-i18n` | [ ] | [ ] | [ ] | [ ] |
 | `rustok-ui-transport` | `crates/ui/rustok-ui-transport` | [ ] | [ ] | [ ] | [ ] |
 
-### Phase GN-11 — Client Applications & Host Frontends (7 пакетов)
+### Phase GN-11 — Client Applications & Host Frontends (6 приложений)
 | Компонент / Пакет | Путь в репозитории | В1..В4 | В5..В8 | В9..В12 | В13..В18 |
 |---|---|:---:|:---:|:---:|:---:|
-| `rustok-content-revisions` | `crates/integration/rustok-content-revisions`| [ ] | [ ] | [ ] | [ ] |
 | `apps/server` | `apps/server` | [ ] | [ ] | [ ] | [ ] |
 | `apps/next-admin` (18 пакетов) | `apps/next-admin` | [ ] | [ ] | [ ] | [ ] |
 | `apps/next-frontend` (12 пакетов) | `apps/next-frontend` | [ ] | [ ] | [ ] | [ ] |

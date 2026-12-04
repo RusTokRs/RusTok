@@ -2,6 +2,7 @@
 name = "rustok-profiles"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Universal public profile domain module for RusToK"
 repository.workspace = true

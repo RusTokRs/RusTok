@@ -14,7 +14,7 @@
 - Sovereign `DocumentService`, `CollaborativeDoc`, tree block models, and Markdown projections.
 - Persistence and compaction for `docs_pages`, `docs_snapshots`, append-only `docs_updates`, and `docs_entity_links`.
 - Real-time collaboration rooms via `DocsRoomHub`, session presence, and binary CRDT delta exchange.
-- Tenant isolation, document access policies, and version milestones.
+- Tenant isolation and document access policies.
 
 ## Core Capabilities
 
@@ -33,9 +33,9 @@
      - `/inventory`: Real-time stock counts from `rustok-inventory`.
      - `/invoice`: Interactive billing status and PDFs from `rustok-billing`.
      - `/deal`: Live CRM pipeline status from `rustok-deal`.
-5. **Two-Tier Versioning:**
-   * **Real-Time Tier (Loro CRDT):** Sub-millisecond keystrokes, remote cursors, and delta sync.
-   * **Business Milestone Tier (`rustok-revisions`):** Named release versions ("Release v2.0", "Approved by Legal"), audit trails, and retention cleanup policies.
+5. **Document State Recovery:**
+   * `DocumentService` loads the latest snapshot from `docs_snapshots` and replays later Loro deltas from `docs_updates`.
+   * Compaction writes a new snapshot and prunes the deltas it incorporates.
 
 ## Integration
 

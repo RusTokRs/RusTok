@@ -1536,6 +1536,7 @@ mod composition {
 
         #[tokio::test]
         #[ignore = "diagnostic helper for pinpointing the first SQLite-incompatible migration"]
+        #[allow(clippy::print_stdout)]
         async fn sqlite_migrations_apply_incrementally() {
             let db = setup_test_db().await;
 

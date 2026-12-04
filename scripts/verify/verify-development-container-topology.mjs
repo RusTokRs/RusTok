@@ -47,7 +47,7 @@ function requireCount(relativePath, marker, expected) {
 
 requireMarkers("apps/admin/Dockerfile", [
   "FROM node:22-bookworm-slim AS node-runtime",
-  "FROM rust:1.96-slim-bookworm AS admin-toolchain",
+  "FROM rust:1.100.1-slim-bookworm AS admin-toolchain",
   "COPY --from=node-runtime /usr/local /usr/local",
   "FROM admin-toolchain AS development",
   "TRUNK_BUILD_PUBLIC_URL=/",

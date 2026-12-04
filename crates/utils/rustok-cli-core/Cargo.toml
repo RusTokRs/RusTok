@@ -12,6 +12,9 @@ description = "Core contracts for the RusToK platform CLI and module command pro
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 serde.workspace = true

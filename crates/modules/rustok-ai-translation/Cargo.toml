@@ -12,6 +12,9 @@ description = "Stateless machine-translation bridge between RusToK Translation a
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [features]
 default = []
 server = ["rustok-ai/server", "rustok-api/runtime", "rustok-translation/runtime"]

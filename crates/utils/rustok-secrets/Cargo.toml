@@ -12,6 +12,9 @@ description = "Runtime secret-reference contracts and resolver registry for RusT
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 aws-config.workspace = true

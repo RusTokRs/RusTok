@@ -62,8 +62,8 @@ jobs:
           node-version: 22
       - name: Install exact Rust toolchain
         run: |
-          rustup toolchain install 1.96.0 --profile minimal --no-self-update
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
       - name: Verify dependency policy structure
         run: |
           node scripts/verify/verify-dependency-feature-hygiene.mjs

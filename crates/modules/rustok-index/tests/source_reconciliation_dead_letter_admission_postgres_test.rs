@@ -1,5 +1,7 @@
+#[path = "support/postgres.rs"]
+mod postgres;
+
 use std::{
-    env,
     error::Error,
     sync::{
         Arc,
@@ -26,7 +28,6 @@ use sea_orm_migration::SchemaManager;
 use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
-const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";
 const SOURCE_NAME: &str = "reconciliation-dead-letter-primary";
 const MODULE_NAME: &str = "reconciliation-dead-letter-harness";
 const DEPENDENCY_CODE: &str = "owner_source_permanent_dead_letter";
@@ -67,13 +68,8 @@ struct TestDatabase {
 }
 
 impl TestDatabase {
-    async fn setup() -> TestResult<Option<Self>> {
-        let Some(database_url) = database_url() else {
-            eprintln!(
-                "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping reconciliation dead-letter admission harness"
-            );
-            return Ok(None);
-        };
+    async fn setup() -> TestResult<Self> {
+        let database_url = postgres::database_url()?;
         let control = connect(&database_url).await?;
         let schema_name = format!(
             "rustok_index_reconciliation_dead_letter_{}",
@@ -100,12 +96,12 @@ impl TestDatabase {
         }
         persist_schema(&db, tenant_id).await?;
 
-        Ok(Some(Self {
+        Ok(Self {
             control,
             database_url,
             schema_name,
             tenant_id,
-        }))
+        })
     }
 
     async fn connection(&self) -> TestResult<DatabaseConnection> {
@@ -137,10 +133,9 @@ struct FailedJobEvidence {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn failed_reconciliation_scope_blocks_new_jobs_without_exposing_details() -> TestResult<()> {
-    let Some(database) = TestDatabase::setup().await? else {
-        return Ok(());
-    };
+    let database = TestDatabase::setup().await?;
     let calls = Arc::new(AtomicUsize::new(0));
     let first_runner = runner(database.connection().await?, calls.clone());
 
@@ -369,13 +364,6 @@ async fn count(db: &DatabaseConnection, table: &str) -> TestResult<i64> {
         .await?
         .ok_or_else(|| std::io::Error::other("count query returned no row"))?;
     Ok(row.try_get("", "value")?)
-}
-
-fn database_url() -> Option<String> {
-    env::var(DATABASE_ENV)
-        .or_else(|_| env::var("DATABASE_URL"))
-        .ok()
-        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
 }
 
 async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {

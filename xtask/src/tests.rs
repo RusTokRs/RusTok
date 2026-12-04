@@ -83,9 +83,12 @@ impl EnvVarGuard {
             .lock()
             .expect("env var guard should lock");
         let previous_value = env::var(key).ok();
-        match value {
-            Some(value) => env::set_var(key, value),
-            None => env::remove_var(key),
+        // SAFETY: serialized via ENV_VAR_GUARD across unit tests in xtask.
+        unsafe {
+            match value {
+                Some(value) => env::set_var(key, value),
+                None => env::remove_var(key),
+            }
         }
 
         Self {
@@ -98,12 +101,16 @@ impl EnvVarGuard {
 
 impl Drop for EnvVarGuard {
     fn drop(&mut self) {
-        match &self.previous_value {
-            Some(value) => env::set_var(self.key, value),
-            None => env::remove_var(self.key),
+        // SAFETY: protected by the same ENV_VAR_GUARD mutex held by Self.
+        unsafe {
+            match &self.previous_value {
+                Some(value) => env::set_var(self.key, value),
+                None => env::remove_var(self.key),
+            }
         }
     }
 }
 
 mod commands;
+#[allow(clippy::let_underscore_must_use)]
 mod contracts;

@@ -1,3 +1,5 @@
+#![allow(clippy::print_stderr)]
+
 mod support;
 
 use std::{path::Path, sync::Arc, time::Duration};

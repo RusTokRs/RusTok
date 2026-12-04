@@ -157,8 +157,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # Override rust-toolchain.toml's `stable`, so Cargo uses the toolchain that owns the WASM stdlib.
-  RUSTUP_TOOLCHAIN: "1.96.0"
+  # Pin the Rust toolchain that owns the host and WASM stdlibs.
+  RUSTUP_TOOLCHAIN: "1.100.1"
 
 jobs:
   source-contracts:
@@ -234,8 +234,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # Use the same native toolchain as the host checks.
-      RUSTUP_TOOLCHAIN: "1.97.1"
+      # Use the same unified Rust toolchain as the rest of CI.
+      RUSTUP_TOOLCHAIN: "1.100.1"
       RUSTOK_INDEX_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/rustok_index_test
     services:
       postgres:
@@ -266,16 +266,20 @@ jobs:
         run: bash scripts/ci/index-check.sh cargo check --locked -p rustok-index --lib
       # Test schemas are isolated, but advisory lock keys are database-wide.
       - name: Run Index crate tests with PostgreSQL enabled
-        run: bash scripts/ci/index-check.sh cargo test --locked -p rustok-index --lib -- --test-threads=1
-      - name: Run Index repair and recovery PostgreSQL integration tests
+        run: bash scripts/ci/index-check.sh cargo test --locked -p rustok-index --lib -- --include-ignored --test-threads=1
+      - name: Run Index PostgreSQL integration tests
         if: ${{ !cancelled() && steps.index_compile.outcome == 'success' }}
-        # Collect all three target results without hiding a failure in any of them.
+        # Collect all target results without hiding a failure in any of them.
         run: >-
           bash scripts/ci/index-check.sh cargo test --locked -p rustok-index --no-fail-fast
+          --test drift_finding_locale_scope_postgres_test
+          --test drift_finding_writer_postgres_test
           --test drift_repair_concrete_execution_postgres_test
+          --test drift_repair_postgres_environment_test
           --test drift_repair_recovery_postgres_test
+          --test drift_snapshot_reader_postgres_test
           --test source_reconciliation_dead_letter_admission_postgres_test
-          -- --test-threads=1
+          -- --include-ignored --test-threads=1
       - name: Check Events Product and Index targets
         if: ${{ !cancelled() }}
         run: bash scripts/ci/index-check.sh cargo check --locked -p rustok-events -p rustok-product -p rustok-index --all-targets
@@ -305,8 +309,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # The host migrator includes modules that reach the locked Rig graph.
-      RUSTUP_TOOLCHAIN: "1.97.1"
+      # Keep host checks aligned on the unified Rust toolchain.
+      RUSTUP_TOOLCHAIN: "1.100.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -352,8 +356,7 @@ jobs:
         profile: [ssr, hydrate, csr]
     env:
       ADMIN_PROFILE: ${{ matrix.profile }}
-      # The full standalone host also builds the locked rig 0.46 graph (Rust 1.97.1).
-      RUSTUP_TOOLCHAIN: ${{ matrix.profile == 'ssr' && '1.97.1' || '1.96.0' }}
+      RUSTUP_TOOLCHAIN: "1.100.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

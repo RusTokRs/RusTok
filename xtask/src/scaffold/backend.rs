@@ -124,11 +124,15 @@ pub(crate) fn render_backend(
 name = "{crate_name}"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = {description_toml}
 repository.workspace = true
 readme = "README.md"
 {fba_metadata}
+[lints]
+workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
@@ -190,11 +194,11 @@ leptos_locales_path = "admin/locales"
         String::new()
     };
     let graphql_manifest = if opts.has_graphql() {
-        let mutation = opts
-            .admin_resource
-            .is_some()
-            .then(|| format!("mutation = \"graphql::{pascal}AdminMutation\"\n"))
-            .unwrap_or_default();
+        let mutation = if opts.admin_resource.is_some() {
+            format!("mutation = \"graphql::{pascal}AdminMutation\"\n")
+        } else {
+            String::new()
+        };
         format!(
             "\n[provides.graphql]\nquery = \"graphql::{pascal}Query\"\n{mutation}runtime_data_factory = \"graphql::attach_schema_data\"\n"
         )

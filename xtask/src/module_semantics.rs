@@ -62,14 +62,14 @@ pub(crate) fn validate_module_dependency_contract(
         );
     }
 
-    if let Some(runtime_dependencies) = extract_runtime_module_dependencies(module_root)? {
-        if manifest_dependencies != runtime_dependencies {
-            anyhow::bail!(
-                "Module '{slug}' dependency mismatch between modules.toml and RusToKModule::dependencies(): modules.toml={:?}, runtime={:?}",
-                manifest_dependencies,
-                runtime_dependencies
-            );
-        }
+    if let Some(runtime_dependencies) = extract_runtime_module_dependencies(module_root)?
+        && manifest_dependencies != runtime_dependencies
+    {
+        anyhow::bail!(
+            "Module '{slug}' dependency mismatch between modules.toml and RusToKModule::dependencies(): modules.toml={:?}, runtime={:?}",
+            manifest_dependencies,
+            runtime_dependencies
+        );
     }
 
     Ok(())

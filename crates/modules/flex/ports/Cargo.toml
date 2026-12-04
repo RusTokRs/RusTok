@@ -8,6 +8,9 @@ repository.workspace = true
 readme = "README.md"
 description = "Portable Flex attached schema and policy contracts"
 
+[lints]
+workspace = true
+
 [features]
 default = []
 grpc-client = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:url", "dep:tokio"]
@@ -23,7 +26,7 @@ prost = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring", "tls-webpki-roots"] }
 tonic-prost = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
-url = { version = "2.5", optional = true }
+url = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 subtle = { version = "2", optional = true }
 

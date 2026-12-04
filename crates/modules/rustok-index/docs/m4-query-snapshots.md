@@ -92,7 +92,7 @@ cargo test -p rustok-index postgres_compiler_tests -- --nocapture
 cargo test -p rustok-index postgres_many_projection_tests -- --nocapture
 cargo test -p rustok-index postgres_query_result_tests -- --nocapture
 RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-index postgres_query_port_matches_reference_fixture -- --nocapture
+  cargo test -p rustok-index --lib postgres_query_port_matches_reference_fixture -- --include-ignored --nocapture
 cargo check -p rustok-index --all-targets
 node scripts/verify/verify-index-query-contract.mjs
 node scripts/verify/verify-index-query-planner.mjs

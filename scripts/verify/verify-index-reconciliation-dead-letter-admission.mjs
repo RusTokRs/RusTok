@@ -136,9 +136,13 @@ if (runner.includes('fn finish_failure_sql(')) {
   fail(`${runnerPath} must not retain the superseded terminal failure SQL`);
 }
 
+requireMarkers('crates/modules/rustok-index/tests/support/postgres.rs', [
+  'const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";',
+]);
 const target = requireMarkers(targetPath, [
   'failed_reconciliation_scope_blocks_new_jobs_without_exposing_details',
-  'RUSTOK_INDEX_TEST_DATABASE_URL',
+  '#[ignore = "requires a PostgreSQL test database"]',
+  'let database_url = postgres::database_url()?;',
   'IndexModule.migrations()',
   'owner_source_permanent_dead_letter',
   'IndexReconciliationRunStatus::FailedPermanent',

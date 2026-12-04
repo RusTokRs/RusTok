@@ -3,7 +3,7 @@
 ## 1. Architectural Role & Boundary Enforcement
 
 `rustok-module-template` is the pure, deterministic renderer for the canonical standalone Rust module component project:
-- **Independent Versioning & Provenance:** Versioned independently from `rustok-module-sdk` and `rustok-sandbox`, recording build toolchain (`RUST_TOOLCHAIN = "1.96.0"`) and template identity (`TEMPLATE_VERSION`).
+- **Independent Versioning & Provenance:** Versioned independently from `rustok-module-sdk` and `rustok-sandbox`, recording build toolchain (`RUST_TOOLCHAIN = "1.100.1"`) and template identity (`TEMPLATE_VERSION`).
 - **Fail-Closed Index Integration Boundary:** Explicitly documents the architectural boundary between standalone WASI P2 components and native server modules (`docs/index-integration.md`). Prevents components from attempting unauthorized host database connections or native `rustok-index` dependencies.
 - **Strict File Contract:** Generates a complete standalone project containing Cargo configuration, pinned toolchain (`wasm32-wasip2`), build policy, unit/contract tests, localization dictionaries (`en.json`), source manifest (`source-manifest.json`), and bounded sandbox scenarios.
 - **Pre-emission Invariant Verification:** Every rendered source manifest and local sandbox scenario is parsed and validated against its canonical schema parser before files are emitted.
@@ -14,7 +14,7 @@
 
 ### Identity Constants
 - `TEMPLATE_VERSION: &str`: Template crate version from `CARGO_PKG_VERSION`.
-- `RUST_TOOLCHAIN: &str`: Pinned native Rust compiler version (`1.96.0`).
+- `RUST_TOOLCHAIN: &str`: Pinned native Rust compiler version (`1.100.1`).
 
 ### Input & Render Models
 - `ModuleTemplateInput`: Scaffolding specification.

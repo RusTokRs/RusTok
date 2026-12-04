@@ -293,7 +293,7 @@ requireMarkers(
   workflow,
   [
     'name: Taxonomy PostgreSQL Evidence',
-    'RUST_TOOLCHAIN: "1.96.0"',
+    'RUST_TOOLCHAIN: "1.100.1"',
     'image: postgres:16',
     'persist-credentials: false',
     'ref: ${{ github.event.pull_request.head.sha || github.sha }}',

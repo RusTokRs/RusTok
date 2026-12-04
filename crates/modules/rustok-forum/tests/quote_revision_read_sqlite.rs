@@ -2,7 +2,7 @@
 
 use async_graphql::{EmptyMutation, EmptySubscription, Schema};
 use rustok_forum::{ForumContentTarget, ForumQuery, RevisionService};
-use sea_orm::{ConnectOptions, ConnectionTrait, Database};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
 use uuid::Uuid;
 
 #[test]
@@ -50,17 +50,25 @@ async fn quote_revision_uses_global_relation_primary_key_scoped_to_exact_target_
     let reply_id = Uuid::new_v4();
     let other_topic_id = Uuid::new_v4();
     for (revision, scope_tenant, kind, target, locale) in [
-        (1, tenant, "topic", other_topic_id, "en"),
+        (1_i64, tenant, "topic", other_topic_id, "en"),
         (12, foreign_tenant, "topic", topic_id, "en"),
         (13, tenant, "reply", reply_id, "en"),
         (40, tenant, "topic", topic_id, "en"),
         (41, tenant, "topic", topic_id, "ru"),
         (42, tenant, "reply", topic_id, "en"),
     ] {
-        db.execute_unprepared(&format!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
             "INSERT INTO forum_relation_revisions \
              (revision_id, tenant_id, target_kind, target_id, locale) \
-             VALUES ({revision}, '{scope_tenant}', '{kind}', '{target}', '{locale}')"
+             VALUES (?, ?, ?, ?, ?)",
+            [
+                revision.into(),
+                scope_tenant.into(),
+                kind.into(),
+                target.into(),
+                locale.into(),
+            ],
         ))
         .await
         .expect("relation fixture");

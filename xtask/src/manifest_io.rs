@@ -79,18 +79,18 @@ pub(crate) fn resolve_workspace_inherited_string(
         return Ok(Some(string.trim().to_string()));
     }
 
-    if let Some(table) = value.as_table() {
-        if table.get("workspace").and_then(TomlValue::as_bool) == Some(true) {
-            let inherited = workspace_manifest
-                .get("workspace")
-                .and_then(TomlValue::as_table)
-                .and_then(|workspace| workspace.get("package"))
-                .and_then(TomlValue::as_table)
-                .and_then(|package| package.get(field))
-                .and_then(TomlValue::as_str)
-                .map(|value| value.trim().to_string());
-            return Ok(inherited);
-        }
+    if let Some(table) = value.as_table()
+        && table.get("workspace").and_then(TomlValue::as_bool) == Some(true)
+    {
+        let inherited = workspace_manifest
+            .get("workspace")
+            .and_then(TomlValue::as_table)
+            .and_then(|workspace| workspace.get("package"))
+            .and_then(TomlValue::as_table)
+            .and_then(|package| package.get(field))
+            .and_then(TomlValue::as_str)
+            .map(|value| value.trim().to_string());
+        return Ok(inherited);
     }
 
     anyhow::bail!("Unsupported package.{field} declaration in Cargo manifest")

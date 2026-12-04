@@ -29,6 +29,7 @@ const capture = requireMarkers(capturePath, [
   'git_output(&config.workspace_root, ["rev-parse", "HEAD"])',
   'status", "--porcelain=v1", "--untracked-files=all',
   'postgres_query_port_matches_reference_fixture',
+  '--include-ignored',
   '--test-threads=1',
   'skipping rustok-index PostgreSQL/reference equivalence',
   '1 passed; 0 failed',

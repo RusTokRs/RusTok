@@ -27,7 +27,7 @@ const EN_LOCALE_TEMPLATE: &str = include_str!("../assets/locales/en.json.templat
 /// Independently released template identity recorded in build provenance.
 pub const TEMPLATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Exact native Rust toolchain selected by the current build protocol.
-pub const RUST_TOOLCHAIN: &str = "1.96.0";
+pub const RUST_TOOLCHAIN: &str = "1.100.1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleTemplateInput {

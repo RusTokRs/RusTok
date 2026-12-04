@@ -12,6 +12,9 @@ description = "Module-owned Leptos admin surface for the Iggy Connector"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [lib]
 crate-type = ["rlib"]
 

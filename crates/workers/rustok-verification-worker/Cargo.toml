@@ -12,6 +12,9 @@ description = "Isolated trust verification worker for RusToK artifact admission"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true

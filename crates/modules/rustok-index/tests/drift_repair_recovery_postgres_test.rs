@@ -49,10 +49,9 @@ impl IndexDriftRepairEvidenceReader for StopBeforeEvidence {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn migrations_recovery_guard_and_concurrent_reservation_are_executable() -> TestResult<()> {
-    let Some(database) = TestDatabase::setup("repair_recovery").await? else {
-        return Ok(());
-    };
+    let database = TestDatabase::setup("repair_recovery").await?;
     // The same finding survives to the down migration, which restores required locale scope.
     // Use a valid localized finding rather than deleting it or weakening the old constraint.
     let runtime =

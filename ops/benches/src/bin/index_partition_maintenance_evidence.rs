@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_benchmarks::index_storage::{
     PartitionMaintenanceConfig, capture_partition_maintenance_evidence,
 };

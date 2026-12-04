@@ -632,7 +632,10 @@ mod tests {
             )
             .expect("construct the audited response-disconnect harness");
 
-        eprintln!("{CHILD_READY_MARKER}");
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("{CHILD_READY_MARKER}");
+        }
         let result = audited.replace_host_schedule(
             trigger::CommentsTcpDelegationScheduleTriggerContext::new(
                 Uuid::new_v4(),

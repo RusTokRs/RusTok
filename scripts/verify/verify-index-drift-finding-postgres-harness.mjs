@@ -5,15 +5,17 @@ import { readFile } from "node:fs/promises";
 const files = {
   test: "crates/modules/rustok-index/tests/drift_finding_writer_postgres_test.rs",
   doc: "crates/modules/rustok-index/docs/m6-drift-finding-postgres-harness.md",
+  postgres: "crates/modules/rustok-index/tests/support/postgres.rs",
   plan: "crates/modules/rustok-index/docs/implementation-plan.md",
 };
 
-const [test, doc, plan] = await Promise.all(
+const [test, doc, postgres, plan] = await Promise.all(
   Object.values(files).map((path) => readFile(path, "utf8")),
 );
 
 const requiredTestMarkers = [
-  'const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";',
+  '#[ignore = "requires a PostgreSQL test database"]',
+  'let database_url = postgres::database_url()?;',
   "for migration in IndexModule.migrations()",
   "tokio::join!(",
   "IndexDriftFindingWriteOutcome::Created",
@@ -52,6 +54,7 @@ function requireMarkers(label, content, markers) {
 }
 
 requireMarkers(files.test, test, requiredTestMarkers);
+requireMarkers(files.postgres, postgres, ['const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";']);
 requireMarkers(files.doc, doc, requiredDocMarkers);
 requireMarkers(files.plan, plan, requiredPlanMarkers);
 

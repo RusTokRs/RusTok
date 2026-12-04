@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_benchmarks::index_storage::{BenchmarkConfig, run, write_provenance_bound_report};
 
 #[tokio::main]

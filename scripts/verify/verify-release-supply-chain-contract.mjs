@@ -130,7 +130,7 @@ requireMarkers(releaseWorkflow, [
   "--admin-target-dir \"$GITHUB_WORKSPACE/target/admin-assets\"",
   "--server-target-dir \"$CARGO_TARGET_DIR\"",
   "RUSTOK_EMBEDDED_ADMIN_RUSTFLAGS",
-  "rustup toolchain install 1.96.0 --profile minimal --no-self-update",
+  "rustup toolchain install 1.100.1 --profile minimal --no-self-update",
   "cache-dependency-path: apps/admin/package-lock.json",
   "package-server.sh",
   "cargo metadata --locked --format-version 1",

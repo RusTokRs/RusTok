@@ -7,6 +7,7 @@ use uuid::Uuid;
 const DATABASE_ENV: &str = "NOTIFICATIONS_TEST_DATABASE_URL";
 
 #[tokio::test]
+#[allow(clippy::print_stderr)]
 async fn notification_persistence_enforces_postgres_invariants()
 -> Result<(), Box<dyn std::error::Error>> {
     let Some(database_url) = postgres_database_url() else {

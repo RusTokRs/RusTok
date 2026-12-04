@@ -157,7 +157,7 @@ function writeGithubOutput(file, result) {
 }
 
 function runSelfTest() {
-  const workspace = `[workspace]\nmembers = []\n\n[workspace.package]\nversion = "1.2.3-rc.1"\nedition = "2021"\n`;
+  const workspace = `[workspace]\nmembers = []\n\n[workspace.package]\nversion = "1.2.3-rc.1"\nedition = "2024"\n`;
   const lock = `version = 4\n\n[[package]]\nname = "rustok-server"\nversion = "1.2.3-rc.1"\n`;
   const changelog = `# Changelog\n\n## [Unreleased]\n\n### Added\n- Pending.\n\n## [1.2.3-rc.1] - 2026-07-18\n\n### Security\n- Signed release artifacts.\n`;
   const result = verifyContract({

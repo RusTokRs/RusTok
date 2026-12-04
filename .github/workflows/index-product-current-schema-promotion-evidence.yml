@@ -37,7 +37,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  RUST_TOOLCHAIN: "1.96.0"
+  RUST_TOOLCHAIN: "1.100.1"
   RUSTOK_PRODUCT_KEY4_PROMOTION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/rustok_index_product_key4_evidence
 
 jobs:

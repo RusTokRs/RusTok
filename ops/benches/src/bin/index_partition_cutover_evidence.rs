@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_benchmarks::index_storage::{
     PartitionCutoverConfig, capture_partition_cutover_evidence,
 };

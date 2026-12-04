@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 
 const files = {
+  postgres: 'crates/modules/rustok-index/tests/support/postgres.rs',
   support: 'crates/modules/rustok-index/tests/support/drift_repair.rs',
   environment: 'crates/modules/rustok-index/tests/drift_repair_postgres_environment_test.rs',
   recovery: 'crates/modules/rustok-index/tests/drift_repair_recovery_postgres_test.rs',
@@ -31,9 +32,12 @@ function requireMarkers(name, markers) {
   }
 }
 
+requireMarkers('postgres', [
+  'const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";',
+  'const FALLBACK_ENV: &str = "DATABASE_URL";',
+]);
 requireMarkers('support', [
-  'RUSTOK_INDEX_TEST_DATABASE_URL',
-  'DATABASE_URL',
+  'let database_url = postgres::database_url()?;',
   'CREATE SCHEMA',
   'CREATE TABLE tenants',
   'rustok_index::IndexModule.migrations()',

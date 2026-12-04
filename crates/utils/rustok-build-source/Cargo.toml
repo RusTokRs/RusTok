@@ -12,6 +12,9 @@ description = "Deterministic digest-addressed source archives for RusToK module 
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 hex.workspace = true
 serde.workspace = true

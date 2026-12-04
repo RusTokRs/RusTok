@@ -2,6 +2,7 @@
 name = "rustok-product-bundles"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Product bundles, kits, configurable sets, and package discounts for RusToK"
 repository.workspace = true

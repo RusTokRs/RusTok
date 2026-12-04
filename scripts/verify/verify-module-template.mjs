@@ -52,7 +52,7 @@ for (const marker of [
   'MODULE_BUILD_RUNTIME_ABI',
   'rustok_module_sdk::SDK_VERSION',
   'pub const TEMPLATE_VERSION: &str = env!("CARGO_PKG_VERSION")',
-  'pub const RUST_TOOLCHAIN: &str = "1.96.0"',
+  'pub const RUST_TOOLCHAIN: &str = "1.100.1"',
   'LocalSandboxScenario::parse(sandbox_scenario.as_bytes())',
   'INDEX_INTEGRATION_GUIDE_TEMPLATE',
   '"docs/index-integration.md"',

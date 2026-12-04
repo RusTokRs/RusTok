@@ -12,6 +12,9 @@ description = "Test utilities for RusToK - fixtures, mocks, and helpers for test
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [features]
 jwt = ["dep:aws-lc-rs", "dep:pem"]
 

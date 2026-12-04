@@ -27,9 +27,9 @@ crates/modules/rustok-index/tests/drift_repair_concrete_execution_postgres_test.
 crates/modules/rustok-index/tests/support/drift_repair.rs
 ```
 
-All targets read `RUSTOK_INDEX_TEST_DATABASE_URL`, with PostgreSQL `DATABASE_URL` as a fallback. When
-no PostgreSQL URL is available, each target reports a skip and succeeds. The retained-evidence runner
-rejects that skip state and therefore cannot promote an environment-less run.
+Cargo marks the tests as ignored by default. The retained-evidence runner explicitly enables them.
+Each test requires `RUSTOK_INDEX_TEST_DATABASE_URL`, with PostgreSQL `DATABASE_URL` as a fallback.
+Missing or invalid configuration fails the test.
 
 Every test creates a unique PostgreSQL schema, creates the tenant-owner fixture table, applies the
 real `IndexModule` migrations, uses production schema registration, mutation, finding, repair, and

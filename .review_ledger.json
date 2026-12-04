@@ -1931,16 +1931,6 @@
       "completed_at": null,
       "notes": ""
     },
-    "crates/integration/rustok-content-revisions": {
-      "name": "rustok-content-revisions",
-      "path": "crates/integration/rustok-content-revisions",
-      "category": "integration",
-      "files": 7,
-      "loc": 1257,
-      "completed": false,
-      "completed_at": null,
-      "notes": ""
-    },
     "crates/libs/rustok-content-portability": {
       "name": "rustok-content-portability",
       "path": "crates/libs/rustok-content-portability",

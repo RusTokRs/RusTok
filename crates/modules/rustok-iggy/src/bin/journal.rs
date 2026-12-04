@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 use std::{env, process::ExitCode, time::Duration};
 
 use rustok_iggy::postgres_journal::{PostgresEventJournal, PostgresJournalTransport};

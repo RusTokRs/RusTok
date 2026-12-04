@@ -12,6 +12,9 @@ description = "Selected distribution command provider registry for the RusToK pl
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 rustok-cli-core.workspace = true

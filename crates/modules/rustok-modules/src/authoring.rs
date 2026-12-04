@@ -792,7 +792,7 @@ mod tests {
             expected_module_slug: "sample_module".to_string(),
             expected_version: "1.0.0".to_string(),
             parent_release: None,
-            rust_toolchain: "1.85.0".to_string(),
+            rust_toolchain: "1.100.1".to_string(),
             sdk_version: "1.0.0".to_string(),
             template_version: "1.0.0".to_string(),
             dependency_lock_digest: digest('b'),

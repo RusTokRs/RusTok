@@ -1571,7 +1571,7 @@ mod tests {
                 version: MODULE_BUILD_WIT_VERSION.to_string(),
             },
             toolchain: ModuleBuildToolchain {
-                rust_toolchain: "1.85.0".to_string(),
+                rust_toolchain: "1.100.1".to_string(),
                 component_target: MODULE_BUILD_COMPONENT_TARGET.to_string(),
             },
             authoring: ModuleBuildAuthoring {

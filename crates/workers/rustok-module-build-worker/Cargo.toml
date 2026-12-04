@@ -12,6 +12,9 @@ description = "Isolated module build worker process for RusToK"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 hex.workspace = true

@@ -27,12 +27,14 @@ const MAX_LOG_BYTES: usize = 2 * 1024 * 1024;
 const TEST_PACKAGE: &str = "rustok-index";
 const TEST_FILTER: &str = "postgres_query_port_matches_reference_fixture";
 const SKIP_MARKER: &str = "skipping rustok-index PostgreSQL/reference equivalence";
-const EXPECTED_COMMAND_ARGS: [&str; 7] = [
+const EXPECTED_COMMAND_ARGS: [&str; 9] = [
     "test",
     "-p",
     TEST_PACKAGE,
+    "--lib",
     TEST_FILTER,
     "--",
+    "--include-ignored",
     "--nocapture",
     "--test-threads=1",
 ];

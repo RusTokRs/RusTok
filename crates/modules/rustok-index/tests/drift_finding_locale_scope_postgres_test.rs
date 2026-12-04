@@ -1,4 +1,7 @@
-use std::{env, error::Error};
+#[path = "support/postgres.rs"]
+mod postgres;
+
+use std::error::Error;
 
 use rustok_core::MigrationSource;
 use rustok_index::{
@@ -15,20 +18,15 @@ use sea_orm::{
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
-const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";
 const CHECK_NAME: &str = "source_index_digest_mismatch";
 const DIGEST_BYTES: usize = 64;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn migration_writer_and_inspector_support_locale_free_entity_findings() -> TestResult<()> {
-    let Some(database_url) = database_url() else {
-        eprintln!(
-            "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping locale-optional finding harness"
-        );
-        return Ok(());
-    };
+    let database_url = postgres::database_url()?;
     let control = connect(&database_url).await?;
     let schema_name = format!(
         "rustok_index_drift_locale_scope_{}",
@@ -163,13 +161,6 @@ fn request(
         actual.to_string().repeat(DIGEST_BYTES),
     )
     .expect("fixture mismatch request must be valid")
-}
-
-fn database_url() -> Option<String> {
-    env::var(DATABASE_ENV)
-        .or_else(|_| env::var("DATABASE_URL"))
-        .ok()
-        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
 }
 
 async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {

@@ -2,12 +2,16 @@
 name = "rustok-events-admin"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Module-owned Leptos admin surface for RusToK events"
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
 
 [lib]
 crate-type = ["rlib"]

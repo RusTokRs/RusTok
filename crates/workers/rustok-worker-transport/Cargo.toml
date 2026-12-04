@@ -12,6 +12,9 @@ description = "Shared mutually authenticated listener and runtime policy for Rus
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 hex.workspace = true
 sha2.workspace = true

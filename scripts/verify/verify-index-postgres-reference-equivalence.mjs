@@ -32,8 +32,12 @@ const requirePattern = (relative, pattern, description) => {
 };
 
 const testPath = 'crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests.rs';
+requireMarkers('crates/modules/rustok-index/tests/support/postgres.rs', [
+  'const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";',
+]);
 const test = requireMarkers(testPath, [
-  'RUSTOK_INDEX_TEST_DATABASE_URL',
+  '#[ignore = "requires a PostgreSQL test database"]',
+  'let database_url = postgres::database_url()?;',
   'CREATE SCHEMA',
   'set_schema_search_path(schema_name.clone())',
   'IndexModule.migrations()',

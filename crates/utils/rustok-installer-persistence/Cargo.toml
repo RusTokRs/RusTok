@@ -12,6 +12,9 @@ description = "SeaORM persistence adapter for RusToK installer state"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 chrono.workspace = true
 async-trait.workspace = true

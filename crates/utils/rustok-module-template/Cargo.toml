@@ -13,6 +13,9 @@ include = ["src/**", "assets/**", "README.md", "docs/**", "Cargo.toml"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 rustok-module-sdk.workspace = true
 rustok-modules.workspace = true

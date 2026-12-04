@@ -43,7 +43,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  RUST_TOOLCHAIN: "1.96.0"
+  RUST_TOOLCHAIN: "1.100.1"
   TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   RUSTOK_GROUPS_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/rustok_groups_moderation_evidence
 
@@ -87,7 +87,7 @@ jobs:
       - name: Verify Groups moderation PostgreSQL evidence source
         run: node scripts/verify/verify-groups-moderation-subject-postgres.mjs
       - name: Check focused Rust formatting
-        run: rustfmt +1.96.0 --edition 2024 --check crates/modules/rustok-groups/tests/moderation_subject_postgres.rs
+        run: rustfmt +1.100.1 --edition 2024 --check crates/modules/rustok-groups/tests/moderation_subject_postgres.rs
       - name: Execute Groups moderation PostgreSQL evidence
         run: cargo test --locked -p rustok-groups --test moderation_subject_postgres -- --ignored --nocapture
       - name: Compile Groups test targets with locked graph

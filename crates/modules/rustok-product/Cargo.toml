@@ -2,6 +2,7 @@
 name = "rustok-product"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Product domain module extracted from rustok-commerce"
 repository.workspace = true
@@ -54,7 +55,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-stream = { version = "0.1", features = ["net"], optional = true }
 unicode-normalization.workspace = true
-url = "2.5"
+url.workspace = true
 utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"] }
 uuid.workspace = true
 validator.workspace = true

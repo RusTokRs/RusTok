@@ -30,6 +30,7 @@ const admission = requireMarkers(admissionPath, [
   '#[serde(deny_unknown_fields)]',
   'const INVENTORY: [&str; 3] = [DESCRIPTOR_FILE, STDERR_FILE, STDOUT_FILE];',
   'postgres_query_port_matches_reference_fixture',
+  '--include-ignored',
   '--test-threads=1',
   'scenario_contract_sha256 == sha256_json(&SCENARIOS)?',
   'descriptor.sha256 == sha256_bytes(bytes)',

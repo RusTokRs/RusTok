@@ -12,6 +12,9 @@ description = "Independent durable worker for registry publish validation"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "rustok-registry-validation-worker"
 path = "src/main.rs"

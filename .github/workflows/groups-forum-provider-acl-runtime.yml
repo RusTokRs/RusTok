@@ -49,7 +49,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  RUST_TOOLCHAIN: "1.96.0"
+  RUST_TOOLCHAIN: "1.100.1"
   TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   RUSTOK_GROUPS_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/rustok_groups_forum_acl_evidence
 
@@ -95,7 +95,7 @@ jobs:
       - name: Verify upstream Forum audience composition source boundary
         run: node scripts/verify/verify-forum-audience-group-facts-host-runtime.mjs
       - name: Check owner-backed evidence formatting
-        run: rustfmt +1.96.0 --edition 2024 --check apps/server/src/services/forum_audience_group_facts/owner_backed_tests.rs
+        run: rustfmt +1.100.1 --edition 2024 --check apps/server/src/services/forum_audience_group_facts/owner_backed_tests.rs
       - name: Execute SQLite owner-clock provider ACL evidence
         run: cargo test --locked -p rustok-server --features mod-forum,mod-groups forum_group_facts_follow_groups_owner_clock_sqlite -- --nocapture
       - name: Execute PostgreSQL owner-clock provider ACL evidence

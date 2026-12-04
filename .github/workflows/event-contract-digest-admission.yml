@@ -22,7 +22,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  RUST_TOOLCHAIN: "1.96.0"
+  RUST_TOOLCHAIN: "1.100.1"
   EVIDENCE_ROOT: evidence/event-contract-digest-admission
   COMMITTED_ARTIFACT: crates/libs/rustok-events/contracts/event-contract-digests.json
 

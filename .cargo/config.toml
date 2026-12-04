@@ -131,8 +131,8 @@ time-build = "build --workspace --timings"
 # Clean build artifacts and Cargo cache
 clean-all = "clean && cargo clean"
 
-# Show dependency tree
-tree = "tree --workspace"
+# Show dependency tree across all workspace crates
+tree-workspace = "tree --workspace"
 
 # Check for unused dependencies
 unused = "udeps --workspace"
@@ -182,7 +182,7 @@ color = "auto"
 
 [cargo-new]
 # Default edition for new projects
-edition = "2021"
+edition = "2024"
 
 # Default VCS
 vcs = "git"

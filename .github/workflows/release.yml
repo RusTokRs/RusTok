@@ -144,8 +144,8 @@ jobs:
 
       - name: Install exact Rust toolchain
         run: |
-          rustup toolchain install 1.96.0 --profile minimal --no-self-update
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
           rustc --version --verbose
 
       - name: Build same-origin Pages inline edit release composition
@@ -227,8 +227,8 @@ jobs:
 
       - name: Install exact Rust toolchain
         run: |
-          rustup toolchain install 1.96.0 --profile minimal --no-self-update
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
           rustc --version --verbose
 
       - name: Rebuild same-origin Pages inline edit release composition

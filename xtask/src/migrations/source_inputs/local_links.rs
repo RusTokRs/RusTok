@@ -180,13 +180,13 @@ fn path_attribute(attrs: &[Attribute]) -> Result<Option<String>> {
         let Some(name) = attribute.path().get_ident().map(IdentExt::unraw) else {
             continue;
         };
-        if name == "cfg_attr" {
-            if let Meta::List(list) = &attribute.meta {
-                ensure!(
-                    !mentions_path(list.tokens.clone()),
-                    "conditional #[path] is unsupported"
-                );
-            }
+        if name == "cfg_attr"
+            && let Meta::List(list) = &attribute.meta
+        {
+            ensure!(
+                !mentions_path(list.tokens.clone()),
+                "conditional #[path] is unsupported"
+            );
         }
         if name != "path" {
             continue;
@@ -315,10 +315,10 @@ fn include_kind(name: &str) -> Option<SourceKind> {
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
     fn visit_item_mod(&mut self, item: &'ast ItemMod) {
-        if self.error.is_none() {
-            if let Err(error) = self.module(item) {
-                self.error = Some(error);
-            }
+        if self.error.is_none()
+            && let Err(error) = self.module(item)
+        {
+            self.error = Some(error);
         }
     }
 

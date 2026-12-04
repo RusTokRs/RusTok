@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use std::{env, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};

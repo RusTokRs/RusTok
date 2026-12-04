@@ -27,7 +27,7 @@ flex.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
 rustok-channel.workspace = true
 rustok-telemetry.workspace = true
-prometheus = "0.14"
+prometheus.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true
@@ -50,7 +50,7 @@ rustok-media.workspace = true
 rustok-web.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
-url = "2.5"
+url.workspace = true
 
 [dev-dependencies]
 rustok-taxonomy.workspace = true

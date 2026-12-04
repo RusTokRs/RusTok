@@ -2,12 +2,16 @@
 name = "rustok-email"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Email module for RusTok — SMTP transport, templates"
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
 
 [dependencies]
 rustok-core = { workspace = true }
@@ -19,7 +23,7 @@ thiserror.workspace = true
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
 tera.workspace = true
 serde_json.workspace = true
-url = "2.5"
+url.workspace = true
 
 sea-orm-migration = { workspace = true }
 

@@ -62,16 +62,16 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
-          toolchain: "1.96.0"
+          toolchain: "1.100.1"
           components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Check touched Rust formatting
         run: |
-          rustfmt +1.96.0 --edition 2024 --check --config skip_children=true \
+          rustfmt +1.100.1 --edition 2024 --check --config skip_children=true \
             crates/modules/rustok-blog/src/lib.rs \
             crates/modules/rustok-blog/src/entities/mod.rs \
             crates/modules/rustok-blog/src/services/mod.rs
-          rustfmt +1.96.0 --edition 2024 --check \
+          rustfmt +1.100.1 --edition 2024 --check \
             crates/modules/rustok-blog/src/services/category/commands/copy.rs \
             crates/modules/rustok-blog/src/services/category/owner.rs \
             crates/modules/rustok-blog/src/services/category/taxonomy_sync.rs \
@@ -83,14 +83,14 @@ jobs:
       - name: Verify hierarchy source ownership boundary
         run: node scripts/verify/verify-blog-category-hierarchy-command.mjs
       - name: Run Category mirror writer retirement contract
-        run: cargo +1.96.0 test --locked -p rustok-blog --test category_taxonomy_dual_write -- --nocapture
+        run: cargo +1.100.1 test --locked -p rustok-blog --test category_taxonomy_dual_write -- --nocapture
       - name: Re-run canonical Category mutation response contract
-        run: cargo +1.96.0 test --locked -p rustok-blog --test category_taxonomy_mutation_response_cutover -- --nocapture
+        run: cargo +1.100.1 test --locked -p rustok-blog --test category_taxonomy_mutation_response_cutover -- --nocapture
       - name: Re-run Blog Taxonomy Category read cutover contract
-        run: cargo +1.96.0 test --locked -p rustok-blog --test category_taxonomy_read_cutover -- --nocapture
+        run: cargo +1.100.1 test --locked -p rustok-blog --test category_taxonomy_read_cutover -- --nocapture
       - name: Re-run Blog Taxonomy Category delete lifecycle contract
-        run: cargo +1.96.0 test --locked -p rustok-blog --test category_taxonomy_delete_lifecycle -- --nocapture
+        run: cargo +1.100.1 test --locked -p rustok-blog --test category_taxonomy_delete_lifecycle -- --nocapture
       - name: Compile Blog owner surface with warnings denied
         env:
           RUSTFLAGS: -Dwarnings
-        run: cargo +1.96.0 check --locked -p rustok-blog --lib
+        run: cargo +1.100.1 check --locked -p rustok-blog --lib

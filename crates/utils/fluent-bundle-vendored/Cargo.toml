@@ -1,8 +1,8 @@
 [package]
 name = "fluent-bundle"
 version = "0.16.0"
-edition = "2021"
-rust-version = "1.88.0"
+edition = "2024"
+rust-version = "1.100.1"
 description = "A low-level implementation of a collection of localization messages for a single locale for Project Fluent"
 homepage = "https://www.projectfluent.org"
 repository = "https://github.com/projectfluent/fluent-rs"

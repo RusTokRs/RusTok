@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 //! Disposable verification runner. Destructive production migration commands
 //! remain unavailable in rustok-migrate.
 
@@ -624,7 +626,7 @@ fn main() {{
             let stale_clock = directory.join(format!("candidate-stale-clock{}", std::env::consts::EXE_SUFFIX));
             let changed_role = directory.join(format!("original-role-change{}", std::env::consts::EXE_SUFFIX));
             let no_trace = directory.join(format!("original-no-trace{}", std::env::consts::EXE_SUFFIX));
-            if !std::process::Command::new("rustc").arg("--edition=2021").arg(&source_path).arg("-o").arg(&original).status()?.success() { return Err("fixture runner did not compile".into()); }
+            if !std::process::Command::new("rustc").arg("--edition=2024").arg(&source_path).arg("-o").arg(&original).status()?.success() { return Err("fixture runner did not compile".into()); }
             fs::copy(&original, &candidate)?;
             fs::copy(&original, &bad)?;
             fs::copy(&original, &stale_clock)?;

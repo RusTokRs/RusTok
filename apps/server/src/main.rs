@@ -22,7 +22,10 @@ fn main() -> eyre::Result<()> {
             .enable_all()
             .build()?;
         runtime.block_on(rustok_server::host::validate_jwt_keyring_bootstrap())?;
-        println!("JWT keyring document validated");
+        #[allow(clippy::print_stdout)]
+        {
+            println!("JWT keyring document validated");
+        }
         return Ok(());
     }
     if !args.is_empty() {

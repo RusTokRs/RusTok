@@ -365,12 +365,12 @@ fn file_mode(path: &Path, indexed: Option<&str>) -> Result<String> {
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = indexed;
-        return Ok(if fs::metadata(path)?.permissions().mode() & 0o111 != 0 {
+        Ok(if fs::metadata(path)?.permissions().mode() & 0o111 != 0 {
             "100755"
         } else {
             "100644"
         }
-        .into());
+        .into())
     }
     #[cfg(not(unix))]
     {
@@ -792,20 +792,19 @@ fn verify_fresh(
                     serde_json::from_slice(line).context("invalid Cargo artifact message")?;
                 if value["reason"] == "build-script-executed" {
                     generated.record(&value, &resolution)?;
-                } else if value["reason"] == "compiler-artifact" {
-                    if let (Some(name), Some(executable)) = (
+                } else if value["reason"] == "compiler-artifact"
+                    && let (Some(name), Some(executable)) = (
                         value["target"]["name"].as_str(),
                         value["executable"].as_str(),
-                    ) {
-                        if matches!(name, "rustok-migrate" | "export-migration-plan") {
-                            let executable = PathBuf::from(executable).canonicalize()?;
-                            ensure!(
-                                executable.starts_with(target.canonicalize()?),
-                                "Cargo executable escaped build output"
-                            );
-                            artifacts.insert(name.to_string(), executable);
-                        }
-                    }
+                    )
+                    && matches!(name, "rustok-migrate" | "export-migration-plan")
+                {
+                    let executable = PathBuf::from(executable).canonicalize()?;
+                    ensure!(
+                        executable.starts_with(target.canonicalize()?),
+                        "Cargo executable escaped build output"
+                    );
+                    artifacts.insert(name.to_string(), executable);
                 }
             }
             generated

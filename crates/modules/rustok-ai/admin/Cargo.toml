@@ -8,6 +8,9 @@ repository.workspace = true
 readme = "README.md"
 description = "Leptos admin UI package for the rustok-ai capability"
 
+[lints]
+workspace = true
+
 [lib]
 crate-type = ["rlib"]
 

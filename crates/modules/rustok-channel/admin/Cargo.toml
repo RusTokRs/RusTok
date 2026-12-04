@@ -2,12 +2,16 @@
 name = "rustok-channel-admin"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Leptos admin UI package for the rustok-channel module"
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
 
 [lib]
 crate-type = ["rlib"]

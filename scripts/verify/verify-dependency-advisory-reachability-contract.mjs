@@ -78,7 +78,7 @@ requireMarkers(workflow, workflowPath, [
   "runs-on: ubuntu-24.04",
   "timeout-minutes: 30",
   "node-version: 22",
-  "rustup toolchain install 1.96.0 --profile minimal --no-self-update",
+  "rustup toolchain install 1.100.1 --profile minimal --no-self-update",
   "node scripts/verify/verify-dependency-feature-hygiene.mjs",
   "node scripts/verify/verify-advisory-exceptions.mjs",
   verifierCommand,

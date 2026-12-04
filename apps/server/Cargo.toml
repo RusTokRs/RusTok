@@ -15,6 +15,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 
+[lints]
+workspace = true
+
 [features]
 default = [
     "redis-cache",
@@ -284,7 +287,7 @@ moka = { workspace = true, features = ["future"] }
 once_cell.workspace = true
 utoipa = { workspace = true, features = ["axum_extras", "uuid", "chrono", "yaml"] }
 redis = { version = "1.2", features = ["tokio-comp", "connection-manager"] }
-futures-util = "0.3"
+futures-util.workspace = true
 rust-embed = { version = "8.0", features = ["interpolate-folder-path"], optional = true }
 tower-http = { workspace = true, features = [
     "cors",
@@ -298,7 +301,7 @@ tower-http = { workspace = true, features = [
     "uuid",
 ] }
 mime_guess = "2.0"
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls", "stream"] }
 semver = "1.0"
 rand.workspace = true
 subtle = "2"

@@ -35,11 +35,10 @@ fn timestamp(value: &str) -> IndexValue {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_timestamp_and_decimal_keys_match_reference_through_null_pages() -> TestResult<()>
 {
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let schema = IndexSchema {
         reference: schema_ref("product"),
         locale_mode: LocaleMode::Required,
@@ -173,11 +172,10 @@ async fn postgres_timestamp_and_decimal_keys_match_reference_through_null_pages(
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_count()
 -> TestResult<()> {
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
     for schema in &fixture.schemas {
         PostgresSchemaRegistrationStore::new(test.db.clone())
@@ -281,10 +279,9 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_nested_projection_over_budget_returns_no_partial_page() -> TestResult<()> {
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
     let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
     for schema in &fixture.schemas {
@@ -337,11 +334,10 @@ fn has_index(node: &Value, name: &str) -> bool {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_compiled_queries_use_owned_btree_and_gin_in_custom_and_generic_plans()
 -> TestResult<()> {
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let schema = IndexSchema {
         reference: schema_ref("product"),
         locale_mode: LocaleMode::Required,
@@ -470,11 +466,10 @@ async fn postgres_compiled_queries_use_owned_btree_and_gin_in_custom_and_generic
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_ensure_only_recovers_unmarked_create_with_original_job_intent() -> TestResult<()>
 {
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
     let schema = fixture
         .schemas
@@ -545,11 +540,10 @@ async fn postgres_ensure_only_recovers_unmarked_create_with_original_job_intent(
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn dropped_postgres_ensure_can_be_reclaimed_without_reusing_its_ddl_session() -> TestResult<()>
 {
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
     let schema = fixture
         .schemas
@@ -658,10 +652,9 @@ async fn dropped_postgres_ensure_can_be_reclaimed_without_reusing_its_ddl_sessio
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_locale_job_blocks_downgrade_without_weakening_its_constraint() -> TestResult<()> {
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let pool = test.db.get_postgres_connection_pool();
     let id = Uuid::new_v4();
     sqlx::query(
@@ -714,6 +707,7 @@ impl crate::IndexSource for EmptySource {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_concurrent_reconciliation_requeue_keeps_generation_and_one_immutable_audit()
 -> TestResult<()> {
     use super::super::source_job_recovery::PostgresIndexJobRecoveryStore;
@@ -726,9 +720,7 @@ async fn postgres_concurrent_reconciliation_requeue_keeps_generation_and_one_imm
         materialize_index_source_registry, register_index_schema_source, register_index_source,
     };
     use rustok_runtime::{ModuleWorkHandler, ModuleWorkOutcome, ModuleWorkSource};
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let mut schema = Fixture::new()
         .schemas
         .into_iter()
@@ -852,6 +844,7 @@ async fn postgres_concurrent_reconciliation_requeue_keeps_generation_and_one_imm
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_mutation_and_checkpoint_rollback_if_lease_expires_during_write() -> TestResult<()>
 {
     use super::super::mutation_store::JobMutationFence;
@@ -860,9 +853,7 @@ async fn postgres_mutation_and_checkpoint_rollback_if_lease_expires_during_write
         IndexReplayJobAcquireOutcome, IndexReplayJobLeaseRequest, MutationStorageError,
         PostgresIndexReplayCheckpointStore, PostgresIndexReplayJobStore,
     };
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
     let schema = fixture
         .schemas
@@ -973,15 +964,14 @@ async fn postgres_mutation_and_checkpoint_rollback_if_lease_expires_during_write
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_waiting_checkpoint_and_heartbeat_cannot_use_an_expired_lease() -> TestResult<()> {
     use crate::{
         IndexReplayCheckpointKey, IndexReplayCheckpointStore, IndexReplayJobAcquireOutcome,
         IndexReplayJobError, IndexReplayJobLeaseRequest, PostgresIndexReplayCheckpointStore,
         PostgresIndexReplayJobStore,
     };
-    let Some(test) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
     let schema = fixture
         .schemas

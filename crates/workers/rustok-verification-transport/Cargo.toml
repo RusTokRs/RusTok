@@ -12,6 +12,9 @@ description = "Typed gRPC transport for RusToK artifact trust verification"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 rustok-modules.workspace = true

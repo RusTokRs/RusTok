@@ -65,9 +65,13 @@ fn render_ui_package(opts: &ScaffoldOptions, pascal: &str, side: &str) -> Vec<(P
 name = "{ui_crate}"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = {cargo_description}
 readme = "README.md"
+
+[lints]
+workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

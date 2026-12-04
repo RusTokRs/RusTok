@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_benchmarks::index_storage::{PartitionQueryConfig, capture_partition_query_evidence};
 
 #[tokio::main]

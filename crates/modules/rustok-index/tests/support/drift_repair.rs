@@ -3,9 +3,11 @@
     reason = "Shared test support module for rustok-index integration test targets"
 )]
 
+#[path = "postgres.rs"]
+mod postgres;
+
 use std::{
     collections::BTreeMap,
-    env,
     error::Error,
     sync::{Arc, RwLock},
 };
@@ -44,7 +46,6 @@ use sea_orm_migration::SchemaManager;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-pub const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";
 pub const SOURCE_OWNER: &str = "repair_evidence";
 pub const SOURCE_NAME: &str = "repair-evidence-source";
 pub const ABSENCE_NAME: &str = "repair-evidence-absence";
@@ -67,11 +68,8 @@ pub struct TestDatabase {
 }
 
 impl TestDatabase {
-    pub async fn setup(test_name: &str) -> TestResult<Option<Self>> {
-        let Some(database_url) = database_url() else {
-            eprintln!("{DATABASE_ENV} is not set to a PostgreSQL URL; skipping {test_name}");
-            return Ok(None);
-        };
+    pub async fn setup(test_name: &str) -> TestResult<Self> {
+        let database_url = postgres::database_url()?;
         let control = connect(&database_url).await?;
         let schema_name = format!(
             "rustok_index_repair_evidence_{}_{}",
@@ -98,12 +96,12 @@ impl TestDatabase {
             migration.up(&manager).await?;
         }
 
-        Ok(Some(Self {
+        Ok(Self {
             control,
             database_url,
             schema_name,
             tenant_id,
-        }))
+        })
     }
 
     pub async fn connection(&self) -> TestResult<DatabaseConnection> {
@@ -1116,13 +1114,6 @@ fn hash_component(hasher: &mut Sha256, value: &[u8]) {
             .to_be_bytes(),
     );
     hasher.update(value);
-}
-
-fn database_url() -> Option<String> {
-    env::var(DATABASE_ENV)
-        .or_else(|_| env::var("DATABASE_URL"))
-        .ok()
-        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
 }
 
 async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {

@@ -72,12 +72,12 @@ pub(crate) fn print_module_usage() {
 /// Static architecture validation over a registered or explicitly embedded native module.
 /// Does not certify compilation, transport, or FBA/FFA readiness.
 pub(crate) fn module_lint_command(args: &[String]) -> Result<()> {
-    if let [slug, mode] = args {
-        if mode == "--fba" {
-            crate::fba_layout::lint(&crate::manifest_io::workspace_root(), slug)?;
-            println!("FBA owner ports layout passed for '{slug}'.");
-            return Ok(());
-        }
+    if let [slug, mode] = args
+        && mode == "--fba"
+    {
+        crate::fba_layout::lint(&crate::manifest_io::workspace_root(), slug)?;
+        println!("FBA owner ports layout passed for '{slug}'.");
+        return Ok(());
     }
     let (slug, selector) = match args {
         [slug] => (slug, "--module"),

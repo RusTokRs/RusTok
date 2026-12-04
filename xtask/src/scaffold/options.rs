@@ -498,6 +498,11 @@ pub fn default_title_from_slug(slug: &str) -> String {
         .join(" ")
 }
 
+pub(super) fn graphql_field_prefix(module_stem: &str) -> String {
+    let (first, rest) = module_stem.split_at(1);
+    format!("{}{rest}", first.to_ascii_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,8 +824,4 @@ mod tests {
             assert_eq!(request.ui, expected);
         }
     }
-}
-pub(super) fn graphql_field_prefix(module_stem: &str) -> String {
-    let (first, rest) = module_stem.split_at(1);
-    format!("{}{rest}", first.to_ascii_lowercase())
 }

@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_benchmarks::index_storage::{QueryEquivalenceCaptureConfig, capture_query_equivalence};
 
 #[tokio::main]

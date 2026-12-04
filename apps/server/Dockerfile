@@ -2,7 +2,7 @@
 
 FROM node:22-bookworm-slim AS node-runtime
 
-ARG RUST_VERSION=1.96
+ARG RUST_VERSION=1.100.1
 ARG DEBIAN_VERSION=bookworm
 FROM rust:${RUST_VERSION}-slim-${DEBIAN_VERSION} AS base
 

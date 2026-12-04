@@ -55,7 +55,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  RUST_TOOLCHAIN: "1.96.0"
+  RUST_TOOLCHAIN: "1.100.1"
   TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:

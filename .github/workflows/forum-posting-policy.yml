@@ -55,36 +55,36 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
-          toolchain: "1.96.0"
+          toolchain: "1.100.1"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Check Forum formatting
         id: format
-        run: cargo +1.96.0 fmt -p rustok-forum -- --check 2>&1 | tee "$RUNNER_TEMP/forum-format.log"
+        run: cargo +1.100.1 fmt -p rustok-forum -- --check 2>&1 | tee "$RUNNER_TEMP/forum-format.log"
       - name: Compile Forum library
         id: compile
         if: ${{ !cancelled() }}
-        run: cargo +1.96.0 check --locked -p rustok-forum --lib 2>&1 | tee "$RUNNER_TEMP/forum-compile.log"
+        run: cargo +1.100.1 check --locked -p rustok-forum --lib 2>&1 | tee "$RUNNER_TEMP/forum-compile.log"
       - name: Lint Forum library
         id: clippy
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.96.0 clippy --locked -p rustok-forum --lib --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/forum-clippy.log"
+        run: cargo +1.100.1 clippy --locked -p rustok-forum --lib --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/forum-clippy.log"
       - name: Test posting policy units and settings
         id: units
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.96.0 test --locked -p rustok-forum --lib posting_policy 2>&1 | tee "$RUNNER_TEMP/forum-units.log"
+        run: cargo +1.100.1 test --locked -p rustok-forum --lib posting_policy 2>&1 | tee "$RUNNER_TEMP/forum-units.log"
       - name: Test manifest and DTO bound parity
         id: manifest
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.96.0 test --locked -p rustok-forum --test contract_surface posting_policy 2>&1 | tee "$RUNNER_TEMP/forum-manifest.log"
+        run: cargo +1.100.1 test --locked -p rustok-forum --test contract_surface posting_policy 2>&1 | tee "$RUNNER_TEMP/forum-manifest.log"
       - name: Test persisted create-window admission and refusal
         id: creates
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.96.0 test --locked -p rustok-forum --test posting_limits_sqlite posting_policy_ 2>&1 | tee "$RUNNER_TEMP/forum-creates.log"
+        run: cargo +1.100.1 test --locked -p rustok-forum --test posting_limits_sqlite posting_policy_ 2>&1 | tee "$RUNNER_TEMP/forum-creates.log"
       - name: Test topic visibility and SEO contracts
         id: seo
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.96.0 test --locked -p rustok-forum --test canonical_route_seo_policy_contract 2>&1 | tee "$RUNNER_TEMP/forum-seo.log"
+        run: cargo +1.100.1 test --locked -p rustok-forum --test canonical_route_seo_policy_contract 2>&1 | tee "$RUNNER_TEMP/forum-seo.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.
       # This reports actual step outcomes and cannot turn a failed job green.

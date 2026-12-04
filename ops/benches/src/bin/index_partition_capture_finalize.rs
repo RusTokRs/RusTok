@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_benchmarks::index_storage::{
     PartitionCaptureFinalizeConfig, finalize_partition_capture,
 };

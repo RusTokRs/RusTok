@@ -110,12 +110,6 @@ members = [
 ]
 default-members = []
 exclude = [
-    "rustok-revisions",
-    "rustok-revisions-derive",
-    "rustok-revisions-cli",
-    "rustok-revisions-monitoring",
-    "rustok-revisions-backup",
-    "crates/integration/rustok-content-revisions",
     "crates/utils/serde-columnar-vendored",
     "crates/utils/fluent-bundle-vendored",
     "crates/utils/fluent-syntax-vendored",
@@ -151,7 +145,7 @@ let_underscore_must_use = "deny"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100.1"
 license = "BUSL-1.1"
 description = "High-performance, modular headless CMS and e-commerce platform built with Rust"
 repository = "https://github.com/RusTokRs/RusTok"
@@ -270,10 +264,8 @@ intl-memoizer = "0.5.3"
 unic-langid = "0.9.6"
 
 # Leptos
-# Keep the syn-2 macro family in Cargo.lock: server_fn_macro 0.8.12 and
-# leptos_hot_reload 0.8.7 expose syn-3 types to callers still using syn 2.
-# Retain the compatible parsers until their public AST types are aligned.
-leptos = "=0.8.21"
+# Keep leptos and its macro/server_fn AST dependencies aligned on syn 3.
+leptos = "=0.8.23"
 leptos_axum = "0.8.9"
 leptos_router = "0.8.13"
 rustok-auth-ui = { path = "crates/modules/rustok-auth/ui", default-features = false }
@@ -332,7 +324,7 @@ jsonwebtoken = { version = "11.1.0", features = ["aws_lc_rs"] }
 rand = "0.10.1"
 password-hash = "0.6"
 sha2 = "0.11"
-siphasher = "=1.0.3"
+siphasher = "=1.0.4"
 wasmparser = "0.263"
 wit-parser = "0.263"
 wit-bindgen = "0.63.0"

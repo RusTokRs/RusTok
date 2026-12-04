@@ -1,7 +1,9 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait,
+    ActiveValue::Set,
+    ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    sea_query::{Expr, ExprTrait},
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
@@ -735,20 +737,27 @@ async fn expire_old_document_save_receipts_in_tx(
     tenant_id: Uuid,
     page_id: Uuid,
 ) -> PagesResult<()> {
-    let to_expire = page_document_save_receipt::Entity::find()
-        .filter(page_document_save_receipt::Column::TenantId.eq(tenant_id))
-        .filter(page_document_save_receipt::Column::PageId.eq(page_id))
-        .filter(page_document_save_receipt::Column::ResponseJson.is_not_null())
-        .order_by_desc(page_document_save_receipt::Column::CreatedAt)
-        .order_by_desc(page_document_save_receipt::Column::Id)
-        .offset(MAX_REPLAYABLE_SAVE_RECEIPTS_PER_PAGE)
-        .all(txn)
+    use page_document_save_receipt::{Column, Entity};
+
+    let retained_ids = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::PageId.eq(page_id))
+        .filter(Column::ResponseJson.is_not_null())
+        .order_by_desc(Column::CreatedAt)
+        .order_by_desc(Column::Id)
+        .limit(MAX_REPLAYABLE_SAVE_RECEIPTS_PER_PAGE)
+        .into_query();
+
+    Entity::update_many()
+        .col_expr(Column::ResponseJson, Expr::value(Option::<String>::None))
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::PageId.eq(page_id))
+        .filter(Column::ResponseJson.is_not_null())
+        .filter(Expr::col((Entity, Column::Id)).not_in_subquery(retained_ids))
+        .exec(txn)
         .await?;
-    for old in to_expire {
-        let mut model: page_document_save_receipt::ActiveModel = old.into();
-        model.response_json = Set(None);
-        model.update(txn).await?;
-    }
     Ok(())
 }
 

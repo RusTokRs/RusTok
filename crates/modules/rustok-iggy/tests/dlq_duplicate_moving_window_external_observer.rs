@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 #![cfg(feature = "iggy")]
 
 use std::env;

@@ -69,7 +69,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-url = { version = "2.5", optional = true }
+url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [build-dependencies]

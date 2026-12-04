@@ -1,7 +1,8 @@
 [package]
 name = "serde_columnar"
 version = "0.3.14"
-edition = "2021"
+edition = "2024"
+rust-version = "1.100.1"
 authors = [
     "leonzhao <leeeon233@gmail.com>",
     "zxch3n <remch183@outlook.com>",

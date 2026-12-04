@@ -65,60 +65,6 @@ waiver must also fail the gate.
 | Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i smartstring`, and feature-edge confirmation via `cargo tree -e features -i compact_str` |
 | Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0249.html> |
 
-### RUSTSEC-2026-0367 — `zip` SUID/SGID preservation during extraction
-
-| Field | Value |
-|---|---|
-| Severity | Medium |
-| Risk | Insecure preservation of SUID/SGID bits during ZIP extraction leading to potential privilege escalation if run as root |
-| Patched version | `zip >= 9.0.0`; constrained to `zip 8.6.0` by `playwright-rs 0.19.0` |
-| Repository policy location | `deny.toml, .cargo/audit.toml` |
-| Accountable owner | Platform security / dependency maintainers |
-| Dependency path | Transitive build dependency via `playwright-rs 0.19.0` in `tests/e2e-rust` |
-| Reachability | Unreachable in production code; `playwright-rs` is a dev-dependency of `tests/e2e-rust` used only for browser integration tests, never executed in production environments or as root |
-| Compensating controls | E2E tests run in unprivileged CI/local test environments with non-root execution; no archive extraction is exposed to external users |
-| Remediation | Track `playwright-rs` releases for upgrade to `zip >= 9.0.0` |
-| Approved | 2026-10-28, test build dependency exception |
-| Expires | 2027-01-28 |
-| Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i zip` |
-| Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0367.html> |
-
-### RUSTSEC-2026-0368 — `zip` symbolic links outside destination directory
-
-| Field | Value |
-|---|---|
-| Severity | High |
-| Risk | `ZipArchive::extract` creates symbolic links without confining targets within destination directory |
-| Patched version | `zip >= 9.0.0`; constrained to `zip 8.6.0` by `playwright-rs 0.19.0` |
-| Repository policy location | `deny.toml, .cargo/audit.toml` |
-| Accountable owner | Platform security / dependency maintainers |
-| Dependency path | Transitive build dependency via `playwright-rs 0.19.0` in `tests/e2e-rust` |
-| Reachability | Unreachable in production code; `playwright-rs` is a dev-dependency of `tests/e2e-rust` used only for browser integration tests, never processing untrusted archives |
-| Compensating controls | Playwright archives are downloaded exclusively from official Microsoft CDN over HTTPS; no untrusted zip files are extracted |
-| Remediation | Upgrade `playwright-rs` when a version using `zip >= 9.0.0` is published |
-| Approved | 2026-10-28, test build dependency exception |
-| Expires | 2027-01-28 |
-| Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i zip` |
-| Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0368.html> |
-
-### RUSTSEC-2026-0369 — `zip` Unix permissions applied through symlinks without confinement
-
-| Field | Value |
-|---|---|
-| Severity | Medium |
-| Risk | `ZipStreamReader::extract()` and `ZipArchive::extract()` apply Unix permissions through symlinks without confining target |
-| Patched version | `zip >= 9.0.0`; constrained to `zip 8.6.0` by `playwright-rs 0.19.0` |
-| Repository policy location | `deny.toml, .cargo/audit.toml` |
-| Accountable owner | Platform security / dependency maintainers |
-| Dependency path | Transitive build dependency via `playwright-rs 0.19.0` in `tests/e2e-rust` |
-| Reachability | Unreachable in production code; `playwright-rs` is a dev-dependency of `tests/e2e-rust` used only for browser integration tests |
-| Compensating controls | Only official browser binaries from verified sources are downloaded during E2E test setup |
-| Remediation | Upgrade `playwright-rs` when a version using `zip >= 9.0.0` is published |
-| Approved | 2026-10-28, test build dependency exception |
-| Expires | 2027-01-28 |
-| Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i zip` |
-| Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0369.html> |
-
 ### RUSTSEC-2026-0391 — `zstd` context reuse data leak with `with_context`
 
 | Field | Value |
@@ -174,6 +120,20 @@ waiver must also fail the gate.
 | Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0403.html> |
 
 ## Closed Exceptions
+
+### RUSTSEC-2026-0367, RUSTSEC-2026-0368, RUSTSEC-2026-0369 — `zip` archive extraction defects
+
+| Field | Value |
+|---|---|
+| Original risk | SUID/SGID preservation, symlink target escape, and symlink Unix permission application in `zip < 9.0.0` |
+| Patched version | `zip >= 9.0.0` |
+| Resolved version | `zip 9.5.0` in the current `Cargo.lock`, reached through `playwright-rs 0.20.1` |
+| Opened | 2026-10-28 |
+| Closed | 2026-12-04 |
+| Closure reason | `playwright-rs` was upgraded to `0.20.1`, which resolves `zip 9.5.0` (only version in `Cargo.lock`); the resolved package is above the patched threshold |
+| Policy cleanup | Removed from `deny.toml` and `.cargo/audit.toml` |
+| Verification | Run `node scripts/verify/verify-advisory-exceptions.mjs` and `cargo audit` |
+| Upstream advisories | <https://rustsec.org/advisories/RUSTSEC-2026-0367.html>, <https://rustsec.org/advisories/RUSTSEC-2026-0368.html>, <https://rustsec.org/advisories/RUSTSEC-2026-0369.html> |
 
 ### RUSTSEC-2026-0257 — `webbrowser` Unix `BROWSER` handling argument injection
 

@@ -86,7 +86,7 @@ It remains retained execution evidence until the repository owner runs it.
 RUSTOK_INDEX_TEST_DATABASE_URL=postgresql://... \
   cargo test -p rustok-index \
   --test drift_finding_locale_scope_postgres_test \
-  -- --nocapture --test-threads=1
+  -- --include-ignored --nocapture --test-threads=1
 
 cargo test -p rustok-index --test drift_finding_locale_key_contract
 node scripts/verify/verify-index-drift-finding-locale-scope.mjs

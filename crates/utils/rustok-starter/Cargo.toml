@@ -12,6 +12,9 @@ description = "Starter blueprints and declarative data import engine for RusToK"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true

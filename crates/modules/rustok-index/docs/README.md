@@ -17,7 +17,9 @@
 
 ## Verification
 
-- `cargo test -p rustok-index`
+- `cargo test -p rustok-index` for the default suite.
+- [Maintainer validation](./operations.md#maintainer-validation) to explicitly run the
+  PostgreSQL tests with a disposable database.
 - `cargo xtask module validate index`
 
 ## Query continuation admission (FS-07 bounded remediation, 2026-10-28)

@@ -127,8 +127,7 @@ if (!postcard) {
 // The root `[workspace] exclude` list holds packages that are deliberately outside the platform
 // workspace. A non-member cannot inherit `[workspace.dependencies]` — cargo rejects
 // `workspace = true` outside a workspace — so the inheritance rule below cannot apply to them.
-// Requiring it made every run fail on `crates/integration/rustok-content-revisions`. Standalone
-// manifests with their own `[workspace]` table are skipped for the same reason.
+// Standalone manifests with their own `[workspace]` table are skipped for the same reason.
 function workspaceExcludedPaths(workspaceSource) {
   const start = workspaceSource.indexOf("[workspace]");
   if (start === -1) {

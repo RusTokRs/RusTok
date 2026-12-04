@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 FROM node:22-bookworm-slim AS node-runtime
-FROM rust:1.96-slim-bookworm AS admin-toolchain
+FROM rust:1.100.1-slim-bookworm AS admin-toolchain
 
 ENV CARGO_INCREMENTAL=0 \
     CARGO_TERM_COLOR=always

@@ -556,6 +556,31 @@ composition on PostgreSQL.
 cargo test --locked -p rustok-migrations --lib sqlite_test_migrator
 ```
 
+### P-RETENTION-OFFSET-DIALECT — bound the retained set
+
+This persistence pattern covers branch completeness and transactional side effects.
+Pages document saves and restores rolled back on SQLite when receipt cleanup
+queried with `OFFSET` alone. PostgreSQL accepts that syntax. For a fixed recent
+window, select the retained primary keys with an ordered `LIMIT`. Update the
+remaining rows in one statement with the same tenant and aggregate filters, in
+the mutation's transaction. This preserves the compact receipt tombstones and
+avoids loading the response bodies being expired.
+
+```rust
+let retained_ids = scoped_receipts
+    .select_only()
+    .column(Column::Id)
+    .order_by_desc(Column::CreatedAt)
+    .order_by_desc(Column::Id)
+    .limit(retention_window)
+    .into_query();
+let expires = Expr::col((Entity, Column::Id)).not_in_subquery(retained_ids);
+```
+
+Find candidates with `rg -n '\.offset\(' crates/modules -g '*.rs'` and inspect
+queries that do not also set a limit. See the
+[Pages owner regression](../../crates/modules/rustok-pages/tests/page_body_draft_and_history_sqlite.rs).
+
 ### P-DUPLICATE-LEDGER-INSERT — share the operation reservation
 
 Persistence owns the effect of reserving the idempotency key. Copying the
@@ -3163,6 +3188,33 @@ tracing::info!(%user_id, %tenant_id, "User authenticated successfully");
 Detection: `cargo xtask doctor hygiene --crate <crate>` or
 `rg -n '\b(println|eprintln|dbg)!\s*\(' crates/ apps/`.
 Doctor flags raw print macros in non-test, non-CLI production crates.
+
+## P-TEST-SKIP-AS-PASS — Report missing integration test prerequisites
+
+- **Category:** Verification and runtime evidence.
+- **Logic dimensions:** Preconditions and branch completeness.
+- **Observed behavior:** PostgreSQL tests in Index returned `Ok(())` before running any
+  scenario when the database URL was missing or invalid. The normal test summary
+  counted them as passed. The same pattern appears in Distribution's
+  [channel convergence harness](../../crates/modules/rustok-distribution/tests/product_channel_convergence_postgres.rs).
+- **Remediation:** Mark tests that require external services as ignored by default.
+  Configure the service and enable the tests in the dedicated CI job or evidence
+  runner. Return a configuration error when an explicitly enabled test cannot run.
+
+```rust
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn verifies_storage_contract() -> TestResult<()> {
+    let database_url = postgres::database_url()?;
+    run_scenario(&database_url).await
+}
+```
+
+Run the target with `cargo test -p <crate> --test <target> -- --include-ignored`.
+Find candidates with `rg -n -A 6 'let Some\(database_url\) = ' crates/modules -g '*postgres*.rs'`
+and inspect early returns for a successful result.
+See the [Index harness](../../crates/modules/rustok-index/tests/drift_finding_locale_scope_postgres_test.rs)
+and [CI step](../../.github/workflows/index-contract-ci.yml).
 
 ## P-LOSSY-JSON-NUMBER — Preserve numeric identity at validation and UI boundaries
 

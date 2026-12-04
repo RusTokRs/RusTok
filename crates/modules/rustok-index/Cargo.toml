@@ -12,6 +12,9 @@ readme = "README.md"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 rustok-core.workspace = true
 rustok-runtime.workspace = true
@@ -29,7 +32,7 @@ aes-gcm.workspace = true
 base64.workspace = true
 chrono.workspace = true
 hex.workspace = true
-icu_locale = { version = "2.2", features = ["compiled_data"] }
+icu_locale.workspace = true
 petgraph = "0.8.3"
 postcard.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }

@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+#![allow(clippy::print_stdout)]
+
 use async_graphql::Schema;
 use rustok_server::common::settings::RustokSettings;
 use rustok_server::graphql::schema::{Mutation, Query, Subscription};

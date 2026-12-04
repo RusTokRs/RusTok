@@ -2,6 +2,7 @@
 name = "rustok-product-relations"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Product relations, cross-sells, up-sells, accessories, and merchandising associations for RusToK"
 repository.workspace = true

@@ -4,11 +4,12 @@
 name = "translation-leptos-browser-fixture"
 version = "0.0.0"
 edition = "2024"
+rust-version = "1.100.1"
 publish = false
 
 [dependencies]
-leptos = { version = "0.8.19", features = ["csr"] }
+leptos = { version = "=0.8.23", features = ["csr"] }
 rustok-auth-ui = { path = "../../../crates/modules/rustok-auth/ui", default-features = false, features = ["csr"] }
-leptos_router = "0.8.13"
+leptos_router = "=0.8.17"
 rustok-translation-admin = { path = "../../../crates/modules/rustok-translation/admin", default-features = false, features = ["csr"] }
 rustok-ui-core = { path = "../../../crates/ui/rustok-ui-core" }

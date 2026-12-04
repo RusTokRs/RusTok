@@ -99,6 +99,7 @@ async fn local_backend_conforms_to_required_object_operations() {
 
 #[cfg(feature = "s3")]
 #[tokio::test]
+#[allow(clippy::print_stderr)]
 async fn s3_compatible_backend_conforms_when_environment_is_configured() {
     let Some(endpoint) = std::env::var("RUSTOK_TEST_S3_ENDPOINT").ok() else {
         eprintln!("skipping S3 conformance: RUSTOK_TEST_S3_ENDPOINT is not set");

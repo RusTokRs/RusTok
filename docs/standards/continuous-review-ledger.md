@@ -36,7 +36,7 @@ The single canonical trigger to continue this audit sequence is:
 - [ ] **[Phase FS-02 — Shared Platform Foundation Libraries (`crates/libs/*`)](#fs-02---shared-platform-foundation-libraries-crateslibs)** (0/10 completed)
 - [ ] **[Phase FS-03 — Core Identity, Tenancy & Platform Governance Modules](#fs-03---core-identity,-tenancy-&-platform-governance-modules)** (0/24 completed)
 - [ ] **[Phase FS-04 — Commerce, Financial & Marketplace Domain Modules](#fs-04---commerce,-financial-&-marketplace-domain-modules)** (0/36 completed)
-- [ ] **[Phase FS-05 — Content, Media, Social & Community Domain Modules](#fs-05---content,-media,-social-&-community-domain-modules)** (0/40 completed)
+- [ ] **[Phase FS-05 — Content, Media, Social & Community Domain Modules](#fs-05---content,-media,-social-&-community-domain-modules)** (0/39 completed)
 - [ ] **[Phase FS-06 — Catalog, Taxonomy, Dynamic Extensibility & CMS Pages](#fs-06---catalog,-taxonomy,-dynamic-extensibility-&-cms-pages)** (0/25 completed)
 - [ ] **[Phase FS-07 — Search, Indexing, Translation & AI Ecosystem](#fs-07---search,-indexing,-translation-&-ai-ecosystem)** (0/26 completed)
 - [ ] **[Phase FS-08 — Background Workers & Execution Fleet (`crates/workers/*`, `rustok-iggy*`)](#fs-08---background-workers-&-execution-fleet-cratesworkers,-rustok-iggy)** (0/19 completed)
@@ -186,7 +186,7 @@ The single canonical trigger to continue this audit sequence is:
 ---
 
 ### Phase FS-05 — Content, Media, Social & Community Domain Modules
-*CMS articles, forum discussions, comment trees, emoji reactions, notification dispatch, media asset pipeline, moderation rules, and social network features.* (0/40 completed)
+*CMS articles, forum discussions, comment trees, emoji reactions, notification dispatch, media asset pipeline, moderation rules, and social network features.* (0/39 completed)
 
 - [ ] **[`crates/modules/rustok-blog`](../../crates/modules/rustok-blog)** (162 files, 41,138 LOC)
 - [ ] **[`crates/modules/rustok-blog/admin`](../../crates/modules/rustok-blog/admin)** (18 files, 6,400 LOC)
@@ -196,7 +196,6 @@ The single canonical trigger to continue this audit sequence is:
 - [ ] **[`crates/modules/rustok-forum/storefront`](../../crates/modules/rustok-forum/storefront)** (26 files, 7,472 LOC)
 - [ ] **[`crates/modules/rustok-content`](../../crates/modules/rustok-content)** (45 files, 6,014 LOC)
 - [ ] **[`crates/modules/rustok-content-orchestration`](../../crates/modules/rustok-content-orchestration)** (18 files, 3,245 LOC)
-- [ ] **[`crates/integration/rustok-content-revisions`](../../crates/integration/rustok-content-revisions)** (6 files, 903 LOC)
 - [ ] **[`crates/modules/rustok-notifications`](../../crates/modules/rustok-notifications)** (75 files, 22,202 LOC)
 - [ ] **[`crates/modules/rustok-notifications-api`](../../crates/modules/rustok-notifications)** (5 files, 1,196 LOC)
 - [ ] **[`crates/modules/rustok-notifications/admin`](../../crates/modules/rustok-notifications/admin)** (6 files, 127 LOC)
@@ -451,7 +450,6 @@ The single canonical trigger to continue this audit sequence is:
 | [ ] | [search](../../apps/next-frontend/packages/search) | `apps` | 2 | 718 | None |  |
 | [ ] | [server](../../apps/server) | `apps` | 493 | 235,863 | None |  |
 | [ ] | [storefront](../../apps/storefront) | `apps` | 39 | 7,590 | None |  |
-| [ ] | [rustok-content-revisions](../../crates/integration/rustok-content-revisions) | `integration` | 7 | 1,257 | None |  |
 | [ ] | [rustok-api](../../crates/libs/rustok-api) | `libs` | 39 | 8,277 | None |  |
 | [ ] | [rustok-content-portability](../../crates/libs/rustok-content-portability) | `libs` | 12 | 1,591 | None |  |
 | [ ] | [rustok-core](../../crates/libs/rustok-core) | `libs` | 68 | 20,353 | None |  |

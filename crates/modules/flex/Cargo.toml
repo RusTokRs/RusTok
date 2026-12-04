@@ -9,6 +9,9 @@ readme = "README.md"
 description = "Flex attached-mode contracts and orchestration primitives for RusToK"
 autobins = false
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "rustok-flex-service"
 path = "src/bin/service.rs"
@@ -44,7 +47,7 @@ tracing.workspace = true
 anyhow = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring"] }
-url = { version = "2.5", optional = true }
+url = { workspace = true, optional = true }
 
 [dev-dependencies]
 rustok-outbox.workspace = true

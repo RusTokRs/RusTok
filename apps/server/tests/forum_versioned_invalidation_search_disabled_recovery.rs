@@ -1,3 +1,5 @@
+#![allow(clippy::print_stderr)]
+
 #[path = "support/forum_public_settings.rs"]
 mod forum_public_settings;
 

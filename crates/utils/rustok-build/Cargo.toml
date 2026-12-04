@@ -12,6 +12,9 @@ description = "Platform build and release persistence contracts for RusToK"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 chrono.workspace = true
 anyhow.workspace = true

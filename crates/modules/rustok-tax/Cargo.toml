@@ -2,6 +2,7 @@
 name = "rustok-tax"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Tax domain foundation and provider seam for commerce"
 

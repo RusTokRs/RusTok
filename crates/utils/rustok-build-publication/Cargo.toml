@@ -12,6 +12,9 @@ description = "Shared credential and signing boundary for RusToK build publicati
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true

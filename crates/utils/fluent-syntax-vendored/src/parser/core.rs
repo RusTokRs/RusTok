@@ -331,9 +331,9 @@ where
         self.expect_byte(b'}')?;
 
         let invalid_expression_found = match &exp {
-            ast::Expression::Inline(ast::InlineExpression::TermReference {
-                ref attribute, ..
-            }) => attribute.is_some(),
+            ast::Expression::Inline(ast::InlineExpression::TermReference { attribute, .. }) => {
+                attribute.is_some()
+            }
             _ => false,
         };
         if invalid_expression_found {

@@ -291,15 +291,12 @@ impl<'ast> Visit<'ast> for MigrationNames<'_> {
             .is_some_and(|segment| segment.ident.unraw() == "MigrationName")
         {
             for item in &item.items {
-                if let ImplItem::Fn(method) = item {
-                    if method.sig.ident == "name" {
-                        if let [Stmt::Expr(Expr::Lit(value), None)] = method.block.stmts.as_slice()
-                        {
-                            if let Lit::Str(name) = &value.lit {
-                                self.names.insert(name.value());
-                            }
-                        }
-                    }
+                if let ImplItem::Fn(method) = item
+                    && method.sig.ident == "name"
+                    && let [Stmt::Expr(Expr::Lit(value), None)] = method.block.stmts.as_slice()
+                    && let Lit::Str(name) = &value.lit
+                {
+                    self.names.insert(name.value());
                 }
             }
         }

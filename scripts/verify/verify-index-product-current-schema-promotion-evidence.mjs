@@ -21,7 +21,7 @@ for (const marker of [
   'push:',
   'contents: read',
   'persist-credentials: false',
-  'RUST_TOOLCHAIN: "1.96.0"',
+  'RUST_TOOLCHAIN: "1.100.1"',
   'RUSTOK_PRODUCT_KEY4_PROMOTION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/rustok_index_product_key4_evidence',
   'image: postgres:16',
   'POSTGRES_DB: rustok_index_product_key4_evidence',

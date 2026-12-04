@@ -158,7 +158,7 @@ cargo test -p rustok-server index_drift_source_page_diagnosis -- --nocapture
 RUSTOK_INDEX_TEST_DATABASE_URL=postgresql://... \
   cargo test -p rustok-index \
   --test drift_snapshot_reader_postgres_test \
-  -- --nocapture --test-threads=1
+  -- --include-ignored --nocapture --test-threads=1
 
 cargo check -p rustok-index --all-targets
 cargo check -p rustok-server --all-targets

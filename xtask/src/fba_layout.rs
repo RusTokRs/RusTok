@@ -380,10 +380,10 @@ fn enabled_features<'a>(manifest: &'a Value, root: &'a str) -> HashSet<&'a str> 
     let mut pending = vec![root];
     let mut visited = HashSet::new();
     while let Some(feature) = pending.pop() {
-        if visited.insert(feature) {
-            if let Some(next) = features.and_then(|table| table.get(feature)) {
-                pending.extend(strings(next));
-            }
+        if visited.insert(feature)
+            && let Some(next) = features.and_then(|table| table.get(feature))
+        {
+            pending.extend(strings(next));
         }
     }
     visited

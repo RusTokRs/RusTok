@@ -12,6 +12,9 @@ description = "Typed mTLS transport for RusToK artifact-node reconciliation"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 prost.workspace = true

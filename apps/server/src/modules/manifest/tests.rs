@@ -32,7 +32,7 @@ fn write_surface_manifest(crate_dir: &std::path::Path, surface: &str, crate_name
     std::fs::create_dir_all(&surface_dir).unwrap();
     std::fs::write(
         surface_dir.join("Cargo.toml"),
-        format!("[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        format!("[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
     )
     .unwrap();
 }

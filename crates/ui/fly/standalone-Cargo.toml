@@ -50,7 +50,7 @@ let_underscore_must_use = "deny"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100.1"
 license = "BUSL-1.1"
 description = "Framework-neutral visual editor engine and lossless GrapesJS compatibility core"
 repository = "https://github.com/rustok/fly"
@@ -62,6 +62,6 @@ url = "2.5"
 uuid = { version = "1.25.0", features = ["v4", "v5", "v7", "serde", "js"] }
 sha2 = "0.11"
 thiserror = "2.0.18"
-leptos = "=0.8.21"
+leptos = "=0.8.23"
 dioxus = { version = "0.7" }
 proptest = "1.11"

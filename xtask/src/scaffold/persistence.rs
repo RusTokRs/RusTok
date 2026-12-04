@@ -81,29 +81,6 @@ fn next_migration_prefix(today: NaiveDate, latest: Option<(NaiveDate, u32)>) -> 
     Ok(format!("m{}_{sequence:06}", date.format("%Y%m%d")))
 }
 
-#[cfg(test)]
-mod migration_prefix_tests {
-    use super::*;
-
-    #[test]
-    fn scaffold_appends_even_when_latest_migration_is_ahead_of_the_clock() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
-        let later = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
-        assert_eq!(
-            next_migration_prefix(today, None).unwrap(),
-            "m20261202_000001"
-        );
-        assert_eq!(
-            next_migration_prefix(today, Some((later, 242))).unwrap(),
-            "m20261203_000243"
-        );
-        assert_eq!(
-            next_migration_prefix(today, Some((later, 999_999))).unwrap(),
-            "m20261204_000001"
-        );
-    }
-}
-
 pub(super) fn record_settings_manifest(with_admin_settings: bool) -> String {
     let mut manifest = String::from("\n[settings]\n");
     if with_admin_settings {
@@ -679,4 +656,27 @@ Create and edit commit the owner record and translation in one transaction. {pub
 "#
     );
     (readme, docs, plan, api)
+}
+
+#[cfg(test)]
+mod migration_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn scaffold_appends_even_when_latest_migration_is_ahead_of_the_clock() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let later = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        assert_eq!(
+            next_migration_prefix(today, None).unwrap(),
+            "m20261202_000001"
+        );
+        assert_eq!(
+            next_migration_prefix(today, Some((later, 242))).unwrap(),
+            "m20261203_000243"
+        );
+        assert_eq!(
+            next_migration_prefix(today, Some((later, 999_999))).unwrap(),
+            "m20261204_000001"
+        );
+    }
 }

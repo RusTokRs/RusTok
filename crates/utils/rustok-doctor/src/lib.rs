@@ -1,10 +1,13 @@
 //! Repository diagnostics shared by the RusToK command-line tools.
 
+#[allow(clippy::print_stdout, clippy::print_stderr)]
 mod cli;
 mod compiler;
 mod discovery;
+#[allow(clippy::print_stdout, clippy::print_stderr)]
 mod hotspots;
 mod hygiene;
+#[allow(clippy::print_stdout, clippy::print_stderr)]
 mod report;
 mod source;
 

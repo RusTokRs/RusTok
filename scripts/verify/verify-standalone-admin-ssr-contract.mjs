@@ -98,7 +98,7 @@ forbidMarkers("scripts/build/build-standalone-admin-ssr.sh", [
 ]);
 
 requireMarkers("apps/admin/Dockerfile", [
-  "FROM rust:1.96-slim-bookworm AS admin-toolchain",
+  "FROM rust:1.100.1-slim-bookworm AS admin-toolchain",
   "cargo install trunk --version 0.21.14 --locked --root /opt/trunk",
   "cargo install cargo-leptos --version 0.3.6 --locked --root /opt/cargo-leptos",
   "FROM admin-toolchain AS ssr-builder",

@@ -31,7 +31,7 @@ def patch_workflow() -> None:
         (
             f"      - uses: {RUST_TOOLCHAIN}\n"
             "        with:\n"
-            "          toolchain: 1.96.0\n"
+            "          toolchain: 1.100.1\n"
         ),
         3,
     )

@@ -115,10 +115,9 @@ impl IndexDriftRepairEvidenceReader for GateAfterOwnerEvidence {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn missing_and_orphan_crash_windows_resume_exactly() -> TestResult<()> {
-    let Some(database) = TestDatabase::setup("repair_crash_windows").await? else {
-        return Ok(());
-    };
+    let database = TestDatabase::setup("repair_crash_windows").await?;
     let runtime = FixtureRuntime::setup(&database).await?;
 
     let missing_key = runtime.missing_key(database.tenant_id, Uuid::new_v4());
@@ -288,10 +287,9 @@ async fn missing_and_orphan_crash_windows_resume_exactly() -> TestResult<()> {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn recovery_admission_fences_side_effect_and_completion() -> TestResult<()> {
-    let Some(database) = TestDatabase::setup("repair_recovery_fences").await? else {
-        return Ok(());
-    };
+    let database = TestDatabase::setup("repair_recovery_fences").await?;
     let runtime = FixtureRuntime::setup(&database).await?;
 
     let before_key = runtime.missing_key(database.tenant_id, Uuid::new_v4());
@@ -475,10 +473,9 @@ async fn recovery_admission_fences_side_effect_and_completion() -> TestResult<()
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn orphan_commitments_and_normal_mutations_fail_closed() -> TestResult<()> {
-    let Some(database) = TestDatabase::setup("orphan_commitments").await? else {
-        return Ok(());
-    };
+    let database = TestDatabase::setup("orphan_commitments").await?;
     let runtime = FixtureRuntime::setup(&database).await?;
 
     let moved = prepare_orphan_case(&database, &runtime, "source-moved").await?;
@@ -689,11 +686,10 @@ async fn force_complete_repair(database: &TestDatabase, command_id: Uuid) -> Tes
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn owner_target_revived_after_evidence_prevents_orphan_deletion_without_index_redelivery()
 -> TestResult<()> {
-    let Some(database) = TestDatabase::setup("orphan_owner_write_fence").await? else {
-        return Ok(());
-    };
+    let database = TestDatabase::setup("orphan_owner_write_fence").await?;
     let runtime = FixtureRuntime::setup(&database).await?;
     let case = prepare_orphan_case(&database, &runtime, "owner-target-revived").await?;
     let entered = Arc::new(Barrier::new(2));
@@ -743,11 +739,10 @@ async fn owner_target_revived_after_evidence_prevents_orphan_deletion_without_in
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn orphan_fence_survives_commit_and_crash_recovery_preserves_restored_edge() -> TestResult<()>
 {
-    let Some(database) = TestDatabase::setup("orphan_commit_fence").await? else {
-        return Ok(());
-    };
+    let database = TestDatabase::setup("orphan_commit_fence").await?;
     let runtime = FixtureRuntime::setup(&database).await?;
     let case = prepare_orphan_case(&database, &runtime, "orphan-commit-fence").await?;
     let db = database.connection().await?;

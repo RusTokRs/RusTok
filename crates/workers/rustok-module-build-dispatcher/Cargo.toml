@@ -12,6 +12,9 @@ description = "Transport-neutral delivery consumer for RusToK module builds"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "rustok-module-build-dispatcher"
 path = "src/main.rs"

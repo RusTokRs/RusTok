@@ -350,22 +350,21 @@ fn validate_registration(
                     .eq(expected.iter().copied().map(Some)),
                 &format!("{relative} feature {feature}"),
             )?;
-            if relative == SERVER {
-                if let Some(ignore) = UDEPS_NORMAL
+            if relative == SERVER
+                && let Some(ignore) = UDEPS_NORMAL
                     .iter()
                     .try_fold(&manifest, |value, key| value.get(key))
-                {
-                    require(
-                        ignore.as_array().is_some_and(|items| {
-                            items
-                                .iter()
-                                .filter(|item| item.as_str() == Some(name.as_str()))
-                                .count()
-                                == 1
-                        }),
-                        "server cargo-udeps ignore entry",
-                    )?;
-                }
+            {
+                require(
+                    ignore.as_array().is_some_and(|items| {
+                        items
+                            .iter()
+                            .filter(|item| item.as_str() == Some(name.as_str()))
+                            .count()
+                            == 1
+                    }),
+                    "server cargo-udeps ignore entry",
+                )?;
             }
         }
         registration_rust::validate(root, opts, pascal)?;

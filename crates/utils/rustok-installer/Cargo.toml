@@ -12,6 +12,9 @@ description = "Installer foundation contracts for RusToK"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [features]
 default = ["host-runtime", "seed-runtime"]
 host-runtime = [

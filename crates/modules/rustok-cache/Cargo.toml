@@ -32,8 +32,8 @@ serde.workspace = true
 serde_json.workspace = true
 postcard.workspace = true
 uuid.workspace = true
-prometheus = { version = "0.14" }
-futures-util = { version = "0.3", optional = true }
+prometheus.workspace = true
+futures-util = { workspace = true, optional = true }
 url = { workspace = true }
 
 # Optional Redis

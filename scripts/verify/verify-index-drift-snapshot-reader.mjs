@@ -6,6 +6,7 @@ const files = {
   productProjection: "crates/modules/rustok-product/src/index_projection.rs",
   reader: "crates/modules/rustok-index/src/infrastructure/postgres/drift_snapshot_reader.rs",
   test: "crates/modules/rustok-index/tests/drift_snapshot_reader_postgres_test.rs",
+  postgres: "crates/modules/rustok-index/tests/support/postgres.rs",
   diagnosis: "apps/server/src/services/index_drift_diagnosis_operator.rs",
   productProvider: "crates/modules/rustok-distribution/src/product_index/absence.rs",
   doc: "crates/modules/rustok-index/docs/m6-postgres-drift-snapshot-reader.md",
@@ -70,8 +71,10 @@ for (const forbidden of [
   if (production.includes(forbidden)) throw new Error(`snapshot reader contains ${forbidden}`);
 }
 
+requireMarkers("postgres", ['const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";']);
 requireMarkers("test", [
-  'const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";',
+  '#[ignore = "requires a PostgreSQL test database"]',
+  'let database_url = postgres::database_url()?;',
   "for migration in IndexModule.migrations()",
   "PostgresSchemaRegistrationStore",
   "PostgresMutationStore",

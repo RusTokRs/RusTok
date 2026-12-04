@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use rustok_migrations::Migrator;
 use std::env;
 use std::error::Error;

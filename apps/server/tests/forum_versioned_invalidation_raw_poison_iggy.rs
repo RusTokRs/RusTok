@@ -1,3 +1,5 @@
+#![allow(clippy::print_stderr)]
+
 use std::env;
 use std::error::Error;
 use std::fs;

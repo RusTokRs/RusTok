@@ -484,7 +484,7 @@ mod tests {
                 ),
                 (
                     ROOT_MANIFEST,
-                    "[package]\nname = \"rustok-migrations\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                    "[package]\nname = \"rustok-migrations\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
                 ),
                 (
                     "crates/utils/rustok-migrations/src/lib.rs",
@@ -830,12 +830,11 @@ mod tests {
                 outside["out_dir"] = json!(fixture.root);
                 let error = generated.record(&outside, &resolution).unwrap_err();
                 assert!(error.to_string().contains("OUT_DIR escaped build output"));
-            } else if let Some(path) = message["executable"].as_str() {
-                if message["reason"] == "compiler-artifact"
-                    && message["target"]["kind"] == json!(["bin"])
-                {
-                    executables.push(PathBuf::from(path).canonicalize()?);
-                }
+            } else if let Some(path) = message["executable"].as_str()
+                && message["reason"] == "compiler-artifact"
+                && message["target"]["kind"] == json!(["bin"])
+            {
+                executables.push(PathBuf::from(path).canonicalize()?);
             }
         }
         let out_dir =

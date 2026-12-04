@@ -2,6 +2,7 @@
 name = "rustok-pricing"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Pricing domain module extracted from rustok-commerce"
 

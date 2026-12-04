@@ -46,11 +46,11 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
-          toolchain: "1.96.0"
+          toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Check canonical workspace formatting
         run: cargo fmt --all -- --check
       - name: Run Taxonomy module route match contract
-        run: cargo +1.96.0 test --locked -p rustok-taxonomy --test module_route_match -- --nocapture
+        run: cargo +1.100.1 test --locked -p rustok-taxonomy --test module_route_match -- --nocapture
       - name: Compile Taxonomy owner surface
-        run: cargo +1.96.0 check --locked -p rustok-taxonomy --lib
+        run: cargo +1.100.1 check --locked -p rustok-taxonomy --lib

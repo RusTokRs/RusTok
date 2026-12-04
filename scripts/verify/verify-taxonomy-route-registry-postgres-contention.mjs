@@ -260,7 +260,7 @@ requireMarkers(
   workflow,
   [
     'name: Taxonomy PostgreSQL Evidence',
-    'RUST_TOOLCHAIN: "1.96.0"',
+    'RUST_TOOLCHAIN: "1.100.1"',
     'DATABASE_URL:',
     'RUSTOK_TAXONOMY_TEST_DATABASE_URL:',
     'image: postgres:16',

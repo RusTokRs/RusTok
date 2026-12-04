@@ -1,5 +1,7 @@
 #[path = "postgres_reference_equivalence_tests/hardening.rs"]
 mod hardening;
+#[path = "../../../tests/support/postgres.rs"]
+mod postgres;
 mod reference_fixture;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -24,7 +26,6 @@ use crate::{
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";
 const TENANT: Uuid = Uuid::from_u128(0x11111111111111111111111111111111);
 const LOCALE: &str = "en-US";
 
@@ -35,13 +36,8 @@ struct PostgresTestDb {
 }
 
 impl PostgresTestDb {
-    async fn setup() -> TestResult<Option<Self>> {
-        let Some(database_url) = postgres_database_url() else {
-            eprintln!(
-                "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping rustok-index PostgreSQL/reference equivalence"
-            );
-            return Ok(None);
-        };
+    async fn setup() -> TestResult<Self> {
+        let database_url = postgres::database_url()?;
 
         let control = connect(&database_url).await?;
         let schema_name = format!("rustok_index_equivalence_{}", Uuid::new_v4().simple());
@@ -70,11 +66,11 @@ impl PostgresTestDb {
             migration.up(&manager).await?;
         }
 
-        Ok(Some(Self {
+        Ok(Self {
             control,
             db,
             schema_name,
-        }))
+        })
     }
 
     async fn cleanup(self) -> TestResult<()> {
@@ -86,13 +82,6 @@ impl PostgresTestDb {
             .await?;
         Ok(())
     }
-}
-
-fn postgres_database_url() -> Option<String> {
-    std::env::var(DATABASE_ENV)
-        .or_else(|_| std::env::var("DATABASE_URL"))
-        .ok()
-        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
 }
 
 async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {
@@ -491,10 +480,9 @@ async fn assert_equivalent(
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_query_port_matches_reference_fixture() -> TestResult<()> {
-    let Some(test_db) = PostgresTestDb::setup().await? else {
-        return Ok(());
-    };
+    let test_db = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
 
     let registration = PostgresSchemaRegistrationStore::new(test_db.db.clone());

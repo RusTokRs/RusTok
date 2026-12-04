@@ -2,6 +2,7 @@
 name = "rustok-manifest"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Canonical manifest models, pure validation, and dependency graph invariants for RusToK platform and module contracts"
 
@@ -10,7 +11,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 toml = { workspace = true }
 thiserror = { workspace = true }

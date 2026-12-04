@@ -12,6 +12,9 @@ description = "Storage driver abstraction for RusTok — local filesystem and S3
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [features]
 default = ["local"]
 local = []

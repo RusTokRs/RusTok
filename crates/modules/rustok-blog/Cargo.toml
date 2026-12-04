@@ -46,7 +46,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 utoipa = { workspace = true, features = ["uuid", "chrono"] }
-url = "2.5"
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

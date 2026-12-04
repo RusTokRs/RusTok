@@ -12,6 +12,9 @@ description = "Independent mTLS controller for durable RusToK artifact node assi
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "rustok-artifact-node-controller"
 path = "src/main.rs"

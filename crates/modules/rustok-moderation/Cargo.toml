@@ -2,6 +2,7 @@
 name = "rustok-moderation"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Cross-domain moderation owner for reports, cases, decisions, and auditable enforcement"
 repository.workspace = true

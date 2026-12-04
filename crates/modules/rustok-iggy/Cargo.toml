@@ -12,6 +12,9 @@ description = "Iggy high-throughput distributed event streaming message bus inte
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "rustok-iggy-journal"
 path = "src/bin/journal.rs"

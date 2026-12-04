@@ -133,7 +133,7 @@ RUSTOK_INDEX_TEST_DATABASE_URL=postgresql://... \
   -- --nocapture --test-threads=1
 RUSTOK_INDEX_TEST_DATABASE_URL=postgresql://... \
   cargo test -p rustok-index --test drift_snapshot_reader_postgres_test \
-  -- --nocapture --test-threads=1
+  -- --include-ignored --nocapture --test-threads=1
 node scripts/verify/verify-index-product-absence-postgres-harness.mjs
 node scripts/verify/verify-index-source-absence-watermark.mjs
 node scripts/verify/verify-index-drift-snapshot-reader.mjs

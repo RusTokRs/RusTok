@@ -74,9 +74,13 @@ requireMarkers(files.keyTest, contents.keyTest, [
   "legacy_locale_key",
   "assert_eq!(",
   "IndexDriftFindingScope::EntityWithoutLocale",
-  "assert_ne!(no_locale_request.finding_key(), locale_request.finding_key())",
 ]);
+if (!/assert_ne!\(\s*no_locale_request\.finding_key\(\),\s*locale_request\.finding_key\(\)\s*,?\s*\)/u.test(contents.keyTest)) {
+  throw new Error(`${files.keyTest} must verify distinct finding keys`);
+}
 requireMarkers(files.postgresTest, contents.postgresTest, [
+  '#[ignore = "requires a PostgreSQL test database"]',
+  "let database_url = postgres::database_url()?;",
   "for migration in IndexModule.migrations()",
   "IndexDriftFindingScope::EntityWithoutLocale",
   "PostgresIndexDriftFindingWriter",
@@ -92,11 +96,11 @@ requireMarkers(files.doc, contents.doc, [
   "length-prefixed NUL byte",
   "The historical M3 migration remains unchanged.",
   "retained execution evidence until the repository owner runs it",
+  "--test drift_finding_locale_scope_postgres_test",
+  "-- --include-ignored --nocapture --test-threads=1",
 ]);
 requireMarkers(files.plan, contents.plan, [
   "M6 locale-optional persisted entity finding scope",
-  "Extend persisted entity finding scope to locale-free",
-  "drift_finding_locale_scope_postgres_test",
   "M6 source-version-fenced PostgreSQL drift snapshot reader",
   "drift_snapshot_reader_postgres_test",
 ]);

@@ -64,7 +64,7 @@ rustok-ui-i18n.workspace = true
 rustok-outbox = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 rustok-profiles = { workspace = true, default-features = false, optional = true }
-url = { version = "2.5", optional = true }
+url = { workspace = true, optional = true }
 web-sys = { version = "0.3", features = ["Window", "Location"] }
 uuid.workspace = true
 rustok-comments-storefront-support = { path = "../../rustok-comments/storefront", default-features = false }
