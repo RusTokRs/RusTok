@@ -57,7 +57,7 @@
       "profile": "blog_post_comments",
       "degraded_modes": [
         "hide_comment_form",
-        "show_cached_thread_snapshot"
+        "suppress_cached_thread_items"
       ],
       "fallback_profiles": []
     }
@@ -241,7 +241,7 @@
       ],
       "degraded_modes": [
         "hide_comment_form",
-        "show_cached_thread_snapshot"
+        "suppress_cached_thread_items"
       ],
       "runtime_evidence": "pending"
     }
