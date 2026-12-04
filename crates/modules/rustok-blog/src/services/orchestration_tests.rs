@@ -3,13 +3,17 @@ use rustok_core::{MigrationSource, events::TransactionalEventBus};
 use rustok_outbox::{OutboxTransport, SysEventsMigration};
 use rustok_taxonomy::TaxonomyModule;
 use rustok_test_utils::setup_test_db;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
+    Statement, TransactionTrait,
+};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
 
 use super::orchestration::*;
 use crate::entities::{blog_post, blog_post_translation};
 use crate::error::BlogError;
+use crate::services::{BlogPostRouteOwner, canonical_post_route};
 
 async fn setup_schema() -> DatabaseConnection {
     let db = setup_test_db().await;
@@ -208,6 +212,26 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
     assert_eq!(demote_record.slug, "promoted-slug");
     assert_eq!(demote_record.translations.len(), 2);
 
+    let route_owner = BlogPostRouteOwner::new(events.clone());
+    let retired_route = canonical_post_route("retired-promoted-slug");
+    route_owner
+        .redirect_retired_slug_in_tx(
+            &txn,
+            tenant_id,
+            None,
+            post_id,
+            "retired-promoted-slug",
+            "promoted-slug",
+        )
+        .await
+        .unwrap();
+    assert!(
+        BlogPostRouteOwner::find_redirect(&txn, tenant_id, &retired_route)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
     // Delete demoted post
     delete_demoted_post_in_tx(
         &events,
@@ -219,6 +243,25 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
     )
     .await
     .unwrap();
+
+    assert!(
+        BlogPostRouteOwner::find_redirect(&txn, tenant_id, &retired_route)
+            .await
+            .unwrap()
+            .is_none(),
+        "the Blog owner must retire aliases before deleting the post"
+    );
+    let target_deleted = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS event_count FROM sys_events \
+             WHERE tenant_id = $1 AND event_type = 'target.deleted'",
+            [tenant_id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(target_deleted.try_get::<i64>("", "event_count").unwrap(), 1);
 
     // Verify post and translations are gone
     let missing_res = load_post_for_demotion_in_tx(&txn, tenant_id, post_id).await;
