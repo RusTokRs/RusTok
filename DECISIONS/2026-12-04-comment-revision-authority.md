@@ -164,7 +164,10 @@ authored tests only; no Rust test execution or end-to-end acceptance is claimed.
 ## Consequences
 
 The Comments owner remains the single state authority. Its internal revision
-is distinct from thread position and Blog's post projection generation. The
-Blog consumer cutover is implemented; the decision remains in progress until
-persisted-count reconciliation, degraded-snapshot policy and PostgreSQL
-acceptance are complete.
+is distinct from thread position and Blog's post projection generation, but is
+not exposed by the current Comments DTO/port contract and is not consumed by
+Blog. Audit for any other owner-local consumer; if none exists, remove this
+unused state in a forward migration rather than retaining it for a superseded
+event design. The Blog consumer cutover is implemented; the decision remains
+in progress until persisted-count reconciliation, degraded-snapshot policy and
+PostgreSQL acceptance are complete.

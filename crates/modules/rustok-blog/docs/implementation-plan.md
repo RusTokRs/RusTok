@@ -243,6 +243,12 @@ versioned removal is approved.
    production behavior, remove superseded delivery rows/indexes/workers in a
    safe migration. Preserve the latest post projection generation until every
    dependent consumer has crossed the cutover.
+8. **Audit the Comments owner revision for dead state.** The revision is not
+   exposed in CommentRecord/CommentListItem and Blog no longer consumes it.
+   Confirm that no other owner-local consumer needs it; if none does, remove
+   the unused column and mutation increments with a forward migration and
+   supersede the storage-only part of the revision ADR. Do not keep it solely
+   to support the abandoned second-event design.
 
 #### Infrastructure budget
 
