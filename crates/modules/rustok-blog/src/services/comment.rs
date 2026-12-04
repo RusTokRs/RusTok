@@ -328,37 +328,39 @@ impl CommentService {
             call_comments_port(
                 tenant_id,
                 timeout,
-                self.require_comments_thread_port()?.list_public_comments_for_target(
-                    comments_public_read_port_context(
-                        tenant_id,
-                        locale.as_str(),
+                self.require_comments_thread_port()?
+                    .list_public_comments_for_target(
+                        comments_public_read_port_context(
+                            tenant_id,
+                            locale.as_str(),
+                            post_id,
+                            timeout,
+                        ),
+                        TARGET_TYPE_BLOG_POST.to_string(),
                         post_id,
-                        timeout,
+                        domain_filter,
+                        fallback_locale.map(str::to_owned),
                     ),
-                    TARGET_TYPE_BLOG_POST.to_string(),
-                    post_id,
-                    domain_filter,
-                    fallback_locale.map(str::to_owned),
-                ),
             )
             .await?
         } else {
             call_comments_port(
                 tenant_id,
                 timeout,
-                self.require_comments_thread_port()?.list_comments_for_target(
-                    comments_read_port_context(
-                        tenant_id,
-                        &security,
-                        locale.as_str(),
+                self.require_comments_thread_port()?
+                    .list_comments_for_target(
+                        comments_read_port_context(
+                            tenant_id,
+                            &security,
+                            locale.as_str(),
+                            post_id,
+                            timeout,
+                        )?,
+                        TARGET_TYPE_BLOG_POST.to_string(),
                         post_id,
-                        timeout,
-                    )?,
-                    TARGET_TYPE_BLOG_POST.to_string(),
-                    post_id,
-                    domain_filter,
-                    fallback_locale.map(str::to_owned),
-                ),
+                        domain_filter,
+                        fallback_locale.map(str::to_owned),
+                    ),
             )
             .await?
         };
@@ -688,11 +690,7 @@ fn comments_port_context(
 
 /// Enforces the Comments call budget at the consumer boundary. `PortContext::deadline_ms`
 /// is metadata; in-process providers must not be assumed to cancel themselves.
-async fn call_comments_port<T, F>(
-    tenant_id: Uuid,
-    timeout: Duration,
-    operation: F,
-) -> BlogResult<T>
+async fn call_comments_port<T, F>(tenant_id: Uuid, timeout: Duration, operation: F) -> BlogResult<T>
 where
     F: Future<Output = Result<T, PortError>>,
 {
