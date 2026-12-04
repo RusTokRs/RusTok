@@ -96,7 +96,11 @@ requires Iggy. Outbox relay startup follows the presence of a relay in the
 selected runtime. In `outbox_iggy`, the consumer opens its cursors before the
 relay starts. Repeated startup checks the Iggy worker even while the relay is
 running. During shutdown both workers drain before the dispatcher and broker
-close.
+close. If a topic is waiting to reopen its cursor on a delivery error when
+shutdown arrives, the topic reports the most recent cursor close result. A
+failed close without a replacement cursor makes the runtime drain incomplete;
+a clean close still permits graceful shutdown. Broker offsets and replay
+obligations are unchanged.
 
 Settings and runtime locations:
 

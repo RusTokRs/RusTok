@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -191,21 +192,46 @@ async fn run_topic(
         let Err(error) = result else {
             return close;
         };
-        if let Err(error) = close {
+        if let Err(error) = &close {
             tracing::warn!(topic, %error, "Could not close the failed Iggy cursor cleanly");
         }
         tracing::warn!(topic, %error, "Iggy module delivery paused and will reopen its cursor");
-        loop {
-            if wait_for_worker_retry_or_stop(RECONCILE_INTERVAL, &mut stop).await {
-                return Ok(());
-            }
-            match reopen_topic(&config, &group, topic, &event_types).await {
-                Ok(opened) => {
-                    delivery = opened;
-                    break;
+        let reopen_config = &config;
+        let reopen_group = group.as_ref();
+        let reopen_types = event_types.as_slice();
+        let Some(opened) =
+            reopen_until_stopped(&mut stop, RECONCILE_INTERVAL, close, move || async move {
+                let result = reopen_topic(reopen_config, reopen_group, topic, reopen_types).await;
+                if let Err(error) = &result {
+                    tracing::warn!(topic, %error, "Could not reopen Iggy module cursor");
                 }
-                Err(error) => tracing::warn!(topic, %error, "Could not reopen Iggy module cursor"),
-            }
+                result
+            })
+            .await?
+        else {
+            return Ok(());
+        };
+        delivery = opened;
+    }
+}
+
+async fn reopen_until_stopped<T, F>(
+    stop: &mut watch::Receiver<bool>,
+    delay: Duration,
+    previous_close: rustok_core::Result<()>,
+    mut reopen: impl FnMut() -> F,
+) -> rustok_core::Result<Option<T>>
+where
+    F: Future<Output = rustok_core::Result<T>>,
+{
+    loop {
+        if wait_for_worker_retry_or_stop(delay, stop).await {
+            // Without a replacement cursor, this is the terminal close result.
+            // Keep it visible to the runtime drain even if the poll also failed.
+            return previous_close.map(|()| None);
+        }
+        if let Ok(cursor) = reopen().await {
+            return Ok(Some(cursor));
         }
     }
 }
@@ -241,4 +267,61 @@ async fn consume_topic(
         }
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stop_during_reopen_backoff_preserves_the_cursor_close_failure() {
+        let (signal, mut stop) = watch::channel(false);
+        let mut recovering = Box::pin(reopen_until_stopped(
+            &mut stop,
+            Duration::from_secs(60),
+            Err(rustok_core::Error::External("cursor close failed".into())),
+            || async { panic!("shutdown must not reopen the cursor") },
+        ));
+        assert!(futures_util::poll!(&mut recovering).is_pending());
+        signal.send(true).unwrap();
+        let result: rustok_core::Result<Option<()>> = recovering.await;
+        assert!(result.unwrap_err().to_string().contains("cursor close failed"));
+    }
+
+    #[tokio::test]
+    async fn stop_during_backoff_after_a_clean_close_is_not_a_failure() {
+        let (signal, mut stop) = watch::channel(true);
+        let result: rustok_core::Result<Option<()>> =
+            reopen_until_stopped(&mut stop, Duration::ZERO, Ok(()), || async {
+                panic!("shutdown must not reopen the cursor")
+            })
+            .await;
+        assert_eq!(result.unwrap(), None);
+        drop(signal);
+    }
+
+    #[tokio::test]
+    async fn successful_reopen_returns_the_replacement_for_normal_processing() {
+        let (signal, mut stop) = watch::channel(false);
+        let mut attempts = 0;
+        let result = reopen_until_stopped(
+            &mut stop,
+            Duration::ZERO,
+            Err(rustok_core::Error::External("superseded cursor".into())),
+            || {
+                attempts += 1;
+                std::future::ready(if attempts == 1 {
+                    Err(rustok_core::Error::External("retry".into()))
+                } else {
+                    Ok("replacement")
+                })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Some("replacement"));
+        assert_eq!(attempts, 2);
+        drop(signal);
+    }
 }
