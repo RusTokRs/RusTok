@@ -684,6 +684,14 @@ mod noop_taxonomy_tests {
             .await
             .expect_err("Category writes must require the Taxonomy owner");
         assert!(matches!(category_error, BlogError::TaxonomyUnavailable));
+        let cleanup_error = NoopBlogCategoryDeleteCleanupPort
+            .cleanup_in_tx(&txn, tenant_id, tag_id)
+            .await
+            .expect_err("Noop cleanup must not acknowledge destructive Category deletion");
+        assert!(matches!(
+            cleanup_error,
+            BlogError::CategoryCleanupUnavailable
+        ));
         assert!(
             port.ensure_module_tags_in_tx(&txn, tenant_id, "en", &[], true)
                 .await
