@@ -443,14 +443,10 @@ mod tests {
             timeout,
         );
 
-        let error = read_authoritative_comment_count(
-            comments_port.as_ref(),
-            context,
-            post_id,
-            timeout,
-        )
-        .await
-        .expect_err("a stalled Comments provider must be cancelled at the caller deadline");
+        let error =
+            read_authoritative_comment_count(comments_port.as_ref(), context, post_id, timeout)
+                .await
+                .expect_err("a stalled Comments provider must be cancelled at the caller deadline");
 
         assert!(matches!(error, Error::Internal(message) if message.contains("timed out")));
     }
