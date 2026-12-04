@@ -377,7 +377,9 @@ async fn post_lifecycle_uses_blog_owned_tables() {
 
     let transport = OutboxTransport::new(db.clone());
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus);
+    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
+    );
 
     let tenant_id = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
