@@ -678,6 +678,12 @@ mod noop_taxonomy_tests {
         );
 
         let txn = db.begin().await.expect("transaction should open");
+        assert!(!port.is_available());
+        let category_error = port
+            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .await
+            .expect_err("Category writes must require the Taxonomy owner");
+        assert!(matches!(category_error, BlogError::TaxonomyUnavailable));
         assert!(
             port.ensure_module_tags_in_tx(&txn, tenant_id, "en", &[], true)
                 .await
