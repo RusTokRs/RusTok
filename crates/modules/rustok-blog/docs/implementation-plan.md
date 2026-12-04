@@ -183,7 +183,8 @@ Step 1 is complete for the current code paths:
 - The server snapshot adapter uses the canonical Cache capability with a
   15-minute TTL and a 10,000-key bound. Snapshot identity includes tenant,
   post, requested/fallback locale, channel, page size/page and the Blog
-  projection revision; the identity digest is schema v3.
+  projection revision; the identity digest is schema v3. Cache load/store calls
+  are capped at 250ms and cannot hold the public response open indefinitely.
 - `public_comments_projection_cursor` is consumed only by the snapshot
   wrapper: before/after the live Comments read to avoid writing a mixed
   snapshot. A degraded cache lookup is a diagnostic probe only; its result is
