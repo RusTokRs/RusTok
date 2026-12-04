@@ -348,7 +348,6 @@ async fn create_rejects_preexisting_hierarchy_coverage_drift() {
     );
 }
 
-
 #[tokio::test]
 async fn delete_category_fails_closed_when_cleanup_port_is_missing() {
     let db = setup().await;
@@ -376,7 +375,6 @@ async fn delete_category_fails_closed_when_cleanup_port_is_missing() {
         .await
         .expect("the Category remains intact after a rejected delete");
 }
-
 
 #[tokio::test]
 async fn category_fallback_without_taxonomy_is_empty_and_mutations_fail_closed() {
