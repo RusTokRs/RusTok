@@ -121,7 +121,7 @@ pub fn password_reset_url(
     let mut url = url::Url::parse(&reset_url)
         .map_err(|error| Error::Message(format!("Invalid password reset URL: {error}")))?;
     url.query_pairs_mut().append_pair("tenant", tenant_slug);
-    Ok(url.into())
+    Ok(url.to_string())
 }
 
 // ── Template rendering for the built-in auth emails ─────────────────────────
