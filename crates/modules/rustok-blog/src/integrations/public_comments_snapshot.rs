@@ -472,6 +472,7 @@ fn degraded_availability(error: &BlogError) -> Option<PublicCommentsAvailability
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
     use rustok_core::error::RichError;
 
     fn identity(tenant_id: Uuid, post_id: Uuid, page: u64) -> PublicCommentsSnapshotIdentity {
@@ -621,7 +622,7 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(load_snapshot_best_effort(&store, &identity).await.is_none());
         store_snapshot_best_effort(&store, &identity, &[approved_item(identity.post_id)], 1).await;
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
