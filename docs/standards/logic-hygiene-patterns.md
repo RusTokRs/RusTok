@@ -3899,8 +3899,6 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
   host-selected Events writer and existing Search/Cache capabilities. Preserve
   existing accepted contracts until a coordinated replacement is deployed and
   reconciled.
-- **Canonical implementation (schematic Rust):**
-
   ```rust
   // Owner-local work: no external consumer, no event.
   let txn = db.begin().await?;
@@ -3910,18 +3908,26 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
       change.persist(&txn).await?;
   }
   txn.commit().await?;
+  ```
 
+  ```rust
   // Cross-owner read: use the owner's public port, not an event projection.
   let (items, total) = comments_port
       .list_public_comments_for_target(context, "blog_post".into(), post_id, filter, fallback)
       .await?;
-
-  // Only a real external asynchronous obligation is published with the mutation.
-  event_bus
-      .publish_contract_in_tx(&txn, tenant_id, actor_id, typed_event)
-      .await?;
   ```
 
+  ```rust
+  // Separate owner transaction: publish only a real external asynchronous fact.
+  let txn = db.begin().await?;
+  let change = apply_and_persist(&txn, tenant_id, command).await?;
+  if change.is_changed() && change.requires_external_delivery() {
+      event_bus
+          .publish_contract_in_tx(&txn, tenant_id, actor_id, typed_event)
+          .await?;
+  }
+  txn.commit().await?;
+  ```
 - **Index review:** Match the proposed index to its actual WHERE/JOIN/ORDER BY/keyset
   query; inspect existing primary/unique/composite indexes and leading-prefix
   overlap; compare representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` plans;

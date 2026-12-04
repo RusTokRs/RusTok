@@ -70,12 +70,14 @@ because a column is a foreign key, tenant key, status, timestamp or sort field.
 A Search document/index is a separate product capability and must use the
 canonical Search/Index owner.
 
-No new event, outbox, projection, cache invalidation index, durable ledger,
-worker or relational index is admitted without a named current consumer or a
-measured query/availability requirement. Reuse an existing canonical capability
-when it already satisfies the contract. A material change to an accepted
-cross-owner event or projection contract requires an explicit ADR and coordinated
-consumer cutover.
+No new event, outbox, projection, cache invalidation index, transport-delivery
+ledger, worker or relational index is admitted without a named current consumer
+or a measured query/availability requirement. A consumer-owned projection
+receipt/frontier is allowed only when required for idempotent application or
+causal state and must not duplicate broker delivery state. Reuse an existing
+canonical capability when it already satisfies the contract. A material change
+to an accepted cross-owner event or projection contract requires an explicit ADR
+and coordinated consumer cutover.
 
 ## Sources of truth and ownership
 
@@ -112,8 +114,8 @@ consumer cutover.
 - Events used as a synchronous query mechanism or as a history of internal SQL
   steps.
 - Outbox/relay/retention infrastructure added without a named external consumer.
-- A second queue, event stream, delivery ledger or cache invalidation index that
-  duplicates an existing owner capability.
+- A second queue, event stream, transport-delivery ledger or cache invalidation
+  index that duplicates an existing owner capability.
 - Live reads served from a stale projection when the authoritative owner read is
   available and required by the contract.
 - Causal ordering inferred from UUID/ULID lexical order, wall-clock timestamps,

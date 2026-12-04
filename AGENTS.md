@@ -296,10 +296,12 @@ An event is justified only when all of the following are true:
    `rustok_core::events::TransactionalEventBus`.
 
 MUST NOT publish events for reads, validation steps, SQL statements, position
-allocation, local counter/revision maintenance, intermediate state inside one
-owner transaction, or no-op commands. Publish only after a real domain mutation
-and only for the external fact the consumer needs. One committed domain fact is
-not one event per changed column or internal helper call.
+allocation, intermediate state inside one owner transaction, or no-op commands.
+A local counter or revision change MUST NOT by itself trigger an event; include
+that value in an event only when a named external consumer needs the committed
+domain fact. Publish only after a real domain mutation and only for the external
+fact the consumer needs. One committed domain fact is not one event per changed
+column or internal helper call.
 
 A cross-owner query is a port read, not an event. A request/response command whose
 contract requires an immediate answer is a port command. Use asynchronous events
@@ -307,11 +309,14 @@ for effects that genuinely need independent durable delivery; do not make a
 synchronous HTTP/RPC chain stand in for that delivery.
 
 Domain modules MUST NOT create module-specific Outbox tables, relay workers,
-retry queues, delivery ledgers or direct `sys_events` readers when the canonical
-Events runtime already owns delivery. Inject and use the neutral transactional
-Events capability; deployment selects Outbox or Iggy. Command idempotency receipts
-are a separate owner capability and MUST NOT be removed or conflated with event
-delivery merely to reduce dependencies.
+retry queues, parallel transport-delivery ledgers or direct `sys_events` readers
+when the canonical Events runtime already owns delivery. Inject and use the
+neutral transactional Events capability; deployment selects Outbox or Iggy.
+A consumer-owned projection receipt/frontier ledger is allowed only when it is
+necessary for idempotent projection/replay or causal state, has named current
+consumers, and does not duplicate broker transport-delivery state. Command
+idempotency receipts are a separate owner capability and MUST NOT be removed or
+conflated with event delivery merely to reduce dependencies.
 
 Before adding an event, record its producer, concrete consumers, exact fact,
 failure/retry semantics, retention/replay requirements and removal/cutover plan.
@@ -335,9 +340,9 @@ cannot be met acceptably by the owner query/port. Its documentation MUST identif
 A projection is never a substitute for the owner's live read when that read is
 available and meets the contract. Do not use event UUIDs, timestamps, delivery
 order or process-local counters as causal revisions. Do not add a second
-invalidation index, cache-key scanner, duplicate ledger or parallel event stream
-to repair a projection that should instead use the owner's existing generation
-or a direct owner read. Cache invalidation MUST use the canonical cache
+invalidation index, cache-key scanner, or parallel ledger/event stream that
+duplicates an existing owner or projection capability to repair a projection
+that should instead use the owner's existing generation or a direct owner read. Cache invalidation MUST use the canonical cache
 capability and one documented owner generation/tag strategy.
 
 #### Database and search index admission
