@@ -125,6 +125,7 @@ where
             }
         })
     };
+    let auth_for_continue = auth.clone();
 
     view! {
         <section class="grid min-h-screen grid-cols-1 lg:grid-cols-[1.2fr_1fr]">
@@ -212,7 +213,7 @@ where
                             }}
                         </Button>
                     </div>
-                    <Show when=move || confirmed.get()>
+                    <Show when=move || confirmed.get() || auth_for_continue.is_authenticated()>
                         <Button on_click=on_continue class="w-full">
                             {t_local("verifyEmail.continue", "Continue")}
                         </Button>
