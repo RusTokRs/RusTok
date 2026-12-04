@@ -602,10 +602,12 @@ This is not a public discovery API, visibility bypass or SKU reservation; public
 Product visibility and cart/checkout revalidation remain their existing owners.
 
 Pricing's bounded batch/snapshot/source contract is in its
-[crate API](../rustok-pricing/CRATE_API.md). The next Product storefront block still
-must connect real sparse tuples, stable SKU/quantity URLs, complete context validation,
-live quote refresh and cart-context handoff in both clients. Current source/type
-checks do not certify that unfinished buyer flow or runtime concurrency.
+[crate API](../rustok-pricing/CRATE_API.md). Both Next.js and Leptos storefronts
+implement sparse SKU selection, URL-owned SKU/quantity and context, live quote
+refresh, and Commerce's guarded Cart handoff in source. The
+[buyer handoff and release gates](docs/implementation-plan.md#buyer-source-implementation-and-handoff-2026-10-30)
+separate that implementation from still-unverified mounted buyer behavior,
+backend concurrency, and selected remote capabilities.
 
 Product's unscoped Inventory projection now carries the current tenant. Inventory verifies the
 complete Variant/parent set and every saved level's location before returning a quantity: foreign

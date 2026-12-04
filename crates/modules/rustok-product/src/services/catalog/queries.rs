@@ -595,8 +595,8 @@ fn storefront_primary_images_query(
               ORDER BY candidate.position ASC, candidate.id ASC LIMIT 1)",
         ))
         .from(entities::product::Entity)
-        .and_where(Expr::col(entities::product::Column::TenantId).eq(tenant_id))
-        .and_where(Expr::col(entities::product::Column::Id).is_in(product_ids.iter().copied()))
+        .and_where(entities::product::Column::TenantId.eq(tenant_id))
+        .and_where(entities::product::Column::Id.is_in(product_ids.iter().copied()))
         .to_owned();
     entities::product_image::Entity::find()
         .filter(entities::product_image::Column::Id.in_subquery(primary_ids))
