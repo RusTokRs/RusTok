@@ -327,14 +327,19 @@ impl ServerBootstrapInitializationLock {
     }
 }
 
-/// Owns the ordered drain task independently of the futures awaiting it.
-/// Holding the mutex while joining serializes observation and replacement.
-/// A cancelled waiter leaves the task registered, including its current
-/// upstream JoinHandles, until a subsequent waiter observes completion.
+/// Owns the ordered drain independently of the futures awaiting it.
+/// A cancelled waiter leaves the task and its upstream JoinHandles registered.
+/// A completed clean drain is terminal; failed drains can still be retried.
 #[derive(Clone, Default)]
-struct RuntimeShutdownDrain(
-    std::sync::Arc<tokio::sync::Mutex<Option<JoinHandle<Result<()>>>>>,
-);
+struct RuntimeShutdownDrain(std::sync::Arc<tokio::sync::Mutex<RuntimeShutdownState>>);
+
+#[derive(Default)]
+enum RuntimeShutdownState {
+    #[default]
+    Idle,
+    Draining(JoinHandle<Result<()>>),
+    Drained,
+}
 
 /// Monotonic process-local evidence: a subsequent drain cannot prove that
 /// work discarded by an earlier timeout or cancellation completed normally.
@@ -1185,21 +1190,30 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     startup_barrier_timeout: Duration,
 ) -> Result<()> {
     let drain = RuntimeShutdownDrain::ensure(runtime_ctx);
-    let mut task = drain.0.lock().await;
-    let result = task
-        .get_or_insert_with(|| {
-            let ctx = runtime_ctx.clone();
-            tokio::spawn(async move {
-                drain_runtime_workers(&ctx, startup_barrier_timeout).await
-            })
-        })
-        .await;
+    let mut state = drain.0.lock().await;
+    if matches!(*state, RuntimeShutdownState::Idle) {
+        let ctx = runtime_ctx.clone();
+        *state = RuntimeShutdownState::Draining(tokio::spawn(async move {
+            drain_runtime_workers(&ctx, startup_barrier_timeout).await
+        }));
+    }
+    let RuntimeShutdownState::Draining(task) = &mut *state else {
+        return RuntimeShutdownFailures::ensure(runtime_ctx).result();
+    };
+
     // Joining by mutable reference is cancellation-safe. Only a waiter
-    // that observed completion may remove the registered task.
-    *task = None;
-    match result {
-        Ok(result) => result,
+    // that observed completion may replace the registered task.
+    match task.await {
+        Ok(Ok(())) => {
+            *state = RuntimeShutdownState::Drained;
+            Ok(())
+        }
+        Ok(Err(error)) => {
+            *state = RuntimeShutdownState::Idle;
+            Err(error)
+        }
         Err(error) => {
+            *state = RuntimeShutdownState::Idle;
             tracing::error!(
                 panicked = error.is_panic(),
                 cancelled = error.is_cancelled(),
@@ -3911,6 +3925,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clean_shutdown_is_not_restarted_by_a_later_waiter() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        super::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("first shutdown completes cleanly");
+
+        let bootstrap = ServerBootstrapInitializationLock::ensure(&ctx);
+        let _held = bootstrap.lock().await;
+        super::shutdown_runtime_workers_with_startup_barrier(&ctx, Duration::ZERO)
+            .await
+            .expect("a completed shutdown must not re-enter startup barriers");
+    }
+
+    #[tokio::test]
     async fn shutdown_failure_remains_visible_after_repeated_drain() {
         let ctx = ServerRuntimeContext::new(
             sea_orm::DatabaseConnection::default(),
@@ -4010,8 +4041,11 @@ mod tests {
         drop(waiter);
         let owner = super::RuntimeShutdownDrain::ensure(&ctx);
         {
-            let task = owner.0.lock().await;
-            task.as_ref().expect("owned drain").abort();
+            let state = owner.0.lock().await;
+            let super::RuntimeShutdownState::Draining(task) = &*state else {
+                panic!("expected an owned drain");
+            };
+            task.abort();
         }
         let error = super::shutdown_runtime_workers(&ctx)
             .await

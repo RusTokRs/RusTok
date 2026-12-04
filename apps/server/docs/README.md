@@ -431,15 +431,17 @@ joining or replacing that handle. Callers await it by mutable reference; a
 cancelled waiter leaves the registered task running, including its current
 producer joins. The task proceeds through producers, dispatcher and event
 forwarder even with no waiter. A subsequent call rejoins it, rather than
-snapshotting a partially drained runtime. If the task itself panics or is
-cancelled, failure evidence is retained and a later drain may take remaining
-registered handles. Existing per-worker deadlines and abort-on-drop guards
-remain in force. This is process-local ordering, not a crash guarantee or
-protection against runtime destruction.
+snapshotting a partially drained runtime. After a clean drain, later calls do
+not restart shutdown or re-enter startup barriers. A failed drain may still
+be retried to take remaining registered handles, without erasing its failure
+evidence. Existing per-worker deadlines and abort-on-drop guards remain in
+force. This is process-local ordering, not a crash guarantee or protection
+against runtime destruction.
 
-Regressions hold the bootstrap lock across concurrent shutdown attempts,
-cancel waiters during accepted installer work, and distinguish actual drain
-task cancellation from waiter cancellation. Source and compilation unrun.
+Regressions hold the bootstrap lock across concurrent shutdown attempts and
+after a successful drain, cancel waiters during accepted installer work, and
+distinguish actual drain task cancellation from waiter cancellation. Rust tests
+were not executed in this environment.
 
 ## Host startup preflight and cancellation
 
