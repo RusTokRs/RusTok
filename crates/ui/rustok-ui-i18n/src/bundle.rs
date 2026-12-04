@@ -139,7 +139,9 @@ fn build_fluent_bundle_with_schema(
         })?;
     let datetime = DateTimeCache::new(normalized_locale);
     bundle
-        .add_function(DATETIME_FUNCTION, move |positional, named| datetime.format(positional, named))
+        .add_function(DATETIME_FUNCTION, move |positional, named| {
+            datetime.format(positional, named)
+        })
         .map_err(|error| BundleBuildError::AddResource {
             locale: normalized_locale.to_string(),
             errors: vec![error],
@@ -261,7 +263,10 @@ pub fn build_fluent_catalog_report(bundles: &[(&str, &str)]) -> FluentCatalogBui
 
     if let Err(error) = check_catalog_limits(bundles) {
         diagnostics.push(error);
-        return FluentCatalogBuildReport { catalog, diagnostics };
+        return FluentCatalogBuildReport {
+            catalog,
+            diagnostics,
+        };
     }
 
     for (locale, ftl_source) in bundles {
