@@ -40,6 +40,7 @@ fn user_info_from_model(
     user: users::Model,
     role: rustok_core::UserRole,
     permissions: Vec<String>,
+    email_verification_required: bool,
 ) -> UserInfo {
     UserInfo {
         id: user.id,
@@ -47,6 +48,7 @@ fn user_info_from_model(
         name: user.name,
         role,
         status: user.status,
+        email_verification_required,
         permissions,
     }
 }
@@ -126,12 +128,19 @@ async fn register(
         .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
+    let email_verification_required =
+        runtime_ctx.settings().features.email_verification && !user.is_email_verified();
     Ok(json_response(AuthResponse {
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
         expires_in: tokens.expires_in,
-        user: user_info_from_model(user, user_role, tokens.permissions.clone()),
+        user: user_info_from_model(
+            user,
+            user_role,
+            tokens.permissions.clone(),
+            email_verification_required,
+        ),
     }))
 }
 
@@ -194,7 +203,7 @@ async fn login(
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
         expires_in: tokens.expires_in,
-        user: user_info_from_model(user, user_role, tokens.permissions.clone()),
+        user: user_info_from_model(user, user_role, tokens.permissions.clone(), false),
     }))
 }
 
@@ -260,7 +269,7 @@ async fn refresh(
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
         expires_in: tokens.expires_in,
-        user: user_info_from_model(user, user_role, tokens.permissions.clone()),
+        user: user_info_from_model(user, user_role, tokens.permissions.clone(), false),
     }))
 }
 
@@ -415,11 +424,13 @@ fn cookie_session_response(
     user: users::Model,
     tokens: AuthTokens,
     cookie: String,
+    email_verification_required: bool,
 ) -> Result<Response> {
     let user_info = user_info_from_model(
         user,
         tokens.effective_role.clone(),
         tokens.permissions.clone(),
+        email_verification_required,
     );
     let response = json_response(CookieSessionResponse {
         access_token: tokens.access_token,
@@ -477,7 +488,7 @@ async fn session_login(
         tokens.refresh_expires_in,
         session_cookie_is_secure(&headers, addr.ip(), runtime_ctx.settings()),
     );
-    cookie_session_response(user, tokens, cookie)
+    cookie_session_response(user, tokens, cookie, false)
 }
 
 #[utoipa::path(post, path = "/api/auth/session/register", tag = "auth", request_body = RegisterParams,
@@ -527,7 +538,9 @@ async fn session_register(
         tokens.refresh_expires_in,
         session_cookie_is_secure(&headers, addr.ip(), runtime_ctx.settings()),
     );
-    cookie_session_response(user, tokens, cookie)
+    let email_verification_required =
+        runtime_ctx.settings().features.email_verification && !user.is_email_verified();
+    cookie_session_response(user, tokens, cookie, email_verification_required)
 }
 
 #[utoipa::path(post, path = "/api/auth/session/refresh", tag = "auth",
@@ -577,7 +590,7 @@ async fn session_refresh(
         tokens.refresh_expires_in,
         session_cookie_is_secure(&headers, addr.ip(), runtime_ctx.settings()),
     );
-    cookie_session_response(user, tokens, cookie)
+    cookie_session_response(user, tokens, cookie, false)
 }
 
 fn cookie_logout_revocation_result(
