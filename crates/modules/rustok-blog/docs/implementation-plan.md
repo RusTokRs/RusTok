@@ -215,17 +215,19 @@ written.
 
 | Priority | Boundary and current evidence | Required result before complete reference acceptance |
 | --- | --- | --- |
-| P0 | The comment projection now re-reads authoritative Comments state and no longer orders by ULID; persisted counts still need reconciliation | Reconcile existing counts from Comments owner state and execute the PostgreSQL projection, replay, retention and rollback regressions. |
+| P0 | The comment projection now re-reads authoritative Comments state and no longer orders by ULID; persisted counts still need reconciliation | Reconcile existing counts from Comments owner state and execute PostgreSQL out-of-order, concurrent, duplicate, restart, retention and transactional rollback regressions. |
 | P1 | Blog-owned catalog/validation/preview services, REST/GraphQL/native adapters and host preview/property bindings are implemented in source; mounted editor behavior remains unexecuted | Execute catalog, property validation and preview through the real editor. Manifest/registry adapter tests alone cannot satisfy this gate. |
 | P1 | Both editors construct typed partial updates from the loaded locale/revision snapshot; core and native HTTP acknowledgement tests pass, including a write-only actor whose independent read is denied | Exercise fallback, stale-write, navigation and reload-failure behavior in both mounted clients. |
 | P1 | Post creation requires stable command identity. Both editors now persist the frozen command in tab storage | Verify response loss and recovery through both mounted clients, including storage failure, actor/tenant switch and a rejected detail reload after acknowledgement. |
 | P2 | Blog controls, form/grid composition and core policies have been refactored; shared grid messages include en/ru/fr and exact reaction counts remain decimal strings | Retain scoped Rust checks and third-locale/parameter/plural scenarios, then verify actual localized and accessible controls in both mounted clients. |
-| P2 | Both storefronts now compose reaction/comment surfaces; category-load failures are explicit, with the current category retained | Verify critical interactions through both actual client entrypoints, including uncertain reaction writes, read-only cached comments and reply identity across article/locale changes. |
+| P2 | Both storefronts now compose reaction/comment surfaces; category-load failures are explicit, with the current category retained | Verify critical interactions through both actual client entrypoints, including uncertain reaction writes and reply identity across article/locale changes. Decide whether the degraded public Comments snapshot may be served during owner outages; its moderation/body freshness is not currently proven. |
 | P2 | Next behavior/API tests and selected SSR/native HTTP scenarios pass; default builds still omit production feature combinations | Verify remaining production features, browser accessibility and client parity through the actual entrypoints. |
 
-The database prerequisite, explicit-execution and PostgreSQL contention gates
-were closed by the configured scenarios recorded below. They remain regression
-requirements; SQLite does not stand in for PostgreSQL locking evidence.
+The historical slice log below records earlier implementation stages and may
+describe a different projection algorithm. The current source-of-truth design is
+the invalidation plus authoritative Comments owner read documented above. The
+new Rust and PostgreSQL regression targets are authored but have not been run;
+SQLite does not stand in for PostgreSQL locking evidence.
 The semantic source guard now has its own fixture suite; it remains supplementary
 and Blog-specific. Generalizing semantic acceptance still requires real generated
 owner operations and their executable invariant scenarios.
