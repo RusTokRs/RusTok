@@ -40,6 +40,7 @@ where
     let (confirm_password, set_confirm_password) = signal(String::new());
     let (form_state, set_form_state) = signal(FormState::idle());
     let (accepted_notice, set_accepted_notice) = signal(Option::<String>::None);
+    let (accepted_email, set_accepted_email) = signal(String::new());
 
     let required_msg = StoredValue::new(t_local(
         "acceptInvite.errorRequired",
@@ -93,17 +94,19 @@ where
                 }
             };
 
+            let email_for_verification = email.clone();
+            let tenant_for_verification = tenant_val.clone();
             match auth.sign_in(email, password_val, tenant_val).await {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
                     navigate("/dashboard", Default::default());
                 }
                 Err(_) => {
-                    // The account exists; only the automatic sign-in
-                    // failed (for example, email verification is
-                    // required first). Send the user to the login
-                    // screen with a clear notice.
+                    // The account exists; automatic sign-in can be blocked
+                    // until the invited mailbox has completed verification.
                     set_form_state.set(FormState::idle());
+                    set_accepted_email.set(email_for_verification);
+                    set_tenant.set(tenant_for_verification);
                     set_accepted_notice.set(Some(accepted_msg.get_value()));
                 }
             }
@@ -116,7 +119,22 @@ where
     };
     let go_verify_email = {
         let navigate = navigate.clone();
-        Callback::new(move |_| navigate("/verify-email", Default::default()))
+        let tenant = tenant.clone();
+        let accepted_email = accepted_email.clone();
+        Callback::new(move |_| {
+            let tenant_value = tenant.get();
+            let email_value = accepted_email.get();
+            let query = serde_urlencoded::to_string([
+                ("tenant", tenant_value.as_str()),
+                ("email", email_value.as_str()),
+            ])
+            .unwrap_or_default();
+            if query.is_empty() {
+                navigate("/verify-email", Default::default());
+            } else {
+                navigate(&format!("/verify-email?{query}"), Default::default());
+            }
+        })
     };
 
     view! {
