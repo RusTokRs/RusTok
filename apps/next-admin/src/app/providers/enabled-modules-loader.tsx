@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { AdminSignInRequiredError } from '@/shared/api/graphql';
 import { fetchEnabledModules } from '@/shared/api/modules';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { EnabledModulesClientProvider } from '@/shared/lib/enabled-modules-context';
@@ -8,19 +9,25 @@ import { DataTableSkeleton } from '@/widgets/data-table';
 import { DashboardSignInRequired } from './dashboard-sign-in-required';
 import { ModulePolicyError } from './module-policy-error';
 
-export function EnabledModulesLoader({ observationKey, children }: {
+export function EnabledModulesLoader({
+  observationKey,
+  children
+}: {
   observationKey: string;
   children: React.ReactNode;
 }) {
   const { scope, loading } = useDashboardSessionScope();
   const [attempt, setAttempt] = React.useState(0);
-  const retry = () => setAttempt(n => n + 1);
-  const request = React.useMemo(() => scope ? { scope, observationKey, attempt } : null,
-    [scope, observationKey, attempt]);
+  const retry = () => setAttempt((n) => n + 1);
+  const request = React.useMemo(
+    () => (scope ? { scope, observationKey, attempt } : null),
+    [scope, observationKey, attempt]
+  );
   const [observation, setObservation] = React.useState<{
     request: NonNullable<typeof request>;
-    modules?: string[];
-    failed?: boolean;
+    result:
+      | { kind: 'ready'; modules: string[] }
+      | { kind: 'failed' | 'sign-in-required' };
   } | null>(null);
 
   React.useEffect(() => {
@@ -30,21 +37,38 @@ export function EnabledModulesLoader({ observationKey, children }: {
       tenantSlug: request.scope.tenantSlug,
       tenantId: request.scope.tenantId,
       expectedSessionId: request.scope.sessionId
-    }).then(modules => {
-      if (active) setObservation({ request, modules });
-    }).catch(() => {
-      if (active) setObservation({ request, failed: true });
-    });
-    return () => { active = false; };
+    })
+      .then((modules) => {
+        if (active)
+          setObservation({ request, result: { kind: 'ready', modules } });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setObservation({
+          request,
+          result: {
+            kind:
+              error instanceof AdminSignInRequiredError
+                ? 'sign-in-required'
+                : 'failed'
+          }
+        });
+      });
+    return () => {
+      active = false;
+    };
   }, [request]);
 
   if (loading) return <DataTableSkeleton columnCount={3} rowCount={4} />;
   if (!request) return <DashboardSignInRequired />;
-  if (observation?.request !== request) return <DataTableSkeleton columnCount={3} rowCount={4} />;
-  if (observation.failed) return <ModulePolicyError onRetry={retry} />;
-  if (!observation.modules) return <ModulePolicyError onRetry={retry} />;
+  if (observation?.request !== request)
+    return <DataTableSkeleton columnCount={3} rowCount={4} />;
+  if (observation.result.kind === 'sign-in-required')
+    return <DashboardSignInRequired />;
+  if (observation.result.kind !== 'ready')
+    return <ModulePolicyError onRetry={retry} />;
   return (
-    <EnabledModulesClientProvider initialModules={observation.modules}>
+    <EnabledModulesClientProvider initialModules={observation.result.modules}>
       {children}
     </EnabledModulesClientProvider>
   );

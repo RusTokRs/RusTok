@@ -1,4 +1,8 @@
-import { isSameOriginRequest } from '@/shared/api/auth-session';
+import {
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  ADMIN_SESSION_STATE_HEADER,
+  isSameOriginRequest
+} from '@/shared/api/auth-session';
 import { gatewaySessionHeaders, MAX_BODY_BYTES, readBoundedBody, RUSTOK_API_BASE_URL } from '@/shared/api/gateway-server';
 
 const GRAPHQL_URL = RUSTOK_API_BASE_URL + '/api/graphql';
@@ -69,7 +73,13 @@ export async function POST(request: Request): Promise<Response> {
   const admission = await gatewaySessionHeaders(request);
   if ('error' in admission) {
     const { code, message, status, outcome, retryable } = admission.error;
-    return graphQLError(code, message, status, outcome, retryable);
+    const response = graphQLError(code, message, status, outcome, retryable);
+    // This response-only signal belongs to the gateway's session admission.
+    // The upstream response header allowlist below deliberately excludes it.
+    if (status === 401 && code === 'UNAUTHORIZED' && outcome === 'rejected' && !retryable) {
+      response.headers.set(ADMIN_SESSION_STATE_HEADER, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    }
+    return response;
   }
   let upstream: Response;
   try {

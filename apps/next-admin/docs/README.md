@@ -89,10 +89,12 @@ Local documentation for `apps/next-admin`.
   projection; lifecycle results do not locally edit the projection. A failed
   policy read offers a localized retry for the current session rather than
   being interpreted as a disabled module. When the dashboard no longer has a
-  usable browser session scope, it hides the shell and offers explicit sign-in
-  with a return to the same local dashboard path, query and fragment. It does
-  not clear Rustok cookies, attempt to recover identity from those cookies alone,
-  or replay any pending action. The GraphQL `enabledModules` list is capped at 100
+  usable browser session scope, or the GraphQL gateway explicitly rejects
+  session admission with HTTP 401 and its sign-in-required marker, it hides the
+  shell and offers explicit sign-in. Permission failures, conflicts and outages
+  are not sign-in signals. Sign-in returns to the same local dashboard path,
+  query and fragment. The screen does not clear Rustok cookies, recover identity
+  from those cookies alone, or replay any pending action. The GraphQL `enabledModules` list is capped at 100
   entries without a completeness marker. At the cap, shell and dashboard use a
   separate complete `moduleEffectivePolicy` read, which the server permits only
   with `modules:read`, `modules:list` or `modules:manage`. They validate the
@@ -201,7 +203,9 @@ idempotent confirmation, clears the local session, and returns to sign-in.
 A third scenario removes only the Auth.js identity from an open dashboard
 and triggers its normal session recheck. The dashboard must offer sign-in
 instead of a policy retry, leave Rustok cookies in place, and return to the
-original path, query and fragment after a fresh credential sign-in.
+original path, query and fragment after a fresh credential sign-in. The fourth
+scenario keeps the Auth.js identity, expires only the Rustok cookies, and checks
+the gateway's explicit refusal and the same return path through the real UI.
 
 The scenarios are authored but no run is recorded here. They use one owner
 instance and do not cover cross-replica timing, a refresh response arriving

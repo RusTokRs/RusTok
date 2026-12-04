@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { graphqlRequest } from './graphql.ts';
+import {
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  ADMIN_SESSION_STATE_HEADER
+} from './auth-session.ts';
+import { AdminSignInRequiredError, graphqlRequest } from './graphql.ts';
 
 const query =
   'query AdminScopeProbe($slug: String!) { scopeProbe(slug: $slug) }';
@@ -76,29 +80,88 @@ test('partial GraphQL errors do not become successful policy results', async () 
   }
 });
 
-test('browser GraphQL requests use same-origin BFF without bearer or token-derived tenant ID', async () => {
-  const originalFetch=globalThis.fetch;
-  const hadWindow=Object.prototype.hasOwnProperty.call(globalThis,'window');
-  const originalWindow=globalThis.window;
+test('browser GraphQL uses the cookie BFF and recognizes only its explicit sign-in signal', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   let observed;
-  globalThis.window={};
-  globalThis.fetch=async (url,options)=>{
-    observed={url,headers:new Headers(options.headers)};
-    return new Response(JSON.stringify({data:{scopeProbe:'browser'}}),{status:200,headers:{'Content-Type':'application/json'}});
+  let response;
+  let sends = 0;
+  globalThis.window = {};
+  globalThis.fetch = async (url, options) => {
+    sends += 1;
+    observed = { url, headers: new Headers(options.headers) };
+    return response;
   };
-  try {
-    await graphqlRequest(query,{slug:'x'},'secret-access-token','tenant-a',{
-      graphqlUrl:'https://attacker.example.test/graphql',
-      expectedSessionId:'11111111-1111-4111-8111-111111111111'
+
+  function errorResponse(status, marker, redirected = false) {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    if (marker) headers.set(ADMIN_SESSION_STATE_HEADER, marker);
+    const reply = new Response(
+      JSON.stringify({
+        errors: [
+          { message: 'Sign in again.', extensions: { code: 'UNAUTHORIZED' } }
+        ]
+      }),
+      { status, headers }
+    );
+    if (redirected) Object.defineProperty(reply, 'redirected', { value: true });
+    return reply;
+  }
+
+  const request = () =>
+    graphqlRequest(query, { slug: 'x' }, 'unused-token', 'tenant-a', {
+      graphqlUrl: 'https://not-the-browser-bff.invalid/graphql',
+      expectedSessionId: '11111111-1111-4111-8111-111111111111'
     });
-    assert.equal(observed.url,'/api/rustok/graphql');
-    assert.equal(observed.headers.get('authorization'),null);
-    assert.equal(observed.headers.get('x-tenant-id'),null);
-    assert.equal(observed.headers.get('x-tenant-slug'),'tenant-a');
-    assert.equal(observed.headers.get('x-rustok-expected-session-id'),'11111111-1111-4111-8111-111111111111');
+
+  try {
+    response = Response.json({ data: { scopeProbe: 'browser' } });
+    await request();
+    assert.equal(observed.url, '/api/rustok/graphql');
+    assert.equal(observed.headers.get('authorization'), null);
+    assert.equal(observed.headers.get('x-tenant-id'), null);
+    assert.equal(observed.headers.get('x-tenant-slug'), 'tenant-a');
+    assert.equal(
+      observed.headers.get('x-rustok-expected-session-id'),
+      '11111111-1111-4111-8111-111111111111'
+    );
+
+    response = errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    await assert.rejects(
+      request,
+      (error) =>
+        error instanceof AdminSignInRequiredError &&
+        error.outcome === 'rejected' &&
+        error.retryable === false
+    );
+
+    const otherFailures = [
+      [401, null],
+      [401, 'other-state'],
+      [401, ADMIN_SESSION_SIGN_IN_REQUIRED, true],
+      [403, null],
+      [409, null],
+      [429, null],
+      [503, ADMIN_SESSION_SIGN_IN_REQUIRED],
+      [200, ADMIN_SESSION_SIGN_IN_REQUIRED]
+    ];
+    for (const [status, marker, redirected] of otherFailures) {
+      response = errorResponse(status, marker, redirected);
+      await assert.rejects(
+        request,
+        (error) =>
+          error instanceof Error && !(error instanceof AdminSignInRequiredError)
+      );
+    }
+    assert.equal(
+      sends,
+      2 + otherFailures.length,
+      'no rejected or unknown operation is automatically replayed'
+    );
   } finally {
-    globalThis.fetch=originalFetch;
-    if(hadWindow) Object.defineProperty(globalThis,'window',{configurable:true,writable:true,value:originalWindow});
+    globalThis.fetch = originalFetch;
+    if (originalWindow)
+      Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;
   }
 });

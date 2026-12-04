@@ -1,4 +1,4 @@
-import { CombinedGraphQLErrors } from '@apollo/client/errors';
+import { CombinedGraphQLErrors, ServerError } from '@apollo/client/errors';
 import {
   ApolloClient,
   gql,
@@ -6,6 +6,10 @@ import {
   InMemoryCache
 } from '@apollo/client/core';
 import type { OperationVariables } from '@apollo/client/core';
+import {
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  ADMIN_SESSION_STATE_HEADER
+} from './auth-session.ts';
 
 const API_BASE_URL =
   typeof window === 'undefined'
@@ -78,6 +82,13 @@ export class GraphqlError extends Error {
     this.code = code;
     this.retryable = retryable;
     this.outcome = outcome;
+  }
+}
+
+export class AdminSignInRequiredError extends GraphqlError {
+  constructor() {
+    super('Sign in again to continue.', 'UNAUTHORIZED', false, 'rejected');
+    this.name = 'AdminSignInRequiredError';
   }
 }
 
@@ -223,6 +234,19 @@ export async function graphqlRequest<V, T>(
           context
         })
   ) as ApolloExecutionResult<T>;
+
+  // Apollo treats the BFF's non-2xx JSON as an HTTP error. Only its
+  // explicit admission signal calls for sign-in, not arbitrary 401s or text.
+  if (
+    !isServerRequest &&
+    ServerError.is(result.error) &&
+    result.error.statusCode === 401 &&
+    !result.error.response.redirected &&
+    result.error.response.headers.get(ADMIN_SESSION_STATE_HEADER) ===
+      ADMIN_SESSION_SIGN_IN_REQUIRED
+  ) {
+    throw new AdminSignInRequiredError();
+  }
 
   const json: GraphqlResponse<T> = {
     data: result.data ?? undefined,

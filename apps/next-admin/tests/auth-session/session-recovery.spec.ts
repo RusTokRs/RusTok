@@ -6,6 +6,8 @@ import {
   type Response
 } from '@playwright/test';
 import {
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  ADMIN_SESSION_STATE_HEADER,
   RUSTOK_ACCESS_COOKIE_NAME,
   RUSTOK_SESSION_COOKIE_NAME,
   isCanonicalSessionId
@@ -258,63 +260,82 @@ test('an explicit logout retry recovers a lost owner confirmation', async ({
   await expectSignedOut(page, context);
 });
 
-test('an open dashboard resumes its exact location after signing in again', async ({
-  page,
-  context,
-  faultProxy
-}) => {
-  const email = await signIn(page);
-  const target = '/dashboard?locale=en&view=overview#overview';
-  await page.goto(target);
+for (const lostCredential of ['Auth.js identity', 'Rustok cookies'] as const) {
+  test(`the dashboard resumes its exact location after loss of ${lostCredential}`, async ({
+    page,
+    context,
+    faultProxy
+  }) => {
+    const email = await signIn(page);
+    const target = '/dashboard?locale=en&view=overview#overview';
+    await page.goto(target);
 
-  const userMenu = page
-    .locator('header')
-    .getByRole('button', { name: 'User', exact: true });
-  await expect(userMenu).toBeVisible();
-  const first = await currentIdentity(page);
-  if (!first?.subject || !isCanonicalSessionId(first.lineage)) {
-    throw new Error('Sign-in did not establish a direct session');
-  }
-  expect((await browserAuthCookies(context)).map(({ name }) => name)).toEqual(
-    AUTH_COOKIE_NAMES
-  );
+    const userMenu = page
+      .locator('header')
+      .getByRole('button', { name: 'User', exact: true });
+    await expect(userMenu).toBeVisible();
+    const first = await currentIdentity(page);
+    if (!first?.subject || !isCanonicalSessionId(first.lineage)) {
+      throw new Error('Sign-in did not establish a direct session');
+    }
+    expect((await browserAuthCookies(context)).map(({ name }) => name)).toEqual(
+      AUTH_COOKIE_NAMES
+    );
 
-  // Model losing only the browser identity while the dashboard is still open.
-  // Ask the real Auth.js provider to recheck, as it would on returning to the tab.
-  await context.clearCookies({ name: AUTH_JS_SESSION_COOKIE });
-  await page.evaluate(() =>
-    document.dispatchEvent(new Event('visibilitychange'))
-  );
-  const resume = page.getByRole('button', {
-    name: 'Sign in again',
-    exact: true
+    if (lostCredential === 'Auth.js identity') {
+      // Ask the real Auth.js provider to recheck, as on returning to the tab.
+      await context.clearCookies({ name: AUTH_JS_SESSION_COOKIE });
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange'))
+      );
+    } else {
+      // Model expiry of the Rustok credentials without dropping Auth.js identity.
+      for (const name of AUTH_COOKIE_NAMES)
+        await context.clearCookies({ name });
+      const rejection = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/rustok/graphql' &&
+          response.status() === 401
+      );
+      await page.reload();
+      const response = await rejection;
+      expect(await response.headerValue(ADMIN_SESSION_STATE_HEADER)).toBe(
+        ADMIN_SESSION_SIGN_IN_REQUIRED
+      );
+      expect(await response.headerValues('set-cookie')).toEqual([]);
+      expect(await currentIdentity(page)).toEqual(first);
+    }
+    const resume = page.getByRole('button', {
+      name: 'Sign in again',
+      exact: true
+    });
+    await expect(resume).toBeVisible();
+    await expect(userMenu).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Retry availability check' })
+    ).toHaveCount(0);
+    expect((await browserAuthCookies(context)).map(({ name }) => name)).toEqual(
+      lostCredential === 'Auth.js identity' ? AUTH_COOKIE_NAMES : []
+    );
+    expect(faultProxy.snapshot().logoutStatuses).toEqual([]);
+
+    await resume.click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === '/auth/sign-in' &&
+        url.searchParams.get('callbackUrl') === target
+    );
+    await submitSignIn(page);
+    await expect(page).toHaveURL(
+      (url) => url.pathname + url.search + url.hash === target
+    );
+    await expect(userMenu).toBeVisible();
+    const next = await currentIdentity(page);
+    expect(next?.subject).toBe(first.subject);
+    expect(isCanonicalSessionId(next?.lineage)).toBe(true);
+    expect(next?.lineage).not.toBe(first.lineage);
+
+    await expectCleanupResponse(await signOut(page, email));
+    await expectSignedOut(page, context);
   });
-  await expect(resume).toBeVisible();
-  await expect(userMenu).toHaveCount(0);
-  await expect(
-    page.getByRole('button', { name: 'Retry availability check' })
-  ).toHaveCount(0);
-  expect((await browserAuthCookies(context)).map(({ name }) => name)).toEqual(
-    AUTH_COOKIE_NAMES
-  );
-  expect(faultProxy.snapshot().logoutStatuses).toEqual([]);
-
-  await resume.click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === '/auth/sign-in' &&
-      url.searchParams.get('callbackUrl') === target
-  );
-  await submitSignIn(page);
-  await expect(page).toHaveURL(
-    (url) => url.pathname + url.search + url.hash === target
-  );
-  await expect(userMenu).toBeVisible();
-  const next = await currentIdentity(page);
-  expect(next?.subject).toBe(first.subject);
-  expect(isCanonicalSessionId(next?.lineage)).toBe(true);
-  expect(next?.lineage).not.toBe(first.lineage);
-
-  await expectCleanupResponse(await signOut(page, email));
-  await expectSignedOut(page, context);
-});
+}
