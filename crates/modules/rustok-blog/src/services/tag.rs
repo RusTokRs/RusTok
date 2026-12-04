@@ -320,6 +320,9 @@ impl TagService {
         locale: &str,
     ) -> BlogResult<()> {
         let term = self.find_visible_term(tenant_id, tag_id, locale).await?;
+        if term.scope_type == "unavailable" {
+            return Err(BlogError::TaxonomyUnavailable);
+        }
         if term.scope_type != "module" || term.scope_value.as_deref() != Some(BLOG_SCOPE_VALUE) {
             return Err(BlogError::forbidden(
                 "Shared Taxonomy tags must be managed by the Taxonomy owner",
