@@ -2197,3 +2197,30 @@ Runtime, build, browser, gatekeeper, and automated tests remain maintainer-owned
 - Nested moderation queue authority: host-bound live read guard before/after,
   Blog availability, actual actor and effective moderate/list grants; no
   system escalation. Source regression authored, maintainer execution pending.
+
+
+## 2026-12-04 Blog route deletion and demotion lifecycle
+
+- Route-target guard migrations now lock `blog_posts` and then
+  `blog_post_routes` in a stable order while preflighting and installing the
+  target/delete guards. The PostgreSQL row-lock trigger upgrade repeats the
+  preflight so a concurrent delete in the migration gap is detected before the
+  stronger `FOR KEY SHARE` guard becomes active.
+- `delete_demoted_post_in_tx` now purges Blog-owned route aliases before
+  deleting the post and emits both `BlogPostDeleted` and `TargetDeleted`
+  in the same transaction. The latter is required by consumers such as
+  Reactions to retire target-bound state. Content orchestration no longer
+  performs Blog route cleanup after deletion; it installs the canonical
+  Blog-to-Forum redirect after the owner command completes.
+- Regression source added/updated: route-target and delete-guard error
+  contracts, SQLite `INSERT OR REPLACE` error contracts, owner-level alias
+  cleanup and `TargetDeleted` publication, end-to-end demotion redirect
+  transfer, and an ignored PostgreSQL two-order row-lock concurrency test.
+  **These tests were not executed by the agent**; the repository was edited
+  through GitHub only.
+- Maintainer verification:
+  - `cargo test -p rustok-blog --lib services::orchestration_tests::test_orchestration_promote_and_demote_lifecycle -- --exact`
+  - `cargo test -p rustok-content-orchestration --lib tests::demote_tests::demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum -- --exact`
+  - `cargo test -p rustok-blog --test database_profiles sqlite_blog_storage_identity_is_immutable -- --exact`
+  - `RUSTOK_BLOG_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-blog --test database_profiles postgres_blog_storage_identity_is_immutable -- --ignored --exact`
+  - `RUSTOK_BLOG_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-blog --test database_profiles postgres_blog_route_target_insert_and_delete_are_serialized -- --ignored --exact`
