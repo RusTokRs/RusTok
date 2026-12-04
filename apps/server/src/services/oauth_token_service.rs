@@ -201,8 +201,9 @@ impl OAuthTokenService {
                 let prepared = prepare_service_access_token(&current_app, auth_config, &scopes)?;
                 let now = clock()?;
                 validate_prepared_deadlines(&prepared, now, None)?;
-                record_exchange_usage(&tx, &current_app, now).await?;
+                let expected_app = record_exchange_usage(&tx, &current_app, now).await?;
                 persist_prepared_tokens(&tx, &prepared).await?;
+                verify_exchange_app_settlement(&tx, &expected_app).await?;
                 let now = verify_application_clock(&tx, &clock).await?;
                 validate_prepared_deadlines(&prepared, now, None)?;
                 commit_oauth_transaction(tx, "oauth_client_credentials").await?;
@@ -1958,11 +1959,31 @@ async fn record_exchange_usage(
     tx: &sea_orm::DatabaseTransaction,
     app: &oauth_apps::Model,
     now: chrono::DateTime<Utc>,
-) -> Result<(), OAuthTokenProtocolError> {
+) -> Result<oauth_apps::Model, OAuthTokenProtocolError> {
     let used_at = oauth_persisted_timestamp(tx.get_database_backend(), now.into())?;
     OAuthAppService::record_exchange_usage(tx, app, used_at)
         .await
         .map_err(|_| OAuthTokenProtocolError::server_error("OAuth usage settlement unavailable"))
+}
+
+// The app lock rules out concurrent writers, not side effects of a later
+// token write in this transaction. Do not consume a code or refresh token
+// if the same transaction changed its app outside the intended usage update.
+async fn verify_exchange_app_settlement(
+    tx: &sea_orm::DatabaseTransaction,
+    expected: &oauth_apps::Model,
+) -> Result<(), OAuthTokenProtocolError> {
+    let stored = oauth_apps::Entity::find_by_id(expected.id)
+        .filter(oauth_apps::Column::TenantId.eq(expected.tenant_id))
+        .one(tx)
+        .await
+        .map_err(|_| OAuthTokenProtocolError::server_error("Failed to verify OAuth app settlement"))?;
+    if stored.as_ref() != Some(expected) {
+        return Err(OAuthTokenProtocolError::server_error(
+            "Persisted OAuth app differs from expected settlement",
+        ));
+    }
+    Ok(())
 }
 
 async fn commit_authorization_code_exchange(
@@ -2071,9 +2092,10 @@ async fn commit_authorization_code_exchange(
             "Authorization code is invalid, expired, or already used",
         ));
     }
-    record_exchange_usage(&tx, &current_app, now).await?;
+    let expected_app = record_exchange_usage(&tx, &current_app, now).await?;
     persist_prepared_tokens(&tx, prepared).await?;
     verify_consumed_authorization_code(&tx, code, now).await?;
+    verify_exchange_app_settlement(&tx, &expected_app).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(prepared, now, None)?;
 
@@ -2102,8 +2124,9 @@ impl OAuthRecoveryWindow {
 
 /// Resolve only the hash-matched, still-live successor of this operation.
 /// The caller holds the canonical app and subject mutation locks.
-async fn recover_refresh_in_tx<C: ConnectionTrait>(
-    db: &C,
+async fn recover_refresh_in_tx(
+    db: &sea_orm::DatabaseTransaction,
+    app: &oauth_apps::Model,
     stale: &oauth_tokens::Model,
     family: &RefreshTokenFamily,
     prepared: &PreparedOAuthTokens,
@@ -2185,6 +2208,7 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
     ensure_single_unrevoked_refresh(db, &successor, family.family_id).await?;
     verify_prepared_token_row(db, &prepared.access_model).await?;
     verify_oauth_token_row(db, stale).await?;
+    verify_exchange_app_settlement(db, app).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -2309,7 +2333,8 @@ async fn commit_refresh_rotation(
         // If the request ages out while waiting, refuse recovery without
         // converting the admitted request into theft evidence. New post-grace
         // presentations are handled by validate_refresh_token at admission.
-        let window = recover_refresh_in_tx(&tx, &stored, &family, prepared, clock).await?;
+        let window =
+            recover_refresh_in_tx(&tx, &current_app, &stored, &family, prepared, clock).await?;
         commit_oauth_transaction(tx, "oauth_refresh_recovery").await?;
         window.ensure_live(clock()?)?;
         return Ok(Some(window));
@@ -2358,7 +2383,7 @@ async fn commit_refresh_rotation(
         ));
     }
 
-    record_exchange_usage(&tx, &current_app, now).await?;
+    let expected_app = record_exchange_usage(&tx, &current_app, now).await?;
     persist_prepared_tokens(&tx, prepared).await?;
     // A successful CAS is not evidence that the final predecessor row
     // retained the rotation markers after both replacement inserts.
@@ -2368,6 +2393,7 @@ async fn commit_refresh_rotation(
     consumed.last_used_at = Some(consumed_at);
     consumed.updated_at = consumed_at;
     verify_oauth_token_row(&tx, &consumed).await?;
+    verify_exchange_app_settlement(&tx, &expected_app).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(
         prepared,
@@ -5285,6 +5311,8 @@ mod tests {
             "UPDATE oauth_tokens SET revoked_at = NEW.created_at WHERE id = NEW.id",
             "UPDATE oauth_tokens SET scopes = '[\"other\"]' WHERE token_hash = 'settlement-fault'",
             "UPDATE oauth_tokens SET last_used_at = NULL WHERE token_hash = 'current-hash'",
+            "UPDATE oauth_apps SET is_active = FALSE WHERE id = NEW.app_id",
+            "UPDATE oauth_apps SET last_used_at = NULL WHERE id = NEW.app_id",
         ] {
             db.execute_unprepared(&format!(
                 "CREATE TRIGGER alter_rotation_settlement AFTER INSERT ON oauth_tokens
@@ -5314,6 +5342,13 @@ mod tests {
                     .unwrap(),
                 current
             );
+            let persisted_app = oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(persisted_app.is_active);
+            assert!(persisted_app.last_used_at.is_none());
             db.execute_unprepared("DROP TRIGGER alter_rotation_settlement")
                 .await
                 .expect("remove settlement mutation");
@@ -5594,6 +5629,39 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER revoke_successor_on_recovery")
             .await
             .expect("remove successor mutation");
+
+        db.execute_unprepared(
+            "CREATE TRIGGER disable_app_on_recovery AFTER INSERT ON oauth_tokens
+             WHEN NEW.token_kind = 'access'
+             BEGIN UPDATE oauth_apps SET is_active = FALSE WHERE id = NEW.app_id; END;",
+        )
+        .await
+        .expect("inject application mutation");
+        let error = commit_refresh_rotation(
+            &db,
+            &client,
+            &current,
+            &replacement("replacement-1"),
+            false,
+            true,
+            &test_clock,
+        )
+        .await
+        .expect_err("changed application must abort recovery");
+        assert_eq!(error.error, "server_error");
+        assert!(error.description.contains("OAuth app differs"));
+        assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 3);
+        assert!(
+            oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_active()
+        );
+        db.execute_unprepared("DROP TRIGGER disable_app_on_recovery")
+            .await
+            .expect("remove application mutation");
 
         let mut recovery = replacement("replacement-1");
         recovery.access_model.token_hash = Set("recovered-access-hash".to_string());

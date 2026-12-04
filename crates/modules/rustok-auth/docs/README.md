@@ -279,6 +279,11 @@ same RFC 6749 §3.3 grammar: nonempty, case-sensitive scope tokens separated by
 single ASCII spaces. Malformed delimiters are rejected as `invalid_scope`;
 only omission selects registered defaults or retains the original refresh scope.
 
+Token exchanges verify the exact locked application's final stored state after
+writing credentials. If a later write changes client policy or erases successful
+usage bookkeeping, issuance and any predecessor consumption roll back together.
+A usage statement that safely rolls back its own savepoint remains nonfatal.
+
 OAuth application presentation copy is canonical in
 `oauth_app_translations`, keyed by tenant, application and locale. The legacy
 `oauth_apps.name` and `oauth_apps.description` columns are migration/backfill

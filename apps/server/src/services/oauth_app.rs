@@ -872,14 +872,15 @@ impl OAuthAppService {
     /// The caller already holds the app row mutation fence. A statement
     /// failure is isolated by a savepoint; an uncertain savepoint outcome
     /// or unexpected app mutation must abort the outer credential transaction.
+    /// Return the exact expected app row for verification after token writes.
     pub(crate) async fn record_exchange_usage(
         tx: &DatabaseTransaction,
         app: &oauth_apps::Model,
         used_at: chrono::DateTime<chrono::FixedOffset>,
-    ) -> Result<()> {
+    ) -> Result<oauth_apps::Model> {
         // Never move the runtime-owned timestamp backwards.
         if app.last_used_at.is_some_and(|previous| previous >= used_at) {
-            return Ok(());
+            return Ok(app.clone());
         }
         let usage = tx.begin().await.map_err(|_| Error::InternalServerError)?;
         let updated = async {
@@ -906,7 +907,7 @@ impl OAuthAppService {
                     .await
                     .map_err(|_| Error::InternalServerError)?;
                 tracing::warn!(app_id = %app.id, tenant_id = %app.tenant_id, "OAuth exchange usage update rolled back");
-                return Ok(());
+                return Ok(app.clone());
             }
         };
         let mut expected = app.clone();
@@ -924,7 +925,8 @@ impl OAuthAppService {
         }
         // Releasing the savepoint does not publish the telemetry; the
         // parent transaction still owns every credential and usage effect.
-        usage.commit().await.map_err(|_| Error::InternalServerError)
+        usage.commit().await.map_err(|_| Error::InternalServerError)?;
+        Ok(expected)
     }
 
     /// Atomically admit and store one authorization code under the same
