@@ -153,7 +153,7 @@ pub fn prepare_comment(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommentsView {
     pub show_section: bool,
-    pub show_snapshot: bool,
+    pub show_comments: bool,
     pub can_reply: bool,
     pub degraded_message: Option<(&'static str, &'static str)>,
     pub page: u64,
@@ -166,25 +166,17 @@ pub struct CommentsView {
 
 pub fn comments_view(comments: &BlogCommentList, requested_page: u64) -> CommentsView {
     use BlogCommentsAvailability::*;
-    let degraded_message = match (comments.availability, comments.cached_snapshot) {
-        (Available | Disabled, _) => None,
-        (ReadOnly, _) => Some((
+    let degraded_message = match comments.availability {
+        Available | Disabled => None,
+        ReadOnly => Some((
             "blog.comments.readOnly",
             "Comments are closed for new replies.",
         )),
-        (Unavailable, true) => Some((
-            "blog.comments.unavailableCached",
-            "Comments are temporarily unavailable. Showing a recent cached snapshot.",
-        )),
-        (Unavailable, false) => Some((
+        Unavailable => Some((
             "blog.comments.unavailable",
             "Comments are temporarily unavailable. The article is still available.",
         )),
-        (Timeout, true) => Some((
-            "blog.comments.timeoutCached",
-            "Comments took too long to load. Showing a recent cached snapshot.",
-        )),
-        (Timeout, false) => Some((
+        Timeout => Some((
             "blog.comments.timeout",
             "Comments took too long to load. The article is still available.",
         )),
@@ -193,9 +185,7 @@ pub fn comments_view(comments: &BlogCommentList, requested_page: u64) -> Comment
     let page = super::comments_pagination::bounded_comments_page(requested_page, comments.total);
     CommentsView {
         show_section: comments.availability != Disabled,
-        show_snapshot: !matches!(comments.availability, Disabled)
-            && (!matches!(comments.availability, Unavailable | Timeout)
-                || comments.cached_snapshot),
+        show_comments: matches!(comments.availability, Available | ReadOnly),
         can_reply: comments.availability == Available,
         degraded_message,
         page,
@@ -212,7 +202,7 @@ mod availability_tests {
     use super::*;
 
     #[test]
-    fn outages_never_enable_writes_and_only_render_a_real_cached_snapshot() {
+    fn outages_never_render_cached_comments_or_enable_writes() {
         for availability in [
             BlogCommentsAvailability::Unavailable,
             BlogCommentsAvailability::Timeout,
@@ -228,7 +218,7 @@ mod availability_tests {
                     u64::MAX,
                 );
                 assert!(!view.can_reply);
-                assert_eq!(view.show_snapshot, cached_snapshot);
+                assert!(!view.show_comments);
                 assert!(view.degraded_message.is_some());
                 assert_eq!((view.page, view.previous_page, view.next_page), (1, 1, 1));
             }
@@ -241,7 +231,7 @@ mod availability_tests {
             1,
         );
         assert!(!disabled.show_section);
-        assert!(!disabled.show_snapshot);
+        assert!(!disabled.show_comments);
         assert!(!disabled.can_reply);
         let read_only = comments_view(
             &BlogCommentList {
@@ -250,9 +240,24 @@ mod availability_tests {
             },
             1,
         );
-        assert!(read_only.show_snapshot);
+        assert!(read_only.show_comments);
         assert!(!read_only.can_reply);
-        assert!(comments_view(&BlogCommentList::default(), 1).can_reply);
+        let default = comments_view(&BlogCommentList::default(), 1);
+        assert!(!default.show_comments);
+        assert!(!default.can_reply);
+        assert_eq!(
+            default.degraded_message.map(|message| message.0),
+            Some("blog.comments.unavailable")
+        );
+        let available = comments_view(
+            &BlogCommentList {
+                availability: BlogCommentsAvailability::Available,
+                ..Default::default()
+            },
+            1,
+        );
+        assert!(available.show_comments);
+        assert!(available.can_reply);
     }
 
     #[test]

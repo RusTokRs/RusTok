@@ -1,4 +1,4 @@
-use rustok_ui_core::normalize_ui_text;
+use rustok_ui_core::{normalize_ui_text, UiRouteQueryIntent};
 
 pub const DEFAULT_POST_SLUG: &str = "latest";
 pub const DEFAULT_ROUTE_SEGMENT: &str = "blog";
@@ -66,6 +66,22 @@ pub fn selected_slug_or_default(value: Option<String>, default_slug: &str) -> St
         .as_deref()
         .and_then(normalize_ui_text)
         .unwrap_or_else(|| default_slug.to_string())
+}
+
+/// Replaces a retired selected-post query slug with the canonical slug returned
+/// by the Blog owner. An absent query is the default listing route, not a redirect.
+pub fn canonical_selected_post_slug_intent(
+    requested_slug: Option<&str>,
+    canonical_slug: Option<&str>,
+) -> Option<UiRouteQueryIntent> {
+    let requested_slug = requested_slug.filter(|value| !value.trim().is_empty())?;
+    let canonical_slug = canonical_slug.filter(|value| !value.trim().is_empty())?;
+    (requested_slug != canonical_slug).then(|| {
+        UiRouteQueryIntent::replace(
+            SELECTED_POST_QUERY_KEY,
+            canonical_slug.to_string(),
+        )
+    })
 }
 
 pub fn route_segment_or_default(value: Option<String>, default_segment: &str) -> String {
@@ -145,4 +161,18 @@ pub fn percent_encode(s: &str) -> String {
         }
     }
     result
+}
+
+
+#[cfg(test)]
+mod canonical_slug_tests {
+    use super::canonical_selected_post_slug_intent;
+
+    #[test]
+    fn only_a_resolved_retired_slug_produces_a_replace_intent() {
+        assert!(canonical_selected_post_slug_intent(Some("retired"), Some("current")).is_some());
+        assert!(canonical_selected_post_slug_intent(Some("current"), Some("current")).is_none());
+        assert!(canonical_selected_post_slug_intent(None, Some("current")).is_none());
+        assert!(canonical_selected_post_slug_intent(Some("retired"), None).is_none());
+    }
 }

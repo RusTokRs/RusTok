@@ -12,11 +12,12 @@ use crate::{BlogError, BlogResult, CommentListItem, CommentService, ListComments
 const SNAPSHOT_SCHEMA_VERSION: u16 = 3;
 pub const MAX_PUBLIC_COMMENTS_SNAPSHOT_BYTES: usize = 256 * 1024;
 
-/// Host-injected storage for the derived public snapshot, not Comments authority.
+/// Host-injected storage for a derived public snapshot, not Comments authority.
 ///
 /// The host implements retention/expiry through its canonical cache capability.
-/// Callers use `list_public_comments_with_snapshot`, which rechecks current Blog
-/// visibility and discussion policy before allowing a cached fallback. Never
+/// Snapshots are retained temporarily for cutover verification only: a cached
+/// body or moderation state is never returned when the Comments owner is
+/// unavailable because current moderation freshness cannot be proven. Never
 /// expose a store lookup directly as an authenticated/public comment read.
 #[async_trait]
 pub trait PublicCommentsSnapshotStore: Send + Sync {
@@ -220,17 +221,16 @@ pub async fn list_public_comments_with_snapshot(
                 return Err(error);
             };
 
-            // The live Comments owner may be unavailable, but cached data is only
-            // safe to serve after revalidating the current Blog publication/channel
-            // boundary. This prevents an old snapshot from surviving a post becoming
-            // draft, archived, or hidden from the current storefront channel.
+            // The live Comments owner may be unavailable, but a cached body
+            // can contain a comment that was rejected or deleted after the
+            // last processed invalidation. Blog's projection revision cannot
+            // prove current moderation freshness, so never serve cached items.
             service
                 .ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
                 .await?;
 
-            // Re-check the owner's discussion policy before returning an
-            // old cached snapshot. A post can remain published while its
-            // comments become disabled during a provider timeout.
+            // Re-check Blog's discussion policy while the Comments read was
+            // in flight. A disabled discussion remains absent even on outage.
             match service.public_comments_mode(tenant_id).await {
                 Ok(crate::domain::comment_policy::BlogCommentsMode::Disabled) => {
                     return Ok(disabled_comments());
@@ -242,6 +242,8 @@ pub async fn list_public_comments_with_snapshot(
                 Err(error) => return Err(error),
             }
 
+            // Retain the bounded cache only as transition evidence. The result
+            // is deliberately withheld from the public response.
             if let Some(store) = snapshot_store {
                 let projection_revision = service
                     .public_comments_projection_cursor(tenant_id, post_id)
@@ -256,23 +258,16 @@ pub async fn list_public_comments_with_snapshot(
                     per_page,
                     projection_revision,
                 );
-                let snapshot = load_snapshot_best_effort(store.as_ref(), &identity).await;
-                if let Some(snapshot) = snapshot {
-                    return Ok(PublicCommentsRead {
-                        availability,
-                        cached_snapshot: true,
-                        items: snapshot.items,
-                        total: snapshot.total,
-                    });
+                if load_snapshot_best_effort(store.as_ref(), &identity).await.is_some() {
+                    tracing::debug!(
+                        tenant_id = %tenant_id,
+                        post_id = %post_id,
+                        "Blog withheld a cached public comments snapshot because moderation freshness could not be proven"
+                    );
                 }
             }
 
-            Ok(PublicCommentsRead {
-                availability,
-                cached_snapshot: false,
-                items: Vec::new(),
-                total: 0,
-            })
+            Ok(degraded_comments(availability))
         }
     }
 }
@@ -289,6 +284,15 @@ fn disabled_comments() -> PublicCommentsRead {
 fn unavailable_comments() -> PublicCommentsRead {
     PublicCommentsRead {
         availability: PublicCommentsAvailability::Unavailable,
+        cached_snapshot: false,
+        items: Vec::new(),
+        total: 0,
+    }
+}
+
+fn degraded_comments(availability: PublicCommentsAvailability) -> PublicCommentsRead {
+    PublicCommentsRead {
+        availability,
         cached_snapshot: false,
         items: Vec::new(),
         total: 0,
@@ -597,5 +601,25 @@ mod tests {
             Some(PublicCommentsAvailability::Timeout)
         );
         assert_eq!(degraded_availability(&validation), None);
+    }
+}
+
+
+#[cfg(test)]
+mod degraded_read_tests {
+    use super::*;
+
+    #[test]
+    fn owner_outages_never_return_cached_public_comments() {
+        for availability in [
+            PublicCommentsAvailability::Unavailable,
+            PublicCommentsAvailability::Timeout,
+        ] {
+            let response = degraded_comments(availability);
+            assert_eq!(response.availability, availability);
+            assert!(!response.cached_snapshot);
+            assert!(response.items.is_empty());
+            assert_eq!(response.total, 0);
+        }
     }
 }
