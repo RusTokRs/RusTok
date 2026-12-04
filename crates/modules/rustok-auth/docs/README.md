@@ -1850,3 +1850,22 @@ SQLite keeps its serialized-writer model. Tenant hard deletion still has no
 tenant-owned command or event-coupled service; this migration is a database
 admission fence, not a new public deletion API. PostgreSQL migration/lock
 regressions are authored and ignored pending the configured test database.
+
+## Browser password reset and email verification
+
+The Next Admin application exposes the public `/reset-password` and
+`/verify-email` screens. Password-reset emails include both the signed token
+and the tenant slug in their query string, so the confirmation request is
+routed to the tenant that issued the token. The reset screen supports both
+requesting a reset email and confirming a token with a new password.
+
+Registration responses expose `email_verification_required` as an
+account-specific admission requirement. Next Admin carries this value in its
+Auth.js session, redirects unverified accounts away from protected dashboard
+routes, and provides a resend/confirm screen. After verification, the pending
+session is revoked and the user signs in again with the now-verified account.
+
+The browser lifecycle proxy accepts only the four public operations required
+for reset and verification. It enforces same-origin requests, bounded JSON
+bodies, a fixed upstream path allow-list, and non-cacheable responses. It does
+not forward browser cookies or arbitrary upstream paths.
