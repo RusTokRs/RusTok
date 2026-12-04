@@ -1688,12 +1688,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 email_changed,
                 status_changed,
             ) {
-                spawn_email_verification(
-                    &self.runtime_ctx,
-                    &self.auth_config,
-                    &user,
-                    locale,
-                );
+                spawn_email_verification(&self.runtime_ctx, &self.auth_config, &user, locale);
             }
             if email_changed && previous_email_was_verified {
                 match email_service_from_ctx(&self.runtime_ctx, locale) {
