@@ -255,6 +255,12 @@ copy must use the canonical Taxonomy owner contract.
   REST and GraphQL authenticated post lists apply public channel filtering in
   the owner query before cursor/limit calculation for readers without editor
   authority; direct unscoped public reads see globally visible posts only.
+  An effective `blog_posts:manage` grant is explicit editorial authority even
+  when a narrowly scoped token has no unrelated grants used to infer a staff
+  role. Public detail and list reads recheck the selected post revisions and
+  channel admission after loading dependent data. A concurrently changed or
+  withdrawn revision is not returned; a list cursor still advances over its
+  original bounded window.
 - Post adapters validate `blog_posts:*`; category adapters validate only
   `blog_categories:*`. Catalog `categories:*` and `blog_posts:*` do not
   authorize Blog Category operations.

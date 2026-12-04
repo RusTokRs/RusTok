@@ -56,11 +56,11 @@ pub(crate) fn enforce_create_author(
 /// role is descriptive only and cannot restore authority removed by OAuth
 /// scopes or the request-effective permission snapshot.
 pub(crate) fn can_read_non_public_posts(security: &SecurityContext) -> bool {
-    !matches!(security.role, rustok_core::UserRole::Customer)
-        && matches!(
-            security.get_scope(Resource::BlogPosts, Action::Read),
-            PermissionScope::All
-        )
+    matches!(
+        security.get_scope(Resource::BlogPosts, Action::Read),
+        PermissionScope::All
+    ) && (!matches!(security.role, rustok_core::UserRole::Customer)
+        || security.permissions().contains(&rustok_api::Permission::BLOG_POSTS_MANAGE))
 }
 
 #[cfg(test)]
@@ -84,5 +84,22 @@ mod tests {
             [Permission::BLOG_POSTS_READ],
         );
         assert!(can_read_non_public_posts(&tenant_wide));
+    }
+
+    #[test]
+    fn explicit_blog_management_grant_does_not_depend_on_unrelated_permissions() {
+        let managed = rustok_core::security_context_from_access_token(
+            uuid::Uuid::new_v4(),
+            "direct",
+            &[Permission::BLOG_POSTS_MANAGE],
+        );
+        assert!(can_read_non_public_posts(&managed));
+
+        let public_reader = rustok_core::security_context_from_access_token(
+            uuid::Uuid::new_v4(),
+            "direct",
+            &[Permission::BLOG_POSTS_READ],
+        );
+        assert!(!can_read_non_public_posts(&public_reader));
     }
 }
