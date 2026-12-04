@@ -132,11 +132,10 @@ impl CategoryService {
         if !self.taxonomy_port.is_available() {
             return Err(BlogError::TaxonomyUnavailable);
         }
-        let capability_cleanup = self.category_delete_cleanup.clone().ok_or_else(|| {
-            BlogError::invariant(
-                "Blog Category delete requires host-composed Taxonomy capability cleanup",
-            )
-        })?;
+        let capability_cleanup = self
+            .category_delete_cleanup
+            .clone()
+            .ok_or(BlogError::CategoryCleanupUnavailable)?;
         let cleanup = Arc::new(BlogCategoryDeleteCleanup::new(
             category_id,
             security.user_id,
