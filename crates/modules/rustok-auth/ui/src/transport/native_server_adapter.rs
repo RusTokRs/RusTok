@@ -496,6 +496,7 @@ pub(super) async fn current_user_native(
                 email: response.email,
                 name: response.name,
                 role: response.role,
+                email_verification_required: false,
                 permissions: response.permissions,
             }),
         })
