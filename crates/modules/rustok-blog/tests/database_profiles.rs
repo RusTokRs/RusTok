@@ -192,6 +192,48 @@ where
     }
 }
 
+async fn postgres_waiter_connection(url: &str, application_name: &str) -> DatabaseConnection {
+    let mut options = ConnectOptions::new(url.to_owned());
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let worker = Database::connect(options).await.unwrap();
+    worker
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT set_config('application_name', $1, false)",
+            [application_name.to_owned().into()],
+        ))
+        .await
+        .unwrap();
+    worker
+}
+
+async fn wait_for_postgres_lock_waiter(db: &DatabaseConnection, application_name: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let row = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT COUNT(*) AS waiters FROM pg_stat_activity \
+                     WHERE datname = current_database() AND application_name = $1 \
+                       AND wait_event_type = 'Lock'",
+                    [application_name.to_owned().into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            if row.try_get::<i64>("", "waiters").unwrap() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the competing route operation must wait on the target row lock");
+}
+
 struct RejectAttachedCleanup;
 
 #[async_trait]
@@ -633,19 +675,6 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             ],
         ),
         (
-            "UPDATE blog_post_routes SET target_id = $1 WHERE tenant_id = $2 AND source_route = $3",
-            vec![second.into(), tenant.into(), source_route.clone().into()],
-        ),
-        (
-            "DELETE FROM blog_posts WHERE id = $1 AND tenant_id = $2",
-            vec![first.into(), tenant.into()],
-        ),
-        (
-            "INSERT INTO blog_post_routes (tenant_id, source_route, target_kind, target_id) \
-             VALUES ($1, '/modules/blog?slug=foreign-target', 'blog_post', $2)",
-            vec![tenant.into(), second.into()],
-        ),
-        (
             "UPDATE blog_post_channel_visibility SET channel_slug = 'mobile' WHERE id = $1",
             vec![visibility_id.into()],
         ),
@@ -671,6 +700,52 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             "{error}"
         );
     }
+
+    let target_update_error = db
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            "UPDATE blog_post_routes SET target_id = $1 WHERE tenant_id = $2 AND source_route = $3",
+            [second.into(), tenant.into(), source_route.clone().into()],
+        ))
+        .await
+        .expect_err("a Blog redirect cannot target another tenant's post");
+    assert!(
+        target_update_error
+            .to_string()
+            .contains("Blog route target must belong to route tenant"),
+        "{target_update_error}"
+    );
+
+    let target_insert_error = db
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO blog_post_routes (tenant_id, source_route, target_kind, target_id) \
+             VALUES ($1, '/modules/blog?slug=foreign-target', 'blog_post', $2)",
+            [tenant.into(), second.into()],
+        ))
+        .await
+        .expect_err("a Blog redirect cannot target another tenant's post");
+    assert!(
+        target_insert_error
+            .to_string()
+            .contains("Blog route target must belong to route tenant"),
+        "{target_insert_error}"
+    );
+
+    let route_delete_error = db
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            "DELETE FROM blog_posts WHERE id = $1 AND tenant_id = $2",
+            [first.into(), tenant.into()],
+        ))
+        .await
+        .expect_err("a post with Blog redirects cannot be deleted");
+    assert!(
+        route_delete_error
+            .to_string()
+            .contains("Blog post routes must be removed before deleting the post"),
+        "{route_delete_error}"
+    );
 
     if backend == DbBackend::Sqlite {
         for (sql, values) in [
@@ -724,10 +799,21 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
                 .execute_raw(Statement::from_sql_and_values(backend, sql, values))
                 .await
                 .expect_err("REPLACE must not bypass the identity guard");
-            assert!(
-                error.to_string().contains("Blog identity is immutable"),
-                "{error}"
-            );
+            let message = error.to_string();
+            if sql.contains("blog_posts") {
+                assert!(
+                    message.contains("Blog identity is immutable")
+                        || message.contains("Blog posts cannot be replaced; use the canonical owner update"),
+                    "{error}"
+                );
+            } else if sql.contains("blog_categories") {
+                assert!(
+                    message.contains("Blog categories cannot be replaced; use the canonical owner update"),
+                    "{error}"
+                );
+            } else {
+                assert!(message.contains("Blog identity is immutable"), "{error}");
+            }
         }
     }
 
@@ -768,6 +854,115 @@ async fn sqlite_blog_storage_identity_is_immutable() {
 async fn postgres_blog_storage_identity_is_immutable() {
     with_postgres_database("blog_storage_identity", |db, _| {
         blog_storage_identity_contract(db)
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
+async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
+    with_postgres_database("blog_route_target_lock", |db, url| async move {
+        support::apply_blog_schema(&db).await.unwrap();
+        let tenant = insert_tenant(&db).await;
+        let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let posts = PostService::new(db.clone(), events);
+        let post = posts
+            .create_post(tenant, admin, draft_post("Route target"))
+            .await
+            .unwrap();
+
+        // A route insertion owns the target row's key-share lock. A concurrent
+        // delete must wait, then observe the committed route and fail.
+        let route = String::from("/modules/blog?slug=route-lock-a");
+        let insert_hold = db.begin().await.unwrap();
+        insert_hold
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO blog_post_routes (tenant_id, source_route, target_kind, target_id) \
+                 VALUES ($1, $2, 'blog_post', $3)",
+                [tenant.into(), route.clone().into(), post.into()],
+            ))
+            .await
+            .unwrap();
+
+        let delete_worker = postgres_waiter_connection(&url, "blog_route_delete_waiter").await;
+        let delete = tokio::spawn(async move {
+            delete_worker
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "DELETE FROM blog_posts WHERE tenant_id = $1 AND id = $2",
+                    [tenant.into(), post.into()],
+                ))
+                .await
+        });
+        wait_for_postgres_lock_waiter(&db, "blog_route_delete_waiter").await;
+        insert_hold.commit().await.unwrap();
+        let error = delete
+            .await
+            .unwrap()
+            .expect_err("the post delete must observe the committed route");
+        assert!(
+            error
+                .to_string()
+                .contains("Blog post routes must be removed before deleting the post"),
+            "{error}"
+        );
+
+        // If deletion owns the post row first, a route insert must wait for the
+        // target and then reject the now-missing post.
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM blog_post_routes WHERE tenant_id = $1 AND source_route = $2",
+            [tenant.into(), route.into()],
+        ))
+        .await
+        .unwrap();
+        let delete_hold = db.begin().await.unwrap();
+        delete_hold
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "DELETE FROM blog_posts WHERE tenant_id = $1 AND id = $2",
+                [tenant.into(), post.into()],
+            ))
+            .await
+            .unwrap();
+
+        let insert_worker = postgres_waiter_connection(&url, "blog_route_insert_waiter").await;
+        let insert = tokio::spawn(async move {
+            insert_worker
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO blog_post_routes (tenant_id, source_route, target_kind, target_id) \
+                     VALUES ($1, '/modules/blog?slug=route-lock-b', 'blog_post', $2)",
+                    [tenant.into(), post.into()],
+                ))
+                .await
+        });
+        wait_for_postgres_lock_waiter(&db, "blog_route_insert_waiter").await;
+        delete_hold.commit().await.unwrap();
+        let error = insert
+            .await
+            .unwrap()
+            .expect_err("the route insert must reject the deleted target");
+        assert!(
+            error
+                .to_string()
+                .contains("Blog route target must belong to route tenant"),
+            "{error}"
+        );
+
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT COUNT(*) AS orphan_routes FROM blog_post_routes \
+                 WHERE tenant_id = $1 AND target_kind = 'blog_post' AND target_id = $2",
+                [tenant.into(), post.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "orphan_routes").unwrap(), 0);
     })
     .await;
 }

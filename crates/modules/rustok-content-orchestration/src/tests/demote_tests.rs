@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use rustok_blog::{
-    CommentService as BlogCommentService, CreateCommentInput as BlogCreateCommentInput,
-    CreatePostInput, PostService,
+    BlogPostRouteOwner, CommentService as BlogCommentService,
+    CreateCommentInput as BlogCreateCommentInput, CreatePostInput, PostService,
+    canonical_post_route,
 };
 use rustok_comments::{CommentsService, ListCommentsFilter};
 use rustok_content::{ContentError, ContentOrchestrationService, DemotePostToTopicInput};
@@ -156,4 +157,122 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
         .await
         .unwrap();
     assert_eq!(count, 2);
+}
+
+
+#[tokio::test]
+async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
+    let db = setup_conversion_test_db().await;
+    ensure_conversion_schema(&db).await;
+
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let security = admin_security();
+    let tenant_id = Uuid::new_v4();
+    insert_test_actor(&db, tenant_id, &security).await;
+
+    let forum_category = CategoryService::new(db.clone())
+        .create(
+            tenant_id,
+            security.clone(),
+            CreateCategoryInput {
+                locale: "en".to_string(),
+                name: "Imported".to_string(),
+                slug: "imported".to_string(),
+                description: None,
+                icon: None,
+                color: None,
+                parent_id: None,
+                position: Some(0),
+                moderated: false,
+            },
+        )
+        .await
+        .expect("forum destination category should be created");
+
+    let post_id = PostService::new(db.clone(), events.clone())
+        .create_post(
+            tenant_id,
+            security.clone(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".to_string(),
+                title: "Legacy post".to_string(),
+                content: richtext("Original blog body"),
+                excerpt: None,
+                slug: Some("legacy-post".to_string()),
+                publish: true,
+                tags: Vec::new(),
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .expect("blog post should be created");
+
+    let route_owner = BlogPostRouteOwner::new(events.clone());
+    let txn = db.begin().await.unwrap();
+    route_owner
+        .redirect_retired_slug_in_tx(
+            &txn,
+            tenant_id,
+            None,
+            post_id,
+            "retired-legacy-post",
+            "legacy-post",
+        )
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+
+    let orchestration = ContentOrchestrationService::new(
+        db.clone(),
+        events.clone(),
+        Arc::new(ServerContentOrchestrationBridge::new(
+            db.clone(),
+            events.clone(),
+        )),
+    );
+    let result = orchestration
+        .demote_post_to_topic(
+            tenant_id,
+            security.clone(),
+            DemotePostToTopicInput {
+                post_id,
+                locale: "en".into(),
+                forum_category_id: forum_category.id,
+                reason: None,
+                idempotency_key: "post-demotion-route-ownership".into(),
+            },
+        )
+        .await
+        .expect("demotion must retire Blog aliases before deleting the source");
+
+    let retired_route = canonical_post_route("retired-legacy-post");
+    assert!(
+        BlogPostRouteOwner::find_redirect(&db, tenant_id, &retired_route)
+            .await
+            .unwrap()
+            .is_none(),
+        "a retired alias must not keep pointing at the deleted Blog post"
+    );
+
+    let canonical_route = canonical_post_route("legacy-post");
+    let redirect = BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_route)
+        .await
+        .unwrap()
+        .expect("the canonical Blog route must redirect to the new Forum topic");
+    assert_eq!(redirect.target_kind, "forum_topic");
+    assert_eq!(redirect.target_id, result.topic_id);
+    assert!(
+        PostService::new(db.clone(), events)
+            .get_post(tenant_id, security, post_id, "en")
+            .await
+            .is_err(),
+        "the Blog source post must be deleted after the route transfer"
+    );
 }
