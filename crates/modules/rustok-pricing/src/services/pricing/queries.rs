@@ -499,8 +499,7 @@ impl PricingService {
         let scope = if price_list_id.is_none() {
             let variant_tenant_id =
                 rustok_product::services::catalog_references::variant_tenant_in_conn(
-                    &self.db,
-                    variant_id,
+                    &self.db, variant_id,
                 )
                 .await?
                 .ok_or(CommerceError::VariantNotFound(variant_id))?;

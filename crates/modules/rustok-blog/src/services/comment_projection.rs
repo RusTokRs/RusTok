@@ -1,16 +1,15 @@
+use crate::services::comment::comments_public_read_port_context;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
 use rustok_comments::{CommentsThreadPort, ListCommentsFilter};
-use crate::services::comment::comments_public_read_port_context;
 use rustok_core::Error;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
 use rustok_events::DomainEvent;
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
-    sea_query::Expr,
+    TransactionTrait, sea_query::Expr,
 };
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
@@ -29,17 +28,33 @@ struct CommentProjectionChange {
 
 fn comment_projection_change(event: &DomainEvent) -> Option<CommentProjectionChange> {
     match event {
-        DomainEvent::CommentCreated { comment_id, target_type, target_id, .. }
-        | DomainEvent::CommentUpdated { comment_id, target_type, target_id, .. }
-        | DomainEvent::CommentStatusChanged { comment_id, target_type, target_id, .. }
-        | DomainEvent::CommentDeleted { comment_id, target_type, target_id, .. }
-            if target_type == BLOG_POST_TARGET_TYPE =>
-        {
-            Some(CommentProjectionChange {
-                comment_id: *comment_id,
-                post_id: *target_id,
-            })
+        DomainEvent::CommentCreated {
+            comment_id,
+            target_type,
+            target_id,
+            ..
         }
+        | DomainEvent::CommentUpdated {
+            comment_id,
+            target_type,
+            target_id,
+            ..
+        }
+        | DomainEvent::CommentStatusChanged {
+            comment_id,
+            target_type,
+            target_id,
+            ..
+        }
+        | DomainEvent::CommentDeleted {
+            comment_id,
+            target_type,
+            target_id,
+            ..
+        } if target_type == BLOG_POST_TARGET_TYPE => Some(CommentProjectionChange {
+            comment_id: *comment_id,
+            post_id: *target_id,
+        }),
         _ => None,
     }
 }
@@ -72,7 +87,11 @@ impl BlogCommentProjectionHandler {
         event_bus: TransactionalEventBus,
         comments_thread_port: Option<Arc<dyn CommentsThreadPort>>,
     ) -> Self {
-        Self { db, event_bus, comments_thread_port }
+        Self {
+            db,
+            event_bus,
+            comments_thread_port,
+        }
     }
 
     async fn project(&self, envelope: &EventEnvelope) -> HandlerResult {
@@ -170,7 +189,9 @@ impl BlogCommentProjectionHandler {
                 .await?
             else {
                 blog_comment_projection_delivery::Entity::delete_many()
-                    .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
+                    .filter(
+                        blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id),
+                    )
                     .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
                     .exec(&txn)
                     .await?;
@@ -178,9 +199,10 @@ impl BlogCommentProjectionHandler {
                 return Ok(());
             };
 
-            if let Some(delivery) = blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
-                .one(&txn)
-                .await?
+            if let Some(delivery) =
+                blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
+                    .one(&txn)
+                    .await?
             {
                 if delivery.tenant_id != envelope.tenant_id
                     || delivery.post_id != change.post_id
@@ -214,7 +236,9 @@ impl BlogCommentProjectionHandler {
             }
             let applied_delta = authoritative_count
                 .checked_sub(post.comment_count)
-                .ok_or_else(|| Error::Internal("Blog comment projection delta is out of range".into()))?;
+                .ok_or_else(|| {
+                    Error::Internal("Blog comment projection delta is out of range".into())
+                })?;
             let next_projection_revision = observed_revision.checked_add(1).ok_or_else(|| {
                 Error::Internal(format!(
                     "blog comment projection revision exhausted for post {}",
@@ -303,41 +327,66 @@ mod tests {
     use async_trait::async_trait;
     use rustok_api::PortError;
     use rustok_comments::{
-        remote_comments_thread_port, CommentsThreadRequest, CommentsThreadResponse,
-        CommentsThreadTransport,
+        CommentsThreadRequest, CommentsThreadResponse, CommentsThreadTransport,
+        remote_comments_thread_port,
     };
     use std::{
         collections::HashMap,
         sync::{
-            atomic::{AtomicUsize, Ordering},
             Mutex,
+            atomic::{AtomicUsize, Ordering},
         },
     };
     use tokio::sync::Notify;
 
-    struct TestCommentsTransport { counts: Mutex<HashMap<(Uuid, Uuid), u64>> }
+    struct TestCommentsTransport {
+        counts: Mutex<HashMap<(Uuid, Uuid), u64>>,
+    }
     impl TestCommentsTransport {
         fn set_count(&self, tenant_id: Uuid, post_id: Uuid, count: u64) {
-            self.counts.lock().expect("comments test state").insert((tenant_id, post_id), count);
+            self.counts
+                .lock()
+                .expect("comments test state")
+                .insert((tenant_id, post_id), count);
         }
     }
     #[async_trait]
     impl CommentsThreadTransport for TestCommentsTransport {
-        async fn execute(&self, request: CommentsThreadRequest) -> Result<CommentsThreadResponse, PortError> {
+        async fn execute(
+            &self,
+            request: CommentsThreadRequest,
+        ) -> Result<CommentsThreadResponse, PortError> {
             let (tenant_id, post_id) = match request {
-                CommentsThreadRequest::ListPublicCommentsForTarget { context, target_id, .. } => (
+                CommentsThreadRequest::ListPublicCommentsForTarget {
+                    context, target_id, ..
+                } => (
                     Uuid::parse_str(&context.tenant_id).unwrap_or_else(|_| Uuid::nil()),
                     target_id,
                 ),
-                _ => return Ok(CommentsThreadResponse::CommentsPage { items: Vec::new(), total: 0 }),
+                _ => {
+                    return Ok(CommentsThreadResponse::CommentsPage {
+                        items: Vec::new(),
+                        total: 0,
+                    });
+                }
             };
-            let total = self.counts.lock().expect("comments test state")
-                .get(&(tenant_id, post_id)).copied().unwrap_or(0);
-            Ok(CommentsThreadResponse::CommentsPage { items: Vec::new(), total })
+            let total = self
+                .counts
+                .lock()
+                .expect("comments test state")
+                .get(&(tenant_id, post_id))
+                .copied()
+                .unwrap_or(0);
+            Ok(CommentsThreadResponse::CommentsPage {
+                items: Vec::new(),
+                total,
+            })
         }
     }
     fn test_comments_port() -> (Arc<dyn CommentsThreadPort>, Arc<TestCommentsTransport>) {
-        let transport = Arc::new(TestCommentsTransport { counts: Mutex::new(HashMap::new()) });
+        let transport = Arc::new(TestCommentsTransport {
+            counts: Mutex::new(HashMap::new()),
+        });
         (remote_comments_thread_port(transport.clone()), transport)
     }
     struct DelayedFirstReadTransport {
@@ -373,28 +422,86 @@ mod tests {
         }
     }
 
-    fn id(value: u128) -> Uuid { Uuid::from_u128(value) }
+    fn id(value: u128) -> Uuid {
+        Uuid::from_u128(value)
+    }
 
     #[test]
     fn classifies_blog_comment_lifecycle_events_as_identity_only_invalidations() {
         let events = [
-            DomainEvent::CommentCreated { comment_id: id(1), target_type: BLOG_POST_TARGET_TYPE.into(), target_id: id(2), author_id: id(3) },
-            DomainEvent::CommentUpdated { comment_id: id(4), target_type: BLOG_POST_TARGET_TYPE.into(), target_id: id(5), author_id: id(6) },
-            DomainEvent::CommentStatusChanged { comment_id: id(7), target_type: BLOG_POST_TARGET_TYPE.into(), target_id: id(8), author_id: id(9), old_status: "approved".into(), new_status: "spam".into() },
-            DomainEvent::CommentDeleted { comment_id: id(10), target_type: BLOG_POST_TARGET_TYPE.into(), target_id: id(11), author_id: id(12) },
+            DomainEvent::CommentCreated {
+                comment_id: id(1),
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: id(2),
+                author_id: id(3),
+            },
+            DomainEvent::CommentUpdated {
+                comment_id: id(4),
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: id(5),
+                author_id: id(6),
+            },
+            DomainEvent::CommentStatusChanged {
+                comment_id: id(7),
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: id(8),
+                author_id: id(9),
+                old_status: "approved".into(),
+                new_status: "spam".into(),
+            },
+            DomainEvent::CommentDeleted {
+                comment_id: id(10),
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: id(11),
+                author_id: id(12),
+            },
         ];
         for (index, expected) in [
-            (0, CommentProjectionChange { comment_id: id(1), post_id: id(2) }),
-            (1, CommentProjectionChange { comment_id: id(4), post_id: id(5) }),
-            (2, CommentProjectionChange { comment_id: id(7), post_id: id(8) }),
-            (3, CommentProjectionChange { comment_id: id(10), post_id: id(11) }),
-        ] { assert_eq!(comment_projection_change(&events[index]), Some(expected)); }
+            (
+                0,
+                CommentProjectionChange {
+                    comment_id: id(1),
+                    post_id: id(2),
+                },
+            ),
+            (
+                1,
+                CommentProjectionChange {
+                    comment_id: id(4),
+                    post_id: id(5),
+                },
+            ),
+            (
+                2,
+                CommentProjectionChange {
+                    comment_id: id(7),
+                    post_id: id(8),
+                },
+            ),
+            (
+                3,
+                CommentProjectionChange {
+                    comment_id: id(10),
+                    post_id: id(11),
+                },
+            ),
+        ] {
+            assert_eq!(comment_projection_change(&events[index]), Some(expected));
+        }
     }
 
     #[test]
     fn ignores_non_blog_targets_and_unrelated_events() {
-        let other_target = DomainEvent::CommentCreated { comment_id: id(7), target_type: "forum_topic".into(), target_id: id(8), author_id: id(9) };
-        let unrelated = DomainEvent::BlogPostUpdated { post_id: id(10), locale: "en".into() };
+        let other_target = DomainEvent::CommentCreated {
+            comment_id: id(7),
+            target_type: "forum_topic".into(),
+            target_id: id(8),
+            author_id: id(9),
+        };
+        let unrelated = DomainEvent::BlogPostUpdated {
+            post_id: id(10),
+            locale: "en".into(),
+        };
         assert_eq!(comment_projection_change(&other_target), None);
         assert_eq!(comment_projection_change(&unrelated), None);
     }
@@ -402,44 +509,86 @@ mod tests {
     #[test]
     fn authoritative_count_rejects_values_outside_blog_storage_range() {
         assert_eq!(authoritative_comment_count(0).expect("zero"), 0);
-        assert_eq!(authoritative_comment_count(i32::MAX as u64).expect("maximum"), i32::MAX);
+        assert_eq!(
+            authoritative_comment_count(i32::MAX as u64).expect("maximum"),
+            i32::MAX
+        );
         assert!(authoritative_comment_count(i32::MAX as u64 + 1).is_err());
     }
 
     #[tokio::test]
     async fn out_of_order_events_converge_to_authoritative_owner_state() {
-        use crate::tests::hardening::{create_draft_post, outbox_event_count, setup_hardening_schema};
+        use crate::tests::hardening::{
+            create_draft_post, outbox_event_count, setup_hardening_schema,
+        };
         let (db, bus) = setup_hardening_schema().await;
         let tenant_id = Uuid::new_v4();
         let post_id = create_draft_post(&db, &bus, tenant_id, "projection-out-of-order").await;
         let actor_id = Uuid::new_v4();
         let comment_id = Uuid::new_v4();
         let before = outbox_event_count(&db, "index.reindex_requested").await;
-        let post_before = blog_post::Entity::find_by_id(post_id).one(&db).await.expect("post read").expect("post");
+        let post_before = blog_post::Entity::find_by_id(post_id)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("post");
         let (comments_port, comments_state) = test_comments_port();
         comments_state.set_count(tenant_id, post_id, 1);
         let handler = BlogCommentProjectionHandler::new(db.clone(), bus, Some(comments_port));
-        let mut body_update = EventEnvelope::new(tenant_id, Some(actor_id), DomainEvent::CommentUpdated {
-            comment_id, target_type: BLOG_POST_TARGET_TYPE.into(), target_id: post_id, author_id: actor_id,
-        });
+        let mut body_update = EventEnvelope::new(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::CommentUpdated {
+                comment_id,
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: post_id,
+                author_id: actor_id,
+            },
+        );
         body_update.id = id(200);
-        let mut stale_spam = EventEnvelope::new(tenant_id, Some(actor_id), DomainEvent::CommentStatusChanged {
-            comment_id, target_type: BLOG_POST_TARGET_TYPE.into(), target_id: post_id, author_id: actor_id,
-            old_status: "approved".into(), new_status: "spam".into(),
-        });
+        let mut stale_spam = EventEnvelope::new(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::CommentStatusChanged {
+                comment_id,
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: post_id,
+                author_id: actor_id,
+                old_status: "approved".into(),
+                new_status: "spam".into(),
+            },
+        );
         stale_spam.id = id(100);
-        handler.handle(&body_update).await.expect("body invalidation");
-        handler.handle(&stale_spam).await.expect("stale moderation invalidation");
-        let post = blog_post::Entity::find_by_id(post_id).one(&db).await.expect("post read").expect("post");
+        handler
+            .handle(&body_update)
+            .await
+            .expect("body invalidation");
+        handler
+            .handle(&stale_spam)
+            .await
+            .expect("stale moderation invalidation");
+        let post = blog_post::Entity::find_by_id(post_id)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("post");
         assert_eq!(post.comment_count, 1);
         assert_eq!(post.version, post_before.version);
         let deliveries = blog_comment_projection_delivery::Entity::find()
             .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
             .filter(blog_comment_projection_delivery::Column::PostId.eq(post_id))
-            .all(&db).await.expect("delivery read");
+            .all(&db)
+            .await
+            .expect("delivery read");
         assert_eq!(deliveries.len(), 2);
-        assert_eq!(deliveries.iter().map(|d| d.projection_revision).max(), Some(2));
-        assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, before + 1);
+        assert_eq!(
+            deliveries.iter().map(|d| d.projection_revision).max(),
+            Some(2)
+        );
+        assert_eq!(
+            outbox_event_count(&db, "index.reindex_requested").await,
+            before + 1
+        );
     }
 
     #[tokio::test]
@@ -525,13 +674,18 @@ mod tests {
             .await
             .expect("delivery read");
         assert_eq!(deliveries.len(), 2);
-        assert_eq!(deliveries.iter().map(|d| d.projection_revision).max(), Some(2));
+        assert_eq!(
+            deliveries.iter().map(|d| d.projection_revision).max(),
+            Some(2)
+        );
         assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, 1);
     }
 
     #[tokio::test]
     async fn retained_event_identity_cannot_be_reused_for_another_post() {
-        use crate::tests::hardening::{create_draft_post, outbox_event_count, setup_hardening_schema};
+        use crate::tests::hardening::{
+            create_draft_post, outbox_event_count, setup_hardening_schema,
+        };
         let (db, bus) = setup_hardening_schema().await;
         let tenant_id = Uuid::new_v4();
         let other_tenant = Uuid::new_v4();
@@ -540,8 +694,12 @@ mod tests {
         let comment_id = Uuid::new_v4();
         let actor_id = Uuid::new_v4();
         let approval = |post_id| DomainEvent::CommentStatusChanged {
-            comment_id, target_type: BLOG_POST_TARGET_TYPE.into(), target_id: post_id, author_id: actor_id,
-            old_status: "pending".into(), new_status: "approved".into(),
+            comment_id,
+            target_type: BLOG_POST_TARGET_TYPE.into(),
+            target_id: post_id,
+            author_id: actor_id,
+            old_status: "pending".into(),
+            new_status: "approved".into(),
         };
         let original = EventEnvelope::new(tenant_id, Some(actor_id), approval(first));
         let before = outbox_event_count(&db, "index.reindex_requested").await;
@@ -555,38 +713,74 @@ mod tests {
         collision.tenant_id = other_tenant;
         collision.event = approval(second);
         assert!(handler.handle(&collision).await.is_err());
-        let first_post = blog_post::Entity::find_by_id(first).one(&db).await.expect("post read").expect("first post");
-        let second_post = blog_post::Entity::find_by_id(second).one(&db).await.expect("post read").expect("second post");
+        let first_post = blog_post::Entity::find_by_id(first)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("first post");
+        let second_post = blog_post::Entity::find_by_id(second)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("second post");
         assert_eq!(first_post.comment_count, 1);
         assert_eq!(second_post.comment_count, 0);
         let receipt = blog_comment_projection_delivery::Entity::find_by_id(original.id)
-            .one(&db).await.expect("receipt read").expect("original receipt");
+            .one(&db)
+            .await
+            .expect("receipt read")
+            .expect("original receipt");
         assert_eq!(receipt.tenant_id, tenant_id);
         assert_eq!(receipt.post_id, first);
         assert_eq!(receipt.projection_revision, 1);
-        assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, before + 1);
+        assert_eq!(
+            outbox_event_count(&db, "index.reindex_requested").await,
+            before + 1
+        );
     }
 
     #[tokio::test]
     async fn invalid_owner_count_rolls_back_without_acknowledging_delivery() {
-        use crate::tests::hardening::{create_draft_post, outbox_event_count, setup_hardening_schema};
+        use crate::tests::hardening::{
+            create_draft_post, outbox_event_count, setup_hardening_schema,
+        };
         let (db, bus) = setup_hardening_schema().await;
         let tenant_id = Uuid::new_v4();
         let post_id = create_draft_post(&db, &bus, tenant_id, "projection-overflow").await;
         let actor_id = Uuid::new_v4();
-        let event = EventEnvelope::new(tenant_id, Some(actor_id), DomainEvent::CommentStatusChanged {
-            comment_id: Uuid::new_v4(), target_type: BLOG_POST_TARGET_TYPE.into(), target_id: post_id,
-            author_id: actor_id, old_status: "pending".into(), new_status: "approved".into(),
-        });
+        let event = EventEnvelope::new(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::CommentStatusChanged {
+                comment_id: Uuid::new_v4(),
+                target_type: BLOG_POST_TARGET_TYPE.into(),
+                target_id: post_id,
+                author_id: actor_id,
+                old_status: "pending".into(),
+                new_status: "approved".into(),
+            },
+        );
         let before = outbox_event_count(&db, "index.reindex_requested").await;
         let (comments_port, comments_state) = test_comments_port();
         comments_state.set_count(tenant_id, post_id, i32::MAX as u64 + 1);
         let handler = BlogCommentProjectionHandler::new(db.clone(), bus, Some(comments_port));
         assert!(handler.handle(&event).await.is_err());
-        assert!(blog_comment_projection_delivery::Entity::find_by_id(event.id)
-            .one(&db).await.expect("receipt lookup").is_none());
-        let post = blog_post::Entity::find_by_id(post_id).one(&db).await.expect("post read").expect("post");
+        assert!(
+            blog_comment_projection_delivery::Entity::find_by_id(event.id)
+                .one(&db)
+                .await
+                .expect("receipt lookup")
+                .is_none()
+        );
+        let post = blog_post::Entity::find_by_id(post_id)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("post");
         assert_eq!(post.comment_count, 0);
-        assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, before);
+        assert_eq!(
+            outbox_event_count(&db, "index.reindex_requested").await,
+            before
+        );
     }
 }

@@ -1387,7 +1387,6 @@ fn product_translation_search_helper_is_not_server_owned() {
     );
 }
 
-
 #[test]
 fn graphql_schema_consumes_boot_published_host_runtime() {
     let graphql = source("apps/server/src/services/graphql_schema.rs");
@@ -1411,7 +1410,10 @@ fn graphql_schema_consumes_boot_published_host_runtime() {
     assert!(module_work.contains("host_runtime_context_from_context"));
     assert!(!module_work.contains("attach_commerce_provider_registries"));
     let router = source("apps/server/src/services/app_router.rs");
-    let router_runtime = router.split("#[cfg(test)]").next().expect("router runtime source");
+    let router_runtime = router
+        .split("#[cfg(test)]")
+        .next()
+        .expect("router runtime source");
     assert!(router_runtime.contains("host_runtime_context_from_context(&middleware_runtime_ctx)"));
     assert!(!router_runtime.contains("attach_commerce_provider_registries"));
     assert!(!router_runtime.contains("ModuleRuntimeExtensions>>()"));

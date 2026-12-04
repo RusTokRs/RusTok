@@ -1,4 +1,4 @@
-use crate::core::{moderation_page_view, ModerationRequest};
+use crate::core::{ModerationRequest, moderation_page_view};
 
 #[test]
 fn moderation_pagination_bounds_empty_zero_and_extreme_owner_values() {

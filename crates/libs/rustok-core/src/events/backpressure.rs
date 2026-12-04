@@ -3,8 +3,8 @@
 //! This module provides mechanisms to prevent Out-Of-Memory (OOM) errors
 //! from event bursts by implementing queue depth monitoring and backpressure.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 /// Errors that can occur during backpressure control
@@ -167,7 +167,9 @@ impl BackpressureOwnership {
     /// fallback guard, which must then stop releasing).
     pub fn is_current(&self) -> bool {
         let current = self.controller.lock_ownership();
-        current.as_ref().is_some_and(|token| Arc::ptr_eq(token, &self.token))
+        current
+            .as_ref()
+            .is_some_and(|token| Arc::ptr_eq(token, &self.token))
     }
 
     /// Releases one slot if this guard still owns the bus.
@@ -182,7 +184,10 @@ impl BackpressureOwnership {
         }
         let released = {
             let current = self.controller.lock_ownership();
-            if !current.as_ref().is_some_and(|token| Arc::ptr_eq(token, &self.token)) {
+            if !current
+                .as_ref()
+                .is_some_and(|token| Arc::ptr_eq(token, &self.token))
+            {
                 return;
             }
             // Keep the ownership fence through the depth CAS. A primary
@@ -197,7 +202,10 @@ impl BackpressureOwnership {
 impl Drop for BackpressureOwnership {
     fn drop(&mut self) {
         let mut current = self.controller.lock_ownership();
-        if current.as_ref().is_some_and(|token| Arc::ptr_eq(token, &self.token)) {
+        if current
+            .as_ref()
+            .is_some_and(|token| Arc::ptr_eq(token, &self.token))
+        {
             *current = None;
         }
     }
@@ -510,9 +518,7 @@ mod tests {
 
         const COUNT: usize = 4096;
         for _ in 0..32 {
-            let controller = BackpressureController::new(
-                BackpressureConfig::new(COUNT, 0.5, 1.0),
-            );
+            let controller = BackpressureController::new(BackpressureConfig::new(COUNT, 0.5, 1.0));
             let fallback = controller.claim_ownership().unwrap();
             for _ in 0..COUNT {
                 controller.try_acquire().unwrap();
@@ -533,7 +539,8 @@ mod tests {
                 "handoff cannot split a batch release"
             );
             assert_eq!(
-                controller.current_depth(), depth_at_handoff,
+                controller.current_depth(),
+                depth_at_handoff,
                 "stale fallback cannot decrement after primary claim returns"
             );
             primary.release_slots(depth_at_handoff);

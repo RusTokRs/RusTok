@@ -1,18 +1,37 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import ts from "typescript";
+import swc from "next/dist/build/swc/index.js";
 import React from "react";
+
+let swcLoaded = false;
 
 async function load(path, mocks) {
   const source = await readFile(new URL(path, import.meta.url), "utf8");
-  const js = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
+  if (!swcLoaded) {
+    await swc.loadBindings();
+    swcLoaded = true;
+  }
+  const filename = path.split("?")[0];
+  const js = (
+    await swc.transform(source, {
+      filename,
+      jsc: {
+        parser: {
+          syntax: "typescript",
+          tsx: filename.endsWith(".tsx"),
+        },
+        transform: {
+          react: {
+            runtime: "automatic",
+          },
+        },
+      },
+      module: {
+        type: "commonjs",
+      },
+    })
+  ).code;
   const mockModule = { exports: {} };
   const require = (id) => {
     if (id === "react/jsx-runtime")

@@ -9,8 +9,14 @@ async fn install_postgres(db: &impl ConnectionTrait) -> Result<(), DbErr> {
         "LOCK TABLE roles, user_roles, role_permissions, rbac_artifact_role_permissions, rbac_invalidation_state IN SHARE ROW EXCLUSIVE MODE NOWAIT",
     ).await?;
     for (function, busy) in [
-        ("rbac_advance_static_relation_generation", "Static RBAC invalidation watermark busy"),
-        ("rbac_advance_artifact_grant_generation", "Artifact grant invalidation watermark busy"),
+        (
+            "rbac_advance_static_relation_generation",
+            "Static RBAC invalidation watermark busy",
+        ),
+        (
+            "rbac_advance_artifact_grant_generation",
+            "Artifact grant invalidation watermark busy",
+        ),
     ] {
         db.execute_unprepared(&format!(r#"
 CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -87,16 +93,29 @@ async fn install_sqlite(db: &impl ConnectionTrait) -> Result<(), DbErr> {
         .await?;
     db.execute_unprepared(SQLITE_STEP).await?;
     for (table, prefix, predicate) in [
-        ("user_roles", "rbac_static_user_roles_generation", "WHEN NEW.user_id IS NOT OLD.user_id OR NEW.role_id IS NOT OLD.role_id"),
-        ("role_permissions", "rbac_static_role_permissions_generation", "WHEN NEW.role_id IS NOT OLD.role_id OR NEW.permission_id IS NOT OLD.permission_id"),
-        ("rbac_artifact_role_permissions", "rbac_artifact_grant_generation", "WHEN NEW.tenant_id IS NOT OLD.tenant_id OR NEW.role_id IS NOT OLD.role_id OR NEW.artifact_permission_id IS NOT OLD.artifact_permission_id OR NEW.permission_scope_key IS NOT OLD.permission_scope_key"),
+        (
+            "user_roles",
+            "rbac_static_user_roles_generation",
+            "WHEN NEW.user_id IS NOT OLD.user_id OR NEW.role_id IS NOT OLD.role_id",
+        ),
+        (
+            "role_permissions",
+            "rbac_static_role_permissions_generation",
+            "WHEN NEW.role_id IS NOT OLD.role_id OR NEW.permission_id IS NOT OLD.permission_id",
+        ),
+        (
+            "rbac_artifact_role_permissions",
+            "rbac_artifact_grant_generation",
+            "WHEN NEW.tenant_id IS NOT OLD.tenant_id OR NEW.role_id IS NOT OLD.role_id OR NEW.artifact_permission_id IS NOT OLD.artifact_permission_id OR NEW.permission_scope_key IS NOT OLD.permission_scope_key",
+        ),
     ] {
         for (event, filter) in [("INSERT", ""), ("DELETE", ""), ("UPDATE", predicate)] {
             db.execute_unprepared(&format!(
                 "DROP TRIGGER {prefix}_{event};
                  CREATE TRIGGER {prefix}_{event} AFTER {event} ON {table} {filter}
                  BEGIN {SQLITE_ADVANCE} END;"
-            )).await?;
+            ))
+            .await?;
         }
     }
     db.execute_unprepared(&format!(
@@ -121,20 +140,26 @@ impl MigrationTrait for Migration {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => install_postgres(manager.get_connection()).await,
             DatabaseBackend::Sqlite => install_sqlite(manager.get_connection()).await,
-            _ => Err(DbErr::Migration("unsupported RBAC generation backend".into())),
+            _ => Err(DbErr::Migration(
+                "unsupported RBAC generation backend".into(),
+            )),
         }
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("exact RBAC generation coupling cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "exact RBAC generation coupling cannot be downgraded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait};
     use crate::read_permission_invalidation_generation;
+    use sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait,
+    };
 
     const MEMBERSHIP: &str = "INSERT INTO user_roles VALUES ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001')";
     const GRANT: &str = "INSERT INTO role_permissions VALUES ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000006')";
@@ -152,12 +177,24 @@ mod tests {
              INSERT INTO roles VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','editor',FALSE);",
         ).await.unwrap();
         let manager = SchemaManager::new(db);
-        crate::m20261127_000012_fence_rbac_invalidation_generation::Migration.up(&manager).await.unwrap();
-        crate::m20261127_000017_couple_artifact_grant_generation::Migration.up(&manager).await.unwrap();
-        crate::m20261127_000207_couple_static_relation_generation::Migration.up(&manager).await.unwrap();
+        crate::m20261127_000012_fence_rbac_invalidation_generation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261127_000017_couple_artifact_grant_generation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261127_000207_couple_static_relation_generation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         let initial = read_permission_invalidation_generation(db).await.unwrap();
         Migration.up(&manager).await.unwrap();
-        assert_eq!(read_permission_invalidation_generation(db).await.unwrap(), initial);
+        assert_eq!(
+            read_permission_invalidation_generation(db).await.unwrap(),
+            initial
+        );
     }
 
     #[tokio::test]
@@ -174,72 +211,140 @@ mod tests {
         ).await.unwrap();
         for mutation in [MEMBERSHIP, GRANT, ARTIFACT, ROLE] {
             let error = db.execute_unprepared(mutation).await.unwrap_err();
-            assert!(error.to_string().contains("exact successor mismatch"), "{error}");
-            assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), initial);
+            assert!(
+                error.to_string().contains("exact successor mismatch"),
+                "{error}"
+            );
+            assert_eq!(
+                read_permission_invalidation_generation(&db).await.unwrap(),
+                initial
+            );
         }
-        db.execute_unprepared("DROP TRIGGER rewrite_generation").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER rewrite_generation")
+            .await
+            .unwrap();
         db.execute_unprepared(
             "CREATE TRIGGER suppress_generation BEFORE UPDATE ON rbac_invalidation_state
              BEGIN SELECT RAISE(IGNORE); END;",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         for mutation in [MEMBERSHIP, GRANT, ARTIFACT, ROLE] {
             let error = db.execute_unprepared(mutation).await.unwrap_err();
-            assert!(error.to_string().contains("watermark update failed"), "{error}");
+            assert!(
+                error.to_string().contains("watermark update failed"),
+                "{error}"
+            );
         }
-        db.execute_unprepared("DROP TRIGGER suppress_generation").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER suppress_generation")
+            .await
+            .unwrap();
         for (offset, mutation) in [MEMBERSHIP, GRANT, ARTIFACT, ROLE].into_iter().enumerate() {
             db.execute_unprepared(mutation).await.unwrap();
-            assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), initial + offset as u64 + 1);
+            assert_eq!(
+                read_permission_invalidation_generation(&db).await.unwrap(),
+                initial + offset as u64 + 1
+            );
         }
         db.execute_unprepared(ROLE).await.unwrap();
         db.execute_unprepared("UPDATE user_roles SET role_id = role_id; UPDATE role_permissions SET permission_id = permission_id; UPDATE rbac_artifact_role_permissions SET permission_scope_key = permission_scope_key").await.unwrap();
-        assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), initial + 4);
-        assert!(db.execute_unprepared("INSERT INTO rbac_relation_generation_step VALUES (100)").await.is_err());
-        db.execute_unprepared("UPDATE rbac_invalidation_state SET generation = 9223372036854775807").await.unwrap();
-        assert!(db.execute_unprepared("DELETE FROM user_roles").await.is_err());
-        assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), i64::MAX as u64);
+        assert_eq!(
+            read_permission_invalidation_generation(&db).await.unwrap(),
+            initial + 4
+        );
+        assert!(
+            db.execute_unprepared("INSERT INTO rbac_relation_generation_step VALUES (100)")
+                .await
+                .is_err()
+        );
+        db.execute_unprepared(
+            "UPDATE rbac_invalidation_state SET generation = 9223372036854775807",
+        )
+        .await
+        .unwrap();
+        assert!(
+            db.execute_unprepared("DELETE FROM user_roles")
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            read_permission_invalidation_generation(&db).await.unwrap(),
+            i64::MAX as u64
+        );
     }
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-        let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'")).await.unwrap();
+        let tx = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
+        tx.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"
+        ))
+        .await
+        .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_deferred_relation_effects_reject_rewritten_successors() {
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         let schema = format!("rbac_generation_step_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let init = transaction(&db, &schema).await;
         setup(&init).await;
-        let initial = read_permission_invalidation_generation(&init).await.unwrap();
+        let initial = read_permission_invalidation_generation(&init)
+            .await
+            .unwrap();
         init.execute_unprepared(
             "CREATE FUNCTION rewrite_generation() RETURNS trigger LANGUAGE plpgsql AS $$
              BEGIN NEW.generation := NEW.generation + 1; RETURN NEW; END $$;
              CREATE TRIGGER rewrite_generation BEFORE UPDATE ON rbac_invalidation_state
              FOR EACH ROW EXECUTE FUNCTION rewrite_generation();",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         init.commit().await.unwrap();
         for mutation in [MEMBERSHIP, GRANT, ARTIFACT, ROLE] {
             let tx = transaction(&db, &schema).await;
             tx.execute_unprepared(mutation).await.unwrap();
             let error = tx.commit().await.unwrap_err();
-            assert!(error.to_string().contains("exact successor mismatch"), "{error}");
+            assert!(
+                error.to_string().contains("exact successor mismatch"),
+                "{error}"
+            );
             let verify = transaction(&db, &schema).await;
-            assert_eq!(read_permission_invalidation_generation(&verify).await.unwrap(), initial);
+            assert_eq!(
+                read_permission_invalidation_generation(&verify)
+                    .await
+                    .unwrap(),
+                initial
+            );
             verify.rollback().await.unwrap();
         }
         let tx = transaction(&db, &schema).await;
-        tx.execute_unprepared("DROP TRIGGER rewrite_generation ON rbac_invalidation_state").await.unwrap();
+        tx.execute_unprepared("DROP TRIGGER rewrite_generation ON rbac_invalidation_state")
+            .await
+            .unwrap();
         for mutation in [MEMBERSHIP, GRANT, ARTIFACT, ROLE] {
             tx.execute_unprepared(mutation).await.unwrap();
         }
         tx.commit().await.unwrap();
         let verify = transaction(&db, &schema).await;
-        assert_eq!(read_permission_invalidation_generation(&verify).await.unwrap(), initial + 4);
+        assert_eq!(
+            read_permission_invalidation_generation(&verify)
+                .await
+                .unwrap(),
+            initial + 4
+        );
         verify.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

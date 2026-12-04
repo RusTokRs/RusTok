@@ -1,5 +1,4 @@
 #![allow(clippy::print_stderr)]
-
 #![cfg(feature = "mod-pages")]
 
 use std::any::Any;

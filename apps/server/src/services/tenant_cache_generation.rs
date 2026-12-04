@@ -10,8 +10,8 @@ use rustok_cache::{
     CacheBackendGenerationError, CacheInvalidationMessage, CacheInvalidationObservation,
     CacheInvalidationPayloadError, CacheService, DurableCacheInvalidationRecord,
     LocalCacheInvalidationSubscription, VersionedCacheInvalidation,
-    bind_cache_backend_generation_aliases,
-    cache_backend_generation_snapshot, observe_cache_backend_generation,
+    bind_cache_backend_generation_aliases, cache_backend_generation_snapshot,
+    observe_cache_backend_generation,
 };
 use rustok_core::events::{
     DomainEvent, EventConsumerRuntime, EventEnvelope, EventTransport, ReliabilityLevel,
@@ -828,12 +828,8 @@ async fn run_local_worker(
                         "tenant.cache.generation",
                         "local_apply",
                     );
-                    recover_local_generation_until_ready(
-                        &listener,
-                        &state,
-                        "local_apply_recovery",
-                    )
-                    .await;
+                    recover_local_generation_until_ready(&listener, &state, "local_apply_recovery")
+                        .await;
                 }
             },
             Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -841,12 +837,7 @@ async fn run_local_worker(
                 state
                     .mark_local_degraded("tenant cache generation recovery after local lag failed")
                     .await;
-                recover_local_generation_until_ready(
-                    &listener,
-                    &state,
-                    "local_lag_recovery",
-                )
-                .await;
+                recover_local_generation_until_ready(&listener, &state, "local_lag_recovery").await;
             }
             Err(broadcast::error::RecvError::Closed) => {
                 runtime.closed();

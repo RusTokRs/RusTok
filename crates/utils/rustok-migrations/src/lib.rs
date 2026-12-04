@@ -659,9 +659,7 @@ mod composition {
         all.push(Box::new(
             m20261201_000231_fence_outbox_live_claims::Migration,
         ));
-        all.push(Box::new(
-            m20261201_000232_fence_outbox_ack_time::Migration,
-        ));
+        all.push(Box::new(m20261201_000232_fence_outbox_ack_time::Migration));
         all.push(Box::new(
             m20261201_000233_fence_outbox_replay_audit_time::Migration,
         ));
@@ -693,7 +691,9 @@ mod composition {
             m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
         all.push(Box::new(rustok_iggy::migrations::EventEvidenceMigration));
-        all.push(Box::new(rustok_iggy::migrations::JournalCheckpointMigration));
+        all.push(Box::new(
+            rustok_iggy::migrations::JournalCheckpointMigration,
+        ));
         all
     }
 

@@ -265,32 +265,36 @@ fn request_facts_include_auth_and_locale_extensions() {
     let oauth_app_id = Uuid::new_v4();
     let client_id = Uuid::new_v4();
     let mut extensions = Extensions::new();
-    extensions.insert(crate::extractors::auth::HttpUserAdmission::authenticated_for_test(
-        crate::extractors::auth::CurrentUser {
-            user: crate::models::users::Model::default_service_user(Uuid::new_v4(), tenant_id),
-            session_id: Uuid::nil(),
-            permissions: Vec::new(),
-            inferred_role: rustok_core::UserRole::Customer,
-            actor_kind: rustok_core::SecurityActorKind::Service,
-            principal_kind: rustok_api::AuthPrincipalKind::Service,
-            client_id: Some(client_id),
-            scopes: vec!["catalog:read".to_string()],
-            grant_type: "client_credentials".to_string(),
-            access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
-            rbac_epoch: 0,
-            static_authority_revision: None,
-            oauth_credential: Some(crate::services::rbac_request_scope::OAuthCredentialEvidence {
-                registration_id: Uuid::new_v4(),
-                app_id: oauth_app_id,
-                client_id,
-                token_hash: "test-token-hash".to_string(),
-                issued_at: chrono::Utc::now(),
-                consent_granted_at: None,
+    extensions.insert(
+        crate::extractors::auth::HttpUserAdmission::authenticated_for_test(
+            crate::extractors::auth::CurrentUser {
+                user: crate::models::users::Model::default_service_user(Uuid::new_v4(), tenant_id),
+                session_id: Uuid::nil(),
+                permissions: Vec::new(),
+                inferred_role: rustok_core::UserRole::Customer,
+                actor_kind: rustok_core::SecurityActorKind::Service,
+                principal_kind: rustok_api::AuthPrincipalKind::Service,
+                client_id: Some(client_id),
                 scopes: vec!["catalog:read".to_string()],
-            }),
-            module_policy_authority: None,
-        },
-    ));
+                grant_type: "client_credentials".to_string(),
+                access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+                rbac_epoch: 0,
+                static_authority_revision: None,
+                oauth_credential: Some(
+                    crate::services::rbac_request_scope::OAuthCredentialEvidence {
+                        registration_id: Uuid::new_v4(),
+                        app_id: oauth_app_id,
+                        client_id,
+                        token_hash: "test-token-hash".to_string(),
+                        issued_at: chrono::Utc::now(),
+                        consent_granted_at: None,
+                        scopes: vec!["catalog:read".to_string()],
+                    },
+                ),
+                module_policy_authority: None,
+            },
+        ),
+    );
     extensions.insert(AuthContextExtension(AuthContext {
         user_id: Uuid::new_v4(),
         session_id: Uuid::nil(),
@@ -347,15 +351,16 @@ async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resol
     add_oauth_policy_rule(&service, tenant_id, app_channel_id, oauth_app_id).await;
 
     let mut req = Request::new(Body::empty());
-    req.extensions_mut().insert(AuthContextExtension(AuthContext {
-        user_id: Uuid::new_v4(),
-        session_id: Uuid::nil(),
-        tenant_id,
-        permissions: Vec::new(),
-        client_id: Some(client_id),
-        scopes: vec!["catalog:read".to_string()],
-        grant_type: "client_credentials".to_string(),
-    }));
+    req.extensions_mut()
+        .insert(AuthContextExtension(AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::nil(),
+            tenant_id,
+            permissions: Vec::new(),
+            client_id: Some(client_id),
+            scopes: vec!["catalog:read".to_string()],
+            grant_type: "client_credentials".to_string(),
+        }));
 
     let ctx = ServerRuntimeContext::new(db, test_settings());
     let facts = super::resolve_request_facts(&ctx, tenant_id, &req)

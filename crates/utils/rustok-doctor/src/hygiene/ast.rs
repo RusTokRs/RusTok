@@ -10,8 +10,8 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, ItemImpl, LitStr, Macro, Member,
-    Meta, Pat, Path, Signature, Stmt, Token,
+    Attribute, Block, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, ItemImpl, LitStr, Macro,
+    Member, Meta, Pat, Path, Signature, Stmt, Token,
 };
 
 use super::Severity;

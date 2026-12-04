@@ -1,12 +1,12 @@
 use super::{
-    check_commit,
-    discovery::{compiler_sources, CompilerSources},
-    fingerprint, read_declarations, write_report, MigrationFiles, MigrationInputs,
+    MigrationFiles, MigrationInputs, check_commit,
+    discovery::{CompilerSources, compiler_sources},
+    fingerprint, read_declarations, write_report,
 };
 use crate::migrations::{
-    digest, git_snapshot, read_source, validate_owner_report, Plan, SourceSnapshot,
+    Plan, SourceSnapshot, digest, git_snapshot, read_source, validate_owner_report,
 };
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -364,7 +364,7 @@ fn bind_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::migrations::{snapshot, SourceFile};
+    use crate::migrations::{SourceFile, snapshot};
     use serde_json::json;
 
     fn source(path: &str) -> Result<SourceSnapshot> {
@@ -464,9 +464,11 @@ mod tests {
         build.evidence = json!({});
         let error =
             validate_compiler_sources(&build, dep_info, build_root, &declarations).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("no recorded compiler source observation"));
+        assert!(
+            error
+                .to_string()
+                .contains("no recorded compiler source observation")
+        );
         Ok(())
     }
 
@@ -520,20 +522,24 @@ mod tests {
             };
         verify(&report, &plan_bytes, &inventory_sha256, &database_bytes)?;
         assert!(verify(&report, b"other plan", &inventory_sha256, &database_bytes).is_err());
-        assert!(verify(
-            &report,
-            &plan_bytes,
-            &digest(b"substituted inventory"),
-            &database_bytes
-        )
-        .is_err());
-        assert!(verify(
-            &report,
-            &plan_bytes,
-            &inventory_sha256,
-            b"other database report"
-        )
-        .is_err());
+        assert!(
+            verify(
+                &report,
+                &plan_bytes,
+                &digest(b"substituted inventory"),
+                &database_bytes
+            )
+            .is_err()
+        );
+        assert!(
+            verify(
+                &report,
+                &plan_bytes,
+                &inventory_sha256,
+                b"other database report"
+            )
+            .is_err()
+        );
         let unrelated = serde_json::to_vec(&json!({
             "schema_version": 1,
             "report": {"schema_version": 1, "scope": "fresh-install-stepwise-equivalence", "equivalent": true,

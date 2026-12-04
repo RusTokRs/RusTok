@@ -1,7 +1,7 @@
 //! Local source provenance and process orchestration. Executable composition
 //! and PostgreSQL semantics belong to rustok-migrations.
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -140,9 +140,15 @@ fn help() -> Result<()> {
         "cargo xtask migrations verify-fresh --plan FILE --verifier FILE --pg-dump FILE --admin-url-env ENV [--registry-cache DIR]"
     );
     println!("cargo xtask migrations source-inputs --commit SHA --inputs FILE [--compare SHA]");
-    println!("cargo xtask migrations bind-inventory --plan FILE --inputs FILE [--side reference|candidate] [--dep-info FILE --build-root DIR]");
-    println!("cargo xtask migrations discover-source-inputs --commit SHA --inventory FILE --dep-info FILE --build-root DIR");
-    println!("cargo xtask migrations registry-inputs --plan FILE --registry-cache DIR [--side reference|candidate]");
+    println!(
+        "cargo xtask migrations bind-inventory --plan FILE --inputs FILE [--side reference|candidate] [--dep-info FILE --build-root DIR]"
+    );
+    println!(
+        "cargo xtask migrations discover-source-inputs --commit SHA --inventory FILE --dep-info FILE --build-root DIR"
+    );
+    println!(
+        "cargo xtask migrations registry-inputs --plan FILE --registry-cache DIR [--side reference|candidate]"
+    );
     println!(
         "These commands produce scoped evidence. Replacement admission remains blocked until every release, upgrade and recovery gate is implemented."
     );
@@ -1244,16 +1250,20 @@ mod tests {
             assert!(safe_relative(path).is_err(), "{path}");
         }
         assert!(safe_relative("src/migrations/schema/tables.rs").is_ok());
-        assert!(parse_options(
-            &["--plan".into(), "--verifier".into()],
-            &["--plan", "--verifier"]
-        )
-        .is_err());
-        assert!(parse_options(
-            &["--plan".into(), "a".into(), "--plan".into(), "b".into()],
-            &["--plan"]
-        )
-        .is_err());
+        assert!(
+            parse_options(
+                &["--plan".into(), "--verifier".into()],
+                &["--plan", "--verifier"]
+            )
+            .is_err()
+        );
+        assert!(
+            parse_options(
+                &["--plan".into(), "a".into(), "--plan".into(), "b".into()],
+                &["--plan"]
+            )
+            .is_err()
+        );
     }
     #[test]
     fn source_digest_binds_paths_modes_and_bytes() {

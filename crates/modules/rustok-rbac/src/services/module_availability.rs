@@ -224,10 +224,12 @@ mod tests {
         assert!(!disabled.status("messages:update").is_active());
         let active = disabled.active_permissions(&grants);
         assert_eq!(active, vec![Permission::USERS_READ]);
-        assert!(!rustok_api::has_effective_permission(&active, &Permission::MESSAGES_READ));
-        let enabled = PermissionAvailability::new(
-            ownership, BTreeSet::from(["messenger".to_owned()]),
-        );
+        assert!(!rustok_api::has_effective_permission(
+            &active,
+            &Permission::MESSAGES_READ
+        ));
+        let enabled =
+            PermissionAvailability::new(ownership, BTreeSet::from(["messenger".to_owned()]));
         assert_eq!(enabled.active_permissions(&grants), grants.to_vec());
         assert!(enabled.status("messages:update").is_active());
     }
@@ -245,10 +247,12 @@ mod tests {
         assert_eq!(snapshot.module_slug_for("posts:manage"), Some("publisher"));
         assert!(!snapshot.is_active(&Permission::POSTS_MANAGE));
         assert!(snapshot.is_active(&Permission::POSTS_READ));
-        let active = snapshot.active_permissions(&[Permission::POSTS_MANAGE, Permission::POSTS_READ]);
+        let active =
+            snapshot.active_permissions(&[Permission::POSTS_MANAGE, Permission::POSTS_READ]);
         assert_eq!(active, vec![Permission::POSTS_READ]);
         assert!(!rustok_api::has_effective_permission(
-            &active, &Permission::new(rustok_api::Resource::Posts, rustok_api::Action::Publish),
+            &active,
+            &Permission::new(rustok_api::Resource::Posts, rustok_api::Action::Publish),
         ));
         assert!(!snapshot.status("posts:export").is_active());
     }
@@ -263,9 +267,14 @@ mod tests {
             ]),
             BTreeSet::new(),
         );
-        assert_eq!(snapshot.status("posts:manage"), ModulePermissionStatus::Core);
-        assert_eq!(snapshot.status("ai:providers:read"),
-            ModulePermissionStatus::Disabled("ai".to_owned()));
+        assert_eq!(
+            snapshot.status("posts:manage"),
+            ModulePermissionStatus::Core
+        );
+        assert_eq!(
+            snapshot.status("ai:providers:read"),
+            ModulePermissionStatus::Disabled("ai".to_owned())
+        );
         assert_eq!(snapshot.status("ai:manage"), ModulePermissionStatus::Core);
     }
 

@@ -539,7 +539,9 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     let publish_call = build
         .rfind("if !publish_event_runtime(")
         .expect("factory must publish before reporting success");
-    let factory_return = build.rfind("Ok(runtime)").expect("successful factory return");
+    let factory_return = build
+        .rfind("Ok(runtime)")
+        .expect("successful factory return");
     assert!(publish_call < factory_return);
 
     let (publication, _) = publication
@@ -548,7 +550,9 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     let gate = publication
         .find("DirectWorkerRegistrationLock::ensure(ctx)")
         .expect("publication must use the shutdown registration gate");
-    let stop = publication.find("if stop.is_stopping()").expect("stop check");
+    let stop = publication
+        .find("if stop.is_stopping()")
+        .expect("stop check");
     let connector = publication
         .find("ctx.shared_insert(Arc::clone(transport))")
         .expect("connector must be registered before publishing the runtime");

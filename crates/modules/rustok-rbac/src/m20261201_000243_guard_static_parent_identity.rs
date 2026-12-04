@@ -174,15 +174,25 @@ BEGIN
 END;
 "#;
 
-async fn validate_existing_identity(db: &impl ConnectionTrait, backend: DatabaseBackend) -> Result<(), DbErr> {
+async fn validate_existing_identity(
+    db: &impl ConnectionTrait,
+    backend: DatabaseBackend,
+) -> Result<(), DbErr> {
     let sql = match backend {
-        DatabaseBackend::Postgres =>
-            "SELECT COUNT(*) AS invalid_count FROM roles WHERE lower(slug) = 'super_admin' AND (slug <> 'super_admin' OR is_system IS NOT TRUE)",
-        DatabaseBackend::Sqlite =>
-            "SELECT COUNT(*) AS invalid_count FROM roles WHERE (is_system IS NOT 0 AND is_system IS NOT 1) OR (lower(slug) = 'super_admin' AND (slug <> 'super_admin' OR is_system IS NOT 1))",
-        _ => return Err(DbErr::Migration("unsupported RBAC parent identity backend".into())),
+        DatabaseBackend::Postgres => {
+            "SELECT COUNT(*) AS invalid_count FROM roles WHERE lower(slug) = 'super_admin' AND (slug <> 'super_admin' OR is_system IS NOT TRUE)"
+        }
+        DatabaseBackend::Sqlite => {
+            "SELECT COUNT(*) AS invalid_count FROM roles WHERE (is_system IS NOT 0 AND is_system IS NOT 1) OR (lower(slug) = 'super_admin' AND (slug <> 'super_admin' OR is_system IS NOT 1))"
+        }
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported RBAC parent identity backend".into(),
+            ));
+        }
     };
-    let row = db.query_one_raw(Statement::from_string(backend, sql.to_owned()))
+    let row = db
+        .query_one_raw(Statement::from_string(backend, sql.to_owned()))
         .await?
         .ok_or_else(|| DbErr::Migration("RBAC role identity preflight returned no row".into()))?;
     let invalid_count: i64 = row.try_get("", "invalid_count")?;
@@ -219,11 +229,16 @@ impl MigrationTrait for Migration {
             DatabaseBackend::Sqlite => {
                 // Reserve the single writer before validating and installing
                 // the guards; a concurrent DML writer cannot cross cutover.
-                db.execute_unprepared("UPDATE roles SET id = id WHERE 0").await?;
+                db.execute_unprepared("UPDATE roles SET id = id WHERE 0")
+                    .await?;
                 validate_existing_identity(db, DatabaseBackend::Sqlite).await?;
                 db.execute_unprepared(SQLITE).await?;
             }
-            _ => return Err(DbErr::Migration("unsupported RBAC parent identity backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported RBAC parent identity backend".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -271,8 +286,10 @@ mod tests {
                  id TEXT PRIMARY KEY,
                  role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
                  permission_id TEXT NOT NULL REFERENCES permissions(id) ON DELETE CASCADE
-             );"
-        ).await.unwrap();
+             );",
+        )
+        .await
+        .unwrap();
         db.execute_unprepared(&format!(
             "INSERT INTO roles VALUES
                 ('{SUPER}','{TENANT}','Super Admin','super_admin',1),
@@ -282,7 +299,9 @@ mod tests {
              INSERT INTO permissions VALUES ('{PERMISSION}','{TENANT}','posts','read');
              INSERT INTO user_roles VALUES ('{MEMBERSHIP}','user','{EDITOR}');
              INSERT INTO role_permissions VALUES ('{GRANT}','{EDITOR}','{PERMISSION}');"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
         tx.commit().await.unwrap();
@@ -290,24 +309,63 @@ mod tests {
     }
 
     async fn count(db: &impl ConnectionTrait, sql: &str) -> i64 {
-        db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite, sql.to_owned()))
-            .await.unwrap().unwrap().try_get("", "count").unwrap()
+        db.query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            sql.to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     #[tokio::test]
     async fn sqlite_parent_replacement_and_role_deletion_preserve_authority() {
         let db = sqlite_db().await;
 
-        assert!(db.execute_unprepared("DELETE FROM roles WHERE slug = 'super_admin'").await.is_err());
-        assert!(db.execute_unprepared("UPDATE roles SET slug = 'renamed' WHERE slug = 'super_admin'").await.is_err());
-        assert!(db.execute_unprepared("UPDATE roles SET tenant_id = 'other' WHERE slug = 'super_admin'").await.is_err());
-        assert!(db.execute_unprepared("UPDATE roles SET is_system = 0 WHERE slug = 'super_admin'").await.is_err());
-        assert!(db.execute_unprepared("UPDATE roles SET is_system = 1 WHERE slug = 'custom'").await.is_err());
+        assert!(
+            db.execute_unprepared("DELETE FROM roles WHERE slug = 'super_admin'")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared("UPDATE roles SET slug = 'renamed' WHERE slug = 'super_admin'")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared(
+                "UPDATE roles SET tenant_id = 'other' WHERE slug = 'super_admin'"
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            db.execute_unprepared("UPDATE roles SET is_system = 0 WHERE slug = 'super_admin'")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared("UPDATE roles SET is_system = 1 WHERE slug = 'custom'")
+                .await
+                .is_err()
+        );
         assert!(db.execute_unprepared(&format!(
             "INSERT INTO roles VALUES ('invalid-flag','{TENANT}','Invalid','invalid_flag','true')"
         )).await.is_err());
-        assert!(db.execute_unprepared("UPDATE roles SET slug = 'super_admin' WHERE slug = 'custom'").await.is_err());
-        assert!(db.execute_unprepared("UPDATE OR REPLACE roles SET slug = 'admin' WHERE slug = 'custom'").await.is_err());
+        assert!(
+            db.execute_unprepared("UPDATE roles SET slug = 'super_admin' WHERE slug = 'custom'")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared(
+                "UPDATE OR REPLACE roles SET slug = 'admin' WHERE slug = 'custom'"
+            )
+            .await
+            .is_err()
+        );
 
         assert!(db.execute_unprepared(&format!(
             "INSERT OR REPLACE INTO roles VALUES ('replacement','{TENANT}','Replacement','super_admin',1)"
@@ -317,37 +375,106 @@ mod tests {
         )).await.is_err());
         // A conflict late in a multi-row REPLACE aborts the whole statement;
         // it must not leave the earlier valid row partially inserted.
-        assert!(db.execute_unprepared(&format!(
-            "INSERT OR REPLACE INTO roles VALUES
+        assert!(
+            db.execute_unprepared(&format!(
+                "INSERT OR REPLACE INTO roles VALUES
                 ('batch-before','{TENANT}','Batch before','batch_before',0),
                 ('replacement-editor','{TENANT}','Replacement','editor',0)"
-        )).await.is_err());
-        assert_eq!(count(&db, "SELECT COUNT(*) AS count FROM roles WHERE slug = 'batch_before'").await, 0);
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM roles WHERE id = '{SUPER}'")).await, 1);
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM roles WHERE id = '{EDITOR}'")).await, 1);
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM user_roles WHERE role_id = '{EDITOR}'")).await, 1);
+            ))
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) AS count FROM roles WHERE slug = 'batch_before'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) AS count FROM roles WHERE id = '{SUPER}'")
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) AS count FROM roles WHERE id = '{EDITOR}'")
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) AS count FROM user_roles WHERE role_id = '{EDITOR}'")
+            )
+            .await,
+            1
+        );
 
         assert!(db.execute_unprepared(&format!(
             "INSERT OR REPLACE INTO permissions VALUES ('replacement-permission','{TENANT}','posts','read')"
         )).await.is_err());
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM permissions WHERE id = '{PERMISSION}'")).await, 1);
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM role_permissions WHERE id = '{GRANT}'")).await, 1);
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) AS count FROM permissions WHERE id = '{PERMISSION}'")
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) AS count FROM role_permissions WHERE id = '{GRANT}'")
+            )
+            .await,
+            1
+        );
 
-        assert!(db.execute_unprepared("DELETE FROM roles WHERE slug = 'editor'").await.is_err());
-        db.execute_unprepared(&format!("DELETE FROM user_roles WHERE id = '{MEMBERSHIP}'")).await.unwrap();
-        db.execute_unprepared(&format!("DELETE FROM roles WHERE id = '{EDITOR}'")).await.unwrap();
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM role_permissions WHERE id = '{GRANT}'")).await, 0);
+        assert!(
+            db.execute_unprepared("DELETE FROM roles WHERE slug = 'editor'")
+                .await
+                .is_err()
+        );
+        db.execute_unprepared(&format!("DELETE FROM user_roles WHERE id = '{MEMBERSHIP}'"))
+            .await
+            .unwrap();
+        db.execute_unprepared(&format!("DELETE FROM roles WHERE id = '{EDITOR}'"))
+            .await
+            .unwrap();
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) AS count FROM role_permissions WHERE id = '{GRANT}'")
+            )
+            .await,
+            0
+        );
 
-        db.execute_unprepared("UPDATE roles SET name = 'Updated' WHERE slug = 'super_admin'").await.unwrap();
-        db.execute_unprepared("UPDATE roles SET slug = 'custom-renamed' WHERE slug = 'custom'").await.unwrap();
-        db.execute_unprepared("DELETE FROM roles WHERE slug = 'admin'").await.unwrap();
+        db.execute_unprepared("UPDATE roles SET name = 'Updated' WHERE slug = 'super_admin'")
+            .await
+            .unwrap();
+        db.execute_unprepared("UPDATE roles SET slug = 'custom-renamed' WHERE slug = 'custom'")
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM roles WHERE slug = 'admin'")
+            .await
+            .unwrap();
     }
 
     async fn pg_tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
         tx.execute_unprepared(&format!(
             "SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         tx
     }
 
@@ -360,13 +487,18 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_parent_replacement_and_role_deletion_preserve_authority() {
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("rbac_parent_identity_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = pg_tx(&db, &schema).await;
-        setup.execute_unprepared(&format!(
-            "CREATE TABLE roles (
+        setup
+            .execute_unprepared(&format!(
+                "CREATE TABLE roles (
                 id UUID PRIMARY KEY, tenant_id UUID NOT NULL, name TEXT NOT NULL,
                 slug TEXT NOT NULL, is_system BOOLEAN NOT NULL, UNIQUE(tenant_id, slug)
              );
@@ -390,34 +522,83 @@ mod tests {
              INSERT INTO permissions VALUES ('{PERMISSION}','{TENANT}','posts','read');
              INSERT INTO user_roles VALUES ('{MEMBERSHIP}','{OTHER}','{EDITOR}');
              INSERT INTO role_permissions VALUES ('{GRANT}','{EDITOR}','{PERMISSION}');"
-        )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
-        reject_pg(&db, &schema, &format!("DELETE FROM roles WHERE id = '{SUPER}'")).await;
-        reject_pg(&db, &schema, &format!("DELETE FROM roles WHERE id = '{EDITOR}'")).await;
-        reject_pg(&db, &schema, &format!("UPDATE roles SET slug = 'renamed' WHERE id = '{SUPER}'")).await;
-        reject_pg(&db, &schema, &format!("UPDATE roles SET is_system = FALSE WHERE id = '{SUPER}'")).await;
-        reject_pg(&db, &schema, &format!("UPDATE roles SET is_system = TRUE WHERE id = '{CUSTOM}'")).await;
-        reject_pg(&db, &schema, &format!("UPDATE roles SET slug = 'super_admin' WHERE id = '{CUSTOM}'")).await;
-        reject_pg(&db, &schema, &format!("UPDATE roles SET slug = 'admin' WHERE id = '{EDITOR}'")).await;
+        reject_pg(
+            &db,
+            &schema,
+            &format!("DELETE FROM roles WHERE id = '{SUPER}'"),
+        )
+        .await;
+        reject_pg(
+            &db,
+            &schema,
+            &format!("DELETE FROM roles WHERE id = '{EDITOR}'"),
+        )
+        .await;
+        reject_pg(
+            &db,
+            &schema,
+            &format!("UPDATE roles SET slug = 'renamed' WHERE id = '{SUPER}'"),
+        )
+        .await;
+        reject_pg(
+            &db,
+            &schema,
+            &format!("UPDATE roles SET is_system = FALSE WHERE id = '{SUPER}'"),
+        )
+        .await;
+        reject_pg(
+            &db,
+            &schema,
+            &format!("UPDATE roles SET is_system = TRUE WHERE id = '{CUSTOM}'"),
+        )
+        .await;
+        reject_pg(
+            &db,
+            &schema,
+            &format!("UPDATE roles SET slug = 'super_admin' WHERE id = '{CUSTOM}'"),
+        )
+        .await;
+        reject_pg(
+            &db,
+            &schema,
+            &format!("UPDATE roles SET slug = 'admin' WHERE id = '{EDITOR}'"),
+        )
+        .await;
         reject_pg(&db, &schema, "TRUNCATE roles CASCADE").await;
 
         let tx = pg_tx(&db, &schema).await;
-        let role_insert = tx.execute_unprepared(&format!(
-            "INSERT INTO roles VALUES ('{OTHER}','{TENANT}','Replacement','super_admin',TRUE)"
-        )).await.unwrap();
+        let role_insert = tx
+            .execute_unprepared(&format!(
+                "INSERT INTO roles VALUES ('{OTHER}','{TENANT}','Replacement','super_admin',TRUE)"
+            ))
+            .await
+            .unwrap();
         assert_eq!(role_insert.rows_affected(), 0);
-        let permission_insert = tx.execute_unprepared(&format!(
-            "INSERT INTO permissions VALUES ('{OTHER}','{TENANT}','posts','read')"
-        )).await.unwrap();
+        let permission_insert = tx
+            .execute_unprepared(&format!(
+                "INSERT INTO permissions VALUES ('{OTHER}','{TENANT}','posts','read')"
+            ))
+            .await
+            .unwrap();
         assert_eq!(permission_insert.rows_affected(), 0);
         tx.commit().await.unwrap();
 
         let tx = pg_tx(&db, &schema).await;
-        tx.execute_unprepared(&format!("DELETE FROM user_roles WHERE id = '{MEMBERSHIP}'")).await.unwrap();
-        tx.execute_unprepared(&format!("DELETE FROM roles WHERE id = '{EDITOR}'")).await.unwrap();
+        tx.execute_unprepared(&format!("DELETE FROM user_roles WHERE id = '{MEMBERSHIP}'"))
+            .await
+            .unwrap();
+        tx.execute_unprepared(&format!("DELETE FROM roles WHERE id = '{EDITOR}'"))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

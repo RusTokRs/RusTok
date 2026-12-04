@@ -4,9 +4,7 @@ use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token}
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::DataGrid;
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{
-    Button, ButtonVariant, Input, Label, Select, SelectOption, Size, Textarea,
-};
+use rustok_ui_leptos::{Button, ButtonVariant, Input, Label, Select, SelectOption, Size, Textarea};
 
 use crate::core::{
     RbacPermissionRowViewModel, build_rbac_admin_overview_view_model, build_rbac_permission_rows,
@@ -180,13 +178,19 @@ fn RbacRolesGridSection(
     on_mutated: Callback<()>,
 ) -> impl IntoView {
     let loc_str = locale.as_deref();
-    let is_ru = loc_str.map(|locale| locale.starts_with("ru")).unwrap_or(false);
+    let is_ru = loc_str
+        .map(|locale| locale.starts_with("ru"))
+        .unwrap_or(false);
     let columns = rbac_role_grid_columns(loc_str, can_manage_roles);
 
     let (search, set_search) = signal(String::new());
     let roles = RwSignal::new(roles);
     let selection = RwSignal::new(RowSelection::new());
-    let pagination = RwSignal::new(GridPagination::new(1, 10, roles.get_untracked().len() as u64));
+    let pagination = RwSignal::new(GridPagination::new(
+        1,
+        10,
+        roles.get_untracked().len() as u64,
+    ));
     let filters = RwSignal::new(ColumnFilters::new());
 
     let (editor_open, set_editor_open) = signal(false);
@@ -295,7 +299,10 @@ fn RbacRolesGridSection(
         let description_value = description.get_untracked().trim().to_string();
         let description_value = (!description_value.is_empty()).then_some(description_value);
         let permission_values = parse_role_permission_text(&permissions_text.get_untracked());
-        let update_permissions = if editing.as_ref().is_some_and(|role| role.slug == "super_admin") {
+        let update_permissions = if editing
+            .as_ref()
+            .is_some_and(|role| role.slug == "super_admin")
+        {
             None
         } else {
             Some(permission_values.clone())
@@ -340,7 +347,9 @@ fn RbacRolesGridSection(
             match result {
                 Ok(updated_role) => {
                     roles.update(|items| {
-                        if let Some(existing) = items.iter_mut().find(|item| item.slug == updated_role.slug) {
+                        if let Some(existing) =
+                            items.iter_mut().find(|item| item.slug == updated_role.slug)
+                        {
                             *existing = updated_role.clone();
                         } else {
                             items.push(updated_role.clone());
@@ -486,7 +495,10 @@ fn RbacRolesGridSection(
     let editor_disabled = Signal::derive(move || saving.get());
     let slug_disabled = Signal::derive(move || saving.get() || editing_role.get().is_some());
     let permissions_disabled = Signal::derive(move || {
-        saving.get() || editing_role.get().is_some_and(|role| role.slug == "super_admin")
+        saving.get()
+            || editing_role
+                .get()
+                .is_some_and(|role| role.slug == "super_admin")
     });
 
     view! {
@@ -659,10 +671,13 @@ fn RbacPermissionsGridSection(
     locale: Option<String>,
 ) -> impl IntoView {
     let loc_str = locale.as_deref();
-    let is_ru = loc_str.map(|locale| locale.starts_with("ru")).unwrap_or(false);
+    let is_ru = loc_str
+        .map(|locale| locale.starts_with("ru"))
+        .unwrap_or(false);
     let columns = rbac_permission_grid_columns(loc_str);
 
-    let mut available_modules: Vec<String> = rows.iter().map(|row| row.module_slug.clone()).collect();
+    let mut available_modules: Vec<String> =
+        rows.iter().map(|row| row.module_slug.clone()).collect();
     available_modules.sort();
     available_modules.dedup();
 
@@ -676,7 +691,11 @@ fn RbacPermissionsGridSection(
     let module_options = Signal::derive(move || {
         let mut options = vec![SelectOption::new(
             "all",
-            if is_ru { "Все модули" } else { "All modules" },
+            if is_ru {
+                "Все модули"
+            } else {
+                "All modules"
+            },
         )];
         options.extend(
             available_modules

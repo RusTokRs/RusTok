@@ -2,8 +2,8 @@
 use async_trait::async_trait;
 use rustok_api::PortError;
 use rustok_comments::{
-    remote_comments_thread_port, CommentsThreadPort, CommentsThreadRequest,
-    CommentsThreadResponse, CommentsThreadTransport,
+    CommentsThreadPort, CommentsThreadRequest, CommentsThreadResponse, CommentsThreadTransport,
+    remote_comments_thread_port,
 };
 use std::{
     collections::HashMap,
@@ -18,7 +18,10 @@ pub struct FixedCommentsThreadTransport {
 
 impl FixedCommentsThreadTransport {
     pub fn set_count(&self, tenant_id: Uuid, post_id: Uuid, count: u64) {
-        self.counts.lock().expect("Comments test state").insert((tenant_id, post_id), count);
+        self.counts
+            .lock()
+            .expect("Comments test state")
+            .insert((tenant_id, post_id), count);
     }
 }
 
@@ -29,15 +32,30 @@ impl CommentsThreadTransport for FixedCommentsThreadTransport {
         request: CommentsThreadRequest,
     ) -> Result<CommentsThreadResponse, PortError> {
         let (tenant_id, post_id) = match request {
-            CommentsThreadRequest::ListPublicCommentsForTarget { context, target_id, .. } => (
+            CommentsThreadRequest::ListPublicCommentsForTarget {
+                context, target_id, ..
+            } => (
                 Uuid::parse_str(&context.tenant_id).unwrap_or_else(|_| Uuid::nil()),
                 target_id,
             ),
-            _ => return Ok(CommentsThreadResponse::CommentsPage { items: Vec::new(), total: 0 }),
+            _ => {
+                return Ok(CommentsThreadResponse::CommentsPage {
+                    items: Vec::new(),
+                    total: 0,
+                });
+            }
         };
-        let total = self.counts.lock().expect("Comments test state")
-            .get(&(tenant_id, post_id)).copied().unwrap_or(0);
-        Ok(CommentsThreadResponse::CommentsPage { items: Vec::new(), total })
+        let total = self
+            .counts
+            .lock()
+            .expect("Comments test state")
+            .get(&(tenant_id, post_id))
+            .copied()
+            .unwrap_or(0);
+        Ok(CommentsThreadResponse::CommentsPage {
+            items: Vec::new(),
+            total,
+        })
     }
 }
 

@@ -32,8 +32,8 @@ pub mod prelude;
 // `LanguageIdentifierError` in public variants, so consumers must be able to
 // spell those types without taking their own `fluent-bundle`/`unic-langid`
 // dependency and keeping the versions aligned by hand.
-pub use fluent_bundle::{FluentArgs, FluentError, FluentValue};
 pub use fluent_bundle::resolver::{MAX_FORMATTED_BYTES, MAX_RESOLUTION_STEPS};
+pub use fluent_bundle::{FluentArgs, FluentError, FluentValue};
 #[deprecated(
     since = "0.1.0",
     note = "Pass standard BCP-47 locale strings or use `unic_langid` directly if low-level parsing is needed."
@@ -49,9 +49,9 @@ pub use accept_language::{
 };
 pub use arguments::{FluentArgumentError, TryFluentValue};
 pub use bundle::{
-    FluentCatalog, FluentCatalogBuildReport, MAX_CATALOG_DECLARATIONS,
-    MAX_FTL_CATALOG_BYTES, MAX_FTL_RESOURCE_BYTES, build_fluent_bundle, build_fluent_catalog,
-    build_fluent_catalog_report, try_build_fluent_catalog,
+    FluentCatalog, FluentCatalogBuildReport, MAX_CATALOG_DECLARATIONS, MAX_FTL_CATALOG_BYTES,
+    MAX_FTL_RESOURCE_BYTES, build_fluent_bundle, build_fluent_catalog, build_fluent_catalog_report,
+    try_build_fluent_catalog,
 };
 pub use datetime::{DateTimeFormatError, UiDateStyle, UiDateTimeFormatter, UiTimeStyle};
 pub use decimal::{DecimalFormatError, MAX_DECIMAL_INPUT_LEN, UiDecimalFormatter};
@@ -76,10 +76,10 @@ pub use locale::{
 };
 pub use messages::{
     MAX_MESSAGE_KEY_LEN, MAX_SCHEMA_EXPANSION_UNITS, MessageEntrySchema, MessageSchema,
-    PreparedUiMessages, ResolvedMessage,
-    UiLocaleTranslator, UiMessages, UiTranslator, extract_locale_entry_schemas,
-    extract_locale_schemas, resolve_fluent_attribute, resolve_fluent_attribute_with_locale,
-    resolve_fluent_message, resolve_fluent_message_with_locale, try_resolve_fluent_attribute,
+    PreparedUiMessages, ResolvedMessage, UiLocaleTranslator, UiMessages, UiTranslator,
+    extract_locale_entry_schemas, extract_locale_schemas, resolve_fluent_attribute,
+    resolve_fluent_attribute_with_locale, resolve_fluent_message,
+    resolve_fluent_message_with_locale, try_resolve_fluent_attribute,
     try_resolve_fluent_attribute_with_locale, try_resolve_fluent_message,
     try_resolve_fluent_message_with_locale, validate_catalog_schemas, validate_message_attribute,
     validate_message_key, with_kebab_key,

@@ -129,9 +129,10 @@ pub async fn run_dispatcher(config: ModuleBuildDispatcherConfig) -> Result<(), S
         .await
         .map_err(|error| format!("module-build worker is not ready: {error}"))?;
     let service = ModuleControlPlane::new(db).build();
-    let transport = Arc::new(IggyTransport::new(config.iggy).await.map_err(|error| {
-        format!("module-build dispatcher broker connection failed: {error}")
-    })?);
+    let transport =
+        Arc::new(IggyTransport::new(config.iggy).await.map_err(|error| {
+            format!("module-build dispatcher broker connection failed: {error}")
+        })?);
     let source = IggyModuleBuildDeliverySource::open(Arc::clone(&transport)).await?;
 
     info!(

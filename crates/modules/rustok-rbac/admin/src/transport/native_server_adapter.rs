@@ -1,8 +1,8 @@
 use leptos::prelude::*;
 
-use crate::model::{RbacAdminBootstrap, RbacRoleInfo};
 #[cfg(feature = "ssr")]
 use crate::model::RbacModulePermissionGroup;
+use crate::model::{RbacAdminBootstrap, RbacRoleInfo};
 
 #[cfg(feature = "ssr")]
 const RBAC_ADMIN_BOUNDARY: &str = "rbac_admin_native_transport";
@@ -213,7 +213,6 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
     }
 }
 
-
 #[cfg(feature = "ssr")]
 async fn execute_owner_mutation(
     query: &str,
@@ -231,13 +230,23 @@ async fn execute_owner_mutation(
 
     let auth = leptos_axum::extract::<AuthContext>()
         .await
-        .map_err(|error| rbac_admin_context_error(error, "auth", "RBAC authentication context is unavailable"))?;
+        .map_err(|error| {
+            rbac_admin_context_error(error, "auth", "RBAC authentication context is unavailable")
+        })?;
     let principal = leptos_axum::extract::<AuthPrincipalContext>()
         .await
-        .map_err(|error| rbac_admin_context_error(error, "principal_kind", "RBAC principal context is unavailable"))?;
+        .map_err(|error| {
+            rbac_admin_context_error(
+                error,
+                "principal_kind",
+                "RBAC principal context is unavailable",
+            )
+        })?;
     let tenant = leptos_axum::extract::<TenantContext>()
         .await
-        .map_err(|error| rbac_admin_context_error(error, "tenant", "RBAC tenant context is unavailable"))?;
+        .map_err(|error| {
+            rbac_admin_context_error(error, "tenant", "RBAC tenant context is unavailable")
+        })?;
     let locale = leptos_axum::extract::<RequestContext>()
         .await
         .ok()
@@ -255,15 +264,19 @@ async fn execute_owner_mutation(
         .shared_get::<RbacModuleAvailabilityHandle>()
         .ok_or_else(|| ServerFnError::new("RBAC module availability is temporarily unavailable"))?;
 
-    let builder = Schema::build(RbacQuery::default(), RbacMutation::default(), EmptySubscription)
-        .data(auth)
-        .data(principal)
-        .data(tenant)
-        .data(runtime.db().clone())
-        .data(authority)
-        .data(role_writer)
-        .data(module_availability)
-        .data(locale);
+    let builder = Schema::build(
+        RbacQuery::default(),
+        RbacMutation::default(),
+        EmptySubscription,
+    )
+    .data(auth)
+    .data(principal)
+    .data(tenant)
+    .data(runtime.db().clone())
+    .data(authority)
+    .data(role_writer)
+    .data(module_availability)
+    .data(locale);
 
     let response = builder
         .finish()
@@ -279,8 +292,9 @@ async fn execute_owner_mutation(
         return Err(ServerFnError::new(error.message.clone()));
     }
 
-    serde_json::to_value(response.data)
-        .map_err(|error| ServerFnError::new(format!("RBAC owner response could not be encoded: {error}")))
+    serde_json::to_value(response.data).map_err(|error| {
+        ServerFnError::new(format!("RBAC owner response could not be encoded: {error}"))
+    })
 }
 
 #[cfg(feature = "ssr")]
@@ -324,12 +338,12 @@ fn decode_owner_role_mutation(
     data: serde_json::Value,
     field: &str,
 ) -> Result<RbacRoleInfo, ServerFnError> {
-    let payload = data
-        .get(field)
-        .cloned()
-        .ok_or_else(|| ServerFnError::new("RBAC owner response omitted the role mutation payload"))?;
-    let payload: OwnerRoleMutationPayload = serde_json::from_value(payload)
-        .map_err(|error| ServerFnError::new(format!("RBAC owner role response was invalid: {error}")))?;
+    let payload = data.get(field).cloned().ok_or_else(|| {
+        ServerFnError::new("RBAC owner response omitted the role mutation payload")
+    })?;
+    let payload: OwnerRoleMutationPayload = serde_json::from_value(payload).map_err(|error| {
+        ServerFnError::new(format!("RBAC owner role response was invalid: {error}"))
+    })?;
     if !payload.success {
         return Err(ServerFnError::new("RBAC owner rejected the role mutation"));
     }
@@ -367,7 +381,9 @@ pub async fn create_role_native(
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (name, slug, description, permissions);
-        Err(ServerFnError::new("Native RBAC mutations require the SSR adapter"))
+        Err(ServerFnError::new(
+            "Native RBAC mutations require the SSR adapter",
+        ))
     }
 }
 
@@ -399,7 +415,9 @@ pub async fn update_role_native(
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (slug, name, description, permissions);
-        Err(ServerFnError::new("Native RBAC mutations require the SSR adapter"))
+        Err(ServerFnError::new(
+            "Native RBAC mutations require the SSR adapter",
+        ))
     }
 }
 
@@ -409,11 +427,9 @@ pub async fn delete_role_native(slug: String) -> Result<(), ServerFnError> {
     {
         use super::documents::DELETE_ROLE_MUTATION;
 
-        let data = execute_owner_mutation(
-            DELETE_ROLE_MUTATION,
-            serde_json::json!({ "slug": slug }),
-        )
-        .await?;
+        let data =
+            execute_owner_mutation(DELETE_ROLE_MUTATION, serde_json::json!({ "slug": slug }))
+                .await?;
         let success = data
             .get("deleteRole")
             .and_then(|payload| payload.get("success"))
@@ -428,6 +444,8 @@ pub async fn delete_role_native(slug: String) -> Result<(), ServerFnError> {
     #[cfg(not(feature = "ssr"))]
     {
         let _ = slug;
-        Err(ServerFnError::new("Native RBAC mutations require the SSR adapter"))
+        Err(ServerFnError::new(
+            "Native RBAC mutations require the SSR adapter",
+        ))
     }
 }

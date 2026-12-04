@@ -148,7 +148,10 @@ impl rustok_index::IndexBrowseContinuationProvider for IndexSourceContinuationKe
         let codec = self.resolve_codec().await.map_err(|_| {
             rustok_core::Error::External("Index continuation keys unavailable".to_owned())
         })?;
-        Ok(rustok_index::IndexBrowseContinuation::new(codec, self.lifetime()))
+        Ok(rustok_index::IndexBrowseContinuation::new(
+            codec,
+            self.lifetime(),
+        ))
     }
 }
 

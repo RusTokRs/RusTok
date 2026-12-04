@@ -45,12 +45,8 @@ impl Memoizable for PluralRules {
         let preferences: PluralRulesPreferences = locale.into();
 
         let falls_back_to_root = match args.0 {
-            FluentNumberType::Cardinal => {
-                uses_unknown_fallback::<PluralsCardinalV1>(&preferences)
-            }
-            FluentNumberType::Ordinal => {
-                uses_unknown_fallback::<PluralsOrdinalV1>(&preferences)
-            }
+            FluentNumberType::Cardinal => uses_unknown_fallback::<PluralsCardinalV1>(&preferences),
+            FluentNumberType::Ordinal => uses_unknown_fallback::<PluralsOrdinalV1>(&preferences),
         };
 
         // Do not let ICU's generic "und" rules replace Fluent's established

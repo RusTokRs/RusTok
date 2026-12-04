@@ -324,11 +324,13 @@ impl BlogPostRouteOwner {
         tenant_id: Uuid,
         target_id: Uuid,
     ) -> BlogResult<Vec<String>> {
-        Ok(Self::target_route_rows_in_tx(txn, tenant_id, target_id, u64::MAX)
-            .await?
-            .into_iter()
-            .map(|row| row.source_route)
-            .collect::<Vec<_>>())
+        Ok(
+            Self::target_route_rows_in_tx(txn, tenant_id, target_id, u64::MAX)
+                .await?
+                .into_iter()
+                .map(|row| row.source_route)
+                .collect::<Vec<_>>(),
+        )
     }
 
     /// Stored route rows of this tenant that point at one Blog post, ordered by
@@ -347,9 +349,7 @@ impl BlogPostRouteOwner {
         if max_routes <= i64::MAX as u64 {
             select = select.limit(max_routes);
         }
-        select.all(txn)
-            .await
-            .map_err(BlogError::from)
+        select.all(txn).await.map_err(BlogError::from)
     }
 
     async fn delete_target_routes_in_tx(

@@ -249,8 +249,7 @@ impl TryFrom<&FluentNumber> for PluralOperands {
         }
 
         let rendered = input.value.abs().to_string();
-        let (integer, visible_fraction) =
-            rendered.split_once('.').unwrap_or((&rendered, ""));
+        let (integer, visible_fraction) = rendered.split_once('.').unwrap_or((&rendered, ""));
         if visible_fraction.len() > MAX_PLURAL_FRACTION_DIGITS {
             return Err("Fluent number has too many visible fraction digits");
         }
@@ -357,11 +356,9 @@ mod tests {
             RawPluralOperands::from(PluralOperands::try_from(&supported_padding).unwrap());
         assert_eq!(operands.v, 19);
 
-        let nineteenth_fraction_digit =
-            FluentNumber::new(1e-19, FluentNumberOptions::default());
-        let operands = RawPluralOperands::from(
-            PluralOperands::try_from(&nineteenth_fraction_digit).unwrap(),
-        );
+        let nineteenth_fraction_digit = FluentNumber::new(1e-19, FluentNumberOptions::default());
+        let operands =
+            RawPluralOperands::from(PluralOperands::try_from(&nineteenth_fraction_digit).unwrap());
         assert_eq!(operands.v, 19);
         assert_eq!(operands.f, 1);
         assert_eq!(operands.t, 1);
@@ -369,8 +366,7 @@ mod tests {
 
     #[test]
     fn plural_matching_rejects_invalid_numbers_without_panicking() {
-        let bundle: FluentBundle<FluentResource> =
-            FluentBundle::new(vec!["en".parse().unwrap()]);
+        let bundle: FluentBundle<FluentResource> = FluentBundle::new(vec!["en".parse().unwrap()]);
         let scope = crate::resolver::Scope::new(&bundle, None, None);
         let one: FluentValue<'_> = "one".into();
 

@@ -245,8 +245,22 @@ outer = { bridge }
     .label = { -choice(kind: "formal") }
 "#;
     let schemas = extract_locale_entry_schemas("en", SOURCE).expect("schema should parse");
-    assert!(schemas["bridge"].value.as_ref().unwrap().variables.is_empty());
-    assert!(schemas["outer"].value.as_ref().unwrap().variables.is_empty());
+    assert!(
+        schemas["bridge"]
+            .value
+            .as_ref()
+            .unwrap()
+            .variables
+            .is_empty()
+    );
+    assert!(
+        schemas["outer"]
+            .value
+            .as_ref()
+            .unwrap()
+            .variables
+            .is_empty()
+    );
     assert!(schemas["outer"].attributes["label"].variables.is_empty());
 
     let messages = UiMessages::new("en", &[("en", SOURCE)]);
@@ -257,7 +271,11 @@ outer = { bridge }
     );
     assert_eq!(
         strip_bidi_isolates(&messages.format_attribute(
-            Some("en"), "outer", "label", None, "fallback",
+            Some("en"),
+            "outer",
+            "label",
+            None,
+            "fallback",
         )),
         "Formal"
     );
@@ -279,7 +297,13 @@ rank = { NUMBER($count, type: "ordinal") ->
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);
     let prepared = eager.prepare().expect("NUMBER is a supported function");
-    for (count, expected) in [(1, "1st"), (2, "2nd"), (3, "3rd"), (11, "11th"), (22, "22nd")] {
+    for (count, expected) in [
+        (1, "1st"),
+        (2, "2nd"),
+        (3, "3rd"),
+        (11, "11th"),
+        (22, "22nd"),
+    ] {
         let args = fluent_args!(count = count);
         for result in [
             eager.try_format(Some("en"), "rank", Some(&args)),
@@ -303,8 +327,11 @@ fn strict_catalog_rejects_unregistered_functions_even_in_attributes_and_terms() 
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);
     for error in [
-        eager.validate().expect_err("unsupported function must fail validation"),
-        lazy.prepare().expect_err("unsupported function must fail preparation"),
+        eager
+            .validate()
+            .expect_err("unsupported function must fail validation"),
+        lazy.prepare()
+            .expect_err("unsupported function must fail preparation"),
     ] {
         assert!(matches!(
             error,
@@ -326,13 +353,21 @@ fn invalid_function_selectors_and_positional_term_arguments_fail_all_admission_p
     const UNKNOWN: &str = "value = { MISSING() ->\n    [one] one\n   *[other] hidden failure\n}\n";
     const TERM: &str = "-term = { $kind ->\n    [formal] Formal\n   *[other] Default\n}\nvalue = { -term(\"formal\") }\n";
     for source in [UNKNOWN, TERM] {
-        let error = build_fluent_bundle("en", source).err().expect("invalid resource");
+        let error = build_fluent_bundle("en", source)
+            .err()
+            .expect("invalid resource");
         let schema_error = extract_locale_entry_schemas("en", source).unwrap_err();
         for error in [error, schema_error] {
             if source == UNKNOWN {
-                assert!(matches!(error, BundleBuildError::UnsupportedFunction { .. }));
+                assert!(matches!(
+                    error,
+                    BundleBuildError::UnsupportedFunction { .. }
+                ));
             } else {
-                assert!(matches!(error, BundleBuildError::InvalidTermArguments { .. }));
+                assert!(matches!(
+                    error,
+                    BundleBuildError::InvalidTermArguments { .. }
+                ));
             }
         }
     }
@@ -341,8 +376,14 @@ fn invalid_function_selectors_and_positional_term_arguments_fail_all_admission_p
     let lazy = LazyUiMessages::new("en", BUNDLES);
     assert_eq!(eager.t(Some("ru"), "value", "fallback"), "Safe");
     assert_eq!(lazy.t(Some("ru"), "value", "fallback"), "Safe");
-    assert!(matches!(eager.initialization_diagnostics(), [BundleBuildError::UnsupportedFunction { .. }]));
-    assert!(matches!(lazy.loaded_bundle_diagnostics().next(), Some(BundleBuildError::UnsupportedFunction { .. })));
+    assert!(matches!(
+        eager.initialization_diagnostics(),
+        [BundleBuildError::UnsupportedFunction { .. }]
+    ));
+    assert!(matches!(
+        lazy.loaded_bundle_diagnostics().next(),
+        Some(BundleBuildError::UnsupportedFunction { .. })
+    ));
 }
 
 #[test]
@@ -380,12 +421,24 @@ field = Label
 "#;
     const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
     let schemas = extract_locale_entry_schemas("en", SOURCE).unwrap();
-    for key in ["value", "message", "indirect", "choice", "other", "deep", "optional"] {
-        assert!(schemas[key].value.as_ref().unwrap().variables.is_empty(), "{key}");
+    for key in [
+        "value", "message", "indirect", "choice", "other", "deep", "optional",
+    ] {
+        assert!(
+            schemas[key].value.as_ref().unwrap().variables.is_empty(),
+            "{key}"
+        );
     }
     assert!(schemas["field"].attributes["label"].variables.is_empty());
     assert_eq!(
-        schemas["ordinary"].value.as_ref().unwrap().variables.iter().map(String::as_str).collect::<Vec<_>>(),
+        schemas["ordinary"]
+            .value
+            .as_ref()
+            .unwrap()
+            .variables
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
         vec!["name"]
     );
     let raw = build_fluent_bundle("en", SOURCE).unwrap();
@@ -452,7 +505,9 @@ value = { -outer(name: "Local") }
         lazy.try_format(Some("en"), "value", Some(&args)),
         prepared.try_format(Some("en"), "value", Some(&args)),
     ] {
-        assert!(matches!(result, Err(I18nError::FormattingFailed { errors, .. }) if errors.len() == 1));
+        assert!(
+            matches!(result, Err(I18nError::FormattingFailed { errors, .. }) if errors.len() == 1)
+        );
     }
 }
 
@@ -470,7 +525,9 @@ choice = { -local-choice(kind: "other", name: "Local") }
 ordinary = { -inner } { $name }
 "#;
     let messages = UiMessages::new("en", &[("en", SOURCE)]);
-    let prepared = messages.prepare().expect("safe nesting and disjoint branches");
+    let prepared = messages
+        .prepare()
+        .expect("safe nesting and disjoint branches");
     assert_eq!(
         strip_bidi_isolates(&prepared.try_format(Some("en"), "value", None).unwrap()),
         "Local Inner"
@@ -481,7 +538,11 @@ ordinary = { -inner } { $name }
     );
     let args = fluent_args!(name = "External");
     assert_eq!(
-        strip_bidi_isolates(&prepared.try_format(Some("en"), "ordinary", Some(&args)).unwrap()),
+        strip_bidi_isolates(
+            &prepared
+                .try_format(Some("en"), "ordinary", Some(&args))
+                .unwrap()
+        ),
         "Inner External"
     );
 }
@@ -489,8 +550,7 @@ ordinary = { -inner } { $name }
 #[test]
 fn every_bundle_admission_path_rejects_invalid_reference_graphs() {
     use rustok_ui_i18n::{
-        LazyUiMessages, build_fluent_bundle, build_fluent_catalog_report,
-        try_build_fluent_catalog,
+        LazyUiMessages, build_fluent_bundle, build_fluent_catalog_report, try_build_fluent_catalog,
     };
 
     const MISSING: &str = "value = { absent }\n";
@@ -504,7 +564,10 @@ fn every_bundle_admission_path_rejects_invalid_reference_graphs() {
         assert_eq!(report.diagnostics().len(), 1);
         for error in [&error, &strict_error, &report.diagnostics()[0]] {
             match expected {
-                1 => assert!(matches!(error, BundleBuildError::UnresolvedReference { .. })),
+                1 => assert!(matches!(
+                    error,
+                    BundleBuildError::UnresolvedReference { .. }
+                )),
                 _ => assert!(matches!(error, BundleBuildError::CyclicReference { .. })),
             }
         }
@@ -560,7 +623,13 @@ fn runtime_admission_retains_full_parser_comment_diagnostics() {
     ));
     const GOOD: &str = "### Resource\n\n## Group\n\n# Message\nvalue = Value\n";
     let messages = UiMessages::new("en", &[("en", GOOD)]);
-    assert_eq!(messages.prepare().unwrap().t(Some("en"), "value", "fallback"), "Value");
+    assert_eq!(
+        messages
+            .prepare()
+            .unwrap()
+            .t(Some("en"), "value", "fallback"),
+        "Value"
+    );
 }
 
 #[test]
@@ -592,18 +661,34 @@ field = Label
             eager.try_format(Some("en"), key, Some(&external)),
             lazy.try_format(Some("en"), key, Some(&external)),
             prepared.try_format(Some("en"), key, Some(&external)),
-            eager.for_locale(Some("en")).try_format(key, Some(&external)),
+            eager
+                .for_locale(Some("en"))
+                .try_format(key, Some(&external)),
             lazy.for_locale(Some("en")).try_format(key, Some(&external)),
-            prepared.for_locale(Some("en")).try_format(key, Some(&external)),
+            prepared
+                .for_locale(Some("en"))
+                .try_format(key, Some(&external)),
         ] {
-            assert!(matches!(
-                result,
-                Err(I18nError::FormattingFailed { errors, .. }) if !errors.is_empty()
-            ), "{key}");
+            assert!(
+                matches!(
+                    result,
+                    Err(I18nError::FormattingFailed { errors, .. }) if !errors.is_empty()
+                ),
+                "{key}"
+            );
         }
-        assert_eq!(eager.format(Some("en"), key, Some(&external), "fallback"), "fallback");
-        assert_eq!(lazy.format(Some("en"), key, Some(&external), "fallback"), "fallback");
-        assert_eq!(prepared.format(Some("en"), key, Some(&external), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en"), key, Some(&external), "fallback"),
+            "fallback"
+        );
+        assert_eq!(
+            lazy.format(Some("en"), key, Some(&external), "fallback"),
+            "fallback"
+        );
+        assert_eq!(
+            prepared.format(Some("en"), key, Some(&external), "fallback"),
+            "fallback"
+        );
     }
 
     for result in [
@@ -616,7 +701,10 @@ field = Label
             Err(I18nError::FormattingFailed { errors, .. }) if !errors.is_empty()
         ));
     }
-    assert_eq!(eager.format_attribute(Some("en"), "field", "label", None, "fallback"), "fallback");
+    assert_eq!(
+        eager.format_attribute(Some("en"), "field", "label", None, "fallback"),
+        "fallback"
+    );
 
     for (key, expected) in [("optional", "Default"), ("provided", "Hello, Ada")] {
         for result in [
@@ -696,11 +784,14 @@ safe = English
             lazy.try_format(Some("fr"), key, None),
             prepared.try_format(Some("fr"), key, None),
         ] {
-            assert!(matches!(
-                result,
-                Err(I18nError::FormattingFailed { locale, errors, .. })
-                    if locale == "fr" && errors == vec![expected.clone()]
-            ), "{key}");
+            assert!(
+                matches!(
+                    result,
+                    Err(I18nError::FormattingFailed { locale, errors, .. })
+                        if locale == "fr" && errors == vec![expected.clone()]
+                ),
+                "{key}"
+            );
         }
         assert_eq!(eager.t(Some("fr"), key, "fallback"), "fallback");
         assert_eq!(lazy.t(Some("fr"), key, "fallback"), "fallback");
@@ -718,8 +809,14 @@ safe = English
         ));
     }
     // A previous exhausted resolution does not contaminate later messages.
-    assert_eq!(strip_bidi_isolates(&eager.t(Some("fr"), "safe", "fallback")), "xxxxxxxx");
-    assert_eq!(strip_bidi_isolates(&lazy.t(Some("fr"), "safe", "fallback")), "xxxxxxxx");
+    assert_eq!(
+        strip_bidi_isolates(&eager.t(Some("fr"), "safe", "fallback")),
+        "xxxxxxxx"
+    );
+    assert_eq!(
+        strip_bidi_isolates(&lazy.t(Some("fr"), "safe", "fallback")),
+        "xxxxxxxx"
+    );
 }
 
 #[test]
@@ -740,7 +837,10 @@ fn inline_placeables_share_the_exact_pattern_placeable_budget() {
 
     let over = bundle.get_message("over-limit").unwrap();
     let _ = bundle.format_pattern(over.value().unwrap(), None, &mut errors);
-    assert_eq!(errors, vec![FluentError::ResolverError(ResolverError::TooManyPlaceables)]);
+    assert_eq!(
+        errors,
+        vec![FluentError::ResolverError(ResolverError::TooManyPlaceables)]
+    );
 }
 
 #[test]
@@ -774,7 +874,10 @@ safe = Safe
 
     let message = bundle.get_message("cycle").unwrap();
     let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
-    assert_eq!(errors, vec![FluentError::ResolverError(ResolverError::Cyclic)]);
+    assert_eq!(
+        errors,
+        vec![FluentError::ResolverError(ResolverError::Cyclic)]
+    );
     errors.clear();
 
     let message = bundle.get_message("safe").unwrap();
@@ -790,8 +893,13 @@ safe = Safe
 
 #[test]
 fn raw_function_failures_are_reported_without_invoking_outer_callbacks() {
-    use fluent_bundle::{FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use fluent_bundle::{
+        FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     const SOURCE: &str = r#"
 direct = { FAIL() }
@@ -811,39 +919,58 @@ valid = { OUTER("ok") }
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&calls);
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_function("FAIL", |_, _| FluentValue::Error).unwrap();
-    bundle.add_function("OUTER", move |_, _| {
-        observed.fetch_add(1, Ordering::Relaxed);
-        FluentValue::from("Called")
-    }).unwrap();
-    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    bundle
+        .add_function("FAIL", |_, _| FluentValue::Error)
+        .unwrap();
+    bundle
+        .add_function("OUTER", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            FluentValue::from("Called")
+        })
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
 
     for key in ["direct", "nested", "wrapped", "reference", "selector"] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
         let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
-        assert_eq!(errors, vec![FluentError::ResolverError(
-            ResolverError::FunctionFailed { id: "FAIL".to_string() }
-        )], "{key}");
+        assert_eq!(
+            errors,
+            vec![FluentError::ResolverError(ResolverError::FunctionFailed {
+                id: "FAIL".to_string()
+            })],
+            "{key}"
+        );
     }
     for key in ["unknown", "missing-arg"] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
         let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
-        assert!(matches!(errors.as_slice(), [FluentError::ResolverError(ResolverError::Reference(_))]), "{key}");
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [FluentError::ResolverError(ResolverError::Reference(_))]
+            ),
+            "{key}"
+        );
     }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let message = bundle.get_message("valid").unwrap();
     let mut errors = Vec::new();
-    assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "Called");
+    assert_eq!(
+        bundle.format_pattern(message.value().unwrap(), None, &mut errors),
+        "Called"
+    );
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
 #[test]
 fn nested_builtin_failures_keep_specific_facade_diagnostics() {
-    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle};
     use fluent_bundle::{FluentError, resolver::ResolverError};
+    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle};
 
     const SOURCE: &str = r#"
 number = { NUMBER(NUMBER($input)) }
@@ -860,25 +987,43 @@ valid = { NUMBER(2) }
     let prepared = eager.prepare().unwrap();
     let bundle = build_fluent_bundle("en", SOURCE).unwrap();
     let args = fluent_args!(input = "invalid");
-    for (key, function) in [("number", "NUMBER"), ("choice", "NUMBER"), ("date", "DATETIME"), ("nested-date", "DATETIME")] {
+    for (key, function) in [
+        ("number", "NUMBER"),
+        ("choice", "NUMBER"),
+        ("date", "DATETIME"),
+        ("nested-date", "DATETIME"),
+    ] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
         let _ = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
-        assert_eq!(errors, vec![FluentError::ResolverError(
-            ResolverError::FunctionFailed { id: function.to_string() }
-        )], "{key}");
+        assert_eq!(
+            errors,
+            vec![FluentError::ResolverError(ResolverError::FunctionFailed {
+                id: function.to_string()
+            })],
+            "{key}"
+        );
         for result in [
             eager.try_format(Some("en"), key, Some(&args)),
             lazy.try_format(Some("en"), key, Some(&args)),
             prepared.try_format(Some("en"), key, Some(&args)),
         ] {
             if function == "NUMBER" {
-                assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })), "{key}");
+                assert!(
+                    matches!(result, Err(I18nError::NumericFormattingFailed { .. })),
+                    "{key}"
+                );
             } else {
-                assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })), "{key}");
+                assert!(
+                    matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })),
+                    "{key}"
+                );
             }
         }
-        assert_eq!(eager.format(Some("en"), key, Some(&args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en"), key, Some(&args), "fallback"),
+            "fallback"
+        );
     }
     assert_eq!(eager.t(Some("en"), "valid", "fallback"), "2");
 }
@@ -897,7 +1042,10 @@ fn formatted_output_is_bounded_in_utf8_bytes_across_catalog_facades() {
     let limit = MAX_FORMATTED_BYTES;
     let exact = "é".repeat(limit / 2);
     let args = fluent_args!(text = exact.as_str());
-    assert_eq!(eager.try_format(Some("en"), "value", Some(&args)).unwrap(), exact);
+    assert_eq!(
+        eager.try_format(Some("en"), "value", Some(&args)).unwrap(),
+        exact
+    );
     let over = format!("{exact}x");
     let args = fluent_args!(text = over.as_str());
     let error = FluentError::ResolverError(ResolverError::OutputLimitExceeded { max_bytes: limit });
@@ -907,9 +1055,14 @@ fn formatted_output_is_bounded_in_utf8_bytes_across_catalog_facades() {
             lazy.try_format(Some("en"), key, Some(&args)),
             prepared.try_format(Some("en"), key, Some(&args)),
         ] {
-            assert!(matches!(result, Err(I18nError::FormattingFailed { errors, .. }) if errors == vec![error.clone()]));
+            assert!(
+                matches!(result, Err(I18nError::FormattingFailed { errors, .. }) if errors == vec![error.clone()])
+            );
         }
-        assert_eq!(eager.format(Some("en"), key, Some(&args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en"), key, Some(&args), "fallback"),
+            "fallback"
+        );
     }
     assert!(matches!(
         lazy.try_format_attribute(Some("en"), "field", "label", Some(&args)),
@@ -925,7 +1078,10 @@ fn formatted_output_is_bounded_in_utf8_bytes_across_catalog_facades() {
     assert_eq!(errors, vec![error.clone()]);
     errors.clear();
     let mut streamed = String::new();
-    assert!(raw.write_pattern(&mut streamed, pattern, Some(&args), &mut errors).is_err());
+    assert!(
+        raw.write_pattern(&mut streamed, pattern, Some(&args), &mut errors)
+            .is_err()
+    );
     assert!(streamed.len() <= limit);
     assert_eq!(errors, vec![error.clone()]);
     assert_eq!(eager.t(Some("en"), "safe", "fallback"), "Safe");
@@ -935,15 +1091,23 @@ fn formatted_output_is_bounded_in_utf8_bytes_across_catalog_facades() {
     let raw = build_fluent_bundle("en", &source).unwrap();
     let message = raw.get_message("value").unwrap();
     let mut errors = Vec::new();
-    assert_eq!(raw.format_pattern(message.value().unwrap(), None, &mut errors), "");
+    assert_eq!(
+        raw.format_pattern(message.value().unwrap(), None, &mut errors),
+        ""
+    );
     assert_eq!(errors, vec![error]);
 }
 
 #[test]
 fn function_arguments_share_a_byte_budget_and_oversized_callbacks_fail() {
-    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError,
+    };
     use rustok_ui_i18n::MAX_FORMATTED_BYTES;
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     const SOURCE: &str = r#"
 multiple = { OUTER($text, $text) }
@@ -956,34 +1120,56 @@ valid = { OUTER("ok") }
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&calls);
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_function("OUTER", move |_, _| {
-        observed.fetch_add(1, Ordering::Relaxed);
-        FluentValue::from("Called")
-    }).unwrap();
-    bundle.add_function("BIG", |_, _| FluentValue::from("x".repeat(MAX_FORMATTED_BYTES + 1))).unwrap();
-    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    bundle
+        .add_function("OUTER", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            FluentValue::from("Called")
+        })
+        .unwrap();
+    bundle
+        .add_function("BIG", |_, _| {
+            FluentValue::from("x".repeat(MAX_FORMATTED_BYTES + 1))
+        })
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
     let mut args = FluentArgs::new();
     args.set("text", "a".repeat(MAX_FORMATTED_BYTES / 2 + 1));
-    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded { max_bytes: MAX_FORMATTED_BYTES });
+    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
+        max_bytes: MAX_FORMATTED_BYTES,
+    });
     for key in ["multiple", "reference", "oversized", "direct"] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
-        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "", "{key}");
+        assert_eq!(
+            bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+            "",
+            "{key}"
+        );
         assert_eq!(errors, vec![expected.clone()], "{key}");
     }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let message = bundle.get_message("valid").unwrap();
     let mut errors = Vec::new();
-    assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "Called");
+    assert_eq!(
+        bundle.format_pattern(message.value().unwrap(), None, &mut errors),
+        "Called"
+    );
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
 #[test]
 fn resolver_work_budget_bounds_numeric_callback_trees_without_placeable_expansion() {
-    use fluent_bundle::{FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
+    use fluent_bundle::{
+        FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError,
+    };
     use rustok_ui_i18n::MAX_RESOLUTION_STEPS;
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     // All values are numeric. Each call has at most 64 arguments, and the
     // authored pattern has one placeable. Neither byte nor placeable limits
@@ -996,12 +1182,18 @@ fn resolver_work_budget_bounds_numeric_callback_trees_without_placeable_expansio
     let leaves = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&leaves);
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_function("LEAF", move |_, _| {
-        observed.fetch_add(1, Ordering::Relaxed);
-        FluentValue::from(1)
-    }).unwrap();
-    bundle.add_function("SUM", |_, _| FluentValue::from(1)).unwrap();
-    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+    bundle
+        .add_function("LEAF", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            FluentValue::from(1)
+        })
+        .unwrap();
+    bundle
+        .add_function("SUM", |_, _| FluentValue::from(1))
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(source).unwrap())
+        .unwrap();
     let message = bundle.get_message("large").unwrap();
     let pattern = message.value().unwrap();
     let expected = FluentError::ResolverError(ResolverError::ResolutionLimitExceeded {
@@ -1015,22 +1207,29 @@ fn resolver_work_budget_bounds_numeric_callback_trees_without_placeable_expansio
 
     errors.clear();
     let mut streamed = String::new();
-    assert!(bundle.write_pattern(&mut streamed, pattern, None, &mut errors).is_err());
+    assert!(
+        bundle
+            .write_pattern(&mut streamed, pattern, None, &mut errors)
+            .is_err()
+    );
     assert_eq!(errors, vec![expected]);
     assert_eq!(leaves.load(Ordering::Relaxed), evaluated * 2);
 
     errors.clear();
     let message = bundle.get_message("small").unwrap();
-    assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "1");
+    assert_eq!(
+        bundle.format_pattern(message.value().unwrap(), None, &mut errors),
+        "1"
+    );
     assert!(errors.is_empty());
     assert_eq!(leaves.load(Ordering::Relaxed), evaluated * 2 + 2);
 }
 
 #[test]
 fn resolver_work_budget_bounds_variant_search_and_attribute_search() {
-    use std::fmt::Write as _;
     use fluent_bundle::{FluentError, resolver::ResolverError};
-    use rustok_ui_i18n::{MAX_RESOLUTION_STEPS, LazyUiMessages, build_fluent_bundle};
+    use rustok_ui_i18n::{LazyUiMessages, MAX_RESOLUTION_STEPS, build_fluent_bundle};
+    use std::fmt::Write as _;
 
     let mut source = String::from("choice = { $kind ->\n");
     for i in 0..MAX_RESOLUTION_STEPS {
@@ -1054,18 +1253,27 @@ fn resolver_work_budget_bounds_variant_search_and_attribute_search() {
     for key in ["choice", "attribute"] {
         let mut errors = Vec::new();
         let message = raw.get_message(key).unwrap();
-        assert_eq!(raw.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "");
+        assert_eq!(
+            raw.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+            ""
+        );
         assert_eq!(errors, vec![expected.clone()]);
         for result in [
             eager.try_format(Some("en"), key, Some(&args)),
             lazy.try_format(Some("en"), key, Some(&args)),
             prepared.try_format(Some("en"), key, Some(&args)),
         ] {
-            assert!(matches!(result,
-                Err(I18nError::FormattingFailed { errors, .. }) if errors == vec![expected.clone()]
-            ), "{key}");
+            assert!(
+                matches!(result,
+                    Err(I18nError::FormattingFailed { errors, .. }) if errors == vec![expected.clone()]
+                ),
+                "{key}"
+            );
         }
-        assert_eq!(eager.format(Some("en"), key, Some(&args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en"), key, Some(&args), "fallback"),
+            "fallback"
+        );
     }
     assert_eq!(eager.t(Some("en"), "safe", "fallback"), "Safe");
 }
@@ -1093,7 +1301,9 @@ fn negative_named_term_parameters_resolve_across_catalog_modes() {
 
 #[test]
 fn malformed_call_arguments_fail_catalog_and_schema_admission() {
-    use rustok_ui_i18n::{build_fluent_bundle, build_fluent_catalog_report, try_build_fluent_catalog};
+    use rustok_ui_i18n::{
+        build_fluent_bundle, build_fluent_catalog_report, try_build_fluent_catalog,
+    };
 
     for source in [
         "value = { NUMBER($n minimumFractionDigits: 2) }\n",
@@ -1102,21 +1312,33 @@ fn malformed_call_arguments_fail_catalog_and_schema_admission() {
         "-term = { $n }\nvalue = { -term(n: NUMBER(2)) }\n",
         "-term = { $a } { $b }\nvalue = { -term(a: 1 b: 2) }\n",
     ] {
-        assert!(matches!(
-            build_fluent_bundle("en", source),
-            Err(BundleBuildError::FluentParse { .. })
-        ), "{source}");
-        assert!(matches!(
-            extract_locale_entry_schemas("en", source),
-            Err(BundleBuildError::FluentParse { .. })
-        ), "{source}");
-        assert!(matches!(
-            try_build_fluent_catalog(&[("en", source)]),
-            Err(BundleBuildError::FluentParse { .. })
-        ), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", source),
+                Err(BundleBuildError::FluentParse { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", source),
+                Err(BundleBuildError::FluentParse { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                try_build_fluent_catalog(&[("en", source)]),
+                Err(BundleBuildError::FluentParse { .. })
+            ),
+            "{source}"
+        );
         let report = build_fluent_catalog_report(&[("en", source)]);
         assert!(report.catalog().is_empty());
-        assert!(matches!(report.diagnostics(), [BundleBuildError::FluentParse { .. }]));
+        assert!(matches!(
+            report.diagnostics(),
+            [BundleBuildError::FluentParse { .. }]
+        ));
     }
 }
 
@@ -1129,10 +1351,15 @@ number = { NUMBER(1,
     minimumFractionDigits: 2,) }
 "#;
     let messages = UiMessages::new("en", &[("en", SOURCE)]);
-    let prepared = messages.prepare().expect("valid comma-delimited literal arguments");
+    let prepared = messages
+        .prepare()
+        .expect("valid comma-delimited literal arguments");
     assert_eq!(
         strip_bidi_isolates(&prepared.try_format(Some("en"), "value", None).unwrap()),
         "Label -2.5"
     );
-    assert_eq!(prepared.try_format(Some("en"), "number", None).unwrap(), "1.00");
+    assert_eq!(
+        prepared.try_format(Some("en"), "number", None).unwrap(),
+        "1.00"
+    );
 }

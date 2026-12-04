@@ -78,7 +78,6 @@ fn registry_only_mode_skips_runtime_worker_requirements() {
     assert!(skip < first_worker);
 }
 
-
 #[test]
 fn flex_cache_workers_are_required_only_for_graphql_serving_profiles() {
     let lifecycle = source("apps/server/src/services/app_lifecycle.rs");

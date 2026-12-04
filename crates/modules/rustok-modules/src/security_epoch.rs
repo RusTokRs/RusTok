@@ -184,14 +184,18 @@ impl SeaOrmSecurityEpochStore {
         // Keep visibility and the row observation in the same statement:
         // a generic connection may be a pool, not a pinned transaction.
         let storage_guard = match backend {
-            SupportedBackend::Postgres => " AND NOT row_security_active('module_security_epoch'::regclass)",
+            SupportedBackend::Postgres => {
+                " AND NOT row_security_active('module_security_epoch'::regclass)"
+            }
             SupportedBackend::Sqlite => " AND typeof(epoch) = 'integer'",
         };
         let row = db
             .query_one_raw(Statement::from_string(
                 backend.db_backend(),
-                format!("SELECT epoch, last_reason, updated_at FROM module_security_epoch \
-                 WHERE singleton_id = 1{storage_guard}"),
+                format!(
+                    "SELECT epoch, last_reason, updated_at FROM module_security_epoch \
+                 WHERE singleton_id = 1{storage_guard}"
+                ),
             ))
             .await?
             .ok_or(SecurityEpochStoreError::MissingRow)?;
@@ -368,7 +372,10 @@ impl SeaOrmSecurityEpochStore {
             .map_err(|e| SecurityEpochStoreError::Persistence(e.to_string()))?;
         Self::lock_for_advance(db).await?;
         let previous = Self::load_record(db).await?;
-        let expected = previous.epoch.0.checked_add(1)
+        let expected = previous
+            .epoch
+            .0
+            .checked_add(1)
             .filter(|value| *value <= i64::MAX as u64)
             .ok_or(SecurityEpochStoreError::AdvanceMatchedNoRow)?;
         let now = crate::backend::align_to_storage_precision(now);
@@ -379,7 +386,9 @@ impl SeaOrmSecurityEpochStore {
         // while retaining the exclusive fence. Never accept a trigger's
         // suppressed update or a rewritten successor/metadata.
         let storage_guard = match backend {
-            SupportedBackend::Postgres => " AND NOT row_security_active('module_security_epoch'::regclass)",
+            SupportedBackend::Postgres => {
+                " AND NOT row_security_active('module_security_epoch'::regclass)"
+            }
             SupportedBackend::Sqlite => " AND typeof(epoch) = 'integer'",
         };
         let row = db
@@ -447,15 +456,23 @@ mod tests {
         ).await.unwrap();
         let initial = SeaOrmSecurityEpochStore::load_record(&db).await.unwrap();
         let tx = db.begin().await.unwrap();
-        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.unwrap();
+        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&tx)
+            .await
+            .unwrap();
         assert_eq!(snapshot.current_epoch(), initial.epoch);
         tx.commit().await.unwrap();
-        assert_eq!(SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(), initial);
+        assert_eq!(
+            SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(),
+            initial
+        );
         assert!(matches!(
             SeaOrmSecurityEpochStore::advance(&db, "quarantine", Utc::now()).await,
             Err(SecurityEpochStoreError::AdvanceEffectMismatch)
         ));
-        assert_eq!(SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(), initial);
+        assert_eq!(
+            SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(),
+            initial
+        );
 
         // A nested failure must not leave the attempted successor in an
         // enclosing transaction even if its owner inspects the error.
@@ -464,7 +481,10 @@ mod tests {
             SeaOrmSecurityEpochStore::advance(&tx, "revoke", Utc::now()).await,
             Err(SecurityEpochStoreError::AdvanceEffectMismatch)
         ));
-        assert_eq!(SeaOrmSecurityEpochStore::load_record(&tx).await.unwrap(), initial);
+        assert_eq!(
+            SeaOrmSecurityEpochStore::load_record(&tx).await.unwrap(),
+            initial
+        );
         tx.rollback().await.unwrap();
         db.execute_unprepared(
             "DROP TRIGGER rewrite_epoch;
@@ -476,16 +496,26 @@ mod tests {
             SeaOrmSecurityEpochStore::advance(&db, "quarantine", Utc::now()).await,
             Err(SecurityEpochStoreError::AdvanceEffectMismatch)
         ));
-        assert_eq!(SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(), initial);
-        db.execute_unprepared("DROP TRIGGER rewrite_reason").await.unwrap();
+        assert_eq!(
+            SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(),
+            initial
+        );
+        db.execute_unprepared("DROP TRIGGER rewrite_reason")
+            .await
+            .unwrap();
         let now = Utc::now();
         assert_eq!(
-            SeaOrmSecurityEpochStore::advance(&db, "quarantine", now).await.unwrap(),
+            SeaOrmSecurityEpochStore::advance(&db, "quarantine", now)
+                .await
+                .unwrap(),
             GlobalSecurityEpoch(8)
         );
         let persisted = SeaOrmSecurityEpochStore::load_record(&db).await.unwrap();
         assert_eq!(persisted.reason, "quarantine");
-        assert_eq!(persisted.advanced_at, crate::backend::align_to_storage_precision(now));
+        assert_eq!(
+            persisted.advanced_at,
+            crate::backend::align_to_storage_precision(now)
+        );
     }
 
     #[tokio::test]
@@ -497,19 +527,40 @@ mod tests {
                 epoch INTEGER NOT NULL, last_reason TEXT NOT NULL, updated_at TEXT NOT NULL);
              INSERT INTO module_security_epoch VALUES
                 (1, 7.5, 'original', '1970-01-01T00:00:00+00:00')",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         assert!(SeaOrmSecurityEpochStore::load_record(&db).await.is_err());
         let tx = db.begin().await.unwrap();
-        assert!(SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.is_err());
-        assert!(SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.is_err());
-        assert!(SeaOrmSecurityEpochStore::advance(&tx, "invalid", Utc::now()).await.is_err());
+        assert!(
+            SeaOrmSecurityEpochStore::load_registry_for_commit(&tx)
+                .await
+                .is_err()
+        );
+        assert!(
+            SeaOrmSecurityEpochStore::lock_for_advance(&tx)
+                .await
+                .is_err()
+        );
+        assert!(
+            SeaOrmSecurityEpochStore::advance(&tx, "invalid", Utc::now())
+                .await
+                .is_err()
+        );
         tx.commit().await.unwrap();
-        let row = db.query_one_raw(sea_orm::Statement::from_string(
-            sea_orm::DbBackend::Sqlite,
-            "SELECT CAST(epoch AS TEXT) AS stored, last_reason FROM module_security_epoch",
-        )).await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT CAST(epoch AS TEXT) AS stored, last_reason FROM module_security_epoch",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<String>("", "stored").unwrap(), "7.5");
-        assert_eq!(row.try_get::<String>("", "last_reason").unwrap(), "original");
+        assert_eq!(
+            row.try_get::<String>("", "last_reason").unwrap(),
+            "original"
+        );
     }
 
     #[tokio::test]
@@ -517,7 +568,8 @@ mod tests {
     async fn postgres_epoch_rejects_permissive_active_rls() {
         use sea_orm::{ConnectionTrait, Database};
         let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         let suffix = uuid::Uuid::new_v4().simple();
         let schema = format!("epoch_rls_{suffix}");
         let role = format!("epoch_reader_{suffix}");
@@ -538,15 +590,29 @@ mod tests {
              CREATE POLICY epoch_test_visible ON module_security_epoch FOR ALL TO {role}
                  USING (true) WITH CHECK (true);
              SET LOCAL ROLE {role}"
-        )).await.unwrap();
-        let visible = tx.query_one_raw(sea_orm::Statement::from_string(
-            sea_orm::DbBackend::Postgres,
-            "SELECT epoch FROM module_security_epoch WHERE singleton_id = 1",
-        )).await.unwrap().unwrap();
+        ))
+        .await
+        .unwrap();
+        let visible = tx
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                "SELECT epoch FROM module_security_epoch WHERE singleton_id = 1",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(visible.try_get::<i64>("", "epoch").unwrap(), 7);
         assert!(SeaOrmSecurityEpochStore::load_record(&tx).await.is_err());
-        assert!(SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.is_err());
-        assert!(SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.is_err());
+        assert!(
+            SeaOrmSecurityEpochStore::load_registry_for_commit(&tx)
+                .await
+                .is_err()
+        );
+        assert!(
+            SeaOrmSecurityEpochStore::lock_for_advance(&tx)
+                .await
+                .is_err()
+        );
         assert!(matches!(
             SeaOrmSecurityEpochStore::advance(&tx, "denied", Utc::now()).await,
             Err(SecurityEpochStoreError::Persistence(message))
@@ -599,7 +665,10 @@ mod tests {
         use sea_orm::{IsolationLevel, TransactionTrait};
         for isolation in [IsolationLevel::RepeatableRead, IsolationLevel::Serializable] {
             let stale = db.begin_with_config(Some(isolation), None).await.unwrap();
-            stale.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            stale
+                .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(matches!(
                 SeaOrmSecurityEpochStore::load_registry_for_commit(&stale).await,
                 Err(SecurityEpochStoreError::Persistence(message))
@@ -681,7 +750,10 @@ mod tests {
             SeaOrmSecurityEpochStore::advance(&writer, "rewritten", Utc::now()).await,
             Err(SecurityEpochStoreError::AdvanceEffectMismatch)
         ));
-        assert_eq!(SeaOrmSecurityEpochStore::current(&writer).await.unwrap(), GlobalSecurityEpoch(1));
+        assert_eq!(
+            SeaOrmSecurityEpochStore::current(&writer).await.unwrap(),
+            GlobalSecurityEpoch(1)
+        );
         writer.rollback().await.unwrap();
         let cleanup = transaction(&db, &schema).await;
         cleanup.execute_unprepared("DROP TRIGGER rewrite_epoch ON module_security_epoch; DROP FUNCTION rewrite_epoch()")

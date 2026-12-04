@@ -72,10 +72,8 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
             if !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref()) {
                 return;
             }
-            let request = core::ModerationRequest::new(
-                selected_post_query.get_untracked(),
-                comment_id,
-            );
+            let request =
+                core::ModerationRequest::new(selected_post_query.get_untracked(), comment_id);
             let token = token.get_untracked();
             let tenant = tenant.get_untracked();
             let locale = action_locale.clone();

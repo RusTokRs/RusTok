@@ -60,7 +60,9 @@ pub(crate) fn can_read_non_public_posts(security: &SecurityContext) -> bool {
         security.get_scope(Resource::BlogPosts, Action::Read),
         PermissionScope::All
     ) && (!matches!(security.role, rustok_core::UserRole::Customer)
-        || security.permissions().contains(&rustok_api::Permission::BLOG_POSTS_MANAGE))
+        || security
+            .permissions()
+            .contains(&rustok_api::Permission::BLOG_POSTS_MANAGE))
 }
 
 #[cfg(test)]

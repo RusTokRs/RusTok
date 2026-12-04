@@ -61,7 +61,9 @@ impl PostgresSearchTestDb {
         // concurrent fixtures apply Search migrations in their private schemas.
         let extension_setup = control.begin().await?;
         extension_setup
-            .execute_unprepared("SELECT pg_advisory_xact_lock(hashtext('rustok.search.fixture.pg_trgm'))")
+            .execute_unprepared(
+                "SELECT pg_advisory_xact_lock(hashtext('rustok.search.fixture.pg_trgm'))",
+            )
             .await?;
         extension_setup
             .execute_unprepared("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")

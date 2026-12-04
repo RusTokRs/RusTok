@@ -491,7 +491,11 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
         .await
         .unwrap();
     let second = posts
-        .create_post(foreign_tenant, admin.clone(), draft_post("Identity destination"))
+        .create_post(
+            foreign_tenant,
+            admin.clone(),
+            draft_post("Identity destination"),
+        )
         .await
         .unwrap();
     let tokens = rustok_blog::PreviewTokenService::new(db.clone(), bus);
@@ -575,14 +579,23 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
         .unwrap();
     assert_eq!(original.title, "Identity source");
     assert!(matches!(
-        posts.get_post(foreign_tenant, admin.clone(), first, "en").await,
+        posts
+            .get_post(foreign_tenant, admin.clone(), first, "en")
+            .await,
         Err(BlogError::PostNotFound(_))
     ));
     assert_eq!(
-        tokens.list_tokens(tenant, first, admin.clone()).await.unwrap().len(),
+        tokens
+            .list_tokens(tenant, first, admin.clone())
+            .await
+            .unwrap()
+            .len(),
         1
     );
-    tokens.revoke_token(tenant, token.id, admin.clone()).await.unwrap();
+    tokens
+        .revoke_token(tenant, token.id, admin.clone())
+        .await
+        .unwrap();
     posts.publish_post(tenant, first, admin).await.unwrap();
 }
 
@@ -635,9 +648,14 @@ async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
     };
     db.execute_raw(move_post(foreign_tenant)).await.unwrap();
 
-    let error = Migration.up(&manager).await.expect_err("dirty upgrade must stop");
+    let error = Migration
+        .up(&manager)
+        .await
+        .expect_err("dirty upgrade must stop");
     assert!(
-        error.to_string().contains("inconsistent blog_preview_tokens tenant relation"),
+        error
+            .to_string()
+            .contains("inconsistent blog_preview_tokens tenant relation"),
         "{error}"
     );
     let row = db

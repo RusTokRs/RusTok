@@ -1301,17 +1301,18 @@ mod tests {
         graphql_permissions, graphql_playground, nonce_graphql_playground_html,
     };
     use crate::{
-        common::settings::{RequestTrustSettings, RustokSettings}, middleware::tenant,
+        common::settings::{RequestTrustSettings, RustokSettings},
+        middleware::tenant,
         services::server_runtime_context::ServerRuntimeContext,
     };
     use async_graphql::http::WebSocketProtocols;
     use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-    use std::net::IpAddr;
     use rustok_api::{Permission, Resource};
     use rustok_cache::CacheService;
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use sea_orm::{ActiveModelTrait, Set};
     use serial_test::serial;
+    use std::net::IpAddr;
 
     #[test]
     fn websocket_auth_rate_limit_context_uses_only_the_resolved_client_ip() {
@@ -2548,8 +2549,7 @@ mod incoming_forwarder_shutdown_tests {
         started_rx.await.expect("forwarder was polled");
 
         assert!(
-            super::abort_and_join_incoming_forwarder(task, std::time::Duration::from_secs(1))
-                .await
+            super::abort_and_join_incoming_forwarder(task, std::time::Duration::from_secs(1)).await
         );
         assert!(dropped.load(Ordering::SeqCst));
     }

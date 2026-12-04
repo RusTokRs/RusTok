@@ -1,10 +1,10 @@
-use super::{safe_relative, DeclaredFiles};
-use anyhow::{bail, ensure, Context, Result};
+use super::{DeclaredFiles, safe_relative};
+use anyhow::{Context, Result, bail, ensure};
 use proc_macro2::{TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{
-    ext::IdentExt, punctuated::Punctuated, visit::Visit, Attribute, Expr, ItemMod, Lit, LitStr,
-    Meta, Token,
+    Attribute, Expr, ItemMod, Lit, LitStr, Meta, Token, ext::IdentExt, punctuated::Punctuated,
+    visit::Visit,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

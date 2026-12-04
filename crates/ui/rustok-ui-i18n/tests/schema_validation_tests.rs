@@ -323,8 +323,8 @@ fn lenient_lookup_with_invalid_or_missing_key_returns_fallback_cleanly() {
 #[test]
 fn catalog_admission_rejects_unaddressable_message_and_attribute_ids() {
     use rustok_ui_i18n::{
-        build_fluent_bundle, build_fluent_catalog_report, extract_locale_entry_schemas,
-        UiTranslator,
+        UiTranslator, build_fluent_bundle, build_fluent_catalog_report,
+        extract_locale_entry_schemas,
     };
 
     let boundary = "a".repeat(MAX_MESSAGE_KEY_LEN);
@@ -344,7 +344,9 @@ fn catalog_admission_rejects_unaddressable_message_and_attribute_ids() {
         (format!("message = Value\n    .{oversized} = Label\n"), true),
     ] {
         for error in [
-            build_fluent_bundle("en", &source).err().expect("bundle must reject"),
+            build_fluent_bundle("en", &source)
+                .err()
+                .expect("bundle must reject"),
             extract_locale_entry_schemas("en", &source).expect_err("schema must reject"),
             validate_catalog_schemas(&[("en", &source)], "en").expect_err("catalog must reject"),
         ] {
@@ -378,7 +380,11 @@ fn rejected_identifiers_have_bounded_printable_diagnostics() {
             other => panic!("unexpected error: {other:?}"),
         };
         assert!(identifier.starts_with("field"));
-        assert!(identifier.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' '));
+        assert!(
+            identifier
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+        );
         assert!(!error.to_string().contains('\n'));
         assert!(!error.to_string().contains('\u{202e}'));
     }

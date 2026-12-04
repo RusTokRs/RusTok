@@ -181,7 +181,10 @@ impl PostgresMutationStore {
         delivery: &MutationDelivery,
     ) -> Result<MutationApplyOutcome, MutationStorageError> {
         let transaction = self.db.begin().await.map_err(storage_error)?;
-        match self.apply_in_transaction(&transaction, registry, delivery).await {
+        match self
+            .apply_in_transaction(&transaction, registry, delivery)
+            .await
+        {
             Ok(outcome) => {
                 transaction.commit().await.map_err(storage_error)?;
                 Ok(outcome)
@@ -241,9 +244,7 @@ impl PostgresMutationStore {
     ) -> Result<bool, MutationStorageError> {
         validate_delivery_part("source name", delivery.source_name(), MAX_SOURCE_NAME_BYTES)?;
         validate_delivery_part("delivery id", delivery.delivery_id(), MAX_DELIVERY_ID_BYTES)?;
-        if delivery.mutation().event_id().is_nil()
-            || delivery.mutation().key().tenant_id.is_nil()
-        {
+        if delivery.mutation().event_id().is_nil() || delivery.mutation().key().tenant_id.is_nil() {
             return Err(MutationStorageError::InvalidDelivery {
                 field: "delivery identity",
                 reason: "event and tenant IDs must not be nil",

@@ -131,11 +131,7 @@ async fn local_listener_restart_reconciles_before_readiness_recovers() {
     let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
     let listener_cache = CacheService::from_url(None);
     let health = Arc::new(TenantLocaleGenerationHealth::default());
-    let listener = TenantLocaleGenerationListener::new(
-        ctx,
-        listener_cache,
-        Arc::clone(&health),
-    );
+    let listener = TenantLocaleGenerationListener::new(ctx, listener_cache, Arc::clone(&health));
     listener
         .recover_if_advanced()
         .await

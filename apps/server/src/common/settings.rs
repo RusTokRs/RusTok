@@ -2670,7 +2670,11 @@ mod tests {
         let error = RustokSettings::from_settings(&Some(raw))
             .expect_err("production security mode must not permit unthrottled credential surfaces");
 
-        assert!(error.to_string().contains("rustok.rate_limit.enabled=false"));
+        assert!(
+            error
+                .to_string()
+                .contains("rustok.rate_limit.enabled=false")
+        );
     }
 
     #[test]

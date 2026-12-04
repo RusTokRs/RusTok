@@ -128,8 +128,18 @@ async fn concurrent_duplicate_envelope_commits_once_and_replays_cleanly() -> Tes
         .await?;
     let start = Arc::new(Barrier::new(2));
 
-    let task_a = spawn_projection(worker_a, Arc::clone(&start), envelope.clone(), comments_port.clone());
-    let task_b = spawn_projection(worker_b, Arc::clone(&start), envelope.clone(), comments_port.clone());
+    let task_a = spawn_projection(
+        worker_a,
+        Arc::clone(&start),
+        envelope.clone(),
+        comments_port.clone(),
+    );
+    let task_b = spawn_projection(
+        worker_b,
+        Arc::clone(&start),
+        envelope.clone(),
+        comments_port.clone(),
+    );
 
     wait_for_both_workers_to_block(&test_db.control).await?;
     lock_txn.commit().await?;

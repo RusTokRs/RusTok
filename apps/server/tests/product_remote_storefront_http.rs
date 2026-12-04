@@ -1,5 +1,4 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
-
 #![cfg(feature = "mod-commerce")]
 
 mod support;

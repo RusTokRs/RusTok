@@ -42,12 +42,10 @@ fn compactable_deliveries(
         .column((newer.clone(), Column::PostId))
         .from_as(Entity, newer.clone())
         .and_where(
-            Expr::col((newer.clone(), Column::TenantId))
-                .eq(Expr::col((Entity, Column::TenantId))),
+            Expr::col((newer.clone(), Column::TenantId)).eq(Expr::col((Entity, Column::TenantId))),
         )
         .and_where(
-            Expr::col((newer.clone(), Column::PostId))
-                .eq(Expr::col((Entity, Column::PostId))),
+            Expr::col((newer.clone(), Column::PostId)).eq(Expr::col((Entity, Column::PostId))),
         )
         .and_where(
             Expr::col((newer, Column::ProjectionRevision))
@@ -303,18 +301,36 @@ mod tests {
         }
 
         let adapter = BlogCommentProjectionRetentionWorkAdapter::new(db.clone());
-        assert_eq!(adapter.next_due_tenant().await.expect("claim"), Some(tenant_id));
         assert_eq!(
-            adapter.compact_tenant(tenant_id).await.expect("first batch"),
+            adapter.next_due_tenant().await.expect("claim"),
+            Some(tenant_id)
+        );
+        assert_eq!(
+            adapter
+                .compact_tenant(tenant_id)
+                .await
+                .expect("first batch"),
             COMMENT_PROJECTION_RETENTION_BATCH
         );
-        assert_eq!(adapter.next_due_tenant().await.expect("claim"), Some(tenant_id));
         assert_eq!(
-            adapter.compact_tenant(tenant_id).await.expect("second batch"),
+            adapter.next_due_tenant().await.expect("claim"),
+            Some(tenant_id)
+        );
+        assert_eq!(
+            adapter
+                .compact_tenant(tenant_id)
+                .await
+                .expect("second batch"),
             COMMENT_PROJECTION_RETENTION_BATCH
         );
-        assert_eq!(adapter.next_due_tenant().await.expect("claim"), Some(tenant_id));
-        assert_eq!(adapter.compact_tenant(tenant_id).await.expect("last row"), 1);
+        assert_eq!(
+            adapter.next_due_tenant().await.expect("claim"),
+            Some(tenant_id)
+        );
+        assert_eq!(
+            adapter.compact_tenant(tenant_id).await.expect("last row"),
+            1
+        );
         assert_eq!(adapter.next_due_tenant().await.expect("idle claim"), None);
         assert_eq!(adapter.compact_tenant(tenant_id).await.expect("repeat"), 0);
 
@@ -324,10 +340,14 @@ mod tests {
             .expect("remaining deliveries");
         assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().any(|row| row.event_id == foreign_frontier));
-        assert!(remaining.iter().all(|row| {
-            row.event_id == frontier_id || row.event_id == foreign_frontier
-        }));
-        let frontier = remaining.iter().find(|row| row.event_id == frontier_id)
+        assert!(
+            remaining
+                .iter()
+                .all(|row| { row.event_id == frontier_id || row.event_id == foreign_frontier })
+        );
+        let frontier = remaining
+            .iter()
+            .find(|row| row.event_id == frontier_id)
             .expect("latest delivery must survive");
         assert_eq!(frontier.projection_revision, frontier_revision);
         assert_eq!(frontier.delta, 1);

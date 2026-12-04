@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    TransactionTrait,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -101,18 +104,23 @@ pub async fn repair_system_roles_in_transaction(
                 // All participating table modes precede role discovery and
                 // writes. Do not wait below locks held by the host.
                 db.execute_unprepared("LOCK TABLE tenants IN ROW SHARE MODE NOWAIT")
-                    .await.map_err(database_error)?;
+                    .await
+                    .map_err(database_error)?;
                 db.execute_unprepared(
                     "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
-                ).await.map_err(database_error)?;
+                )
+                .await
+                .map_err(database_error)?;
                 db.execute_unprepared("LOCK TABLE user_roles IN ACCESS SHARE MODE NOWAIT")
-                    .await.map_err(database_error)?;
+                    .await
+                    .map_err(database_error)?;
             }
             DbBackend::Sqlite => {
                 // Do not observe a read snapshot and only later try to
                 // upgrade it to a writer.
                 db.execute_unprepared("UPDATE roles SET id = id WHERE 0")
-                    .await.map_err(database_error)?;
+                    .await
+                    .map_err(database_error)?;
             }
             _ => {}
         }
@@ -155,7 +163,9 @@ where
     ordered_roles.sort_by_cached_key(|role| role.to_string());
     for tenant_id in tenant_ids {
         for role in ordered_roles.iter().cloned() {
-            if let Some(seed) = prepare_role(db, tenant_id, role, options.apply, &mut report).await? {
+            if let Some(seed) =
+                prepare_role(db, tenant_id, role, options.apply, &mut report).await?
+            {
                 seeds.push(seed);
             }
         }
@@ -164,18 +174,28 @@ where
     if options.apply {
         // Materialize the union in the same natural-key order as bootstrap
         // and control-plane writers. Never restart key ordering per role.
-        let keys: BTreeSet<_> = seeds.iter().flat_map(|seed| {
-            expected_role_permissions(&seed.role).into_iter()
-                .map(move |(resource, action)| (seed.tenant_id, resource, action))
-        }).collect();
+        let keys: BTreeSet<_> = seeds
+            .iter()
+            .flat_map(|seed| {
+                expected_role_permissions(&seed.role)
+                    .into_iter()
+                    .map(move |(resource, action)| (seed.tenant_id, resource, action))
+            })
+            .collect();
         for (tenant_id, resource, action) in keys {
-            if find_permission(db, tenant_id, &resource, &action).await?.is_none() {
+            if find_permission(db, tenant_id, &resource, &action)
+                .await?
+                .is_none()
+            {
                 let created = match create_permission(db, tenant_id, &resource, &action).await {
                     Ok(created) => created,
                     Err(error) => {
                         // Match role-birth recovery: an SQLite ABORT may mean
                         // another writer committed this exact vocabulary key.
-                        if find_permission(db, tenant_id, &resource, &action).await?.is_some() {
+                        if find_permission(db, tenant_id, &resource, &action)
+                            .await?
+                            .is_some()
+                        {
                             0
                         } else {
                             return Err(error);
@@ -183,15 +203,25 @@ where
                     }
                 };
                 report.permissions_created = report.permissions_created.saturating_add(created);
-                find_permission(db, tenant_id, &resource, &action).await?.ok_or_else(|| {
-                    database_error("permission insert completed without a persisted permission")
-                })?;
+                find_permission(db, tenant_id, &resource, &action)
+                    .await?
+                    .ok_or_else(|| {
+                        database_error("permission insert completed without a persisted permission")
+                    })?;
             }
         }
     }
 
     for seed in seeds {
-        seed_role(db, seed, options.apply, &mut report, &mut affected_users, &mut planned_permissions).await?;
+        seed_role(
+            db,
+            seed,
+            options.apply,
+            &mut report,
+            &mut affected_users,
+            &mut planned_permissions,
+        )
+        .await?;
     }
 
     report.affected_users = affected_users
@@ -272,13 +302,22 @@ where
         }
     };
 
-    Ok(Some(RoleSeed { tenant_id, role, role_id }))
+    Ok(Some(RoleSeed {
+        tenant_id,
+        role,
+        role_id,
+    }))
 }
 
 fn expected_role_permissions(role: &UserRole) -> BTreeSet<(String, String)> {
     Rbac::permissions_for_role(role)
         .iter()
-        .map(|permission| (permission.resource.to_string(), permission.action.to_string()))
+        .map(|permission| {
+            (
+                permission.resource.to_string(),
+                permission.action.to_string(),
+            )
+        })
         .collect()
 }
 
@@ -293,7 +332,11 @@ async fn seed_role<C>(
 where
     C: ConnectionTrait,
 {
-    let RoleSeed { tenant_id, role, role_id } = seed;
+    let RoleSeed {
+        tenant_id,
+        role,
+        role_id,
+    } = seed;
     let expected_permissions = expected_role_permissions(&role);
 
     let existing_links = match role_id {
@@ -339,9 +382,8 @@ where
 
         if apply {
             // No late vocabulary births are permitted after the union phase.
-            let permission_id = existing_permission_id.ok_or_else(|| {
-                database_error("prepared permission is no longer visible")
-            })?;
+            let permission_id = existing_permission_id
+                .ok_or_else(|| database_error("prepared permission is no longer visible"))?;
             let role_id = role_id.ok_or_else(|| {
                 RbacSystemRoleRepairError::Database(
                     "system role repair has no persisted role id".to_string(),
@@ -775,10 +817,12 @@ mod tests {
         )).await.unwrap();
         let tx = db.begin().await.unwrap();
         let mut report = RbacSystemRoleRepairReport::default();
-        assert!(prepare_role(&tx, tenant, UserRole::Manager, true, &mut report)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            prepare_role(&tx, tenant, UserRole::Manager, true, &mut report)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(report.changes_total(), 0);
         assert_eq!(
             find_role(&tx, tenant, "manager").await.unwrap(),

@@ -148,8 +148,11 @@ fn cldr_regional_parents_precede_generic_language_and_default() {
         prepared.try_format_with_locale(Some("es-MX"), "title", None),
         eager.try_format_with_locale(Some("es-MX"), "title", None),
         lazy.try_format_with_locale(Some("es-MX"), "title", None),
-        eager.for_locale(Some("es-MX")).try_format_with_locale("title", None),
-        lazy.for_locale(Some("es-MX")).try_format_with_locale("title", None),
+        eager
+            .for_locale(Some("es-MX"))
+            .try_format_with_locale("title", None),
+        lazy.for_locale(Some("es-MX"))
+            .try_format_with_locale("title", None),
     ] {
         let resolved = resolved.expect("regional fallback must resolve");
         assert_eq!(resolved.locale(), "es-419");
@@ -160,7 +163,11 @@ fn cldr_regional_parents_precede_generic_language_and_default() {
 #[test]
 fn regional_inheritance_does_not_introduce_unrelated_languages() {
     let candidates = locale_candidates(Some("hi-Latn-IN"), "fr");
-    assert!(!candidates.iter().any(|tag| tag == "en-IN" || tag == "en-001"));
+    assert!(
+        !candidates
+            .iter()
+            .any(|tag| tag == "en-IN" || tag == "en-001")
+    );
     assert_eq!(candidates.last().map(String::as_str), Some("en"));
 
     let conflicting_script = locale_candidates(Some("en-Cyrl-GB"), "en");

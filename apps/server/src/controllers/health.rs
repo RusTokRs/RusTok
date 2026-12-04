@@ -294,7 +294,8 @@ pub async fn ready(
     Extension(registry): Extension<ModuleRegistry>,
 ) -> Result<Response> {
     let include_details = readiness_details_authorized();
-    let response = redact_readiness_details(collect_readiness(ctx, registry).await, include_details);
+    let response =
+        redact_readiness_details(collect_readiness(ctx, registry).await, include_details);
     Ok((readiness_http_status(response.status), axum::Json(response)).into_response())
 }
 
@@ -1644,7 +1645,10 @@ mod tests {
             assert_eq!(missing.criticality, DependencyCriticality::Critical);
             assert_eq!(missing.status, ReadinessStatus::Unhealthy);
             assert!(
-                missing.reason.as_deref().is_some_and(|reason| reason.contains("missing"))
+                missing
+                    .reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains("missing"))
             );
 
             let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
@@ -1965,7 +1969,10 @@ mod tests {
         assert_eq!(observed.criticality, DependencyCriticality::Critical);
         assert_eq!(observed.status, ReadinessStatus::Unhealthy);
         assert_eq!(response.status, ReadinessStatus::Unhealthy);
-        assert_eq!(readiness_http_status(response.status), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            readiness_http_status(response.status),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[tokio::test]
@@ -1996,12 +2003,19 @@ mod tests {
         )
         .await;
         assert_eq!(checks.len(), 2);
-        assert!(checks.iter().all(|check| check.status == ReadinessStatus::Ok));
+        assert!(
+            checks
+                .iter()
+                .all(|check| check.status == ReadinessStatus::Ok)
+        );
     }
 
     #[tokio::test]
     async fn readiness_deadline_preserves_completed_and_uses_unfinished_criticality() {
-        for criticality in [DependencyCriticality::NonCritical, DependencyCriticality::Critical] {
+        for criticality in [
+            DependencyCriticality::NonCritical,
+            DependencyCriticality::Critical,
+        ] {
             let pending = vec![
                 PendingReadinessCheck::new(
                     "finished",
@@ -2027,13 +2041,21 @@ mod tests {
             )
             .await;
             assert_eq!(checks.len(), 2);
-            assert!(checks.iter().any(|check| {
-                check.name == "finished" && check.status == ReadinessStatus::Ok
-            }));
-            let unfinished = checks.iter().find(|check| check.name == "unfinished").unwrap();
+            assert!(
+                checks.iter().any(|check| {
+                    check.name == "finished" && check.status == ReadinessStatus::Ok
+                })
+            );
+            let unfinished = checks
+                .iter()
+                .find(|check| check.name == "unfinished")
+                .unwrap();
             assert_eq!(unfinished.kind, "module");
             assert_eq!(unfinished.criticality, criticality);
-            assert_eq!(aggregate_status(&checks, &[]), status_for_failure(criticality));
+            assert_eq!(
+                aggregate_status(&checks, &[]),
+                status_for_failure(criticality)
+            );
         }
     }
 
@@ -2066,9 +2088,11 @@ mod tests {
         )
         .await;
         assert_eq!(checks.len(), READINESS_CONCURRENCY + 1);
-        assert!(checks.iter().any(|check| {
-            check.name == "required" && check.status == ReadinessStatus::Ok
-        }));
+        assert!(
+            checks
+                .iter()
+                .any(|check| { check.name == "required" && check.status == ReadinessStatus::Ok })
+        );
         assert_eq!(aggregate_status(&checks, &[]), ReadinessStatus::Degraded);
     }
 
@@ -2322,7 +2346,14 @@ mod tests {
         )
         .await;
         assert_eq!(failed.status, ReadinessStatus::Unhealthy);
-        assert!(circuit.state.lock().await.open_for(Instant::now()).is_some());
+        assert!(
+            circuit
+                .state
+                .lock()
+                .await
+                .open_for(Instant::now())
+                .is_some()
+        );
 
         let skipped = run_guarded_check(
             &circuits,

@@ -74,11 +74,9 @@ async fn probe_storage_backend(
         let data = bytes::Bytes::from_static(b"ok");
         let write = tokio::time::timeout(
             STORAGE_PROBE_IO_TIMEOUT,
-            storage.objects.put_opts(
-                &probe,
-                data.into(),
-                storage.put_options("text/plain"),
-            ),
+            storage
+                .objects
+                .put_opts(&probe, data.into(), storage.put_options("text/plain")),
         )
         .await;
         // Both a reported error and a timeout can leave an object behind.
@@ -171,7 +169,9 @@ mod tests {
                 Err("storage unavailable".to_string())
             },
             move |healthy| {
-                reported.send(healthy).expect("observer has not been dropped");
+                reported
+                    .send(healthy)
+                    .expect("observer has not been dropped");
             },
         ));
         assert!(futures_util::poll!(&mut waiter).is_pending());
@@ -182,10 +182,14 @@ mod tests {
         stop.stop().await;
         let mut draining = Box::pin(drain_storage_health_probe(&ctx));
         assert!(futures_util::poll!(&mut draining).is_pending());
-        finish.send(()).expect("cleanup survived caller cancellation");
+        finish
+            .send(())
+            .expect("cleanup survived caller cancellation");
         assert!(draining.await);
         assert!(
-            !observed.try_recv().expect("failed I/O was reported before drain")
+            !observed
+                .try_recv()
+                .expect("failed I/O was reported before drain")
         );
 
         let rejected = run_owned_storage_probe(

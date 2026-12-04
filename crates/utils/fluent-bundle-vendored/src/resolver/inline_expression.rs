@@ -96,7 +96,9 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
             }
             Self::FunctionReference { id, arguments } => {
                 match scope.resolve_function(id.name, arguments) {
-                    Some(FluentValue::Error) if scope.work_limit_hit || scope.output_limit_hit => Ok(()),
+                    Some(FluentValue::Error) if scope.work_limit_hit || scope.output_limit_hit => {
+                        Ok(())
+                    }
                     Some(FluentValue::Error) => self.write_error(w),
                     Some(value) => w.write_str(&value.into_string(scope)),
                     None => {
@@ -192,7 +194,7 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 } else {
                     FluentValue::Error
                 }
-            },
+            }
             Self::NumberLiteral { value } => FluentValue::try_number(value),
             Self::VariableReference { id } => {
                 if let Some(local_args) = &scope.local_args {
@@ -222,9 +224,9 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 }
                 FluentValue::Error
             }
-            Self::FunctionReference { id, arguments } => {
-                scope.resolve_function(id.name, arguments).unwrap_or(FluentValue::Error)
-            }
+            Self::FunctionReference { id, arguments } => scope
+                .resolve_function(id.name, arguments)
+                .unwrap_or(FluentValue::Error),
             _ => {
                 let before = scope.error_count;
                 let mut result = String::new();
@@ -235,7 +237,8 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     return FluentValue::Error;
                 }
                 status.expect("Failed to write to a string.");
-                if scope.dirty || scope.error_count != before
+                if scope.dirty
+                    || scope.error_count != before
                     || !scope.charge_argument_bytes(result.len())
                 {
                     FluentValue::Error

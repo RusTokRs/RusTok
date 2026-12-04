@@ -1,9 +1,9 @@
 use super::transaction::ScaffoldWorkspace;
-use super::{ensure_no_symlink_ancestors, preview, PlannedFile};
+use super::{PlannedFile, ensure_no_symlink_ancestors, preview};
 use crate::manifest_io::{load_manifest_from, workspace_root};
 use crate::manifest_validation::module_validate_command;
 use crate::module_commands::lint_module_source;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -58,7 +58,7 @@ fn scaffold(
         Ok(_) => bail!("CLI package already exists at {}", cli_dir.display()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
-            return Err(error).with_context(|| format!("Cannot inspect {}", cli_dir.display()))
+            return Err(error).with_context(|| format!("Cannot inspect {}", cli_dir.display()));
         }
     }
     let catalog: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;

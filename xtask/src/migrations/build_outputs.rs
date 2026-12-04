@@ -1,13 +1,13 @@
 use super::{
+    SourceFile,
     build_inputs::BuildInputs,
     collect_snapshot_files, safe_relative,
     source_inputs::{normalize_dep_path, parse_dep_info},
-    SourceFile,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{
-    collections::{btree_map::Entry, BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     fs,
     path::{Path, PathBuf},
 };
@@ -129,7 +129,10 @@ impl GeneratedOutputs {
                 })
             {
                 ensure!(
-                    directory.files.binary_search_by(|entry| entry.path.as_str().cmp(file)).is_ok(),
+                    directory
+                        .files
+                        .binary_search_by(|entry| entry.path.as_str().cmp(file))
+                        .is_ok(),
                     "Cargo dep-info references an OUT_DIR file absent from the captured outputs: {relative}"
                 );
                 out_dir_files.insert(relative.to_owned());

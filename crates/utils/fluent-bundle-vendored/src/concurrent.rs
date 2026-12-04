@@ -1,4 +1,4 @@
-use intl_memoizer::{concurrent::IntlLangMemoizer, Memoizable};
+use intl_memoizer::{Memoizable, concurrent::IntlLangMemoizer};
 use rustc_hash::FxHashMap;
 use unic_langid::LanguageIdentifier;
 

@@ -315,9 +315,12 @@ where
         if self.db.get_database_backend() == DbBackend::Postgres {
             // Reserve all modes needed for reconciliation before the first
             // vocabulary lookup or grant write, including the role revision.
-            self.db.execute_unprepared(
-                "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
-            ).await.map_err(RbacRoleAssignmentError::Statement)?;
+            self.db
+                .execute_unprepared(
+                    "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await
+                .map_err(RbacRoleAssignmentError::Statement)?;
         }
         let mut expected_permission_ids = HashSet::new();
         // The permission vocabulary's unique key is shared across roles.
@@ -383,8 +386,10 @@ where
         role_id: Uuid,
     ) -> Result<(), RbacRoleAssignmentError> {
         if self.db.get_database_backend() == DbBackend::Postgres {
-            self.db.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
-                .await.map_err(RbacRoleAssignmentError::Statement)?;
+            self.db
+                .execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+                .await
+                .map_err(RbacRoleAssignmentError::Statement)?;
             let slug = role.to_string();
             let locked = self.query_id(
                 "SELECT id FROM roles WHERE tenant_id = $1 AND slug = $2 AND id = $3 AND is_system = TRUE FOR UPDATE NOWAIT",
@@ -403,8 +408,10 @@ where
         role: &UserRole,
     ) -> Result<EnsuredRole, RbacRoleAssignmentError> {
         if self.db.get_database_backend() == DbBackend::Postgres {
-            self.db.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
-                .await.map_err(RbacRoleAssignmentError::Statement)?;
+            self.db
+                .execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+                .await
+                .map_err(RbacRoleAssignmentError::Statement)?;
         }
         let slug = role.to_string();
         if let Some((id, is_system)) = self.find_role(tenant_id, &slug).await? {
@@ -415,8 +422,10 @@ where
         }
 
         if self.db.get_database_backend() == DbBackend::Postgres {
-            self.db.execute_unprepared("LOCK TABLE roles IN ROW EXCLUSIVE MODE NOWAIT")
-                .await.map_err(RbacRoleAssignmentError::Statement)?;
+            self.db
+                .execute_unprepared("LOCK TABLE roles IN ROW EXCLUSIVE MODE NOWAIT")
+                .await
+                .map_err(RbacRoleAssignmentError::Statement)?;
             self.fence_tenant_parent(tenant_id).await?;
         }
         let proposed_id = rustok_core::generate_id();
@@ -487,12 +496,16 @@ where
     }
 
     async fn fence_tenant_parent(&self, tenant_id: Uuid) -> Result<(), RbacRoleAssignmentError> {
-        self.db.execute_unprepared("LOCK TABLE tenants IN ROW SHARE MODE NOWAIT")
-            .await.map_err(RbacRoleAssignmentError::Statement)?;
+        self.db
+            .execute_unprepared("LOCK TABLE tenants IN ROW SHARE MODE NOWAIT")
+            .await
+            .map_err(RbacRoleAssignmentError::Statement)?;
         self.query_id(
             "SELECT id FROM tenants WHERE id = $1 FOR KEY SHARE NOWAIT",
             vec![tenant_id.into()],
-        ).await?.ok_or(RbacRoleAssignmentError::MissingPersistedRecord("tenant"))?;
+        )
+        .await?
+        .ok_or(RbacRoleAssignmentError::MissingPersistedRecord("tenant"))?;
         Ok(())
     }
 
@@ -541,10 +554,17 @@ where
         if let Err(error) = insert {
             // SQLite's ABORT guard prevents hidden parent replacement. A
             // canonical concurrent winner is still reusable after readback.
-            if let Some(id) = self.query_id(
-                select,
-                vec![tenant_id.into(), resource.clone().into(), action.clone().into()],
-            ).await? {
+            if let Some(id) = self
+                .query_id(
+                    select,
+                    vec![
+                        tenant_id.into(),
+                        resource.clone().into(),
+                        action.clone().into(),
+                    ],
+                )
+                .await?
+            {
                 return Ok(id);
             }
             return Err(error);
@@ -900,16 +920,27 @@ mod tests {
         // FOR UPDATE NOWAIT does not prevent an implicit relation-lock
         // wait. Reject ACCESS EXCLUSIVE before attempting the row query.
         let holder = db.begin().await.unwrap();
-        holder.execute_unprepared(&format!("LOCK TABLE {schema}.roles IN ACCESS EXCLUSIVE MODE"))
-            .await.unwrap();
+        holder
+            .execute_unprepared(&format!(
+                "LOCK TABLE {schema}.roles IN ACCESS EXCLUSIVE MODE"
+            ))
+            .await
+            .unwrap();
         let contender = db.begin().await.unwrap();
-        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL lock_timeout = '8s'"))
-            .await.unwrap();
+        contender
+            .execute_unprepared(&format!(
+                "SET LOCAL search_path TO {schema}; SET LOCAL lock_timeout = '8s'"
+            ))
+            .await
+            .unwrap();
         let writer = ConnectionRoleAssignmentWriter { db: &contender };
         let error = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             writer.lock_assignment_role(tenant, &UserRole::Admin, role),
-        ).await.expect("late assignment table fence must not wait").unwrap_err();
+        )
+        .await
+        .expect("late assignment table fence must not wait")
+        .unwrap_err();
         let RbacRoleAssignmentError::Statement(error) = error else {
             panic!("driver failure must retain its original type");
         };
@@ -1024,8 +1055,11 @@ mod tests {
                  UNIQUE (role_id, permission_id)
              );
              INSERT INTO users VALUES (X'{user}', X'{tenant}');",
-            user = user.simple(), tenant = tenant.simple(),
-        )).await.unwrap();
+            user = user.simple(),
+            tenant = tenant.simple(),
+        ))
+        .await
+        .unwrap();
 
         // Simulate a competing writer winning the natural key between the
         // owner's initial lookup and INSERT. FAIL preserves the winner row
@@ -1046,30 +1080,53 @@ mod tests {
                  VALUES (randomblob(16), NEW.tenant_id, NEW.resource, NEW.action, NEW.description);
                  SELECT RAISE(FAIL, 'simulated concurrent permission winner');
              END;"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
-        RbacRoleAssignmentDbWriter::assign_role_permissions(
-            &db, tenant, user, UserRole::Manager,
-        ).await.unwrap();
+        RbacRoleAssignmentDbWriter::assign_role_permissions(&db, tenant, user, UserRole::Manager)
+            .await
+            .unwrap();
 
         let (persisted_role, is_system) = ConnectionRoleAssignmentWriter { db: &db }
-            .find_role(tenant, "manager").await.unwrap().unwrap();
+            .find_role(tenant, "manager")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(persisted_role, role_winner);
         assert!(is_system);
 
-        let memberships: i64 = db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "SELECT COUNT(*) AS count FROM user_roles WHERE user_id = ?1",
-            vec![user.into()],
-        )).await.unwrap().unwrap().try_get("", "count").unwrap();
-        let permissions: i64 = db.query_one_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "SELECT COUNT(*) AS count FROM permissions".to_string(),
-        )).await.unwrap().unwrap().try_get("", "count").unwrap();
-        let grants: i64 = db.query_one_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "SELECT COUNT(*) AS count FROM role_permissions".to_string(),
-        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+        let memberships: i64 = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM user_roles WHERE user_id = ?1",
+                vec![user.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "count")
+            .unwrap();
+        let permissions: i64 = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM permissions".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "count")
+            .unwrap();
+        let grants: i64 = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM role_permissions".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "count")
+            .unwrap();
 
         assert_eq!(memberships, 1);
         assert!(permissions > 0);

@@ -602,8 +602,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn observation_timeout_before_commit_does_not_fence_clock() {
         let clock = ClockGuard::new();
-        let result =
-            bounded_observation(&clock, std::future::pending::<Result<(), DbErr>>()).await;
+        let result = bounded_observation(&clock, std::future::pending::<Result<(), DbErr>>()).await;
         assert!(result.is_err());
         assert!(!clock.faulted());
         assert!(bounded_observation(&clock, async { Ok(()) }).await.is_ok());

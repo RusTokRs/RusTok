@@ -1,5 +1,5 @@
 use crate::error::Error;
-use rustok_auth::{lock_active_auth_tenant, AuthRefreshRetryKey, CredentialAuthority};
+use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority, lock_active_auth_tenant};
 use rustok_events::DomainEvent;
 
 use chrono::{Duration, Utc};
@@ -14,7 +14,10 @@ use crate::auth::{
     hash_refresh_token, normalize_display_name, normalize_email, password_hash_needs_rehash,
     validate_password_policy, verify_password_async,
 };
-use crate::models::{_entities::{session_refresh_history, tenants}, sessions, users};
+use crate::models::{
+    _entities::{session_refresh_history, tenants},
+    sessions, users,
+};
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,7 +48,10 @@ impl BulkSessionRevocation {
         self.expected.len() as u64
     }
 
-    pub(crate) fn ensure_preserved(&self, original: &sessions::Model) -> Result<(), AuthLifecycleError> {
+    pub(crate) fn ensure_preserved(
+        &self,
+        original: &sessions::Model,
+    ) -> Result<(), AuthLifecycleError> {
         if self.preserved.as_ref() != Some(original) {
             return Err(AuthLifecycleError::Internal(Error::Message(
                 "bulk revocation proving session changed".into(),
@@ -83,8 +89,12 @@ impl BulkSessionRevocation {
             }
         }
         AuthLifecycleService::verify_session_revocation_settlement(
-            tx, self.tenant_id, self.user_id, self.except_session_id,
-        ).await
+            tx,
+            self.tenant_id,
+            self.user_id,
+            self.except_session_id,
+        )
+        .await
     }
 }
 
@@ -356,10 +366,8 @@ pub(super) async fn verify_recovery_credential_retirement(
     sessions: &BulkSessionRevocation,
 ) -> Result<(), AuthLifecycleError> {
     sessions.verify(tx).await?;
-    super::oauth_token_service::verify_user_delegated_revocation_settlement(
-        tx, tenant_id, user_id,
-    )
-    .await?;
+    super::oauth_token_service::verify_user_delegated_revocation_settlement(tx, tenant_id, user_id)
+        .await?;
     super::auth_email_change::verify_email_change_cleanup_settlement(tx, tenant_id, user_id)
         .await?;
     Ok(())
@@ -402,11 +410,11 @@ pub(super) fn recovery_persisted_timestamp(
     now: chrono::DateTime<Utc>,
 ) -> Result<chrono::DateTime<chrono::FixedOffset>, AuthLifecycleError> {
     match tx.get_database_backend() {
-        DatabaseBackend::Postgres => chrono::DateTime::<Utc>::from_timestamp_micros(
-            now.timestamp_micros(),
-        )
-        .map(|at| at.fixed_offset())
-        .ok_or(AuthLifecycleError::Internal(Error::InternalServerError)),
+        DatabaseBackend::Postgres => {
+            chrono::DateTime::<Utc>::from_timestamp_micros(now.timestamp_micros())
+                .map(|at| at.fixed_offset())
+                .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))
+        }
         DatabaseBackend::Sqlite => Ok(now.fixed_offset()),
         _ => Err(AuthLifecycleError::Internal(Error::InternalServerError)),
     }
@@ -527,9 +535,11 @@ impl PreparedNewUser {
         status: &rustok_core::UserStatus,
         role_slug: &str,
     ) -> Result<users::Model, AuthLifecycleError> {
-        let mismatch = || AuthLifecycleError::Internal(Error::Message(
-            "New account settlement did not retain the expected identity and role".into(),
-        ));
+        let mismatch = || {
+            AuthLifecycleError::Internal(Error::Message(
+                "New account settlement did not retain the expected identity and role".into(),
+            ))
+        };
         let user = users::Entity::find_by_id(user_id)
             .filter(users::Column::TenantId.eq(tenant_id))
             .one(tx)
@@ -801,22 +811,10 @@ impl AuthLifecycleService {
 
         let expected_status = status.clone().unwrap_or(rustok_core::UserStatus::Active);
         let role_slug = role.to_string();
-        let user = Self::create_user_in_tx(
-            &tx,
-            tenant_id,
-            prepared.clone(),
-            role.clone(),
-            status,
-        )
-        .await?;
+        let user =
+            Self::create_user_in_tx(&tx, tenant_id, prepared.clone(), role.clone(), status).await?;
         let user = prepared
-            .verify_creation_settlement(
-                &tx,
-                tenant_id,
-                user.id,
-                &expected_status,
-                &role_slug,
-            )
+            .verify_creation_settlement(&tx, tenant_id, user.id, &expected_status, &role_slug)
             .await?;
         Self::publish_user_event_in_tx(
             ctx,
@@ -851,22 +849,10 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::TenantInactive);
         }
 
-        let user = Self::create_user_in_tx(
-            &tx,
-            tenant_id,
-            prepared.clone(),
-            role.clone(),
-            status,
-        )
-        .await?;
+        let user =
+            Self::create_user_in_tx(&tx, tenant_id, prepared.clone(), role.clone(), status).await?;
         let user = prepared
-            .verify_creation_settlement(
-                &tx,
-                tenant_id,
-                user.id,
-                &expected_status,
-                &role_slug,
-            )
+            .verify_creation_settlement(&tx, tenant_id, user.id, &expected_status, &role_slug)
             .await?;
 
         crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_db")
@@ -885,7 +871,8 @@ impl AuthLifecycleService {
     ) -> std::result::Result<PreparedNewUser, AuthLifecycleError> {
         let email = normalize_email(email).map_err(AuthLifecycleError::from)?;
         let name = normalize_display_name(name.as_deref()).map_err(AuthLifecycleError::from)?;
-        validate_password_policy(password, min_password_length).map_err(AuthLifecycleError::from)?;
+        validate_password_policy(password, min_password_length)
+            .map_err(AuthLifecycleError::from)?;
         let password_hash = hash_password_async(password.to_owned())
             .await
             .map_err(AuthLifecycleError::from)?;
@@ -1146,9 +1133,15 @@ impl AuthLifecycleService {
         .await?;
         // Do not issue from an INSERT result that disagrees with validated
         // input or silently falls back to Customer when membership is absent.
-        let user = prepared.verify_creation_settlement(
-            &tx, tenant_id, user.id, &rustok_core::UserStatus::Active, "customer",
-        ).await?;
+        let user = prepared
+            .verify_creation_settlement(
+                &tx,
+                tenant_id,
+                user.id,
+                &rustok_core::UserStatus::Active,
+                "customer",
+            )
+            .await?;
         let (prepared_tokens, expected_session) =
             Self::create_session_and_tokens_in_tx(&tx, config, tenant_id, &user, None, None)
                 .await?;
@@ -1162,9 +1155,15 @@ impl AuthLifecycleService {
         )
         .await?;
 
-        let user = prepared.verify_creation_settlement(
-            &tx, tenant_id, user.id, &rustok_core::UserStatus::Active, "customer",
-        ).await?;
+        let user = prepared
+            .verify_creation_settlement(
+                &tx,
+                tenant_id,
+                user.id,
+                &rustok_core::UserStatus::Active,
+                "customer",
+            )
+            .await?;
         Self::verify_new_session_settlement(&tx, &expected_session).await?;
         prepared_tokens.ensure_live(Self::credential_now(&tx, config).await?)?;
         crate::services::auth_lifecycle::commit_auth_transaction(tx, "register_runtime")
@@ -1324,7 +1323,9 @@ impl AuthLifecycleService {
             // The database advances recovery_revision for any changed hash,
             // including transparent rehash, but not password_changed_at.
             if expected_user.password_hash != upgraded_password_hash {
-                expected_user.recovery_revision = expected_user.recovery_revision.checked_add(1)
+                expected_user.recovery_revision = expected_user
+                    .recovery_revision
+                    .checked_add(1)
                     .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
             }
             expected_user.password_hash = upgraded_password_hash.clone();
@@ -1368,13 +1369,16 @@ impl AuthLifecycleService {
     ) -> Result<users::Model, AuthLifecycleError> {
         let user = users::Entity::find_by_id(expected.id)
             .filter(users::Column::TenantId.eq(expected.tenant_id))
-            .one(tx).await?;
-        let mismatch = || AuthLifecycleError::Internal(Error::Message(
-            "login account did not settle".into(),
-        ));
+            .one(tx)
+            .await?;
+        let mismatch =
+            || AuthLifecycleError::Internal(Error::Message("login account did not settle".into()));
         let user = user.ok_or_else(mismatch)?;
         if !user.matches_recovery_identity(
-            expected.tenant_id, expected.id, &expected.email, expected.recovery_revision,
+            expected.tenant_id,
+            expected.id,
+            &expected.email,
+            expected.recovery_revision,
         ) || user.status != expected.status
             || user.password_hash != expected.password_hash
             || user.password_changed_at != expected.password_changed_at
@@ -1438,9 +1442,11 @@ impl AuthLifecycleService {
                 expected.locked_until = Some(recovery_persisted_timestamp(&tx, deadline)?);
             } else {
                 expected.failed_login_count = attempts;
-                if expected.locked_until.as_ref().is_some_and(|deadline| {
-                    deadline.with_timezone(&Utc) <= now
-                }) {
+                if expected
+                    .locked_until
+                    .as_ref()
+                    .is_some_and(|deadline| deadline.with_timezone(&Utc) <= now)
+                {
                     expected.locked_until = None;
                 }
             }
@@ -1869,7 +1875,9 @@ impl AuthLifecycleService {
         let (expected_session, expected_history) = if let Some(rotated_at) = recovery_rotation {
             // Recovery is read-only. Retain the exact already-admitted
             // predecessor evidence instead of constructing a new rotation.
-            let previous = session.previous_token_hash.clone()
+            let previous = session
+                .previous_token_hash
+                .clone()
                 .ok_or(AuthLifecycleError::RefreshAlreadyRotated)?;
             let history = session_refresh_history::Model {
                 token_hash: previous,
@@ -1981,10 +1989,11 @@ impl AuthLifecycleService {
             .filter(sessions::Column::UserId.eq(expected.user_id))
             .one(tx)
             .await?;
-        let persisted_history = session_refresh_history::Entity::find_by_id(history.token_hash.clone())
-            .filter(session_refresh_history::Column::SessionId.eq(expected.id))
-            .one(tx)
-            .await?;
+        let persisted_history =
+            session_refresh_history::Entity::find_by_id(history.token_hash.clone())
+                .filter(session_refresh_history::Column::SessionId.eq(expected.id))
+                .one(tx)
+                .await?;
         if persisted.as_ref() != Some(expected)
             || persisted_history.as_ref() != Some(history)
             || expected.previous_token_hash.as_deref() != Some(history.token_hash.as_str())
@@ -2383,8 +2392,7 @@ impl AuthLifecycleService {
         .await?;
         verify_recovery_user_settlement(&txn, &expected).await?;
         revoked_sessions.ensure_preserved(&session)?;
-        verify_recovery_credential_retirement(&txn, tenant_id, user_id, &revoked_sessions)
-            .await?;
+        verify_recovery_credential_retirement(&txn, tenant_id, user_id, &revoked_sessions).await?;
         let final_now = rustok_auth::application_clock::verified_now(&txn).await?;
         // The password replacement itself advances recovery_revision; do not
         // reject our own write by comparing that successor to the old revision.
@@ -2392,7 +2400,8 @@ impl AuthLifecycleService {
         crate::services::auth_lifecycle::commit_auth_transaction(txn, "change_password_db")
             .await
             .map_err(AuthLifecycleError::from)?;
-        AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL.fetch_add(revoked_sessions.count(), Ordering::Relaxed);
+        AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL
+            .fetch_add(revoked_sessions.count(), Ordering::Relaxed);
 
         Ok(())
     }
@@ -2829,7 +2838,8 @@ impl AuthLifecycleService {
                 .one(&tx)
                 .await?;
             if let Some(target) = target {
-                let expected = Self::write_exact_session_revocation(&tx, target, now, false).await?;
+                let expected =
+                    Self::write_exact_session_revocation(&tx, target, now, false).await?;
                 Self::verify_exact_session_revocation(&tx, &expected).await?;
                 1
             } else {
@@ -2964,14 +2974,17 @@ impl AuthLifecycleService {
             Some(refresh_deadline),
         )?;
 
-        Ok((PreparedSessionTokens {
-            access_token: issued.token,
-            refresh_token,
-            access_deadline: issued.expires_at,
-            refresh_deadline,
-            effective_role,
-            permissions: effective_permissions,
-        }, expected))
+        Ok((
+            PreparedSessionTokens {
+                access_token: issued.token,
+                refresh_token,
+                access_deadline: issued.expires_at,
+                refresh_deadline,
+                effective_role,
+                permissions: effective_permissions,
+            },
+            expected,
+        ))
     }
 
     async fn verify_new_session_settlement(
@@ -2981,7 +2994,8 @@ impl AuthLifecycleService {
         let actual = sessions::Entity::find_by_id(expected.id)
             .filter(sessions::Column::TenantId.eq(expected.tenant_id))
             .filter(sessions::Column::UserId.eq(expected.user_id))
-            .one(tx).await?;
+            .one(tx)
+            .await?;
         if actual.as_ref() != Some(expected) {
             return Err(AuthLifecycleError::Internal(Error::Message(
                 "new session did not settle".into(),
@@ -3123,12 +3137,17 @@ impl AuthLifecycleService {
             sessions::Entity::find_by_id(id)
                 .filter(sessions::Column::TenantId.eq(tenant_id))
                 .filter(sessions::Column::UserId.eq(user_id))
-                .one(db).await?
+                .one(db)
+                .await?
         } else {
             None
         };
         let receipt = BulkSessionRevocation {
-            tenant_id, user_id, except_session_id, expected, preserved,
+            tenant_id,
+            user_id,
+            except_session_id,
+            expected,
+            preserved,
         };
         let mut query = sessions::Entity::update_many()
             .col_expr(sessions::Column::RevokedAt, Expr::value(revoked_at))
@@ -3641,35 +3660,55 @@ mod tests {
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         let config = test_auth_config("publication-fence", 600, 3600);
         let (user, mut original) = AuthLifecycleService::register_runtime(
-            &ctx, &config, tenant.id, "publish@example.com", "Password123!", None,
+            &ctx,
+            &config,
+            tenant.id,
+            "publish@example.com",
+            "Password123!",
+            None,
         )
         .await
         .expect("register");
         // Registration does not require the address to be verified.
-        original.revalidate_persisted_for_publication(&db, &config, &user)
+        original
+            .revalidate_persisted_for_publication(&db, &config, &user)
             .await
             .expect("current credential");
 
         let (user, mut rotated) = AuthLifecycleService::refresh_with_config_db(
-            &db, &config, tenant.id, &original.refresh_token, false, None, None,
+            &db,
+            &config,
+            tenant.id,
+            &original.refresh_token,
+            false,
+            None,
+            None,
         )
         .await
         .expect("rotate");
         assert!(matches!(
-            original.revalidate_persisted_for_publication(&db, &config, &user).await,
+            original
+                .revalidate_persisted_for_publication(&db, &config, &user)
+                .await,
             Err(AuthLifecycleError::RefreshAlreadyRotated)
         ));
-        rotated.revalidate_persisted_for_publication(&db, &config, &user)
+        rotated
+            .revalidate_persisted_for_publication(&db, &config, &user)
             .await
             .expect("successor remains live");
 
         AuthLifecycleService::logout_by_refresh_token_runtime(
-            &ctx, tenant.id, &rotated.refresh_token, None,
+            &ctx,
+            tenant.id,
+            &rotated.refresh_token,
+            None,
         )
         .await
         .expect("logout");
         assert!(matches!(
-            rotated.revalidate_persisted_for_publication(&db, &config, &user).await,
+            rotated
+                .revalidate_persisted_for_publication(&db, &config, &user)
+                .await,
             Err(AuthLifecycleError::SessionExpired)
         ));
     }
@@ -3684,25 +3723,45 @@ mod tests {
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         let config = test_auth_config("publication-inactive", 600, 3600);
         let (user, mut tokens) = AuthLifecycleService::register_runtime(
-            &ctx, &config, tenant.id, "publish-inactive@example.com", "Password123!", None,
+            &ctx,
+            &config,
+            tenant.id,
+            "publish-inactive@example.com",
+            "Password123!",
+            None,
         )
         .await
         .expect("register");
         let mut inactive: users::ActiveModel = user.clone().into();
         inactive.status = Set(UserStatus::Banned);
         inactive.update(&db).await.expect("deactivate user");
-        assert!(tokens.revalidate_persisted_for_publication(&db, &config, &user).await.is_err());
+        assert!(
+            tokens
+                .revalidate_persisted_for_publication(&db, &config, &user)
+                .await
+                .is_err()
+        );
 
         // Use another still-active user to isolate the tenant predicate.
         let (other, mut other_tokens) = AuthLifecycleService::register_runtime(
-            &ctx, &config, tenant.id, "publish-other@example.com", "Password123!", None,
+            &ctx,
+            &config,
+            tenant.id,
+            "publish-other@example.com",
+            "Password123!",
+            None,
         )
         .await
         .expect("register other");
         let mut inactive: tenants::ActiveModel = tenant.into();
         inactive.is_active = Set(false);
         inactive.update(&db).await.expect("deactivate tenant");
-        assert!(other_tokens.revalidate_persisted_for_publication(&db, &config, &other).await.is_err());
+        assert!(
+            other_tokens
+                .revalidate_persisted_for_publication(&db, &config, &other)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -4939,13 +4998,18 @@ mod tests {
         use rustok_outbox::entity as sys_events;
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Issuance settlement", "issuance-settlement")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         let config = test_auth_config("issuance-settlement-secret", 600, 3600);
         let hash = hash_password("Password123!").unwrap();
         let original = users::ActiveModel::new(tenant.id, "login-settlement@example.com", &hash)
-            .insert(&db).await.unwrap();
-        let events = || sys_events::Entity::find().filter(sys_events::Column::TenantId.eq(tenant.id));
+            .insert(&db)
+            .await
+            .unwrap();
+        let events =
+            || sys_events::Entity::find().filter(sys_events::Column::TenantId.eq(tenant.id));
         let before = events().count(&db).await.unwrap();
 
         for trigger in [
@@ -4958,12 +5022,25 @@ mod tests {
         ] {
             db.execute_unprepared(trigger).await.unwrap();
             let result = AuthLifecycleService::login_with_config(
-                &ctx, &config, tenant.id, &original.email, "Password123!",
-                None, None, false,
-            ).await;
+                &ctx,
+                &config,
+                tenant.id,
+                &original.email,
+                "Password123!",
+                None,
+                None,
+                false,
+            )
+            .await;
             assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
-            db.execute_unprepared("DROP TRIGGER issuance_fault").await.unwrap();
-            let stored = users::Entity::find_by_id(original.id).one(&db).await.unwrap().unwrap();
+            db.execute_unprepared("DROP TRIGGER issuance_fault")
+                .await
+                .unwrap();
+            let stored = users::Entity::find_by_id(original.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(stored.last_login_at, original.last_login_at);
             assert_eq!(stored.password_hash, original.password_hash);
             assert_eq!(stored.recovery_revision, original.recovery_revision);
@@ -4993,11 +5070,27 @@ mod tests {
             assert_eq!(events().count(&db).await.unwrap(), before);
         }
         AuthLifecycleService::login_with_config(
-            &ctx, &config, tenant.id, &original.email, "Password123!", None, None, false,
-        ).await.expect("login after fault remediation");
+            &ctx,
+            &config,
+            tenant.id,
+            &original.email,
+            "Password123!",
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect("login after fault remediation");
         AuthLifecycleService::register_runtime(
-            &ctx, &config, tenant.id, "register-settlement@example.com", "Password123!", None,
-        ).await.expect("registration after fault remediation");
+            &ctx,
+            &config,
+            tenant.id,
+            "register-settlement@example.com",
+            "Password123!",
+            None,
+        )
+        .await
+        .expect("registration after fault remediation");
         assert_eq!(sessions::Entity::find().count(&db).await.unwrap(), 2);
     }
 
@@ -5229,20 +5322,42 @@ mod tests {
 
         assert!(matches!(
             AuthLifecycleService::change_password_db(
-                &ctx, tenant.id, user.id, authority.clone(), "OldPassword123!", "NewPassword123!", 8,
+                &ctx,
+                tenant.id,
+                user.id,
+                authority.clone(),
+                "OldPassword123!",
+                "NewPassword123!",
+                8,
             )
             .await,
             Err(AuthLifecycleError::Internal(_))
         ));
-        let stored = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        let stored = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.password_hash, user.password_hash);
         assert_eq!(stored.recovery_revision, user.recovery_revision);
-        let other = sessions::Entity::find_by_id(other.id).one(&db).await.unwrap().unwrap();
+        let other = sessions::Entity::find_by_id(other.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(other.revoked_at.is_none());
 
-        db.execute_unprepared("DROP TRIGGER rewrite_password_change").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER rewrite_password_change")
+            .await
+            .unwrap();
         AuthLifecycleService::change_password_db(
-            &ctx, tenant.id, user.id, authority, "OldPassword123!", "NewPassword123!", 8,
+            &ctx,
+            tenant.id,
+            user.id,
+            authority,
+            "OldPassword123!",
+            "NewPassword123!",
+            8,
         )
         .await
         .expect("password replacement succeeds after rollback");
@@ -5851,23 +5966,45 @@ mod tests {
         ] {
             db.execute_unprepared(trigger).await.expect("install fault");
             let result = AuthLifecycleService::refresh_with_config_db(
-                &db, &config, tenant.id, previous_token, false, None, None,
+                &db,
+                &config,
+                tenant.id,
+                previous_token,
+                false,
+                None,
+                None,
             )
             .await;
             assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
             db.execute_unprepared("DROP TRIGGER fail_refresh_reuse_revocation")
-                .await.expect("remove fault");
+                .await
+                .expect("remove fault");
             let stored = sessions::Entity::find_by_id(session.id)
-                .one(&db).await.expect("read session").expect("session");
+                .one(&db)
+                .await
+                .expect("read session")
+                .expect("session");
             assert_eq!(stored, session, "failed replay revocation must roll back");
         }
         let result = AuthLifecycleService::refresh_with_config_db(
-            &db, &config, tenant.id, previous_token, false, None, None,
+            &db,
+            &config,
+            tenant.id,
+            previous_token,
+            false,
+            None,
+            None,
         )
         .await;
-        assert!(matches!(result, Err(AuthLifecycleError::InvalidRefreshToken)));
+        assert!(matches!(
+            result,
+            Err(AuthLifecycleError::InvalidRefreshToken)
+        ));
         let stored = sessions::Entity::find_by_id(session.id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(stored.revoked_at.is_some());
         assert!(stored.previous_token_hash.is_none());
         assert_eq!(stored.token_hash, session.token_hash);
@@ -6588,20 +6725,32 @@ mod tests {
     async fn refresh_rotation_rejects_changed_row_and_rolls_back_history() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Rotation settlement", "rotation-settlement")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "rotation-settlement@example.com", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let raw_token = "rotation-settlement-token";
         let digest = hash_refresh_token(raw_token);
         let original = sessions::ActiveModel::new(
-            tenant.id, user.id, digest.clone(),
-            Utc::now() + Duration::hours(1), None, None,
-        ).insert(&db).await.unwrap();
+            tenant.id,
+            user.id,
+            digest.clone(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
         let config = test_auth_config("rotation-settlement-secret", 600, 3600);
         let key = "a3".repeat(32);
-        let proof = rustok_auth::AuthRefreshRetryKey::from_header_values(
-            [key.as_bytes()].into_iter(),
-        ).unwrap().unwrap();
+        let proof =
+            rustok_auth::AuthRefreshRetryKey::from_header_values([key.as_bytes()].into_iter())
+                .unwrap()
+                .unwrap();
 
         // The trigger leaves a structurally valid but unexpected row.
         // Checking only UPDATE RETURNING or the response deadline misses it.
@@ -6610,37 +6759,85 @@ mod tests {
              WHEN NEW.token_hash IS NOT OLD.token_hash
              BEGIN UPDATE sessions SET user_agent = 'unexpected mutation'
                    WHERE id = NEW.id; END;",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let failed = AuthLifecycleService::refresh_with_config_db(
-            &db, &config, tenant.id, raw_token, false, Some(&proof), Some(original.id),
-        ).await;
+            &db,
+            &config,
+            tenant.id,
+            raw_token,
+            false,
+            Some(&proof),
+            Some(original.id),
+        )
+        .await;
         assert!(matches!(failed, Err(AuthLifecycleError::Internal(_))));
-        db.execute_unprepared("DROP TRIGGER rotation_settlement_fault").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER rotation_settlement_fault")
+            .await
+            .unwrap();
         assert_eq!(
-            sessions::Entity::find_by_id(original.id).one(&db).await.unwrap(),
+            sessions::Entity::find_by_id(original.id)
+                .one(&db)
+                .await
+                .unwrap(),
             Some(original.clone()),
         );
-        assert!(session_refresh_history::Entity::find_by_id(digest.clone())
-            .one(&db).await.unwrap().is_none());
+        assert!(
+            session_refresh_history::Entity::find_by_id(digest.clone())
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         // Reusing the same proof after a rollback must not collide with
         // a digest witness or history row left by the failed transaction.
         let (_, tokens) = AuthLifecycleService::refresh_with_config_db(
-            &db, &config, tenant.id, raw_token, false, Some(&proof), Some(original.id),
-        ).await.expect("rotate after rollback");
-        let persisted = sessions::Entity::find_by_id(original.id).one(&db).await.unwrap().unwrap();
+            &db,
+            &config,
+            tenant.id,
+            raw_token,
+            false,
+            Some(&proof),
+            Some(original.id),
+        )
+        .await
+        .expect("rotate after rollback");
+        let persisted = sessions::Entity::find_by_id(original.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let history = session_refresh_history::Entity::find_by_id(digest)
-            .one(&db).await.unwrap().unwrap();
-        assert_eq!(persisted.token_hash, hash_refresh_token(&tokens.refresh_token));
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            persisted.token_hash,
+            hash_refresh_token(&tokens.refresh_token)
+        );
         assert_eq!(persisted.previous_token_revoked_at, history.rotated_at);
         assert_eq!(persisted.absolute_expires_at, original.absolute_expires_at);
         assert_eq!(persisted.user_agent, original.user_agent);
         let (_, recovered) = AuthLifecycleService::refresh_with_config_db(
-            &db, &config, tenant.id, raw_token, false, Some(&proof), Some(original.id),
-        ).await.expect("recover committed successor");
+            &db,
+            &config,
+            tenant.id,
+            raw_token,
+            false,
+            Some(&proof),
+            Some(original.id),
+        )
+        .await
+        .expect("recover committed successor");
         assert_eq!(recovered.refresh_token, tokens.refresh_token);
         assert_eq!(
-            sessions::Entity::find_by_id(original.id).one(&db).await.unwrap(),
+            sessions::Entity::find_by_id(original.id)
+                .one(&db)
+                .await
+                .unwrap(),
             Some(persisted),
         );
     }
@@ -6888,7 +7085,8 @@ mod tests {
                 transition_at,
             )
             .await
-            .unwrap().count(),
+            .unwrap()
+            .count(),
             1
         );
         writer.commit().await.unwrap();
@@ -6908,7 +7106,8 @@ mod tests {
                 transition_at,
             )
             .await
-            .unwrap().count(),
+            .unwrap()
+            .count(),
             0
         );
         retry.rollback().await.unwrap();
@@ -7108,17 +7307,35 @@ mod tests {
     async fn bulk_revocation_rejects_changed_targets_and_preserved_session() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Bulk settlement", "bulk-settlement")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "bulk-settlement@example.com", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let keep = sessions::ActiveModel::new(
-            tenant.id, user.id, "bulk-keep".into(),
-            Utc::now() + Duration::hours(1), None, None,
-        ).insert(&db).await.unwrap();
+            tenant.id,
+            user.id,
+            "bulk-keep".into(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
         let target = sessions::ActiveModel::new(
-            tenant.id, user.id, "bulk-target".into(),
-            Utc::now() + Duration::hours(1), None, None,
-        ).insert(&db).await.unwrap();
+            tenant.id,
+            user.id,
+            "bulk-target".into(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
         for effect in [
             "UPDATE sessions SET user_agent = 'unexpected' WHERE token_hash = 'bulk-target'",
             "UPDATE sessions SET user_agent = 'unexpected' WHERE token_hash = 'bulk-keep'",
@@ -7128,26 +7345,58 @@ mod tests {
                 "CREATE TRIGGER bulk_settlement_fault AFTER UPDATE OF revoked_at ON sessions
                  WHEN OLD.token_hash = 'bulk-target' AND NEW.revoked_at IS NOT NULL
                  BEGIN {effect}; END;"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             let result = AuthLifecycleService::revoke_admitted_sessions_db(
-                &db, tenant.id, user.id, revocation_authority(&user, keep.id), None,
-            ).await;
+                &db,
+                tenant.id,
+                user.id,
+                revocation_authority(&user, keep.id),
+                None,
+            )
+            .await;
             assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
-            db.execute_unprepared("DROP TRIGGER bulk_settlement_fault").await.unwrap();
+            db.execute_unprepared("DROP TRIGGER bulk_settlement_fault")
+                .await
+                .unwrap();
             for row in [&keep, &target] {
                 assert_eq!(
-                    sessions::Entity::find_by_id(row.id).one(&db).await.unwrap().as_ref(),
+                    sessions::Entity::find_by_id(row.id)
+                        .one(&db)
+                        .await
+                        .unwrap()
+                        .as_ref(),
                     Some(row),
                 );
             }
         }
         let count = AuthLifecycleService::revoke_admitted_sessions_db(
-            &db, tenant.id, user.id, revocation_authority(&user, keep.id), None,
-        ).await.unwrap();
+            &db,
+            tenant.id,
+            user.id,
+            revocation_authority(&user, keep.id),
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(count, 1);
-        assert_eq!(sessions::Entity::find_by_id(keep.id).one(&db).await.unwrap(), Some(keep));
-        assert!(sessions::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap()
-            .revoked_at.is_some());
+        assert_eq!(
+            sessions::Entity::find_by_id(keep.id)
+                .one(&db)
+                .await
+                .unwrap(),
+            Some(keep)
+        );
+        assert!(
+            sessions::Entity::find_by_id(target.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -7155,47 +7404,115 @@ mod tests {
         use rustok_outbox::entity as sys_events;
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Password settlement", "password-settlement")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let hash = hash_password("Password123!").unwrap();
         let user = users::ActiveModel::new(tenant.id, "password-settlement@example.com", &hash)
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let keep = sessions::ActiveModel::new(
-            tenant.id, user.id, "password-keep".into(),
-            Utc::now() + Duration::hours(1), None, None,
-        ).insert(&db).await.unwrap();
+            tenant.id,
+            user.id,
+            "password-keep".into(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
         let target = sessions::ActiveModel::new(
-            tenant.id, user.id, "password-target".into(),
-            Utc::now() + Duration::hours(1), None, None,
-        ).insert(&db).await.unwrap();
+            tenant.id,
+            user.id,
+            "password-target".into(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         let before = sys_events::Entity::find()
-            .filter(sys_events::Column::TenantId.eq(tenant.id)).count(&db).await.unwrap();
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .count(&db)
+            .await
+            .unwrap();
         db.execute_unprepared(
             "CREATE TRIGGER password_settlement_fault AFTER INSERT ON sys_events
              BEGIN UPDATE sessions SET user_agent = 'unexpected'
-                   WHERE token_hash = 'password-keep'; END;"
-        ).await.unwrap();
+                   WHERE token_hash = 'password-keep'; END;",
+        )
+        .await
+        .unwrap();
         let result = AuthLifecycleService::change_password_db(
-            &ctx, tenant.id, user.id, revocation_authority(&user, keep.id),
-            "Password123!", "NewPassword456!", rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
-        ).await;
+            &ctx,
+            tenant.id,
+            user.id,
+            revocation_authority(&user, keep.id),
+            "Password123!",
+            "NewPassword456!",
+            rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+        )
+        .await;
         assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
-        let retained = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        let retained = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(retained.password_hash, user.password_hash);
         assert_eq!(retained.recovery_revision, user.recovery_revision);
         for row in [&keep, &target] {
-            assert_eq!(sessions::Entity::find_by_id(row.id).one(&db).await.unwrap().as_ref(), Some(row));
+            assert_eq!(
+                sessions::Entity::find_by_id(row.id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(row)
+            );
         }
-        assert_eq!(sys_events::Entity::find()
-            .filter(sys_events::Column::TenantId.eq(tenant.id)).count(&db).await.unwrap(), before);
-        db.execute_unprepared("DROP TRIGGER password_settlement_fault").await.unwrap();
+        assert_eq!(
+            sys_events::Entity::find()
+                .filter(sys_events::Column::TenantId.eq(tenant.id))
+                .count(&db)
+                .await
+                .unwrap(),
+            before
+        );
+        db.execute_unprepared("DROP TRIGGER password_settlement_fault")
+            .await
+            .unwrap();
         AuthLifecycleService::change_password_db(
-            &ctx, tenant.id, user.id, revocation_authority(&user, keep.id),
-            "Password123!", "NewPassword456!", rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
-        ).await.expect("password change after fault remediation");
-        assert_eq!(sessions::Entity::find_by_id(keep.id).one(&db).await.unwrap(), Some(keep));
-        assert!(sessions::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap()
-            .revoked_at.is_some());
+            &ctx,
+            tenant.id,
+            user.id,
+            revocation_authority(&user, keep.id),
+            "Password123!",
+            "NewPassword456!",
+            rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+        )
+        .await
+        .expect("password change after fault remediation");
+        assert_eq!(
+            sessions::Entity::find_by_id(keep.id)
+                .one(&db)
+                .await
+                .unwrap(),
+            Some(keep)
+        );
+        assert!(
+            sessions::Entity::find_by_id(target.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -7374,58 +7691,85 @@ mod tests {
 
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Logout settlement", "logout-settlement")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "logout-settlement@example.com", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let token = "logout-settlement-token";
         let session = sessions::ActiveModel::new(
-            tenant.id, user.id, hash_refresh_token(token),
-            Utc::now() + Duration::hours(1), None, None,
-        ).insert(&db).await.unwrap();
+            tenant.id,
+            user.id,
+            hash_refresh_token(token),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         let count_before = sys_events::Entity::find()
             .filter(sys_events::Column::TenantId.eq(tenant.id))
-            .count(&db).await.unwrap();
+            .count(&db)
+            .await
+            .unwrap();
 
         db.execute_unprepared(&format!(
             "CREATE TRIGGER logout_settlement_fault AFTER INSERT ON sys_events
              BEGIN UPDATE sessions SET user_agent = 'unexpected mutation'
              WHERE token_hash = '{}'; END;",
             hash_refresh_token(token),
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
         // Both admitted ID logout and token logout share the event boundary.
         for by_token in [false, true] {
             let result = if by_token {
-                AuthLifecycleService::logout_by_refresh_token_runtime(
-                    &ctx, tenant.id, token, None,
-                ).await
+                AuthLifecycleService::logout_by_refresh_token_runtime(&ctx, tenant.id, token, None)
+                    .await
             } else {
                 AuthLifecycleService::logout_db(&ctx, tenant.id, user.id, session.id).await
             };
             assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
             assert_eq!(
-                sessions::Entity::find_by_id(session.id).one(&db).await.unwrap(),
+                sessions::Entity::find_by_id(session.id)
+                    .one(&db)
+                    .await
+                    .unwrap(),
                 Some(session.clone()),
             );
             assert_eq!(
                 sys_events::Entity::find()
                     .filter(sys_events::Column::TenantId.eq(tenant.id))
-                    .count(&db).await.unwrap(),
+                    .count(&db)
+                    .await
+                    .unwrap(),
                 count_before,
             );
         }
-        db.execute_unprepared("DROP TRIGGER logout_settlement_fault").await.unwrap();
-        AuthLifecycleService::logout_by_refresh_token_runtime(
-            &ctx, tenant.id, token, None,
-        ).await.expect("logout after fault remediation");
-        let revoked = sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap();
+        db.execute_unprepared("DROP TRIGGER logout_settlement_fault")
+            .await
+            .unwrap();
+        AuthLifecycleService::logout_by_refresh_token_runtime(&ctx, tenant.id, token, None)
+            .await
+            .expect("logout after fault remediation");
+        let revoked = sessions::Entity::find_by_id(session.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(revoked.revoked_at.is_some());
         assert_eq!(revoked.user_agent, session.user_agent);
         assert_eq!(
             sys_events::Entity::find()
                 .filter(sys_events::Column::TenantId.eq(tenant.id))
-                .count(&db).await.unwrap(),
+                .count(&db)
+                .await
+                .unwrap(),
             count_before + 1,
         );
     }
@@ -8340,14 +8684,24 @@ mod tests {
     async fn revoke_session_rejects_suppressed_or_changed_settlement() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Revocation settlement", "revoke-settlement")
-            .insert(&db).await.expect("tenant");
+            .insert(&db)
+            .await
+            .expect("tenant");
         let user = users::ActiveModel::new(tenant.id, "revoke-settlement@example.com", "hash")
-            .insert(&db).await.expect("user");
+            .insert(&db)
+            .await
+            .expect("user");
         let target = sessions::ActiveModel::new(
-            tenant.id, user.id, "revoke-settlement-token".to_string(),
-            Utc::now() + Duration::hours(1), None, None,
+            tenant.id,
+            user.id,
+            "revoke-settlement-token".to_string(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
         )
-        .insert(&db).await.expect("target");
+        .insert(&db)
+        .await
+        .expect("target");
         let authority = profile_authority(&db, &user).await;
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         for trigger in [
@@ -8363,26 +8717,43 @@ mod tests {
         ] {
             db.execute_unprepared(trigger).await.expect("inject fault");
             let result = AuthLifecycleService::revoke_session_runtime(
-                &ctx, tenant.id, user.id, authority.clone(), target.id,
-            ).await;
+                &ctx,
+                tenant.id,
+                user.id,
+                authority.clone(),
+                target.id,
+            )
+            .await;
             assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
             db.execute_unprepared("DROP TRIGGER revoke_settlement_fault")
-                .await.expect("remove fault");
+                .await
+                .expect("remove fault");
             assert_eq!(
-                sessions::Entity::find_by_id(target.id).one(&db).await.unwrap(),
+                sessions::Entity::find_by_id(target.id)
+                    .one(&db)
+                    .await
+                    .unwrap(),
                 Some(target.clone()),
                 "failed settlement must roll back the exact target"
             );
         }
         assert!(
             AuthLifecycleService::revoke_session_runtime(
-                &ctx, tenant.id, user.id, authority.clone(), target.id,
-            ).await.expect("retry after fault remediation")
+                &ctx,
+                tenant.id,
+                user.id,
+                authority.clone(),
+                target.id,
+            )
+            .await
+            .expect("retry after fault remediation")
         );
         assert!(
             !AuthLifecycleService::revoke_session_runtime(
                 &ctx, tenant.id, user.id, authority, target.id,
-            ).await.expect("already revoked")
+            )
+            .await
+            .expect("already revoked")
         );
     }
 

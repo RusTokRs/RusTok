@@ -14,7 +14,11 @@ pub struct Migration;
 // lookup for SQLite REPLACE, which otherwise bypasses UPDATE triggers.
 const IDENTITIES: &[(&str, &[&str], &str)] = &[
     ("blog_posts", &["id", "tenant_id"], "existing.id = NEW.id"),
-    ("blog_categories", &["id", "tenant_id"], "existing.id = NEW.id"),
+    (
+        "blog_categories",
+        &["id", "tenant_id"],
+        "existing.id = NEW.id",
+    ),
     (
         "blog_post_translations",
         &["id", "post_id"],
@@ -37,10 +41,20 @@ async fn validate_existing_links(manager: &SchemaManager<'_>) -> Result<(), DbEr
     }
     for (child, parent, key, nullable) in [
         ("blog_posts", "blog_categories", "category_id", true),
-        ("blog_post_channel_visibility", "blog_posts", "post_id", false),
+        (
+            "blog_post_channel_visibility",
+            "blog_posts",
+            "post_id",
+            false,
+        ),
         ("blog_post_tags", "blog_posts", "post_id", false),
         ("blog_preview_tokens", "blog_posts", "post_id", false),
-        ("blog_comment_projection_deliveries", "blog_posts", "post_id", false),
+        (
+            "blog_comment_projection_deliveries",
+            "blog_posts",
+            "post_id",
+            false,
+        ),
     ] {
         let non_null = if nullable {
             format!("child.{key} IS NOT NULL AND ")

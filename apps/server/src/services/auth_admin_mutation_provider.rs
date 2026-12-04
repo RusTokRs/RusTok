@@ -714,17 +714,18 @@ impl ServerAuthAdminMutationProvider {
         rustok_rbac::lock_actor_role_grants_on(tx, tenant_id, actor_id)
             .await
             .map_err(internal_admin_error)?;
-        let (keys, generation) = rustok_rbac::SeaOrmArtifactPermissionAuthorizer::authorized_keys_with_generation_on(
-            tx,
-            tenant_id,
-            actor_id,
-            installation.installation_id,
-            scope,
-            &installation.release.slug,
-            &installation.release.digest,
-        )
-        .await
-        .map_err(internal_admin_error)?;
+        let (keys, generation) =
+            rustok_rbac::SeaOrmArtifactPermissionAuthorizer::authorized_keys_with_generation_on(
+                tx,
+                tenant_id,
+                actor_id,
+                installation.installation_id,
+                scope,
+                &installation.release.slug,
+                &installation.release.digest,
+            )
+            .await
+            .map_err(internal_admin_error)?;
         self.ensure_user_admin_credential_deadline(tx, Some(deadline))
             .await?;
         Ok((keys, generation, deadline))

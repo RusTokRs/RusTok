@@ -51,7 +51,10 @@ fn deprecated_compatibility_symbols_remain_callable_before_1_0() {
     assert_eq!(candidates, vec!["en-US", "en-Latn-US", "en-Latn", "en"]);
 
     push_unique(&mut candidates, "fr");
-    assert_eq!(candidates, vec!["en-US", "en-Latn-US", "en-Latn", "en", "fr"]);
+    assert_eq!(
+        candidates,
+        vec!["en-US", "en-Latn-US", "en-Latn", "en", "fr"]
+    );
 
     let parsed: Result<LanguageIdentifier, _> = "en-US".parse();
     assert!(parsed.is_ok());
@@ -70,11 +73,20 @@ fn translation_macro_supports_unbound_and_locale_bound_facades_with_arguments() 
     assert_eq!(t!(lazy_bound, "hello", "fallback"), "Hello");
 
     let expected = MESSAGES.format(
-        Some("en"), "welcome", Some(&fluent_args!(name = "Ada")), "fallback",
+        Some("en"),
+        "welcome",
+        Some(&fluent_args!(name = "Ada")),
+        "fallback",
     );
-    assert_eq!(t!(translator, Some("en"), "welcome", "fallback", name = "Ada"), expected);
+    assert_eq!(
+        t!(translator, Some("en"), "welcome", "fallback", name = "Ada"),
+        expected
+    );
     assert_eq!(t!(bound, "welcome", "fallback", name = "Ada"), expected);
-    assert_eq!(t!(lazy_bound, "welcome", "fallback", "name" => "Ada"), expected);
+    assert_eq!(
+        t!(lazy_bound, "welcome", "fallback", "name" => "Ada"),
+        expected
+    );
 }
 
 #[test]
@@ -86,11 +98,16 @@ fn checked_arguments_preserve_source_integer_precision_and_fail_atomically() {
         count = &number,
         name = String::from("Ada"),
         optional = Some(Cow::Borrowed("text")),
-    ).unwrap();
-    assert!(matches!(args.get("count"), Some(FluentValue::Number(n)) if n.value == 9_007_199_254_740_992.0));
+    )
+    .unwrap();
+    assert!(
+        matches!(args.get("count"), Some(FluentValue::Number(n)) if n.value == 9_007_199_254_740_992.0)
+    );
     assert_eq!(args.get("name"), Some(&FluentValue::from("Ada")));
     assert!(matches!(
-        try_fluent_args!("missing" => None::<u64>).unwrap().get("missing"),
+        try_fluent_args!("missing" => None::<u64>)
+            .unwrap()
+            .get("missing"),
         Some(FluentValue::None)
     ));
     assert!(try_fluent_args!().unwrap().iter().next().is_none());
@@ -109,9 +126,18 @@ fn checked_arguments_preserve_source_integer_precision_and_fail_atomically() {
     ));
     let mut calls = 0;
     let result = try_fluent_args!(
-        a = { calls += 1; 1_u64 },
-        b = { calls += 1; u64::MAX },
-        c = { calls += 1; 3_u64 },
+        a = {
+            calls += 1;
+            1_u64
+        },
+        b = {
+            calls += 1;
+            u64::MAX
+        },
+        c = {
+            calls += 1;
+            3_u64
+        },
     );
     assert!(result.is_err());
     assert_eq!(calls, 2);
@@ -133,7 +159,10 @@ fn raw_error_sentinel_cannot_silently_choose_a_default_variant() {
     ] {
         assert!(matches!(result, Err(I18nError::InvalidArgument { .. })));
     }
-    assert_eq!(eager.format(Some("en"), "value", Some(&args), "fallback"), "fallback");
+    assert_eq!(
+        eager.format(Some("en"), "value", Some(&args), "fallback"),
+        "fallback"
+    );
 }
 
 #[test]
@@ -151,7 +180,8 @@ fn checked_integers_reject_shortest_roundtrip_that_hides_binary_rounding() {
 
 #[test]
 fn infallible_argument_macro_rejects_lossy_integers_without_partial_args() {
-    const SOURCE: &str = "value = { $count ->\n    [9007199254740992] rounded\n   *[other] other\n}\n";
+    const SOURCE: &str =
+        "value = { $count ->\n    [9007199254740992] rounded\n   *[other] other\n}\n";
     const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);
@@ -159,9 +189,18 @@ fn infallible_argument_macro_rejects_lossy_integers_without_partial_args() {
 
     let mut calls = 0;
     let args = fluent_args!(
-        name = { calls += 1; "Ada" },
-        count = { calls += 1; 9_007_199_254_740_993_u64 },
-        count = { calls += 1; 1_u64 },
+        name = {
+            calls += 1;
+            "Ada"
+        },
+        count = {
+            calls += 1;
+            9_007_199_254_740_993_u64
+        },
+        count = {
+            calls += 1;
+            1_u64
+        },
     );
     assert_eq!(calls, 2);
     assert!(args.get("name").is_none());
@@ -172,7 +211,10 @@ fn infallible_argument_macro_rejects_lossy_integers_without_partial_args() {
         lazy.try_format(Some("en"), "value", Some(&args)),
         prepared.try_format(Some("en"), "value", Some(&args)),
     ] {
-        assert!(matches!(result, Err(I18nError::InvalidNumericArgument { .. })));
+        assert!(matches!(
+            result,
+            Err(I18nError::InvalidNumericArgument { .. })
+        ));
     }
 
     let explicit = fluent_args!("count" => FluentValue::Error);
@@ -183,7 +225,12 @@ fn infallible_argument_macro_rejects_lossy_integers_without_partial_args() {
     assert!(fluent_args!().iter().next().is_none());
 
     let checked = fluent_args!(count = 9_007_199_254_740_992_u64);
-    assert_eq!(eager.try_format(Some("en"), "value", Some(&checked)).unwrap(), "rounded");
+    assert_eq!(
+        eager
+            .try_format(Some("en"), "value", Some(&checked))
+            .unwrap(),
+        "rounded"
+    );
 }
 
 #[test]
@@ -228,7 +275,10 @@ fn translation_macros_share_checked_conversion_for_every_facade() {
 fn borrowed_fluent_values_use_the_same_admission_checks() {
     let good = FluentValue::from(42_u64);
     let invalid = FluentValue::from(f64::INFINITY);
-    assert_eq!(try_fluent_args!(count = &good).unwrap().get("count"), Some(&good));
+    assert_eq!(
+        try_fluent_args!(count = &good).unwrap().get("count"),
+        Some(&good)
+    );
     assert!(matches!(
         try_fluent_args!(count = &invalid),
         Err(FluentArgumentError::InvalidNumber)

@@ -137,11 +137,16 @@ END $$;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         if SupportedBackend::new(manager.get_database_backend())? == SupportedBackend::Postgres {
-            manager.get_connection().execute_unprepared(POSTGRES).await?;
+            manager
+                .get_connection()
+                .execute_unprepared(POSTGRES)
+                .await?;
         }
         // SQLite's single-writer transaction already serializes the platform
         // fence and witness triggers; its trigger contract is unchanged.
@@ -162,37 +167,60 @@ impl MigrationTrait for Migration {
 mod tests {
     use super::*;
     use crate::ModuleInstallationScope;
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
+    use sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, DbBackend, Statement, TransactionTrait,
+    };
     use uuid::Uuid;
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_registry_release_and_witness_mutations_require_preacquired_owner_fences() {
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("registry_owner_fence_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
 
         let setup = transaction(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE TABLE module_artifact_activation_locks (
+        setup
+            .execute_unprepared(
+                "CREATE TABLE module_artifact_activation_locks (
                 scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL,
                 PRIMARY KEY (scope_kind, scope_tenant_key, slug));
              CREATE TABLE registry_module_releases (
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL,
                 status TEXT NOT NULL, checksum_sha256 TEXT, metadata TEXT,
                 UNIQUE (slug, version));",
-        ).await.unwrap();
-        super::super::m20261127_000096_registry_release_authority::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        super::super::m20261127_000098_registry_platform_lock_order::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        super::super::m20261127_000101_registry_authority_witness_integrity::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        super::super::m20261201_000218_require_registry_witness_effect::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
+            )
+            .await
+            .unwrap();
+        super::super::m20261127_000096_registry_release_authority::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
+        super::super::m20261127_000098_registry_platform_lock_order::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
+        super::super::m20261127_000101_registry_authority_witness_integrity::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
+        super::super::m20261201_000218_require_registry_witness_effect::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
@@ -200,102 +228,188 @@ mod tests {
         assert!(
             crate::installation::acquire_registry_release_authority_fence(
                 &unfenced, "sample", "1.0.0",
-            ).await.is_err(),
+            )
+            .await
+            .is_err(),
             "the witness fence must not be acquired before the platform slug fence"
         );
         unfenced.rollback().await.unwrap();
 
         let raw_insert = transaction(&db, &schema).await;
-        let error = raw_insert.execute_unprepared(
-            "INSERT INTO registry_module_releases
+        let error = raw_insert
+            .execute_unprepared(
+                "INSERT INTO registry_module_releases
              (id, slug, version, status, checksum_sha256)
              VALUES ('release-raw', 'sample', '1.0.0', 'active', 'digest')",
-        ).await.unwrap_err();
-        assert!(error.to_string().contains("Registry release owner fence must be acquired"), "{error}");
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Registry release owner fence must be acquired"),
+            "{error}"
+        );
         raw_insert.rollback().await.unwrap();
 
         let insert = transaction(&db, &schema).await;
-        crate::installation::acquire_artifact_activation_lock(&insert, &ModuleInstallationScope::Platform, "sample").await.unwrap();
-        crate::installation::acquire_registry_release_authority_fence(&insert, "sample", "1.0.0").await.unwrap();
-        insert.execute_unprepared(
-            "INSERT INTO registry_module_releases
+        crate::installation::acquire_artifact_activation_lock(
+            &insert,
+            &ModuleInstallationScope::Platform,
+            "sample",
+        )
+        .await
+        .unwrap();
+        crate::installation::acquire_registry_release_authority_fence(&insert, "sample", "1.0.0")
+            .await
+            .unwrap();
+        insert
+            .execute_unprepared(
+                "INSERT INTO registry_module_releases
              (id, slug, version, status, checksum_sha256)
              VALUES ('release-1', 'sample', '1.0.0', 'active', 'digest')",
-        ).await.unwrap();
+            )
+            .await
+            .unwrap();
         insert.commit().await.unwrap();
 
         let raw_update = transaction(&db, &schema).await;
-        let error = raw_update.execute_unprepared(
-            "UPDATE registry_module_releases SET status = 'yanked'
+        let error = raw_update
+            .execute_unprepared(
+                "UPDATE registry_module_releases SET status = 'yanked'
              WHERE slug = 'sample' AND version = '1.0.0'",
-        ).await.unwrap_err();
-        assert!(error.to_string().contains("Registry release owner fence must be acquired"), "{error}");
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Registry release owner fence must be acquired"),
+            "{error}"
+        );
         raw_update.rollback().await.unwrap();
 
         let raw_witness = transaction(&db, &schema).await;
-        let error = raw_witness.execute_unprepared(
-            "UPDATE registry_release_authority_revisions SET revision = revision + 1
+        let error = raw_witness
+            .execute_unprepared(
+                "UPDATE registry_release_authority_revisions SET revision = revision + 1
              WHERE slug = 'sample' AND version = '1.0.0'",
-        ).await.unwrap_err();
-        assert!(error.to_string().contains("Registry authority witness owner fence must be acquired"), "{error}");
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Registry authority witness owner fence must be acquired"),
+            "{error}"
+        );
         raw_witness.rollback().await.unwrap();
 
         let update = transaction(&db, &schema).await;
-        crate::installation::acquire_artifact_activation_lock(&update, &ModuleInstallationScope::Platform, "sample").await.unwrap();
-        crate::installation::acquire_registry_release_authority_fence(&update, "sample", "1.0.0").await.unwrap();
-        update.execute_unprepared(
-            "UPDATE registry_module_releases SET status = 'yanked'
+        crate::installation::acquire_artifact_activation_lock(
+            &update,
+            &ModuleInstallationScope::Platform,
+            "sample",
+        )
+        .await
+        .unwrap();
+        crate::installation::acquire_registry_release_authority_fence(&update, "sample", "1.0.0")
+            .await
+            .unwrap();
+        update
+            .execute_unprepared(
+                "UPDATE registry_module_releases SET status = 'yanked'
              WHERE slug = 'sample' AND version = '1.0.0'",
-        ).await.unwrap();
-        let witness = update.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT revision FROM registry_release_authority_revisions
+            )
+            .await
+            .unwrap();
+        let witness = update
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT revision FROM registry_release_authority_revisions
              WHERE slug = 'sample' AND version = '1.0.0'",
-        )).await.unwrap().unwrap();
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         let revision: i64 = witness.try_get("", "revision").unwrap();
         assert_eq!(revision, 2);
         update.commit().await.unwrap();
 
         let raw_delete = transaction(&db, &schema).await;
-        let error = raw_delete.execute_unprepared(
-            "DELETE FROM registry_module_releases
+        let error = raw_delete
+            .execute_unprepared(
+                "DELETE FROM registry_module_releases
              WHERE slug = 'sample' AND version = '1.0.0'",
-        ).await.unwrap_err();
-        assert!(error.to_string().contains("Registry release owner fence must be acquired"), "{error}");
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Registry release owner fence must be acquired"),
+            "{error}"
+        );
         raw_delete.rollback().await.unwrap();
 
         let delete = transaction(&db, &schema).await;
         crate::installation::acquire_artifact_activation_lock(
-            &delete, &ModuleInstallationScope::Platform, "sample",
-        ).await.unwrap();
-        crate::installation::acquire_registry_release_authority_fence(
-            &delete, "sample", "1.0.0",
-        ).await.unwrap();
-        let deleted = delete.execute_unprepared(
-            "DELETE FROM registry_module_releases
+            &delete,
+            &ModuleInstallationScope::Platform,
+            "sample",
+        )
+        .await
+        .unwrap();
+        crate::installation::acquire_registry_release_authority_fence(&delete, "sample", "1.0.0")
+            .await
+            .unwrap();
+        let deleted = delete
+            .execute_unprepared(
+                "DELETE FROM registry_module_releases
              WHERE slug = 'sample' AND version = '1.0.0'",
-        ).await.unwrap();
+            )
+            .await
+            .unwrap();
         assert_eq!(deleted.rows_affected(), 1);
-        let witness = delete.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT revision FROM registry_release_authority_revisions
+        let witness = delete
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT revision FROM registry_release_authority_revisions
              WHERE slug = 'sample' AND version = '1.0.0'",
-        )).await.unwrap().unwrap();
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         let revision: i64 = witness.try_get("", "revision").unwrap();
         assert_eq!(revision, 3);
         delete.commit().await.unwrap();
 
         let maintenance = transaction(&db, &schema).await;
-        maintenance.execute_unprepared("LOCK TABLE registry_release_authority_revisions IN SHARE MODE").await.unwrap();
+        maintenance
+            .execute_unprepared("LOCK TABLE registry_release_authority_revisions IN SHARE MODE")
+            .await
+            .unwrap();
         let blocked = transaction(&db, &schema).await;
-        crate::installation::acquire_artifact_activation_lock(&blocked, &ModuleInstallationScope::Platform, "sample").await.unwrap();
+        crate::installation::acquire_artifact_activation_lock(
+            &blocked,
+            &ModuleInstallationScope::Platform,
+            "sample",
+        )
+        .await
+        .unwrap();
         assert!(
-            crate::installation::acquire_registry_release_authority_fence(&blocked, "sample", "1.0.0").await.is_err(),
+            crate::installation::acquire_registry_release_authority_fence(
+                &blocked, "sample", "1.0.0"
+            )
+            .await
+            .is_err(),
             "witness relation contention must fail before a release row is locked"
         );
         blocked.rollback().await.unwrap();
         maintenance.rollback().await.unwrap();
 
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

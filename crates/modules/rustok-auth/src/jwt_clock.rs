@@ -43,10 +43,7 @@ impl ClockSample {
     /// budget, including pool acquisition and any already elapsed time.
     /// A timeout is inconclusive; callers still check the live clock and
     /// must never use a missing database observation as authority.
-    pub(crate) async fn read_with_deadline<T>(
-        self,
-        read: impl Future<Output = T>,
-    ) -> Option<T> {
+    pub(crate) async fn read_with_deadline<T>(self, read: impl Future<Output = T>) -> Option<T> {
         let elapsed = Instant::now().checked_duration_since(self.mono)?;
         let remaining = MAX_DB_READ.checked_sub(elapsed)?;
         if remaining.is_zero() {

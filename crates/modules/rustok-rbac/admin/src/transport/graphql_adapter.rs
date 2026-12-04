@@ -8,8 +8,7 @@ use serde_json::json;
 use crate::model::{RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleInfo};
 
 use super::documents::{
-    CREATE_ROLE_MUTATION, DELETE_ROLE_MUTATION, RBAC_ADMIN_BOOTSTRAP_QUERY,
-    UPDATE_ROLE_MUTATION,
+    CREATE_ROLE_MUTATION, DELETE_ROLE_MUTATION, RBAC_ADMIN_BOOTSTRAP_QUERY, UPDATE_ROLE_MUTATION,
 };
 
 #[derive(Debug, Deserialize)]
@@ -129,13 +128,14 @@ pub async fn fetch_bootstrap(
     let mut groups = BTreeMap::<String, RbacModulePermissionGroup>::new();
     for item in response.platform_permissions {
         let module_slug = item.module_slug.unwrap_or(item.resource);
-        let group = groups
-            .entry(module_slug.clone())
-            .or_insert_with(|| RbacModulePermissionGroup {
-                module_slug,
-                permissions: Vec::new(),
-                inactive_permissions: Vec::new(),
-            });
+        let group =
+            groups
+                .entry(module_slug.clone())
+                .or_insert_with(|| RbacModulePermissionGroup {
+                    module_slug,
+                    permissions: Vec::new(),
+                    inactive_permissions: Vec::new(),
+                });
         if item.module_status == "disabled" {
             group.inactive_permissions.push(item.id.clone());
         }

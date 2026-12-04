@@ -7,9 +7,9 @@ use rustok_fulfillment::providers::{
 };
 use rustok_fulfillment::{
     BeginProviderOperation, FulfillmentError, FulfillmentProviderOperationJournal,
-    FulfillmentResult, ProviderOperationSnapshot, PROVIDER_OPERATION_COMMITTED,
-    PROVIDER_OPERATION_EXECUTING, PROVIDER_OPERATION_RECONCILIATION_REQUIRED,
-    PROVIDER_OPERATION_SUCCEEDED,
+    FulfillmentResult, PROVIDER_OPERATION_COMMITTED, PROVIDER_OPERATION_EXECUTING,
+    PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
+    ProviderOperationSnapshot,
 };
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -115,7 +115,9 @@ impl FulfillmentProvider for JournaledCreateLabelProvider {
             .await?
             .is_none()
         {
-            let current = journal.get_snapshot(operation.tenant_id, operation.id).await?;
+            let current = journal
+                .get_snapshot(operation.tenant_id, operation.id)
+                .await?;
             if current.status == PROVIDER_OPERATION_RECONCILIATION_REQUIRED {
                 return Err(FulfillmentError::OwnerPort(
                     rustok_api::PortError::conflict(

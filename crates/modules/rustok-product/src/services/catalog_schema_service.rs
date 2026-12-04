@@ -1721,7 +1721,10 @@ mod tests {
             category.clone().into_search_filter_option(),
             Some((category.id.to_string(), "Accessories / Bags".into()))
         );
-        for kind in [CatalogCategoryKind::Virtual, CatalogCategoryKind::Collection] {
+        for kind in [
+            CatalogCategoryKind::Virtual,
+            CatalogCategoryKind::Collection,
+        ] {
             let non_structural = CatalogCategoryListRecord {
                 kind,
                 ..category.clone()

@@ -455,9 +455,15 @@ mod tests {
             .unwrap();
 
         for (role, revokes) in [(UserRole::Admin, false), (UserRole::Customer, true)] {
-            RbacService::replace_user_role_committed(&db, &cache_service, &user_id, &tenant_id, role)
-                .await
-                .unwrap();
+            RbacService::replace_user_role_committed(
+                &db,
+                &cache_service,
+                &user_id,
+                &tenant_id,
+                role,
+            )
+            .await
+            .unwrap();
             let token = oauth_tokens::Entity::find_by_id(token_id)
                 .one(&db)
                 .await

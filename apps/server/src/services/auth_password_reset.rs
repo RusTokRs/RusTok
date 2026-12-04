@@ -220,7 +220,10 @@ async fn update_password_if_active<C: ConnectionTrait>(
         .col_expr(users::Column::UpdatedAt, Expr::value(now))
         // Clear the old credential's lockout in the same conditional write.
         .col_expr(users::Column::FailedLoginCount, Expr::value(0_i32))
-        .col_expr(users::Column::LockedUntil, Expr::value(None::<chrono::DateTime<chrono::FixedOffset>>))
+        .col_expr(
+            users::Column::LockedUntil,
+            Expr::value(None::<chrono::DateTime<chrono::FixedOffset>>),
+        )
         .filter(users::Column::Id.eq(observed_user.id))
         .filter(users::Column::TenantId.eq(observed_user.tenant_id))
         .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
@@ -537,12 +540,20 @@ mod tests {
 
         assert!(matches!(
             AuthLifecycleService::confirm_bound_password_reset_runtime(
-                &ctx, &config, tenant.id, &token, NEW_PASSWORD,
+                &ctx,
+                &config,
+                tenant.id,
+                &token,
+                NEW_PASSWORD,
             )
             .await,
             Err(AuthLifecycleError::InvalidResetToken)
         ));
-        let stored = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        let stored = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.password_hash, user.password_hash);
         assert_eq!(stored.recovery_revision, user.recovery_revision);
         assert_eq!(
@@ -559,7 +570,11 @@ mod tests {
         active.is_active = Set(true);
         active.update(&db).await.unwrap();
         AuthLifecycleService::confirm_bound_password_reset_runtime(
-            &ctx, &config, tenant.id, &token, NEW_PASSWORD,
+            &ctx,
+            &config,
+            tenant.id,
+            &token,
+            NEW_PASSWORD,
         )
         .await
         .expect("confirmation after the tenant is active again");
@@ -568,34 +583,61 @@ mod tests {
     #[tokio::test]
     async fn reset_rolls_back_if_database_rewrites_credential_settlement() {
         let (db, ctx, config, tenant, user) = setup_user_with_sessions(
-            "reset-settlement", "reset-settlement@example.com", &["reset-settlement-session"],
-        ).await;
+            "reset-settlement",
+            "reset-settlement@example.com",
+            &["reset-settlement-session"],
+        )
+        .await;
         let token = encode_password_reset_token(&config, &user, 900).unwrap();
         // Simulate an AFTER trigger that defeats the lockout clear despite
         // the successful password CAS. The entire reset must roll back.
         db.execute_unprepared(
             "CREATE TRIGGER reset_settlement_fault AFTER UPDATE OF failed_login_count ON users
              WHEN NEW.failed_login_count = 0
-             BEGIN UPDATE users SET failed_login_count = 1 WHERE id = NEW.id; END"
-        ).await.unwrap();
+             BEGIN UPDATE users SET failed_login_count = 1 WHERE id = NEW.id; END",
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             AuthLifecycleService::confirm_bound_password_reset_runtime(
-                &ctx, &config, tenant.id, &token, NEW_PASSWORD,
-            ).await,
+                &ctx,
+                &config,
+                tenant.id,
+                &token,
+                NEW_PASSWORD,
+            )
+            .await,
             Err(AuthLifecycleError::Internal(_))
         ));
-        let stored = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        let stored = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.password_hash, user.password_hash);
         assert_eq!(stored.recovery_revision, user.recovery_revision);
         assert_eq!(stored.failed_login_count, user.failed_login_count);
-        assert_eq!(sessions::Entity::find()
-            .filter(sessions::Column::UserId.eq(user.id))
-            .filter(sessions::Column::RevokedAt.is_null())
-            .count(&db).await.unwrap(), 1);
-        db.execute_unprepared("DROP TRIGGER reset_settlement_fault").await.unwrap();
+        assert_eq!(
+            sessions::Entity::find()
+                .filter(sessions::Column::UserId.eq(user.id))
+                .filter(sessions::Column::RevokedAt.is_null())
+                .count(&db)
+                .await
+                .unwrap(),
+            1
+        );
+        db.execute_unprepared("DROP TRIGGER reset_settlement_fault")
+            .await
+            .unwrap();
         AuthLifecycleService::confirm_bound_password_reset_runtime(
-            &ctx, &config, tenant.id, &token, NEW_PASSWORD,
-        ).await.expect("unconsumed reset token remains usable");
+            &ctx,
+            &config,
+            tenant.id,
+            &token,
+            NEW_PASSWORD,
+        )
+        .await
+        .expect("unconsumed reset token remains usable");
     }
 
     #[tokio::test]

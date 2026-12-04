@@ -853,7 +853,10 @@ mod tests {
         options.entity = Some("article".to_owned());
         options.fba_resource = Some("Posts".to_owned());
         let files = render_backend(&options, "Example", Some("m20261126_000001"));
-        let manifest = files.iter().find(|(path, _)| path.ends_with("rustok-module.toml")).unwrap();
+        let manifest = files
+            .iter()
+            .find(|(path, _)| path.ends_with("rustok-module.toml"))
+            .unwrap();
         let manifest: toml::Table = toml::from_str(&manifest.1).unwrap();
         let provides = manifest["provides"].as_table().unwrap();
         assert_eq!(provides.len(), 1);
@@ -862,7 +865,10 @@ mod tests {
         assert!(!graphql.contains_key("mutation"));
         let settings = manifest["settings"].as_table().unwrap();
         assert_eq!(settings.len(), 1);
-        assert_eq!(settings["public_discovery_enabled"]["default"].as_bool(), Some(false));
+        assert_eq!(
+            settings["public_discovery_enabled"]["default"].as_bool(),
+            Some(false)
+        );
         let source = |relative: &str| {
             files
                 .iter()
@@ -878,20 +884,33 @@ mod tests {
             "ExampleModule",
             "m20261126_000001",
         );
-        assert!(persistence.iter().any(|(path, source)| path.ends_with("src/dto/mod.rs")
-            && source.contains("pub use list::{ListArticleRecords, ArticlePage")));
+        assert!(
+            persistence
+                .iter()
+                .any(|(path, source)| path.ends_with("src/dto/mod.rs")
+                    && source.contains("pub use list::{ListArticleRecords, ArticlePage"))
+        );
         assert!(persistence.iter().any(|(path, source)| {
             path.ends_with("src/services/record/list.rs")
                 && source.contains("table_search::TableSearch")
         }));
 
         let files = super::super::fba::render(&options, "Example");
-        assert!(files.iter().any(|(path, source)| path.ends_with("src/graphql/mod.rs")
-            && source.contains("storefrontExampleRecords") && syn::parse_file(source).is_ok()));
+        assert!(
+            files
+                .iter()
+                .any(|(path, source)| path.ends_with("src/graphql/mod.rs")
+                    && source.contains("storefrontExampleRecords")
+                    && syn::parse_file(source).is_ok())
+        );
         options.local_records = true;
         assert!(!options.has_graphql());
-        assert!(super::super::fba::render(&options, "Example")
-            .iter().all(|(path, _)| !path.starts_with("src/graphql") && !path.starts_with("contracts/graphql")));
+        assert!(
+            super::super::fba::render(&options, "Example")
+                .iter()
+                .all(|(path, _)| !path.starts_with("src/graphql")
+                    && !path.starts_with("contracts/graphql"))
+        );
     }
 
     fn options() -> ScaffoldOptions {

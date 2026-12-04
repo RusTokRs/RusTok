@@ -11,9 +11,7 @@ fn is_digital_product_type(product_type: Option<&str>) -> bool {
 
 /// Digital delivery has no owning module yet, so the owner must not admit new digital catalog
 /// records through a transport that can bypass the admin UI.
-pub(crate) fn validate_product_type_for_creation(
-    product_type: Option<&str>,
-) -> CommerceResult<()> {
+pub(crate) fn validate_product_type_for_creation(product_type: Option<&str>) -> CommerceResult<()> {
     if is_digital_product_type(product_type) {
         return Err(CommerceError::Validation(
             "Digital products cannot be created until digital fulfillment is supported".to_owned(),

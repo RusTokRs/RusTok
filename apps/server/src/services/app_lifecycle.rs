@@ -344,7 +344,9 @@ enum RuntimeShutdownState {
 /// Monotonic process-local evidence: a subsequent drain cannot prove that
 /// work discarded by an earlier timeout or cancellation completed normally.
 #[derive(Clone, Default)]
-pub(crate) struct RuntimeShutdownFailures(std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>);
+pub(crate) struct RuntimeShutdownFailures(
+    std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>,
+);
 
 impl RuntimeShutdownFailures {
     pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
@@ -1380,7 +1382,9 @@ async fn drain_runtime_workers(
     };
 
     let relay_drain = async {
-        if let Some(worker) = take_direct_worker_for_shutdown::<OutboxRelayWorkerHandle>(runtime_ctx) {
+        if let Some(worker) =
+            take_direct_worker_for_shutdown::<OutboxRelayWorkerHandle>(runtime_ctx)
+        {
             if !await_runtime_worker_shutdown("Outbox relay worker", Some(worker.into_task())).await
             {
                 failures.record("Outbox relay worker");
@@ -3112,9 +3116,10 @@ mod tests {
                         | "event_forwarder"
                 );
                 let required = match worker.name {
-                    "field_definition_cache_generation" => {
-                        !matches!(mode, RuntimeHostMode::RegistryOnly | RuntimeHostMode::Worker)
-                    },
+                    "field_definition_cache_generation" => !matches!(
+                        mode,
+                        RuntimeHostMode::RegistryOnly | RuntimeHostMode::Worker
+                    ),
                     "seo_redirect_cache_reconciliation" => !matches!(
                         mode,
                         RuntimeHostMode::RegistryOnly | RuntimeHostMode::Worker
@@ -4089,9 +4094,7 @@ mod tests {
             .shared_get::<Arc<super::InstallerJobTaskRegistry>>()
             .expect("installer registry");
         let first_ctx = ctx.clone();
-        let first = tokio::spawn(async move {
-            super::shutdown_runtime_workers(&first_ctx).await
-        });
+        let first = tokio::spawn(async move { super::shutdown_runtime_workers(&first_ctx).await });
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if registry.state.lock().expect("registry mutex").closed {
@@ -4129,10 +4132,13 @@ mod tests {
         })
         .await
         .expect("owned drain continues to dispatcher without a waiter");
-        tokio::time::timeout(Duration::from_secs(3), super::shutdown_runtime_workers(&ctx))
-            .await
-            .expect("later waiter joins owned drain")
-            .expect("waiter cancellation is not a worker failure");
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            super::shutdown_runtime_workers(&ctx),
+        )
+        .await
+        .expect("later waiter joins owned drain")
+        .expect("waiter cancellation is not a worker failure");
     }
 
     #[tokio::test]
@@ -4290,7 +4296,10 @@ mod installer_job_task_registry_tests {
             dropped.load(Ordering::SeqCst),
             "aborting the timed-out JoinSet must drop the in-flight task"
         );
-        assert!(!registry.spawn(&stop, async {}), "drained registry stays closed");
+        assert!(
+            !registry.spawn(&stop, async {}),
+            "drained registry stays closed"
+        );
     }
 }
 

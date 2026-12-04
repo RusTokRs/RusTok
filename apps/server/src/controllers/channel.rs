@@ -78,15 +78,15 @@ async fn bootstrap(
     )
     .await
     .map_err(Error::from)?
-        .into_iter()
-        .map(|app| AvailableChannelOauthAppItem {
-            id: app.id,
-            name: app.name.clone(),
-            slug: app.slug.clone(),
-            app_type: app.app_type.clone(),
-            is_active: app.is_active(),
-        })
-        .collect::<Vec<_>>();
+    .into_iter()
+    .map(|app| AvailableChannelOauthAppItem {
+        id: app.id,
+        name: app.name.clone(),
+        slug: app.slug.clone(),
+        app_type: app.app_type.clone(),
+        is_active: app.is_active(),
+    })
+    .collect::<Vec<_>>();
     oauth_apps.sort_by(|left, right| left.slug.cmp(&right.slug));
 
     Ok(json_response(ChannelBootstrapResponse::<

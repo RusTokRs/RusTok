@@ -153,8 +153,12 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
         || options.maximum_fraction_digits.is_some()
         || options.minimum_significant_digits.is_some()
         || options.maximum_significant_digits.is_some()
-        || options.minimum_fraction_digits.is_some_and(|n| n > MAX_FLUENT_FRACTION_DIGITS)
-        || options.minimum_integer_digits.is_some_and(|n| !(1..=MAX_FLUENT_INTEGER_DIGITS).contains(&n))
+        || options
+            .minimum_fraction_digits
+            .is_some_and(|n| n > MAX_FLUENT_FRACTION_DIGITS)
+        || options
+            .minimum_integer_digits
+            .is_some_and(|n| !(1..=MAX_FLUENT_INTEGER_DIGITS).contains(&n))
     {
         return false;
     }
@@ -163,14 +167,12 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
     // integer stored in f64. Accept only values whose display and numeric
     // selector denote that same integer. Fractional floats retain the
     // existing shortest-decimal representation contract.
-    if number.value.abs() >= 9_007_199_254_740_992.0
-        && rendered != format!("{:.0}", number.value)
-    {
+    if number.value.abs() >= 9_007_199_254_740_992.0 && rendered != format!("{:.0}", number.value) {
         return false;
     }
-    rendered.split_once('.').is_none_or(|(_, fraction)| {
-        fraction.len() <= MAX_FLUENT_FRACTION_DIGITS
-    })
+    rendered
+        .split_once('.')
+        .is_none_or(|(_, fraction)| fraction.len() <= MAX_FLUENT_FRACTION_DIGITS)
 }
 
 pub(crate) fn checked_number<'a>(
@@ -214,8 +216,8 @@ pub(crate) fn round_half_expand(decimal: &mut Decimal, position: i16) {
 // one option Fluent actually uses when constructing plural operands.
 fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<FluentNumber> {
     let opts = &mut number.options;
-    let significant = opts.minimum_significant_digits.is_some()
-        || opts.maximum_significant_digits.is_some();
+    let significant =
+        opts.minimum_significant_digits.is_some() || opts.maximum_significant_digits.is_some();
     if !significant && opts.maximum_fraction_digits.is_none() {
         return is_safe_fluent_number(&number).then_some(number);
     }
@@ -224,8 +226,10 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     let minimum_fraction = if significant {
         let minimum = i16::try_from(opts.minimum_significant_digits.unwrap_or(1)).ok()?;
         let maximum = i16::try_from(
-            opts.maximum_significant_digits.unwrap_or(MAX_FLUENT_SIGNIFICANT_DIGITS),
-        ).ok()?;
+            opts.maximum_significant_digits
+                .unwrap_or(MAX_FLUENT_SIGNIFICANT_DIGITS),
+        )
+        .ok()?;
         let position = decimal.nonzero_magnitude_start() - maximum + 1;
         round_half_expand(&mut decimal, position);
         decimal.trim_end();
@@ -248,7 +252,8 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
         minimum
     };
 
-    let visible_fraction = usize::try_from(-(*decimal.magnitude_range().start()).min(0)).ok()?
+    let visible_fraction = usize::try_from(-(*decimal.magnitude_range().start()).min(0))
+        .ok()?
         .max(minimum_fraction);
     if visible_fraction > MAX_FLUENT_FRACTION_DIGITS {
         return None;
@@ -304,19 +309,27 @@ fn valid_number_options(named: &FluentArgs) -> bool {
                 if bounded_integer(value, 1, MAX_FLUENT_INTEGER_DIGITS).is_some() => {}
             ("minimumFractionDigits", value) => {
                 min_fraction = bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS);
-                if min_fraction.is_none() { return false; }
+                if min_fraction.is_none() {
+                    return false;
+                }
             }
             ("maximumFractionDigits", value) => {
                 max_fraction = bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS);
-                if max_fraction.is_none() { return false; }
+                if max_fraction.is_none() {
+                    return false;
+                }
             }
             ("minimumSignificantDigits", value) => {
                 min_significant = bounded_integer(value, 1, MAX_FLUENT_SIGNIFICANT_DIGITS);
-                if min_significant.is_none() { return false; }
+                if min_significant.is_none() {
+                    return false;
+                }
             }
             ("maximumSignificantDigits", value) => {
                 max_significant = bounded_integer(value, 1, MAX_FLUENT_SIGNIFICANT_DIGITS);
-                if max_significant.is_none() { return false; }
+                if max_significant.is_none() {
+                    return false;
+                }
             }
             _ => return false,
         }
@@ -326,8 +339,12 @@ fn valid_number_options(named: &FluentArgs) -> bool {
     {
         return false;
     }
-    min_fraction.zip(max_fraction).is_none_or(|(min, max)| min <= max)
-        && min_significant.zip(max_significant).is_none_or(|(min, max)| min <= max)
+    min_fraction
+        .zip(max_fraction)
+        .is_none_or(|(min, max)| min <= max)
+        && min_significant
+            .zip(max_significant)
+            .is_none_or(|(min, max)| min <= max)
 }
 
 // Fluent's memoizer is already scoped to the source catalog locale. There
@@ -341,7 +358,10 @@ impl Memoizable for UiDecimalFormatter {
     }
 }
 
-pub(crate) fn format_fluent_value(value: &FluentValue<'_>, memoizer: &IntlLangMemoizer) -> Option<String> {
+pub(crate) fn format_fluent_value(
+    value: &FluentValue<'_>,
+    memoizer: &IntlLangMemoizer,
+) -> Option<String> {
     let FluentValue::Number(number) = value else {
         return None;
     };
@@ -357,7 +377,9 @@ pub(crate) fn format_fluent_value(value: &FluentValue<'_>, memoizer: &IntlLangMe
             decimal.pad_start(i16::try_from(minimum).ok()?);
         }
         if let Some(minimum) = number.options.minimum_fraction_digits {
-            let existing = raw.split_once('.').map_or(0, |(_, fraction)| fraction.len());
+            let existing = raw
+                .split_once('.')
+                .map_or(0, |(_, fraction)| fraction.len());
             decimal.pad_end(-i16::try_from(minimum.max(existing)).ok()?);
         }
         memoizer
@@ -409,7 +431,9 @@ pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
     let mut named = FluentArgs::new();
     for argument in &arguments.named {
         let value = match &argument.value {
-            ast::InlineExpression::StringLiteral { value } => unescape_unicode_to_string(value).into(),
+            ast::InlineExpression::StringLiteral { value } => {
+                unescape_unicode_to_string(value).into()
+            }
             ast::InlineExpression::NumberLiteral { value } => FluentValue::try_number(value),
             _ => return false,
         };

@@ -428,4 +428,3 @@ fn grid_column_copy_and_unicode_filtering_have_no_language_branch() {
     assert_eq!(columns[0].title, "fr:blog.grid.title");
     assert!(sort_field_change("INVALID", BlogPostSortOrder::Desc).is_none());
 }
-

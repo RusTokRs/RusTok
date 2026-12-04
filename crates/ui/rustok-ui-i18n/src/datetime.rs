@@ -230,7 +230,8 @@ impl UiDateTimeFormatter {
             date.year(),
             u8::try_from(date.month()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
             u8::try_from(date.day()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
-        ).map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        )
+        .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
         match &self.formatter {
             Formatter::Date(formatter) => return Ok(formatter.format(&date).to_string()),
             Formatter::FullDate(formatter) => return Ok(formatter.format(&date).to_string()),
@@ -242,13 +243,18 @@ impl UiDateTimeFormatter {
             u8::try_from(datetime.minute()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
             u8::try_from(datetime.second()).map_err(|_| DateTimeFormatError::InvalidDateTime)?,
             datetime.nanosecond(),
-        ).map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        )
+        .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
         let result = match &self.formatter {
             Formatter::Date(formatter) => formatter.format(&date).to_string(),
             Formatter::FullDate(formatter) => formatter.format(&date).to_string(),
             Formatter::Time(formatter) => formatter.format(&time).to_string(),
-            Formatter::DateTime(formatter) => formatter.format(&DateTime { date, time }).to_string(),
-            Formatter::FullDateTime(formatter) => formatter.format(&DateTime { date, time }).to_string(),
+            Formatter::DateTime(formatter) => {
+                formatter.format(&DateTime { date, time }).to_string()
+            }
+            Formatter::FullDateTime(formatter) => {
+                formatter.format(&DateTime { date, time }).to_string()
+            }
         };
         Ok(result)
     }
@@ -260,7 +266,9 @@ fn parse_iso(value: &str) -> Result<(NaiveDate, Option<NaiveDateTime>), DateTime
         return Err(DateTimeFormatError::InvalidDateTime);
     }
     let value = match value.len() {
-        20 => value.strip_suffix('Z').ok_or(DateTimeFormatError::InvalidDateTime)?,
+        20 => value
+            .strip_suffix('Z')
+            .ok_or(DateTimeFormatError::InvalidDateTime)?,
         _ => value,
     };
     if !value.bytes().enumerate().all(|(index, byte)| match index {
@@ -293,7 +301,9 @@ fn parse_time_zone(value: &str) -> Result<Tz, DateTimeFormatError> {
     if value.is_empty() || value.len() > MAX_TIME_ZONE_LEN || !value.is_ascii() {
         return Err(DateTimeFormatError::InvalidTimeZone);
     }
-    value.parse::<Tz>().map_err(|_| DateTimeFormatError::InvalidTimeZone)
+    value
+        .parse::<Tz>()
+        .map_err(|_| DateTimeFormatError::InvalidTimeZone)
 }
 
 fn valid_year(datetime: NaiveDateTime) -> Result<NaiveDateTime, DateTimeFormatError> {
@@ -334,21 +344,28 @@ fn resolve_zoned_datetime(value: &str, zone: Tz) -> Result<NaiveDateTime, DateTi
     if !(19..=35).contains(&value.len()) || !value.is_ascii() {
         return Err(DateTimeFormatError::InvalidDateTime);
     }
-    let base = value.get(..19).ok_or(DateTimeFormatError::InvalidDateTime)?;
+    let base = value
+        .get(..19)
+        .ok_or(DateTimeFormatError::InvalidDateTime)?;
     let (_, local) = parse_iso(base)?;
     let mut local = valid_year(local.ok_or(DateTimeFormatError::MissingTime)?)?;
-    let mut suffix = value.get(19..).ok_or(DateTimeFormatError::InvalidDateTime)?;
+    let mut suffix = value
+        .get(19..)
+        .ok_or(DateTimeFormatError::InvalidDateTime)?;
     if let Some(fraction) = suffix.strip_prefix('.') {
         let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
         if !(1..=9).contains(&digits) {
             return Err(DateTimeFormatError::InvalidDateTime);
         }
         let (fraction, rest) = fraction.split_at(digits);
-        let coefficient = fraction.parse::<u32>()
+        let coefficient = fraction
+            .parse::<u32>()
             .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
         let power = u32::try_from(9 - digits).map_err(|_| DateTimeFormatError::InvalidDateTime)?;
         let nanos = coefficient * 10_u32.pow(power);
-        local = local.with_nanosecond(nanos).ok_or(DateTimeFormatError::InvalidDateTime)?;
+        local = local
+            .with_nanosecond(nanos)
+            .ok_or(DateTimeFormatError::InvalidDateTime)?;
         suffix = rest;
     }
     if suffix.is_empty() {
@@ -388,20 +405,26 @@ fn parse_styles(named: &FluentArgs) -> Option<DateTimeOptions> {
     let mut time = None;
     let mut zone = None;
     for (key, value) in named.iter() {
-        let FluentValue::String(value) = value else { return None };
+        let FluentValue::String(value) = value else {
+            return None;
+        };
         match key {
-            "dateStyle" => date = Some(match value.as_ref() {
-                "short" => UiDateStyle::Short,
-                "medium" => UiDateStyle::Medium,
-                "long" => UiDateStyle::Long,
-                "full" => UiDateStyle::Full,
-                _ => return None,
-            }),
-            "timeStyle" => time = Some(match value.as_ref() {
-                "short" => UiTimeStyle::Short,
-                "medium" => UiTimeStyle::Medium,
-                _ => return None,
-            }),
+            "dateStyle" => {
+                date = Some(match value.as_ref() {
+                    "short" => UiDateStyle::Short,
+                    "medium" => UiDateStyle::Medium,
+                    "long" => UiDateStyle::Long,
+                    "full" => UiDateStyle::Full,
+                    _ => return None,
+                })
+            }
+            "timeStyle" => {
+                time = Some(match value.as_ref() {
+                    "short" => UiTimeStyle::Short,
+                    "medium" => UiTimeStyle::Medium,
+                    _ => return None,
+                })
+            }
             "timeZone" => zone = Some(parse_time_zone(value).ok()?),
             _ => return None,
         }
@@ -450,9 +473,12 @@ impl DateTimeCache {
         let result = (|| {
             let [value] = positional else { return None };
             let DateTimeOptions { date, time, zone } = parse_styles(named)?;
-            let formatter = self.formatters.get(style_index(date, time))?
+            let formatter = self
+                .formatters
+                .get(style_index(date, time))?
                 .get_or_init(|| UiDateTimeFormatter::new(&self.locale, date, time))
-                .as_ref().ok()?;
+                .as_ref()
+                .ok()?;
             match value {
                 FluentValue::String(value) => match zone {
                     Some(zone) => formatter.format_in_zone(value, zone).ok(),
@@ -460,7 +486,9 @@ impl DateTimeCache {
                 },
                 FluentValue::Number(number) => {
                     let millis = unix_millis_from_number(number.value)?;
-                    formatter.format_unix_in_zone(millis, zone.unwrap_or(chrono_tz::UTC)).ok()
+                    formatter
+                        .format_unix_in_zone(millis, zone.unwrap_or(chrono_tz::UTC))
+                        .ok()
                 }
                 _ => None,
             }
@@ -503,18 +531,20 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
             let value = unescape_unicode_to_string(value);
             match options.zone {
                 Some(zone) => resolve_zoned_datetime(&value, zone).is_ok(),
-                None => parse_iso(&value)
-                    .is_ok_and(|(date, time)| (1..=9999).contains(&date.year())
-                        && (options.time.is_none() || time.is_some())),
+                None => parse_iso(&value).is_ok_and(|(date, time)| {
+                    (1..=9999).contains(&date.year()) && (options.time.is_none() || time.is_some())
+                }),
             }
         }
         Some(ast::InlineExpression::NumberLiteral { value }) => {
             valid_number_literal(value)
-                && value.parse::<f64>().ok()
+                && value
+                    .parse::<f64>()
+                    .ok()
                     .and_then(unix_millis_from_number)
-                    .is_some_and(|millis| resolve_zoned_millis(
-                        millis, options.zone.unwrap_or(chrono_tz::UTC),
-                    ).is_ok())
+                    .is_some_and(|millis| {
+                        resolve_zoned_millis(millis, options.zone.unwrap_or(chrono_tz::UTC)).is_ok()
+                    })
         }
         _ => true,
     }

@@ -37,7 +37,9 @@ use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::server_runtime_context::{
     ServerRuntimeContext, ServerRuntimeStartReservation,
 };
-use crate::services::stop_handle::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
+use crate::services::stop_handle::{
+    may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
+};
 
 pub const COMMENTS_PROVIDER_MODE_ENV: &str = "RUSTOK_COMMENTS_PROVIDER_MODE";
 pub const COMMENTS_TCP_ENDPOINT_ENV: &str = "RUSTOK_COMMENTS_TCP_ENDPOINT";
@@ -708,8 +710,7 @@ async fn run_comments_tcp_listener(
         "Comments TCP listener stopped accepting connections"
     );
 
-    if !drain_comments_tcp_connections(&mut connections, config.shutdown_grace, instance_id).await
-    {
+    if !drain_comments_tcp_connections(&mut connections, config.shutdown_grace, instance_id).await {
         shutdown_failures.record("Comments TCP connection drain");
     }
 }
@@ -1030,13 +1031,14 @@ mod tests {
     async fn comments_tcp_drain_distinguishes_completion_from_forced_abort() {
         let mut connections = JoinSet::new();
         connections.spawn(async {});
-        assert!(
-            drain_comments_tcp_connections(&mut connections, Duration::from_secs(1), 0).await
-        );
+        assert!(drain_comments_tcp_connections(&mut connections, Duration::from_secs(1), 0).await);
 
         connections.spawn(std::future::pending::<()>());
         assert!(!drain_comments_tcp_connections(&mut connections, Duration::ZERO, 0).await);
-        assert!(connections.is_empty(), "cancelled connection must be reaped");
+        assert!(
+            connections.is_empty(),
+            "cancelled connection must be reaped"
+        );
     }
 
     #[tokio::test]

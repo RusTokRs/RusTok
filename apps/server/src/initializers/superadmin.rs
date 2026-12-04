@@ -400,14 +400,11 @@ mod tests {
         .await
         .expect("bootstrap superadmin");
 
-        let user = users::Entity::find_by_email(
-            ctx.db(),
-            tenant.id,
-            "bootstrap-admin@example.test",
-        )
-        .await
-        .expect("read bootstrap superadmin")
-        .expect("bootstrap superadmin exists");
+        let user =
+            users::Entity::find_by_email(ctx.db(), tenant.id, "bootstrap-admin@example.test")
+                .await
+                .expect("read bootstrap superadmin")
+                .expect("bootstrap superadmin exists");
         assert!(
             user.is_email_verified(),
             "operator-provisioned SuperAdmin must start with a verified mailbox"

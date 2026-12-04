@@ -72,7 +72,10 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES)
+                    .await?;
                 Ok(())
             }
             // SQLite serializes writers; its native FK cascade remains atomic.
@@ -133,22 +136,15 @@ mod tests {
         .unwrap()
     }
 
-    async fn reject_busy(
-        db: &DatabaseConnection,
-        schema: &str,
-        lock: &str,
-        deletion: &str,
-    ) {
+    async fn reject_busy(db: &DatabaseConnection, schema: &str, lock: &str, deletion: &str) {
         let holder = tx(db, schema).await;
         holder.execute_unprepared(lock).await.unwrap();
         let writer = tx(db, schema).await;
-        let error = tokio::time::timeout(
-            Duration::from_secs(3),
-            writer.execute_unprepared(deletion),
-        )
-        .await
-        .expect("tenant cascade admission must not wait")
-        .expect_err("busy Auth descendant must reject tenant deletion");
+        let error =
+            tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(deletion))
+                .await
+                .expect("tenant cascade admission must not wait")
+                .expect_err("busy Auth descendant must reject tenant deletion");
         assert_eq!(
             rustok_core::resilience::retry::PostgresTransactionConflict::classify(
                 DatabaseBackend::Postgres,
@@ -295,8 +291,24 @@ mod tests {
         .await
         .expect("unrelated tenant rows must not block deletion")
         .unwrap();
-        assert_eq!(count(&writer, "users", "tenant_id = '10000000-0000-0000-0000-000000000001'").await, 0);
-        assert_eq!(count(&writer, "oauth_apps", "tenant_id = '10000000-0000-0000-0000-000000000001'").await, 0);
+        assert_eq!(
+            count(
+                &writer,
+                "users",
+                "tenant_id = '10000000-0000-0000-0000-000000000001'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &writer,
+                "oauth_apps",
+                "tenant_id = '10000000-0000-0000-0000-000000000001'"
+            )
+            .await,
+            0
+        );
         assert_eq!(count(&writer, "sessions", "TRUE").await, 1);
         assert_eq!(count(&writer, "session_refresh_history", "TRUE").await, 1);
         assert_eq!(count(&writer, "oauth_tokens", "TRUE").await, 1);

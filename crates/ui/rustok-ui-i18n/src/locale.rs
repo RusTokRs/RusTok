@@ -60,9 +60,16 @@ fn parse_unicode_locale(locale: &str) -> Option<IcuLocale> {
 // subtags are not base variants, even when they have the same spelling.
 fn parse_canonical_locale(normalized: &str) -> Option<IcuLocale> {
     let mut variants: Vec<&str> = Vec::new();
-    for subtag in normalized.split('-').skip(1).take_while(|subtag| subtag.len() != 1) {
+    for subtag in normalized
+        .split('-')
+        .skip(1)
+        .take_while(|subtag| subtag.len() != 1)
+    {
         if unic_langid::subtags::Variant::from_bytes(subtag.as_bytes()).is_ok() {
-            if variants.iter().any(|previous| previous.eq_ignore_ascii_case(subtag)) {
+            if variants
+                .iter()
+                .any(|previous| previous.eq_ignore_ascii_case(subtag))
+            {
                 return None;
             }
             variants.push(subtag);
@@ -105,12 +112,10 @@ pub(crate) fn parse_language_identifier(
     // type, but canonicalize the original input through the same ICU path
     // as requests. Do not fall back to an identity ICU rejected.
     normalized.parse::<LanguageIdentifier>().map_err(invalid)?;
-    let canonical = parse_canonical_locale(&normalized).ok_or_else(|| {
-        invalid(unic_langid::parser::ParserError::InvalidSubtag.into())
-    })?;
-    let langid = icu_to_fluent_langid(&canonical).ok_or_else(|| {
-        invalid(unic_langid::parser::ParserError::InvalidSubtag.into())
-    })?;
+    let canonical = parse_canonical_locale(&normalized)
+        .ok_or_else(|| invalid(unic_langid::parser::ParserError::InvalidSubtag.into()))?;
+    let langid = icu_to_fluent_langid(&canonical)
+        .ok_or_else(|| invalid(unic_langid::parser::ParserError::InvalidSubtag.into()))?;
     let length = langid.to_string().len();
     if length > MAX_LOCALE_TAG_LEN {
         return Err(BundleBuildError::LocaleTooLong {
@@ -252,11 +257,7 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
         langid.script = None;
         removed_unknown_marker = true;
     }
-    if langid
-        .region
-        .as_ref()
-        .is_some_and(|region| *region == "ZZ")
-    {
+    if langid.region.as_ref().is_some_and(|region| *region == "ZZ") {
         langid.region = None;
         removed_unknown_marker = true;
     }
@@ -356,9 +357,10 @@ fn push_cldr_regional_parents(candidates: &mut Vec<String>, langid: &LanguageIde
         let parent_likely_script = likely_regional_script(&parent);
         if parent.language != locale.language
             || visited.contains(&region)
-            || locale.script.or(likely_script).is_some_and(|script| {
-                parent.script.or(parent_likely_script) != Some(script)
-            })
+            || locale
+                .script
+                .or(likely_script)
+                .is_some_and(|script| parent.script.or(parent_likely_script) != Some(script))
         {
             break;
         }

@@ -99,9 +99,10 @@ impl AuthLifecycleService {
         // timestamp and unchanged recovery authority after the event write.
         let mut expected = current;
         if updated {
-            expected.email_verified_at = Some(
-                super::auth_lifecycle::recovery_persisted_timestamp(&tx, verified_at)?,
-            );
+            expected.email_verified_at = Some(super::auth_lifecycle::recovery_persisted_timestamp(
+                &tx,
+                verified_at,
+            )?);
         } else if expected.email_verified_at.is_none() {
             return Err(AuthLifecycleError::InvalidVerificationToken);
         }
@@ -247,9 +248,13 @@ mod tests {
     async fn verification_rolls_back_if_database_discards_verified_state() {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let tenant = tenants::ActiveModel::new("Tenant", "verification-settlement")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "verification@example.com", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         let config = crate::auth::test_auth_config("verification-settlement-secret".to_string());
         let token = crate::auth::encode_email_verification_token(&config, &user, 900).unwrap();
@@ -261,19 +266,22 @@ mod tests {
         assert!(matches!(
             AuthLifecycleService::confirm_email_verification_runtime(
                 &ctx, &config, tenant.id, &token,
-            ).await,
+            )
+            .await,
             Err(AuthLifecycleError::Internal(_))
         ));
         let stored = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
         assert!(stored.email_verified_at.is_none());
         assert_eq!(stored.recovery_revision, user.recovery_revision);
-        db.execute_unprepared("DROP TRIGGER verification_settlement_fault").await.unwrap();
-        AuthLifecycleService::confirm_email_verification_runtime(
-            &ctx, &config, tenant.id, &token,
-        ).await.expect("verify after rollback");
-        AuthLifecycleService::confirm_email_verification_runtime(
-            &ctx, &config, tenant.id, &token,
-        ).await.expect("idempotent confirmation");
+        db.execute_unprepared("DROP TRIGGER verification_settlement_fault")
+            .await
+            .unwrap();
+        AuthLifecycleService::confirm_email_verification_runtime(&ctx, &config, tenant.id, &token)
+            .await
+            .expect("verify after rollback");
+        AuthLifecycleService::confirm_email_verification_runtime(&ctx, &config, tenant.id, &token)
+            .await
+            .expect("idempotent confirmation");
     }
 
     #[tokio::test]

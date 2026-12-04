@@ -97,20 +97,28 @@ impl MigrationTrait for Migration {
         let db = manager.get_connection();
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE roles IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared("LOCK TABLE roles IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+                    .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("UPDATE roles SET grant_revision = grant_revision WHERE 0").await?;
+                db.execute_unprepared("UPDATE roles SET grant_revision = grant_revision WHERE 0")
+                    .await?;
                 db.execute_unprepared(SQLITE).await?;
             }
-            _ => return Err(DbErr::Migration("unsupported RBAC role identity revision backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported RBAC role identity revision backend".into(),
+                ));
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("exact RBAC role identity revision coupling cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "exact RBAC role identity revision coupling cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -124,7 +132,11 @@ mod tests {
     const OTHER: &str = "00000000-0000-0000-0000-000000000003";
 
     async fn setup(tx: &DatabaseTransaction) {
-        let ty = if tx.get_database_backend() == DatabaseBackend::Postgres { "UUID" } else { "TEXT" };
+        let ty = if tx.get_database_backend() == DatabaseBackend::Postgres {
+            "UUID"
+        } else {
+            "TEXT"
+        };
         tx.execute_unprepared(&format!(
             "CREATE TABLE users (id {ty} PRIMARY KEY, tenant_id {ty} NOT NULL);
              CREATE TABLE roles (id {ty} PRIMARY KEY, tenant_id {ty} NOT NULL, slug TEXT NOT NULL, is_system BOOLEAN NOT NULL, name TEXT NOT NULL);
@@ -136,28 +148,48 @@ mod tests {
              INSERT INTO roles VALUES ('{ROLE}','{TENANT}','editor',FALSE,'Editor');"
         )).await.unwrap();
         let manager = SchemaManager::new(tx);
-        crate::m20261127_000001_create_rbac_membership_revision::Migration.up(&manager).await.unwrap();
-        crate::m20261127_000003_create_rbac_role_grant_revision::Migration.up(&manager).await.unwrap();
-        crate::m20261127_000207_couple_static_relation_generation::Migration.up(&manager).await.unwrap();
-        crate::m20261201_000241_verify_static_relation_revision_successors::Migration.up(&manager).await.unwrap();
+        crate::m20261127_000001_create_rbac_membership_revision::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261127_000003_create_rbac_role_grant_revision::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261127_000207_couple_static_relation_generation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261201_000241_verify_static_relation_revision_successors::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
     }
 
     async fn state(db: &impl ConnectionTrait) -> (String, i64, u64) {
-        let row = db.query_one_raw(Statement::from_string(
-            db.get_database_backend(),
-            format!("SELECT slug, grant_revision FROM roles WHERE id = '{ROLE}'"),
-        )).await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                format!("SELECT slug, grant_revision FROM roles WHERE id = '{ROLE}'"),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         (
             row.try_get("", "slug").unwrap(),
             row.try_get("", "grant_revision").unwrap(),
-            crate::read_permission_invalidation_generation(db).await.unwrap(),
+            crate::read_permission_invalidation_generation(db)
+                .await
+                .unwrap(),
         )
     }
 
     async fn normal_changes(db: &impl ConnectionTrait) {
         // Metadata and exact identity replay are not authority changes.
-        db.execute_unprepared("UPDATE roles SET name = 'Edited', slug = slug").await.unwrap();
+        db.execute_unprepared("UPDATE roles SET name = 'Edited', slug = slug")
+            .await
+            .unwrap();
         assert_eq!(state(db).await.1, 0);
         // All three identity fields participate, including ABA.
         db.execute_unprepared(&format!(
@@ -165,7 +197,9 @@ mod tests {
              UPDATE roles SET slug = 'editor';
              UPDATE roles SET is_system = TRUE;
              UPDATE roles SET tenant_id = '{OTHER}';"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         assert_eq!(state(db).await.1, 4);
     }
 
@@ -181,32 +215,56 @@ mod tests {
             "CREATE TRIGGER break_revision AFTER UPDATE OF grant_revision ON roles WHEN NEW.grant_revision = OLD.grant_revision + 1 BEGIN UPDATE roles SET grant_revision = NEW.grant_revision + 2 WHERE id = NEW.id; END",
         ] {
             db.execute_unprepared(trigger).await.unwrap();
-            assert!(db.execute_unprepared("UPDATE roles SET slug = 'author'").await.is_err());
+            assert!(
+                db.execute_unprepared("UPDATE roles SET slug = 'author'")
+                    .await
+                    .is_err()
+            );
             assert_eq!(state(&db).await, initial);
-            db.execute_unprepared("DROP TRIGGER break_revision").await.unwrap();
+            db.execute_unprepared("DROP TRIGGER break_revision")
+                .await
+                .unwrap();
         }
-        assert!(db.execute_unprepared("UPDATE roles SET slug = 'author', grant_revision = 10").await.is_err());
+        assert!(
+            db.execute_unprepared("UPDATE roles SET slug = 'author', grant_revision = 10")
+                .await
+                .is_err()
+        );
         assert_eq!(state(&db).await, initial);
         normal_changes(&db).await;
         assert_eq!(state(&db).await.2, initial.2 + 4);
-        db.execute_unprepared("UPDATE roles SET grant_revision = 9223372036854775807").await.unwrap();
+        db.execute_unprepared("UPDATE roles SET grant_revision = 9223372036854775807")
+            .await
+            .unwrap();
         let exhausted = state(&db).await;
-        assert!(db.execute_unprepared("UPDATE roles SET slug = 'author'").await.is_err());
+        assert!(
+            db.execute_unprepared("UPDATE roles SET slug = 'author'")
+                .await
+                .is_err()
+        );
         assert_eq!(state(&db).await, exhausted);
     }
 
     async fn pg_tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'")).await.unwrap();
+        tx.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"
+        ))
+        .await
+        .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_role_identity_rejects_rewritten_revision() {
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         let schema = format!("rbac_role_identity_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let tx = pg_tx(&db, &schema).await;
         setup(&tx).await;
         tx.commit().await.unwrap();
@@ -231,22 +289,34 @@ mod tests {
         }
 
         let tx = pg_tx(&db, &schema).await;
-        assert!(tx.execute_unprepared("UPDATE roles SET slug = 'author', grant_revision = 10").await.is_err());
+        assert!(
+            tx.execute_unprepared("UPDATE roles SET slug = 'author', grant_revision = 10")
+                .await
+                .is_err()
+        );
         tx.rollback().await.unwrap();
         let tx = pg_tx(&db, &schema).await;
         normal_changes(&tx).await;
         tx.commit().await.unwrap();
         let tx = pg_tx(&db, &schema).await;
         assert_eq!(state(&tx).await.2, initial.2 + 4);
-        tx.execute_unprepared("UPDATE roles SET grant_revision = 9223372036854775807").await.unwrap();
+        tx.execute_unprepared("UPDATE roles SET grant_revision = 9223372036854775807")
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let tx = pg_tx(&db, &schema).await;
         let exhausted = state(&tx).await;
-        assert!(tx.execute_unprepared("UPDATE roles SET slug = 'author'").await.is_err());
+        assert!(
+            tx.execute_unprepared("UPDATE roles SET slug = 'author'")
+                .await
+                .is_err()
+        );
         tx.rollback().await.unwrap();
         let tx = pg_tx(&db, &schema).await;
         assert_eq!(state(&tx).await, exhausted);
         tx.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

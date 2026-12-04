@@ -5494,5 +5494,4 @@ mod tests {
         assert!(validate_checkpoint_delivery_route(" external-fanout ").is_err());
         assert!(validate_checkpoint_delivery_route("external-fanout").is_ok());
     }
-
 }

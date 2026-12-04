@@ -881,9 +881,8 @@ mod tests {
         let persisted_settings_raw: String = persisted_row
             .try_get("", "settings")
             .expect("read settings column");
-        let persisted_settings =
-            serde_json::from_str::<SeoModuleSettings>(&persisted_settings_raw)
-                .expect("deserialize persisted settings");
+        let persisted_settings = serde_json::from_str::<SeoModuleSettings>(&persisted_settings_raw)
+            .expect("deserialize persisted settings");
 
         assert_eq!(persisted_settings.default_robots, vec!["index", "follow"]);
         assert!(!persisted_settings.sitemap_enabled);

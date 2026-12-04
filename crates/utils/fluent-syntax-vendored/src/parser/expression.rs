@@ -186,7 +186,9 @@ where
 
             if positional.len() + named.len() >= MAX_CALL_ARGUMENTS {
                 return error!(
-                    ErrorKind::TooManyCallArguments { max_count: MAX_CALL_ARGUMENTS },
+                    ErrorKind::TooManyCallArguments {
+                        max_count: MAX_CALL_ARGUMENTS
+                    },
                     self.ptr
                 );
             }

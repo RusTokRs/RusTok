@@ -126,7 +126,10 @@ impl AuthUserBootstrapDbWriter {
 
         // Idempotency is about the identity, not the unused replacement
         // password/name supplied by a repeated installer invocation.
-        if Self::find_user_on(db, request.tenant_id, &email).await?.is_some() {
+        if Self::find_user_on(db, request.tenant_id, &email)
+            .await?
+            .is_some()
+        {
             if !crate::lock_active_auth_tenant(db, request.tenant_id)
                 .await
                 .map_err(internal_bootstrap_error)?
@@ -231,16 +234,18 @@ impl AuthUserBootstrapDbWriter {
             .map_err(internal_bootstrap_error)?;
 
         match result.rows_affected() {
-            1 => verify_inserted_user_on(
-                db,
-                request.tenant_id,
-                user_id,
-                &email,
-                &password_hash,
-                &name,
-                request.email_verified,
-            )
-            .await,
+            1 => {
+                verify_inserted_user_on(
+                    db,
+                    request.tenant_id,
+                    user_id,
+                    &email,
+                    &password_hash,
+                    &name,
+                    request.email_verified,
+                )
+                .await
+            }
             0 => Self::find_user_on(db, request.tenant_id, &email)
                 .await?
                 .ok_or_else(|| {
@@ -377,11 +382,17 @@ async fn verify_inserted_user_on(
 ) -> Result<AuthUserBootstrapRecord, AuthLifecycleMutationError> {
     let backend = db.get_database_backend();
     let sql = match backend {
-        DbBackend::Sqlite => "SELECT id, tenant_id, email, password_hash, name, status, recovery_revision, CAST(failed_login_count AS BIGINT) AS failed_login_count, (email_verified_at IS NOT NULL) AS email_verified, (password_changed_at IS NOT NULL) AS password_changed, (locked_until IS NOT NULL) AS locked FROM users WHERE tenant_id = ?1 AND email = ?2 LIMIT 2",
-        DbBackend::Postgres => "SELECT id, tenant_id, email, password_hash, name, status, recovery_revision, CAST(failed_login_count AS BIGINT) AS failed_login_count, (email_verified_at IS NOT NULL) AS email_verified, (password_changed_at IS NOT NULL) AS password_changed, (locked_until IS NOT NULL) AS locked FROM users WHERE tenant_id = $1 AND email = $2 LIMIT 2",
-        _ => return Err(AuthLifecycleMutationError::Internal(
-            "auth user bootstrap does not support this database backend".to_string(),
-        )),
+        DbBackend::Sqlite => {
+            "SELECT id, tenant_id, email, password_hash, name, status, recovery_revision, CAST(failed_login_count AS BIGINT) AS failed_login_count, (email_verified_at IS NOT NULL) AS email_verified, (password_changed_at IS NOT NULL) AS password_changed, (locked_until IS NOT NULL) AS locked FROM users WHERE tenant_id = ?1 AND email = ?2 LIMIT 2"
+        }
+        DbBackend::Postgres => {
+            "SELECT id, tenant_id, email, password_hash, name, status, recovery_revision, CAST(failed_login_count AS BIGINT) AS failed_login_count, (email_verified_at IS NOT NULL) AS email_verified, (password_changed_at IS NOT NULL) AS password_changed, (locked_until IS NOT NULL) AS locked FROM users WHERE tenant_id = $1 AND email = $2 LIMIT 2"
+        }
+        _ => {
+            return Err(AuthLifecycleMutationError::Internal(
+                "auth user bootstrap does not support this database backend".to_string(),
+            ));
+        }
     };
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
@@ -398,16 +409,33 @@ async fn verify_inserted_user_on(
     }
     let row = &rows[0];
     let persisted_id: Uuid = row.try_get("", "id").map_err(internal_bootstrap_error)?;
-    let persisted_tenant: Uuid = row.try_get("", "tenant_id").map_err(internal_bootstrap_error)?;
+    let persisted_tenant: Uuid = row
+        .try_get("", "tenant_id")
+        .map_err(internal_bootstrap_error)?;
     let persisted_email: String = row.try_get("", "email").map_err(internal_bootstrap_error)?;
-    let persisted_hash: String = row.try_get("", "password_hash").map_err(internal_bootstrap_error)?;
-    let persisted_name: Option<String> = row.try_get("", "name").map_err(internal_bootstrap_error)?;
-    let status: String = row.try_get("", "status").map_err(internal_bootstrap_error)?;
-    let recovery_revision: i64 = row.try_get("", "recovery_revision").map_err(internal_bootstrap_error)?;
-    let failed_login_count: i64 = row.try_get("", "failed_login_count").map_err(internal_bootstrap_error)?;
-    let persisted_email_verified: bool = row.try_get("", "email_verified").map_err(internal_bootstrap_error)?;
-    let password_changed: bool = row.try_get("", "password_changed").map_err(internal_bootstrap_error)?;
-    let locked: bool = row.try_get("", "locked").map_err(internal_bootstrap_error)?;
+    let persisted_hash: String = row
+        .try_get("", "password_hash")
+        .map_err(internal_bootstrap_error)?;
+    let persisted_name: Option<String> =
+        row.try_get("", "name").map_err(internal_bootstrap_error)?;
+    let status: String = row
+        .try_get("", "status")
+        .map_err(internal_bootstrap_error)?;
+    let recovery_revision: i64 = row
+        .try_get("", "recovery_revision")
+        .map_err(internal_bootstrap_error)?;
+    let failed_login_count: i64 = row
+        .try_get("", "failed_login_count")
+        .map_err(internal_bootstrap_error)?;
+    let persisted_email_verified: bool = row
+        .try_get("", "email_verified")
+        .map_err(internal_bootstrap_error)?;
+    let password_changed: bool = row
+        .try_get("", "password_changed")
+        .map_err(internal_bootstrap_error)?;
+    let locked: bool = row
+        .try_get("", "locked")
+        .map_err(internal_bootstrap_error)?;
 
     if persisted_id != user_id
         || persisted_tenant != tenant_id
@@ -422,7 +450,8 @@ async fn verify_inserted_user_on(
         || locked
     {
         return Err(AuthLifecycleMutationError::Internal(
-            "user bootstrap insert did not retain the expected identity and credential state".to_string(),
+            "user bootstrap insert did not retain the expected identity and credential state"
+                .to_string(),
         ));
     }
 
@@ -447,7 +476,7 @@ fn ensure_supported_backend(backend: DbBackend) -> Result<(), AuthLifecycleMutat
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_supported_backend, AuthUserBootstrapDbWriter, AuthUserBootstrapRequest};
+    use super::{AuthUserBootstrapDbWriter, AuthUserBootstrapRequest, ensure_supported_backend};
     use crate::AuthLifecycleMutationError;
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
     use uuid::Uuid;
@@ -680,7 +709,9 @@ mod tests {
             "existing-password-hash"
         );
         assert_eq!(
-            row.try_get::<Option<String>>("", "name").unwrap().as_deref(),
+            row.try_get::<Option<String>>("", "name")
+                .unwrap()
+                .as_deref(),
             Some("Existing Admin")
         );
         assert!(!row.try_get::<bool>("", "email_verified").unwrap());
@@ -737,7 +768,10 @@ mod tests {
                 email_verified: true,
             })
             .await;
-        assert!(matches!(result, Err(AuthLifecycleMutationError::Internal(_))));
+        assert!(matches!(
+            result,
+            Err(AuthLifecycleMutationError::Internal(_))
+        ));
         assert_eq!(
             AuthUserBootstrapDbWriter::find_user_on(&db, tenant_id, "admin@example.com")
                 .await
@@ -758,7 +792,10 @@ mod tests {
                 email_verified: true,
             })
             .await;
-        assert!(matches!(result, Err(AuthLifecycleMutationError::TenantUnavailable)));
+        assert!(matches!(
+            result,
+            Err(AuthLifecycleMutationError::TenantUnavailable)
+        ));
         assert_eq!(
             AuthUserBootstrapDbWriter::find_user_on(&db, tenant_id, "admin@example.com")
                 .await
@@ -796,14 +833,10 @@ mod tests {
             existing,
             Err(AuthLifecycleMutationError::TenantUnavailable)
         ));
-        let retained = AuthUserBootstrapDbWriter::find_user_on(
-            &db,
-            tenant_id,
-            "admin@example.com",
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let retained = AuthUserBootstrapDbWriter::find_user_on(&db, tenant_id, "admin@example.com")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(retained.id, existing_id);
     }
 }

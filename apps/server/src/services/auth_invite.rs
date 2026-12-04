@@ -491,10 +491,15 @@ impl AuthLifecycleService {
                 email: email.clone(),
                 role: ledger_role.clone(),
                 user_id: None,
-                expires_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, expires_at)
-                    .map_err(map_lifecycle_error)?,
-                consumed_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, consumed_at)
-                    .map_err(map_lifecycle_error)?,
+                expires_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(
+                    &tx, expires_at,
+                )
+                .map_err(map_lifecycle_error)?,
+                consumed_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(
+                    &tx,
+                    consumed_at,
+                )
+                .map_err(map_lifecycle_error)?,
             };
             let reservation = auth_invite_consumptions::ActiveModel {
                 id: Set(expected_receipt.id),
@@ -634,9 +639,16 @@ impl AuthLifecycleService {
                     "Invite issuance ledger changed during acceptance".into(),
                 )));
             }
-            let user = prepared.verify_creation_settlement(
-                &tx, tenant_id, user.id, &rustok_core::UserStatus::Active, &ledger_role,
-            ).await.map_err(map_lifecycle_error)?;
+            let user = prepared
+                .verify_creation_settlement(
+                    &tx,
+                    tenant_id,
+                    user.id,
+                    &rustok_core::UserStatus::Active,
+                    &ledger_role,
+                )
+                .await
+                .map_err(map_lifecycle_error)?;
 
             // User creation, role assignment and outbox inserts can wait on
             // other transactions. A late invite must not leave a user or receipt.
@@ -1366,9 +1378,13 @@ mod tests {
 
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let tenant = tenants::ActiveModel::new("Tenant", "invite-receipt-settlement")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "receipt@example.test", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let now = Utc::now();
         let tx = db.begin().await.unwrap();
         let mut expected = auth_invite_consumptions::Model {
@@ -1393,9 +1409,15 @@ mod tests {
             id: Set(expected.id),
             user_id: Set(Some(user.id)),
             ..Default::default()
-        }.update(&tx).await.unwrap();
+        }
+        .update(&tx)
+        .await
+        .unwrap();
         verify_invite_receipt(&tx, &expected).await.unwrap();
-        auth_invite_consumptions::Entity::delete_by_id(expected.id).exec(&tx).await.unwrap();
+        auth_invite_consumptions::Entity::delete_by_id(expected.id)
+            .exec(&tx)
+            .await
+            .unwrap();
         assert!(matches!(
             verify_invite_receipt(&tx, &expected).await,
             Err(InviteAcceptanceError::Internal(_))

@@ -80,7 +80,8 @@ impl UiPercentFormatter {
                 inherited_scale.min(maximum)
             }
             None => inherited_scale,
-        }.max(minimum_fraction.unwrap_or(0));
+        }
+        .max(minimum_fraction.unwrap_or(0));
         let actual_scale = -(*decimal.magnitude_range().start()).min(0);
         decimal.pad_end(-actual_scale.max(scale_floor));
         self.formatter.format(&decimal).to_string()
@@ -120,7 +121,9 @@ impl UiCurrencyFormatter {
 
     fn format_amount(&self, mut decimal: Decimal, currency: &CurrencyCode) -> String {
         decimal.trim_start();
-        self.formatter.format_fixed_decimal(&decimal, currency).to_string()
+        self.formatter
+            .format_fixed_decimal(&decimal, currency)
+            .to_string()
     }
 }
 
@@ -169,14 +172,14 @@ fn parse_options(named: &FluentArgs<'_>) -> Option<DimensionOptions> {
             ("currency", "currencyDisplay", FluentValue::String(value))
                 if value.as_ref() == "symbol" => {}
             ("percent", "minimumFractionDigits", value) => {
-                minimum_fraction = Some(i16::try_from(
-                    bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS)?
-                ).ok()?);
+                minimum_fraction = Some(
+                    i16::try_from(bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS)?).ok()?,
+                );
             }
             ("percent", "maximumFractionDigits", value) => {
-                maximum_fraction = Some(i16::try_from(
-                    bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS)?
-                ).ok()?);
+                maximum_fraction = Some(
+                    i16::try_from(bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS)?).ok()?,
+                );
             }
             _ => return None,
         }
@@ -184,8 +187,16 @@ fn parse_options(named: &FluentArgs<'_>) -> Option<DimensionOptions> {
 
     match style.as_ref() {
         "currency" => Some(DimensionOptions::Currency(currency?)),
-        "percent" if minimum_fraction.zip(maximum_fraction).is_none_or(|(min, max)| min <= max) =>
-            Some(DimensionOptions::Percent { minimum_fraction, maximum_fraction }),
+        "percent"
+            if minimum_fraction
+                .zip(maximum_fraction)
+                .is_none_or(|(min, max)| min <= max) =>
+        {
+            Some(DimensionOptions::Percent {
+                minimum_fraction,
+                maximum_fraction,
+            })
+        }
         _ => None,
     }
 }
@@ -219,9 +230,11 @@ pub(crate) fn valid_dimension_call(
         return false;
     };
     match positional {
-        ast::InlineExpression::StringLiteral { value } => {
-            parse_input(&FluentValue::from(unescape_unicode_to_string(value)), &options).is_some()
-        }
+        ast::InlineExpression::StringLiteral { value } => parse_input(
+            &FluentValue::from(unescape_unicode_to_string(value)),
+            &options,
+        )
+        .is_some(),
         ast::InlineExpression::NumberLiteral { value } => {
             parse_input(&FluentValue::try_number(value), &options).is_some()
         }
@@ -273,16 +286,23 @@ impl DimensionCache {
             let options = parse_options(named)?;
             let decimal = parse_input(value, &options)?;
             match options {
-                DimensionOptions::Percent { minimum_fraction, maximum_fraction } => {
-                    let formatter = self.percent
+                DimensionOptions::Percent {
+                    minimum_fraction,
+                    maximum_fraction,
+                } => {
+                    let formatter = self
+                        .percent
                         .get_or_init(|| UiPercentFormatter::new(&self.locale))
-                        .as_ref().ok()?;
+                        .as_ref()
+                        .ok()?;
                     Some(formatter.format_ratio(decimal, minimum_fraction, maximum_fraction))
                 }
                 DimensionOptions::Currency(currency) => {
-                    let formatter = self.currency
+                    let formatter = self
+                        .currency
                         .get_or_init(|| UiCurrencyFormatter::new(&self.locale))
-                        .as_ref().ok()?;
+                        .as_ref()
+                        .ok()?;
                     Some(formatter.format_amount(decimal, &currency))
                 }
             }

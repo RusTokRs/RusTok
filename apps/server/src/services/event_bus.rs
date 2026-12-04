@@ -181,10 +181,9 @@ fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
     // subscribing inside it leaves a startup window where broadcast::send
     // reports no receivers and the first accepted domain event is rejected.
     let initial_receiver = match bus.subscribe_primary() {
-        Ok(receiver) => EventForwarderReceiver::new_primary(
-            receiver,
-            RuntimeShutdownFailures::ensure(ctx),
-        ),
+        Ok(receiver) => {
+            EventForwarderReceiver::new_primary(receiver, RuntimeShutdownFailures::ensure(ctx))
+        }
         Err(error) => {
             tracing::error!(%error, "Cannot install primary event forwarder");
             record_runtime_shutdown_failure(ctx, "Event forwarder primary admission failed");
@@ -234,7 +233,9 @@ async fn supervise_event_forwarder(
         if outcome.is_err() {
             // Unlike transport.publish panics (retried with the same envelope),
             // an unwind outside that boundary may have consumed an event.
-            receiver.failures.record("Event forwarder unexpected unwind");
+            receiver
+                .failures
+                .record("Event forwarder unexpected unwind");
         }
 
         // run_event_forwarder owns the drain even when stop was requested
@@ -253,7 +254,9 @@ async fn supervise_event_forwarder(
                 .catch_unwind()
                 .await;
                 if let Err(panic) = drain_outcome {
-                    receiver.failures.record("Event forwarder unexpected unwind");
+                    receiver
+                        .failures
+                        .record("Event forwarder unexpected unwind");
                     tracing::error!(
                         "Event forwarder panicked again while draining during shutdown"
                     );
@@ -281,7 +284,9 @@ async fn supervise_event_forwarder(
             .catch_unwind()
             .await;
             if let Err(panic) = drain_outcome {
-                receiver.failures.record("Event forwarder unexpected unwind");
+                receiver
+                    .failures
+                    .record("Event forwarder unexpected unwind");
                 tracing::error!("Event forwarder panicked while draining after shutdown");
                 std::panic::resume_unwind(panic);
             }
@@ -400,7 +405,8 @@ impl Drop for EventForwarderReceiver {
             ForwarderSubscription::Primary(receiver) => {
                 receiver.close_admission();
                 if receiver.unread_len() != 0 {
-                    self.failures.record("Event forwarder unread queue discarded");
+                    self.failures
+                        .record("Event forwarder unread queue discarded");
                 }
                 // PrimaryEventReceiver owns unread slot cleanup.
             }
@@ -815,12 +821,12 @@ mod tests {
         );
         let _observer = bus.subscribe();
         let tenant_id = Uuid::new_v4();
-        let event = || EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        let event =
+            || EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
         assert!(bus.publish_envelope(event()).is_err());
         let failures = super::RuntimeShutdownFailures::default();
-        let mut receiver = EventForwarderReceiver::new_primary(
-            bus.subscribe_primary().unwrap(), failures,
-        );
+        let mut receiver =
+            EventForwarderReceiver::new_primary(bus.subscribe_primary().unwrap(), failures);
         bus.publish_envelope(event()).unwrap();
         bus.publish_envelope(event()).unwrap();
         let _admitted = receiver.recv().await.unwrap();
@@ -830,7 +836,10 @@ mod tests {
         assert!(bus.subscribe_primary().is_err());
         drop(receiver);
         assert_eq!(bus.backpressure().unwrap().current_depth(), 1);
-        assert!(bus.subscribe_primary().is_err(), "old in-flight slot still owns its claim");
+        assert!(
+            bus.subscribe_primary().is_err(),
+            "old in-flight slot still owns its claim"
+        );
         drop(slot);
         assert_eq!(bus.backpressure().unwrap().current_depth(), 0);
         let mut successor = bus.subscribe_primary().unwrap();
@@ -1006,8 +1015,10 @@ mod tests {
             let mut receiver = EventForwarderReceiver::new(receiver, None);
             receiver.failures = super::RuntimeShutdownFailures::ensure(&ctx);
             let tenant_id = Uuid::new_v4();
-            let lost = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
-            let tail = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+            let lost =
+                EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+            let tail =
+                EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
             sender.send(lost).expect("first event");
             sender.send(tail.clone()).expect("overwrite first event");
 

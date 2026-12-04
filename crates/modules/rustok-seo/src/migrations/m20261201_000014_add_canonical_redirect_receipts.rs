@@ -11,7 +11,11 @@ impl MigrationTrait for Migration {
         table
             .table(Alias::new("seo_canonical_redirect_receipts"))
             .col(ColumnDef::new(Alias::new("tenant_id")).uuid().not_null())
-            .col(ColumnDef::new(Alias::new("source_event_id")).uuid().not_null())
+            .col(
+                ColumnDef::new(Alias::new("source_event_id"))
+                    .uuid()
+                    .not_null(),
+            )
             .col(
                 ColumnDef::new(Alias::new("created_at"))
                     .timestamp_with_time_zone()
@@ -28,7 +32,10 @@ impl MigrationTrait for Migration {
             table.foreign_key(
                 ForeignKey::create()
                     .name("fk_seo_canonical_redirect_receipts_tenant")
-                    .from(Alias::new("seo_canonical_redirect_receipts"), Alias::new("tenant_id"))
+                    .from(
+                        Alias::new("seo_canonical_redirect_receipts"),
+                        Alias::new("tenant_id"),
+                    )
                     .to(Alias::new("tenants"), Alias::new("id"))
                     .on_delete(ForeignKeyAction::Cascade),
             );
@@ -37,8 +44,12 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager.drop_table(
-            Table::drop().table(Alias::new("seo_canonical_redirect_receipts")).to_owned(),
-        ).await
+        manager
+            .drop_table(
+                Table::drop()
+                    .table(Alias::new("seo_canonical_redirect_receipts"))
+                    .to_owned(),
+            )
+            .await
     }
 }

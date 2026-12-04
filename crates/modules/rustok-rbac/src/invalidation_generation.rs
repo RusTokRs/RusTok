@@ -14,7 +14,9 @@ pub enum RbacInvalidationGenerationError {
     MissingOrExhausted,
     #[error("durable RBAC invalidation generation is negative: {0}")]
     Negative(i64),
-    #[error("RBAC generation authority requires complete visibility and commit revalidation requires current visibility")]
+    #[error(
+        "RBAC generation authority requires complete visibility and commit revalidation requires current visibility"
+    )]
     CommitVisibility,
 }
 
@@ -64,11 +66,9 @@ pub async fn reserve_permission_invalidation_generation(
     } else {
         // Acquire SQLite's write fence before reading the predecessor.
         // This touches no rows and cannot advance the protected singleton.
-        db.execute_unprepared(
-            "UPDATE rbac_invalidation_state SET generation = generation WHERE 0",
-        )
-        .await
-        .map_err(RbacInvalidationGenerationError::Database)?;
+        db.execute_unprepared("UPDATE rbac_invalidation_state SET generation = generation WHERE 0")
+            .await
+            .map_err(RbacInvalidationGenerationError::Database)?;
         read_permission_invalidation_generation(db).await?
     };
     let expected = previous
@@ -428,12 +428,15 @@ mod tests {
         // A monotonic but rewritten successor is not the ordinary +1
         // reservation. PostgreSQL RETURNING includes BEFORE-trigger changes.
         let setup = transaction(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE FUNCTION rewrite_generation() RETURNS trigger LANGUAGE plpgsql AS $
+        setup
+            .execute_unprepared(
+                "CREATE FUNCTION rewrite_generation() RETURNS trigger LANGUAGE plpgsql AS $
              BEGIN NEW.generation := NEW.generation + 1; RETURN NEW; END $;
              CREATE TRIGGER rewrite_generation BEFORE UPDATE ON rbac_invalidation_state
              FOR EACH ROW EXECUTE FUNCTION rewrite_generation();",
-        ).await.unwrap();
+            )
+            .await
+            .unwrap();
         setup.commit().await.unwrap();
         let writer = transaction(&db, &schema).await;
         let error = reserve_permission_invalidation_generation(&writer)
@@ -442,7 +445,12 @@ mod tests {
         assert!(error.to_string().contains("exact successor"), "{error}");
         writer.rollback().await.unwrap();
         let verify = transaction(&db, &schema).await;
-        assert_eq!(read_permission_invalidation_generation(&verify).await.unwrap(), 3);
+        assert_eq!(
+            read_permission_invalidation_generation(&verify)
+                .await
+                .unwrap(),
+            3
+        );
         verify.rollback().await.unwrap();
 
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
@@ -473,18 +481,35 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("exact successor"), "{error}");
         tx.rollback().await.unwrap();
-        assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), 0);
-        let row = db.query_one_raw(sea_orm::Statement::from_string(
-            sea_orm::DbBackend::Sqlite,
-            "SELECT COUNT(*) AS total FROM owner_mutation",
-        )).await.unwrap().unwrap();
+        assert_eq!(
+            read_permission_invalidation_generation(&db).await.unwrap(),
+            0
+        );
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT COUNT(*) AS total FROM owner_mutation",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 0);
 
-        db.execute_unprepared("DROP TRIGGER rewrite_generation").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER rewrite_generation")
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        assert_eq!(reserve_permission_invalidation_generation(&tx).await.unwrap(), 1);
+        assert_eq!(
+            reserve_permission_invalidation_generation(&tx)
+                .await
+                .unwrap(),
+            1
+        );
         tx.commit().await.unwrap();
-        assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), 1);
+        assert_eq!(
+            read_permission_invalidation_generation(&db).await.unwrap(),
+            1
+        );
     }
 
     #[tokio::test]

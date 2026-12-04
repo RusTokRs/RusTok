@@ -340,7 +340,9 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
                 match rustok_rbac::reserve_permission_invalidation_generation(&transaction).await {
                     Ok(generation) => {
                         transaction.commit().await?;
-                        Ok::<Option<u64>, Box<dyn std::error::Error + Send + Sync>>(Some(generation))
+                        Ok::<Option<u64>, Box<dyn std::error::Error + Send + Sync>>(Some(
+                            generation,
+                        ))
                     }
                     Err(RbacInvalidationGenerationError::Database(error))
                         if PostgresTransactionConflict::classify(DbBackend::Postgres, &error)
@@ -365,7 +367,10 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
                 None => rejected += 1,
             }
         }
-        assert!(!generations.is_empty(), "at least one concurrent reservation must commit");
+        assert!(
+            !generations.is_empty(),
+            "at least one concurrent reservation must commit"
+        );
         assert_eq!(
             rustok_rbac::read_permission_invalidation_generation(&db_a).await?,
             generation_before + generations.len() as u64,
@@ -420,15 +425,22 @@ async fn explicit_generation_reservation_rejects_active_rls_even_with_permissive
              CREATE POLICY rbac_test_generation_visibility ON rbac_invalidation_state
                  FOR ALL TO {role} USING (true) WITH CHECK (true);
              SET LOCAL ROLE {role}"
-        )).await?;
+        ))
+        .await?;
         let visible = rustok_rbac::read_permission_invalidation_generation(&tx).await?;
         assert_eq!(visible, baseline);
         let result = rustok_rbac::reserve_permission_invalidation_generation(&tx).await;
-        assert!(matches!(
-            result,
-            Err(rustok_rbac::RbacInvalidationGenerationError::CommitVisibility)
-        ), "active RLS must reject reservation: {result:?}");
-        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&tx).await?, baseline);
+        assert!(
+            matches!(
+                result,
+                Err(rustok_rbac::RbacInvalidationGenerationError::CommitVisibility)
+            ),
+            "active RLS must reject reservation: {result:?}"
+        );
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&tx).await?,
+            baseline
+        );
         tx.rollback().await?;
 
         // Rollback removes the test policy and role as well as any writes.
@@ -438,9 +450,14 @@ async fn explicit_generation_reservation_rejects_active_rls_even_with_permissive
             baseline + 1
         );
         retry.commit().await?;
-        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db_a).await?, baseline + 1);
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db_a).await?,
+            baseline + 1
+        );
         Ok(())
-    }).await.unwrap_or_else(|error| panic!("RBAC generation visibility evidence failed: {error}"));
+    })
+    .await
+    .unwrap_or_else(|error| panic!("RBAC generation visibility evidence failed: {error}"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

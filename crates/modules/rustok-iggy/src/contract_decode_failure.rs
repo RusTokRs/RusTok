@@ -135,9 +135,7 @@ impl ConsumedContractDecodeFailure {
 
     /// Returns candidate facts only as a matched tuple. The caller must verify
     /// them against the canonical source before treating the delivery as terminal.
-    pub fn candidate_envelope_identity(
-        &self,
-    ) -> Option<(Uuid, Uuid, &str, &serde_json::Value)> {
+    pub fn candidate_envelope_identity(&self) -> Option<(Uuid, Uuid, &str, &serde_json::Value)> {
         Some((
             self.candidate_event_id?,
             self.candidate_tenant_id?,
@@ -275,9 +273,12 @@ mod tests {
         let event_type = "social_graph.relation.state_changed";
         let payload = serde_json::json!({"event_type": event_type, "id": event_id});
         let tenant_id = Uuid::from_u128(8);
-        let candidate = plain
-            .clone()
-            .with_candidate_envelope_identity(event_id, tenant_id, event_type, payload.clone());
+        let candidate = plain.clone().with_candidate_envelope_identity(
+            event_id,
+            tenant_id,
+            event_type,
+            payload.clone(),
+        );
 
         let (stored_id, stored_tenant_id, stored_type, stored_payload) = candidate
             .candidate_envelope_identity()

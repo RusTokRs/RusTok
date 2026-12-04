@@ -203,12 +203,11 @@ impl SocialGraphIndexDlqReceiptStore {
         }
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
-        let limit = i64::try_from(limit).map_err(|_| {
-            SocialGraphIndexDlqReceiptError::InvalidIdentity {
+        let limit =
+            i64::try_from(limit).map_err(|_| SocialGraphIndexDlqReceiptError::InvalidIdentity {
                 field: "page_limit",
                 reason: "is out of range",
-            }
-        })?;
+            })?;
         let (sql, values) = match (backend, after) {
             (DbBackend::Postgres, None) => (
                 "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = $1 AND state IN ('published', 'acknowledged') ORDER BY tenant_id, event_id LIMIT $2",
@@ -846,10 +845,7 @@ mod tests {
 
     async fn register_consumer(db: &DatabaseConnection, event_type: &str) {
         OutboxConsumer::new(db.clone())
-            .register_required_event_types(
-                "rustok-social-graph-index",
-                &[event_type.to_string()],
-            )
+            .register_required_event_types("rustok-social-graph-index", &[event_type.to_string()])
             .await
             .unwrap();
     }

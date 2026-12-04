@@ -479,7 +479,10 @@ impl Witness {
         };
         if affected == 0 {
             if let Some(before) = before {
-                if !fence.clock.validate_db(before, ClockSample::now(), clock_floor_ms) {
+                if !fence
+                    .clock
+                    .validate_db(before, ClockSample::now(), clock_floor_ms)
+                {
                     return Err(unavailable());
                 }
                 self.commit_clock_observation(
@@ -528,7 +531,10 @@ impl Witness {
         // commit. A scheduler-delayed operation must not start a commit
         // solely because its earlier clock sample was valid.
         if let Some(before) = before {
-            if !fence.clock.validate_db(before, ClockSample::now(), clock_floor_ms) {
+            if !fence
+                .clock
+                .validate_db(before, ClockSample::now(), clock_floor_ms)
+            {
                 return Err(unavailable());
             }
         }

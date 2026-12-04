@@ -181,12 +181,9 @@ fn select_oauth_app_display_name(
     let primary = requested_locale
         .or(tenant_default_locale)
         .unwrap_or(PLATFORM_FALLBACK_LOCALE);
-    resolve_by_locale_with_fallback(
-        &non_und,
-        primary,
-        tenant_default_locale,
-        |(locale, _)| locale.as_str(),
-    )
+    resolve_by_locale_with_fallback(&non_und, primary, tenant_default_locale, |(locale, _)| {
+        locale.as_str()
+    })
     .item
     .map(|(_, name)| name.clone())
     .unwrap_or_else(|| fallback_slug.to_string())
@@ -568,7 +565,10 @@ pub(super) async fn channel_bootstrap_native() -> Result<ChannelAdminBootstrap, 
                     let slug = row
                         .try_get::<String>("", "slug")
                         .map_err(ServerFnError::new)?;
-                    let translations = translations_by_app.get(&app_id).map(Vec::as_slice).unwrap_or(&[]);
+                    let translations = translations_by_app
+                        .get(&app_id)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
                     let name = select_oauth_app_display_name(
                         translations,
                         requested_locale.as_deref(),

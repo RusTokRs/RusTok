@@ -1,8 +1,8 @@
 use super::options::Options;
 use crate::scaffold::registration::TempWorkspace;
 use crate::scaffold::registration_toml::{self, inline_table};
-use crate::scaffold::{ensure_no_symlink_ancestors, PlannedFile};
-use anyhow::{ensure, Context, Result};
+use crate::scaffold::{PlannedFile, ensure_no_symlink_ancestors};
+use anyhow::{Context, Result, ensure};
 use rustok_manifest::ModulesManifest;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,7 +49,7 @@ fn stage(root: &Path, temporary: &Path, relative: &Path) -> Result<Option<String
         Ok(source) => source,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(error).with_context(|| format!("Cannot stage {}", path.display()))
+            return Err(error).with_context(|| format!("Cannot stage {}", path.display()));
         }
     };
     let staged = temporary.join(relative);

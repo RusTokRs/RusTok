@@ -225,7 +225,9 @@ impl PostService {
         channel_slug: Option<&str>,
     ) -> BlogResult<HashMap<Uuid, i32>> {
         if post_ids.is_empty()
-            || !self.channel_is_public_visible(tenant_id, channel_slug).await?
+            || !self
+                .channel_is_public_visible(tenant_id, channel_slug)
+                .await?
         {
             return Ok(HashMap::new());
         }
@@ -463,7 +465,14 @@ impl PostService {
         };
 
         let items = self
-            .summarize_posts(tenant_id, posts, locale, fallback_locale, true, channel_slug)
+            .summarize_posts(
+                tenant_id,
+                posts,
+                locale,
+                fallback_locale,
+                true,
+                channel_slug,
+            )
             .await?;
         Ok(PublicPostPage { items, next_cursor })
     }

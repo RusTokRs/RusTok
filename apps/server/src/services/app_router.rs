@@ -24,9 +24,9 @@ use crate::services::app_runtime::AppRuntimeBootstrap;
 use crate::services::effective_module_policy::{
     ServerEffectiveModulePolicyReader, ServerStaticModuleLifecycleReader,
 };
+use crate::services::host_runtime::host_runtime_context_from_context;
 use crate::services::platform_composition::ServerStaticInstalledModuleReader;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
-use crate::services::host_runtime::host_runtime_context_from_context;
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
 
 pub(crate) mod routes_codegen {
@@ -232,7 +232,10 @@ fn admin_asset_response(
                 );
                 headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
                 headers.insert(ETAG, header_value(&etag, "W/\"0\""));
-                headers.insert(VARY, axum::http::HeaderValue::from_static("Accept-Encoding"));
+                headers.insert(
+                    VARY,
+                    axum::http::HeaderValue::from_static("Accept-Encoding"),
+                );
                 return response;
             }
         }
@@ -251,7 +254,10 @@ fn admin_asset_response(
         headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
         headers.insert(CONTENT_LENGTH, header_value(&content_length, "0"));
         headers.insert(ETAG, header_value(&etag, "W/\"0\""));
-        headers.insert(VARY, axum::http::HeaderValue::from_static("Accept-Encoding"));
+        headers.insert(
+            VARY,
+            axum::http::HeaderValue::from_static("Accept-Encoding"),
+        );
         return response;
     }
 
@@ -570,7 +576,9 @@ pub fn compose_application_router(
         runtime.registry.clone(),
     );
     #[cfg(feature = "mod-alloy")]
-    if middleware_runtime_ctx.shared_get::<alloy::SharedAlloyRuntime>().is_some()
+    if middleware_runtime_ctx
+        .shared_get::<alloy::SharedAlloyRuntime>()
+        .is_some()
         && middleware_runtime_ctx
             .shared_get::<rustok_storage::StorageRuntime>()
             .is_none()
@@ -1919,16 +1927,15 @@ mod tests {
                             .expect("test storage runtime"),
                     ),
             );
-            let host = crate::services::commerce_provider_runtime::attach_commerce_provider_registries(
-                host,
-                &runtime_context,
-            )
-            .expect("compose test commerce providers");
-            runtime_context.shared_insert(
-                crate::services::host_runtime::SharedHostRuntimeContext(
-                    host.with_shared_value(runtime_extensions),
-                ),
-            );
+            let host =
+                crate::services::commerce_provider_runtime::attach_commerce_provider_registries(
+                    host,
+                    &runtime_context,
+                )
+                .expect("compose test commerce providers");
+            runtime_context.shared_insert(crate::services::host_runtime::SharedHostRuntimeContext(
+                host.with_shared_value(runtime_extensions),
+            ));
             let access_token = encode_access_token(
                 &auth_config,
                 user.id,

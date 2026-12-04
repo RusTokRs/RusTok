@@ -1,5 +1,4 @@
 #![allow(clippy::print_stderr)]
-
 #![allow(deprecated)]
 
 #[path = "support/forum_public_settings.rs"]

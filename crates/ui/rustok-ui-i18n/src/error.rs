@@ -68,7 +68,11 @@ pub enum BundleBuildError {
     /// The configured default locale has no exact catalog entry.
     MissingDefaultLocale { locale: String },
     /// One FTL resource exceeds the supported source byte length.
-    ResourceTooLarge { locale: String, length: usize, max_bytes: usize },
+    ResourceTooLarge {
+        locale: String,
+        length: usize,
+        max_bytes: usize,
+    },
     /// Aggregate declared source bytes exceed the supported catalog envelope.
     CatalogTooLarge { length: usize, max_bytes: usize },
     /// Too many locale/source pairs were supplied, including duplicates.
@@ -168,7 +172,11 @@ impl fmt::Display for BundleBuildError {
                     "Default locale '{locale}' is not present in the Fluent catalog"
                 )
             }
-            Self::ResourceTooLarge { locale, length, max_bytes } => write!(
+            Self::ResourceTooLarge {
+                locale,
+                length,
+                max_bytes,
+            } => write!(
                 f,
                 "FTL resource for locale '{locale}' has {length} bytes, exceeding {max_bytes}"
             ),
@@ -237,16 +245,21 @@ impl fmt::Display for BundleBuildError {
                     "Message attribute schema mismatch for '{message}.{attribute}' in locale '{locale}': expected variables {expected:?}, got {actual:?}"
                 )
             }
-            Self::InvalidEntryIdentifier { locale, message, attribute, reason } => {
-                match attribute {
-                    Some(attribute) => write!(
-                        f, "Invalid Fluent attribute '{message}.{attribute}' in locale '{locale}': {reason}"
-                    ),
-                    None => write!(
-                        f, "Invalid Fluent message '{message}' in locale '{locale}': {reason}"
-                    ),
-                }
-            }
+            Self::InvalidEntryIdentifier {
+                locale,
+                message,
+                attribute,
+                reason,
+            } => match attribute {
+                Some(attribute) => write!(
+                    f,
+                    "Invalid Fluent attribute '{message}.{attribute}' in locale '{locale}': {reason}"
+                ),
+                None => write!(
+                    f,
+                    "Invalid Fluent message '{message}' in locale '{locale}': {reason}"
+                ),
+            },
             Self::DuplicateEntry { locale, entry } => {
                 write!(f, "Duplicate Fluent entry '{entry}' in locale '{locale}'")
             }
@@ -281,10 +294,12 @@ impl fmt::Display for BundleBuildError {
                 "Fluent pattern '{message}' in locale '{locale}' contains a duplicate select variant key"
             ),
             Self::InvalidNumber { locale, message } => write!(
-                f, "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"
             ),
             Self::InvalidDateTime { locale, message } => write!(
-                f, "Fluent pattern '{message}' in locale '{locale}' contains an invalid DATETIME call"
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' contains an invalid DATETIME call"
             ),
             Self::SchemaExpansionLimit { locale, max_units } => write!(
                 f,
@@ -382,16 +397,20 @@ impl fmt::Display for I18nError {
                 )
             }
             Self::InvalidArgument { locale, key } => write!(
-                f, "Invalid argument for message '{key}' in locale '{locale}'"
+                f,
+                "Invalid argument for message '{key}' in locale '{locale}'"
             ),
             Self::InvalidNumericArgument { locale, key } => write!(
-                f, "Invalid numeric argument for message '{key}' in locale '{locale}'"
+                f,
+                "Invalid numeric argument for message '{key}' in locale '{locale}'"
             ),
             Self::NumericFormattingFailed { locale, key } => write!(
-                f, "Numeric formatting failed for message '{key}' in locale '{locale}'"
+                f,
+                "Numeric formatting failed for message '{key}' in locale '{locale}'"
             ),
             Self::DateTimeFormattingFailed { locale, key } => write!(
-                f, "Date/time formatting failed for message '{key}' in locale '{locale}'"
+                f,
+                "Date/time formatting failed for message '{key}' in locale '{locale}'"
             ),
             Self::InvalidMessageKey { key, reason } => {
                 if key.is_empty() {

@@ -96,7 +96,6 @@ pub use drift_missing_entity_repair::{
     PostgresIndexDriftMissingEntityEvidenceReader, PostgresIndexDriftMissingEntityRepairOwner,
     materialize_postgres_index_drift_missing_entity_repair_service,
 };
-pub use localized_browse::{LocalizedBrowseCandidate, scan_localized_browse_candidates};
 pub use drift_orphan_link_repair::{
     PostgresIndexDriftOrphanLinkEvidenceReader, PostgresIndexDriftOrphanLinkRepairOwner,
     PostgresIndexOrphanLinkAuthorityFence,
@@ -113,6 +112,7 @@ pub use drift_snapshot_reader::{
     IndexDriftSnapshotCompositionError, PostgresIndexDriftSnapshotReader,
     materialize_postgres_index_drift_snapshot_reader,
 };
+pub use localized_browse::{LocalizedBrowseCandidate, scan_localized_browse_candidates};
 pub use mutation_store::{
     MutationApplyOutcome, MutationDelivery, MutationStorageError, PostgresMutationStore,
 };

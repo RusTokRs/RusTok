@@ -65,16 +65,13 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
     #[cfg(feature = "mod-alloy")]
     let alloy_runtime = host_runtime.shared_get::<alloy::SharedAlloyRuntime>();
     #[cfg(feature = "mod-alloy")]
-    let alloy_release_governance =
-        host_runtime.shared_get::<alloy::AlloyReleaseGovernanceHandle>();
+    let alloy_release_governance = host_runtime.shared_get::<alloy::AlloyReleaseGovernanceHandle>();
     #[cfg(feature = "mod-alloy")]
     let alloy_published_rhai_source =
         host_runtime.shared_get::<alloy::AlloyPublishedRhaiSourceProviderHandle>();
-    let static_module_registry_reader =
-        static_module_registry_reader_from_context(ctx, registry);
+    let static_module_registry_reader = static_module_registry_reader_from_context(ctx, registry);
 
-    let graphql_runtime_inputs =
-        rustok_api::graphql::GraphqlRuntimeInputs::new(host_runtime);
+    let graphql_runtime_inputs = rustok_api::graphql::GraphqlRuntimeInputs::new(host_runtime);
     let schema = Arc::new(build_schema(GraphqlSchemaDependencies {
         db: ctx.db_clone(),
         event_bus: event_bus.clone(),
@@ -159,4 +156,3 @@ fn canonical_route_resolver_from_ctx(
 ) -> Option<rustok_content::SharedCanonicalRouteResolver> {
     ctx.shared_get::<rustok_content::SharedCanonicalRouteResolver>()
 }
-

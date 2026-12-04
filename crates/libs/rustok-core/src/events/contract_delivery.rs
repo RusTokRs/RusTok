@@ -64,12 +64,10 @@ async fn handle_root_handler(
     let event_type = envelope.event.event_type();
     // Includes handle(), name() and on_error(). No inline panic retry:
     // durable replay owns ambiguous partial effects.
-    AssertUnwindSafe(async {
-        EventDispatcher::handle_with_retry(handler, envelope, config).await
-    })
-    .catch_unwind()
-    .await
-    .map_err(|_| callback_panic(event_type, "root_handler_panic"))?
+    AssertUnwindSafe(async { EventDispatcher::handle_with_retry(handler, envelope, config).await })
+        .catch_unwind()
+        .await
+        .map_err(|_| callback_panic(event_type, "root_handler_panic"))?
 }
 
 async fn handle_sealed_handler(
@@ -150,7 +148,9 @@ impl ContractListenerSet {
         let delivery = self.admit_delivery()?;
         let mut handlers = Vec::new();
         for handler in &self.handlers {
-            if checked_match(envelope.event.event_type(), || handler.handles(&envelope.event))? {
+            if checked_match(envelope.event.event_type(), || {
+                handler.handles(&envelope.event)
+            })? {
                 handlers.push(Arc::clone(handler));
             }
         }
@@ -160,13 +160,9 @@ impl ContractListenerSet {
 
         // Refuse rather than queueing unbounded durable work in memory. The
         // outbox keeps ownership and retries when the local dispatcher is busy.
-        let delivery_permit = Arc::new(
-            Arc::clone(&self.capacity)
-                .try_acquire_owned()
-                .map_err(|_| {
-                    Error::External("root module listener capacity is exhausted".to_owned())
-                })?,
-        );
+        let delivery_permit = Arc::new(Arc::clone(&self.capacity).try_acquire_owned().map_err(
+            |_| Error::External("root module listener capacity is exhausted".to_owned()),
+        )?);
 
         if self.config.fail_fast {
             for handler in handlers {
@@ -341,7 +337,9 @@ impl EventBus {
         let payload = envelope.payload().map_err(invalid_envelope)?;
         let state = self.contract_listener_set()?;
         state.require_active()?;
-        let matched = !state.matching_contract_handlers(envelope.event_type(), payload)?.is_empty();
+        let matched = !state
+            .matching_contract_handlers(envelope.event_type(), payload)?
+            .is_empty();
         state.require_active()?;
         Ok(matched)
     }
@@ -693,7 +691,10 @@ mod tests {
             if self.on_error {
                 return Err(Error::External("projection error".to_owned()));
             }
-            assert!(!self.panic_next.swap(false, Ordering::SeqCst), "private handler panic");
+            assert!(
+                !self.panic_next.swap(false, Ordering::SeqCst),
+                "private handler panic"
+            );
             Ok(())
         }
 
@@ -703,7 +704,10 @@ mod tests {
 
         async fn handle_contract(&self, envelope: &ContractEventEnvelope) -> Result<()> {
             self.calls.lock().unwrap().push(envelope.id());
-            assert!(!self.panic_next.swap(false, Ordering::SeqCst), "private handler panic");
+            assert!(
+                !self.panic_next.swap(false, Ordering::SeqCst),
+                "private handler panic"
+            );
             Ok(())
         }
     }
@@ -713,18 +717,28 @@ mod tests {
         for (root, fail_fast) in [(true, false), (true, true), (false, false)] {
             let bus = EventBus::new();
             let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let _binding = bus.bind_contract_listeners(
-                vec![Arc::new(PanicListener {
-                    predicate: false,
-                    on_error: false,
-                    calls: calls.clone(),
-                    panic_next: AtomicBool::new(true),
-                })],
-                DispatcherConfig { fail_fast, retry_count: 2, ..config(1) },
-            ).unwrap();
+            let _binding = bus
+                .bind_contract_listeners(
+                    vec![Arc::new(PanicListener {
+                        predicate: false,
+                        on_error: false,
+                        calls: calls.clone(),
+                        panic_next: AtomicBool::new(true),
+                    })],
+                    DispatcherConfig {
+                        fail_fast,
+                        retry_count: 2,
+                        ..config(1)
+                    },
+                )
+                .unwrap();
             let root_event = root_envelope();
             let sealed_event = envelope();
-            let id = if root { root_event.id } else { sealed_event.id() };
+            let id = if root {
+                root_event.id
+            } else {
+                sealed_event.id()
+            };
             for expected_success in [false, true] {
                 let result = if root {
                     bus.publish_root_envelope_and_wait(root_event.clone()).await
@@ -738,8 +752,11 @@ mod tests {
                     assert!(error.contains("callback panicked"));
                     assert!(!error.contains("private handler panic"));
                     assert_eq!(bus.stats().events_published(), 0);
-                    assert_eq!(*calls.lock().unwrap(), vec![id],
-                        "panic must not retry inline");
+                    assert_eq!(
+                        *calls.lock().unwrap(),
+                        vec![id],
+                        "panic must not retry inline"
+                    );
                 }
             }
             assert_eq!(*calls.lock().unwrap(), vec![id, id]);
@@ -751,22 +768,33 @@ mod tests {
     async fn predicate_panic_refuses_preflight_and_delivery_before_any_handler_runs() {
         let bus = EventBus::new();
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let _binding = bus.bind_contract_listeners(
-            [false, true].into_iter().map(|predicate| {
-                Arc::new(PanicListener {
-                    predicate,
-                    on_error: false,
-                    calls: calls.clone(),
-                    panic_next: AtomicBool::new(false),
-                }) as Arc<dyn EventHandler>
-            }).collect(),
-            config(2),
-        ).unwrap();
+        let _binding = bus
+            .bind_contract_listeners(
+                [false, true]
+                    .into_iter()
+                    .map(|predicate| {
+                        Arc::new(PanicListener {
+                            predicate,
+                            on_error: false,
+                            calls: calls.clone(),
+                            panic_next: AtomicBool::new(false),
+                        }) as Arc<dyn EventHandler>
+                    })
+                    .collect(),
+                config(2),
+            )
+            .unwrap();
         let sealed = envelope();
-        assert!(bus.has_contract_handler(&sealed).is_err(),
-            "a later predicate panic must not be hidden by an earlier match");
+        assert!(
+            bus.has_contract_handler(&sealed).is_err(),
+            "a later predicate panic must not be hidden by an earlier match"
+        );
         assert!(bus.publish_contract_envelope(sealed).await.is_err());
-        assert!(bus.publish_root_envelope_and_wait(root_envelope()).await.is_err());
+        assert!(
+            bus.publish_root_envelope_and_wait(root_envelope())
+                .await
+                .is_err()
+        );
         assert!(calls.lock().unwrap().is_empty());
         assert_eq!(bus.stats().events_published(), 0);
     }
@@ -776,17 +804,25 @@ mod tests {
         for fail_fast in [false, true] {
             let bus = EventBus::new();
             let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let _binding = bus.bind_contract_listeners(
-                vec![Arc::new(PanicListener {
-                    predicate: false,
-                    on_error: true,
-                    calls: calls.clone(),
-                    panic_next: AtomicBool::new(false),
-                })],
-                DispatcherConfig { fail_fast, ..config(1) },
-            ).unwrap();
+            let _binding = bus
+                .bind_contract_listeners(
+                    vec![Arc::new(PanicListener {
+                        predicate: false,
+                        on_error: true,
+                        calls: calls.clone(),
+                        panic_next: AtomicBool::new(false),
+                    })],
+                    DispatcherConfig {
+                        fail_fast,
+                        ..config(1)
+                    },
+                )
+                .unwrap();
             let event = root_envelope();
-            let error = bus.publish_root_envelope_and_wait(event.clone()).await.unwrap_err();
+            let error = bus
+                .publish_root_envelope_and_wait(event.clone())
+                .await
+                .unwrap_err();
             assert!(error.to_string().contains("root_handler_panic"));
             assert_eq!(*calls.lock().unwrap(), vec![event.id]);
             assert_eq!(bus.stats().events_published(), 0);
@@ -800,23 +836,25 @@ mod tests {
         let peer_calls = Arc::new(AtomicUsize::new(0));
         let entered = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
-        let _binding = bus.bind_contract_listeners(
-            vec![
-                Arc::new(PanicListener {
-                    predicate: false,
-                    on_error: false,
-                    calls: calls.clone(),
-                    panic_next: AtomicBool::new(true),
-                }),
-                Arc::new(RootListener {
-                    calls: peer_calls.clone(),
-                    failure: false,
-                    entered: Some(entered.clone()),
-                    release: Some(release.clone()),
-                }),
-            ],
-            config(2),
-        ).unwrap();
+        let _binding = bus
+            .bind_contract_listeners(
+                vec![
+                    Arc::new(PanicListener {
+                        predicate: false,
+                        on_error: false,
+                        calls: calls.clone(),
+                        panic_next: AtomicBool::new(true),
+                    }),
+                    Arc::new(RootListener {
+                        calls: peer_calls.clone(),
+                        failure: false,
+                        entered: Some(entered.clone()),
+                        release: Some(release.clone()),
+                    }),
+                ],
+                config(2),
+            )
+            .unwrap();
         let event = root_envelope();
         let id = event.id;
         let mut delivery = tokio::spawn({
@@ -824,13 +862,20 @@ mod tests {
             async move { bus.publish_root_envelope_and_wait(event).await }
         });
         tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
-            .await.unwrap();
+            .await
+            .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             while calls.lock().unwrap().is_empty() {
                 tokio::task::yield_now().await;
             }
-        }).await.unwrap();
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(20), &mut delivery).await.is_err());
+        })
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), &mut delivery)
+                .await
+                .is_err()
+        );
         release.notify_one();
         assert!(delivery.await.unwrap().is_err());
         assert_eq!(*calls.lock().unwrap(), vec![id]);
@@ -930,7 +975,10 @@ mod tests {
             let release = Arc::new(Notify::new());
             let mut dispatcher = EventDispatcher::with_config(
                 bus.clone(),
-                DispatcherConfig { fail_fast, ..config(1) },
+                DispatcherConfig {
+                    fail_fast,
+                    ..config(1)
+                },
             );
             if root {
                 dispatcher.register(RootListener {
@@ -962,7 +1010,11 @@ mod tests {
                 .await
                 .expect("handler admitted");
             running.request_stop();
-            assert!(bus.publish_root_envelope_and_wait(root_envelope()).await.is_err());
+            assert!(
+                bus.publish_root_envelope_and_wait(root_envelope())
+                    .await
+                    .is_err()
+            );
             assert!(bus.publish_contract_envelope(envelope()).await.is_err());
             assert!(
                 bus.bind_contract_listeners(vec![], config(1)).is_err(),
@@ -971,17 +1023,24 @@ mod tests {
 
             let mut join = Box::pin(running.join());
             assert!(
-                tokio::time::timeout(Duration::from_millis(20), join.as_mut()).await.is_err(),
+                tokio::time::timeout(Duration::from_millis(20), join.as_mut())
+                    .await
+                    .is_err(),
                 "dispatcher must not finish before admitted direct handler"
             );
             release.notify_one();
             assert!(
                 tokio::time::timeout(Duration::from_secs(2), publisher)
-                    .await.expect("publisher exits").expect("publisher joins").is_err(),
+                    .await
+                    .expect("publisher exits")
+                    .expect("publisher joins")
+                    .is_err(),
                 "shutdown-raced delivery must remain retryable"
             );
             tokio::time::timeout(Duration::from_secs(2), join)
-                .await.expect("dispatcher drains").expect("dispatcher joins");
+                .await
+                .expect("dispatcher drains")
+                .expect("dispatcher joins");
             assert_eq!(calls.load(Ordering::SeqCst), 1);
             assert_eq!(bus.stats().events_published(), 0);
             let _replacement = bus.bind_contract_listeners(vec![], config(1)).unwrap();

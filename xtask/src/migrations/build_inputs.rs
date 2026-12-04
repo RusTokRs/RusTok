@@ -438,7 +438,10 @@ fn project(
         host_target: host.to_owned(),
         root_package: identities[root_id].clone(),
         packages: resolved,
-        package_ids: identities.into_iter().map(|(id, identity)| (id.to_owned(), identity)).collect(),
+        package_ids: identities
+            .into_iter()
+            .map(|(id, identity)| (id.to_owned(), identity))
+            .collect(),
         coverage: Coverage {
             resolution: "native normal/build dependency closure from filtered workspace metadata",
             feature_precision: "workspace resolution may include features from unbuilt workspace/dev consumers; not an exact compilation unit graph",
@@ -456,7 +459,7 @@ fn project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     struct Fixture {
         directory: PathBuf,
@@ -739,9 +742,11 @@ mod tests {
         assert_eq!(original, fixture.project(&metadata)?);
         metadata["packages"][0]["targets"][1]["name"] = json!(BINARIES[0]);
         assert!(fixture.project(&metadata).is_err());
-        metadata["packages"][0]["targets"][1]["src_path"] = json!(fixture
-            .root
-            .join("crates/utils/rustok-migrations/src/lib.rs"));
+        metadata["packages"][0]["targets"][1]["src_path"] = json!(
+            fixture
+                .root
+                .join("crates/utils/rustok-migrations/src/lib.rs")
+        );
         assert_ne!(original, fixture.project(&metadata)?);
         Ok(())
     }
@@ -886,9 +891,11 @@ mod tests {
             .dependencies(&executables[0], &dep_info)
             .err()
             .context("missing generated dependency accepted")?;
-        assert!(error
-            .to_string()
-            .contains("absent from the captured outputs"));
+        assert!(
+            error
+                .to_string()
+                .contains("absent from the captured outputs")
+        );
         Ok(())
     }
 

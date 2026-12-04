@@ -174,7 +174,10 @@ pub fn issue_oauth_access_token(
         || input.tenant_id.is_nil()
         || input.client_id.is_nil()
         || input.token_id.is_nil()
-        || input.scopes.iter().any(|scope| !is_oauth_scope_token(scope))
+        || input
+            .scopes
+            .iter()
+            .any(|scope| !is_oauth_scope_token(scope))
     {
         return Err(AuthError::TokenEncodingFailed);
     }
@@ -267,7 +270,10 @@ fn valid_access_subject(claims: &Claims) -> bool {
         Some(AuthPrincipalKind::DelegatedUser | AuthPrincipalKind::Service) => {
             claims.client_id.is_some_and(|id| !id.is_nil())
                 && claims.jti.is_some_and(|id| !id.is_nil())
-                && claims.scopes.iter().all(|scope| is_oauth_scope_token(scope))
+                && claims
+                    .scopes
+                    .iter()
+                    .all(|scope| is_oauth_scope_token(scope))
         }
         None => false,
     }
@@ -1185,7 +1191,12 @@ mod tests {
             assert!(token_expiration(Utc::now(), ttl).is_err());
         }
         assert!(token_expiration(Utc::now(), 0).is_err());
-        assert!(config.clone().with_expiration(u64::MAX, config.refresh_expiration()).is_err());
+        assert!(
+            config
+                .clone()
+                .with_expiration(u64::MAX, config.refresh_expiration())
+                .is_err()
+        );
 
         assert!(
             encode_oauth_access_token(
@@ -1437,7 +1448,10 @@ mod tests {
         )
         .unwrap();
 
-        let wrong_config = config.clone().with_issuer("wrong-issuer").expect("non-empty issuer remains valid policy");
+        let wrong_config = config
+            .clone()
+            .with_issuer("wrong-issuer")
+            .expect("non-empty issuer remains valid policy");
         assert!(
             decode_access_token(&wrong_config, &token).is_err(),
             "Wrong issuer MUST be rejected"
@@ -1456,7 +1470,10 @@ mod tests {
         )
         .unwrap();
 
-        let wrong_config = config.clone().with_audience("wrong-audience").expect("non-empty audience remains valid policy");
+        let wrong_config = config
+            .clone()
+            .with_audience("wrong-audience")
+            .expect("non-empty audience remains valid policy");
         assert!(
             decode_access_token(&wrong_config, &token).is_err(),
             "Wrong audience MUST be rejected"

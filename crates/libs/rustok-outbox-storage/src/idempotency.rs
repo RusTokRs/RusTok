@@ -6,9 +6,8 @@ use chrono::{DateTime, Duration, FixedOffset};
 use rustok_api::PortError;
 use rustok_core::generate_id;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use serde::Serialize;
@@ -1706,7 +1705,12 @@ mod tests {
         let txn = db.begin().await.unwrap();
         assert!(lock_current(&txn, lease).await.unwrap_err().retryable);
         txn.rollback().await.unwrap();
-        assert!(complete_on_database(&db, lease, &()).await.unwrap_err().retryable);
+        assert!(
+            complete_on_database(&db, lease, &())
+                .await
+                .unwrap_err()
+                .retryable
+        );
         assert!(
             fail(
                 &db,
@@ -2209,5 +2213,4 @@ mod tests {
         );
         assert!(key.is_empty());
     }
-
 }

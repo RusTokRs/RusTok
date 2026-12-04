@@ -73,19 +73,16 @@ pub async fn filter_public_search_post_ids(
         .filter(blog_post::Column::PublishedAt.is_not_null());
     // Status and allowlist must be read in the same SQL snapshot. Two
     // separate reads could admit a combination that was never public.
-    let published_ids = apply_public_post_channel_filter(
-        select,
-        tenant_id,
-        normalized_channel.as_deref(),
-    )
-    .select_only()
-    .column(blog_post::Column::Id)
-    .into_tuple::<Uuid>()
-    .all(db)
-    .await
-    .map_err(BlogError::from)?
-    .into_iter()
-    .collect::<std::collections::HashSet<_>>();
+    let published_ids =
+        apply_public_post_channel_filter(select, tenant_id, normalized_channel.as_deref())
+            .select_only()
+            .column(blog_post::Column::Id)
+            .into_tuple::<Uuid>()
+            .all(db)
+            .await
+            .map_err(BlogError::from)?
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
     Ok(candidate_ids
         .iter()
         .copied()
@@ -422,7 +419,10 @@ impl BlogSearchProjectionSource {
         let versions = published_post_versions(&self.db, tenant_id, &post_ids)
             .await
             .map_err(|error| Error::External(error.to_string()))?;
-        if posts.iter().any(|post| versions.get(&post.id) != Some(&post.version)) {
+        if posts
+            .iter()
+            .any(|post| versions.get(&post.id) != Some(&post.version))
+        {
             return Err(Error::External(
                 "Blog Search source changed while projecting; retry the refresh".into(),
             ));
@@ -529,10 +529,15 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
                 .map_err(|e| Error::Validation(format!("Invalid blog post cursor: {e}")))?;
             let mut condition = published_post_scan_after_condition(&cursor);
             if let Some(locale) = locale {
-                if locale.is_empty() || locale.len() > 128
-                    || !locale.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                if locale.is_empty()
+                    || locale.len() > 128
+                    || !locale
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
                 {
-                    return Err(Error::Validation("Invalid Blog Search locale cursor".into()));
+                    return Err(Error::Validation(
+                        "Invalid Blog Search locale cursor".into(),
+                    ));
                 }
                 condition = condition.add(
                     Condition::all()
@@ -576,12 +581,13 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
         // locale instead of discarding the remaining translations.
         let next_cursor = if documents.len() > limit {
             documents.truncate(limit);
-            let last = documents.last().ok_or_else(|| {
-                Error::Internal("Blog Search page has no last document".into())
-            })?;
-            let post = posts.iter().find(|post| post.id == last.document_id).ok_or_else(|| {
-                Error::Internal("Blog Search document has no source post".into())
-            })?;
+            let last = documents
+                .last()
+                .ok_or_else(|| Error::Internal("Blog Search page has no last document".into()))?;
+            let post = posts
+                .iter()
+                .find(|post| post.id == last.document_id)
+                .ok_or_else(|| Error::Internal("Blog Search document has no source post".into()))?;
             let cursor = published_post_scan_cursor(post)
                 .map_err(|error| Error::Internal(error.to_string()))?;
             Some(format!("{}.{}", cursor.encode(), last.locale))

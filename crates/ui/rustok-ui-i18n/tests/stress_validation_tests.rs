@@ -143,12 +143,18 @@ fn deep_reference_graph_validation_uses_an_explicit_worklist() {
         writeln!(source, "node-{index:05} = {{ node-{:05} }}", index + 1)
             .expect("writing to a String cannot fail");
     }
-    writeln!(source, "node-{DEPTH:05} = {{ $name }}")
-        .expect("writing to a String cannot fail");
+    writeln!(source, "node-{DEPTH:05} = {{ $name }}").expect("writing to a String cannot fail");
 
     let schemas = rustok_ui_i18n::extract_locale_entry_schemas("en", &source)
         .expect("deep acyclic graph must validate");
-    assert!(schemas["node-00000"].value.as_ref().unwrap().variables.contains("name"));
+    assert!(
+        schemas["node-00000"]
+            .value
+            .as_ref()
+            .unwrap()
+            .variables
+            .contains("name")
+    );
     assert_eq!(schemas.len(), DEPTH + 1);
 
     let cycle = source.replace(
@@ -178,19 +184,44 @@ after = { root } { root.label }
     let schemas = extract_locale_entry_schemas("en", SOURCE).unwrap();
     let names = |key: &str| schemas[key].value.as_ref().unwrap().variables.clone();
     assert_eq!(names("shared"), ["name".to_string()].into_iter().collect());
-    assert_eq!(names("root"), ["left", "name", "right"].map(str::to_string).into_iter().collect());
-    assert_eq!(schemas["root"].attributes["label"].variables,
-        ["label", "suffix"].map(str::to_string).into_iter().collect());
-    assert_eq!(names("after"),
-        ["label", "left", "name", "right", "suffix"].map(str::to_string).into_iter().collect());
+    assert_eq!(
+        names("root"),
+        ["left", "name", "right"]
+            .map(str::to_string)
+            .into_iter()
+            .collect()
+    );
+    assert_eq!(
+        schemas["root"].attributes["label"].variables,
+        ["label", "suffix"]
+            .map(str::to_string)
+            .into_iter()
+            .collect()
+    );
+    assert_eq!(
+        names("after"),
+        ["label", "left", "name", "right", "suffix"]
+            .map(str::to_string)
+            .into_iter()
+            .collect()
+    );
 
     let bundle = build_fluent_bundle("en", SOURCE).expect("shared acyclic dependencies are valid");
-    let args = rustok_ui_i18n::fluent_args!(name = "External", left = "L", right = "R", label = "Label", suffix = "S");
+    let args = rustok_ui_i18n::fluent_args!(
+        name = "External",
+        left = "L",
+        right = "R",
+        label = "Label",
+        suffix = "S"
+    );
     let message = bundle.get_message("root").unwrap();
     let mut errors = Vec::new();
     let output = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(output.replace(['\u{2068}', '\u{2069}'], ""), "External L External R External Local Inner");
+    assert_eq!(
+        output.replace(['\u{2068}', '\u{2069}'], ""),
+        "External L External R External Local Inner"
+    );
 }
 
 #[test]
@@ -243,9 +274,8 @@ fn parser_nesting_limit_applies_before_ast_construction_and_recovers() {
 fn parser_bounds_function_calls_and_attributes_without_counting_flat_siblings() {
     use fluent_syntax::parser::{self, ErrorKind};
 
-    let nested_calls = |count: usize| {
-        format!("{{ {}1{} }}", "NUMBER(".repeat(count), ")".repeat(count))
-    };
+    let nested_calls =
+        |count: usize| format!("{{ {}1{} }}", "NUMBER(".repeat(count), ")".repeat(count));
     let at_limit = format!("value = {}\n", nested_calls(63));
     assert!(parser::parse(at_limit.as_str()).is_ok());
     assert!(parser::parse_runtime(at_limit.as_str()).is_ok());
@@ -292,11 +322,11 @@ fn parser_bounds_function_calls_and_attributes_without_counting_flat_siblings() 
 
 #[test]
 fn expanding_variable_graph_is_bounded_across_admission_paths() {
-    use std::fmt::Write as _;
     use rustok_ui_i18n::{
         LazyUiMessages, MAX_SCHEMA_EXPANSION_UNITS, UiMessages, build_fluent_bundle,
         extract_locale_entry_schemas, extract_locale_schemas,
     };
+    use std::fmt::Write as _;
 
     fn chain(count: usize) -> String {
         let mut source = String::new();
@@ -306,7 +336,8 @@ fn expanding_variable_graph_is_bounded_across_admission_paths() {
                 source,
                 "node-{index:04} = {{ node-{:04} }} {{ $var-{index:04} }}",
                 index - 1
-            ).unwrap();
+            )
+            .unwrap();
         }
         source
     }
@@ -315,17 +346,24 @@ fn expanding_variable_graph_is_bounded_across_admission_paths() {
     // materialized schema. A smaller version remains fully supported.
     let small = chain(128);
     let schemas = extract_locale_entry_schemas("en", &small).unwrap();
-    assert_eq!(schemas["node-0127"].value.as_ref().unwrap().variables.len(), 128);
+    assert_eq!(
+        schemas["node-0127"].value.as_ref().unwrap().variables.len(),
+        128
+    );
     assert!(build_fluent_bundle("en", &small).is_ok());
 
     let large = chain(1_000);
     let entries = [("en", large.as_str())];
-    let is_limit = |error: &BundleBuildError| matches!(
-        error,
-        BundleBuildError::SchemaExpansionLimit { locale, max_units }
-            if locale == "en" && *max_units == MAX_SCHEMA_EXPANSION_UNITS
-    );
-    assert!(is_limit(&extract_locale_entry_schemas("en", &large).unwrap_err()));
+    let is_limit = |error: &BundleBuildError| {
+        matches!(
+            error,
+            BundleBuildError::SchemaExpansionLimit { locale, max_units }
+                if locale == "en" && *max_units == MAX_SCHEMA_EXPANSION_UNITS
+        )
+    };
+    assert!(is_limit(
+        &extract_locale_entry_schemas("en", &large).unwrap_err()
+    ));
     assert!(is_limit(&extract_locale_schemas("en", &large).unwrap_err()));
     assert!(is_limit(&build_fluent_bundle("en", &large).err().unwrap()));
     assert!(is_limit(&try_build_fluent_catalog(&entries).err().unwrap()));
@@ -338,10 +376,8 @@ fn expanding_variable_graph_is_bounded_across_admission_paths() {
     // still work. Leak only this generated source to exercise the static
     // catalog facade contracts.
     let large_static: &'static str = Box::leak(large.into_boxed_str());
-    let bundles: &'static [(&str, &str)] = Box::leak(Box::new([
-        ("en", large_static),
-        ("fr", "value = Safe\n"),
-    ]));
+    let bundles: &'static [(&str, &str)] =
+        Box::leak(Box::new([("en", large_static), ("fr", "value = Safe\n")]));
     let eager = UiMessages::new("fr", bundles);
     let lazy = LazyUiMessages::new("fr", bundles);
     assert!(is_limit(&eager.validate().unwrap_err()));
@@ -356,7 +392,10 @@ fn expanding_variable_graph_is_bounded_across_admission_paths() {
 fn repeated_references_do_not_repeat_schema_union_work() {
     use rustok_ui_i18n::extract_locale_entry_schemas;
 
-    let names = (0..64).map(|index| format!("{{ $var-{index} }}")).collect::<Vec<_>>().join(" ");
+    let names = (0..64)
+        .map(|index| format!("{{ $var-{index} }}"))
+        .collect::<Vec<_>>()
+        .join(" ");
     let source = format!("base = {names}\nvalue = {}\n", "{ base }".repeat(10_000));
     let schemas = extract_locale_entry_schemas("en", &source).unwrap();
     assert_eq!(schemas["base"].value, schemas["value"].value);
@@ -372,21 +411,32 @@ fn oversized_ftl_resource_is_rejected_before_parsing() {
     // A long valid comment keeps the parser boundary independent of the
     // runtime output and expanded schema limits. Count UTF-8, not characters.
     let prefix = "value = Safe\n# ";
-    let at_limit = format!("{prefix}{}", "a".repeat(MAX_FTL_RESOURCE_BYTES - prefix.len()));
+    let at_limit = format!(
+        "{prefix}{}",
+        "a".repeat(MAX_FTL_RESOURCE_BYTES - prefix.len())
+    );
     assert_eq!(at_limit.len(), MAX_FTL_RESOURCE_BYTES);
     assert!(build_fluent_bundle("en", &at_limit).is_ok());
     let oversized = format!("{at_limit}é");
-    let expected = |error: &BundleBuildError| matches!(
-        error,
-        BundleBuildError::ResourceTooLarge { locale, length, max_bytes }
-            if locale == "en" && *length == MAX_FTL_RESOURCE_BYTES + 2
-                && *max_bytes == MAX_FTL_RESOURCE_BYTES
-    );
-    assert!(expected(&build_fluent_bundle("en", &oversized).err().unwrap()));
-    assert!(expected(&extract_locale_entry_schemas("en", &oversized).unwrap_err()));
+    let expected = |error: &BundleBuildError| {
+        matches!(
+            error,
+            BundleBuildError::ResourceTooLarge { locale, length, max_bytes }
+                if locale == "en" && *length == MAX_FTL_RESOURCE_BYTES + 2
+                    && *max_bytes == MAX_FTL_RESOURCE_BYTES
+        )
+    };
+    assert!(expected(
+        &build_fluent_bundle("en", &oversized).err().unwrap()
+    ));
+    assert!(expected(
+        &extract_locale_entry_schemas("en", &oversized).unwrap_err()
+    ));
     let entries = [("en", oversized.as_str()), ("fr", "value = Safe\n")];
     assert!(expected(&try_build_fluent_catalog(&entries).err().unwrap()));
-    assert!(expected(&validate_catalog_schemas(&entries, "fr").unwrap_err()));
+    assert!(expected(
+        &validate_catalog_schemas(&entries, "fr").unwrap_err()
+    ));
     let report = build_fluent_catalog_report(&entries);
     assert!(report.catalog().contains_key("fr"));
     assert!(expected(&report.diagnostics()[0]));
@@ -404,17 +454,16 @@ fn oversized_ftl_resource_is_rejected_before_parsing() {
 #[test]
 fn catalog_envelope_is_rejected_before_eager_or_lazy_admission() {
     use rustok_ui_i18n::{
-        LazyUiMessages, MAX_CATALOG_DECLARATIONS, MAX_FTL_CATALOG_BYTES,
-        MAX_FTL_RESOURCE_BYTES, UiMessages, validate_catalog_schemas,
+        LazyUiMessages, MAX_CATALOG_DECLARATIONS, MAX_FTL_CATALOG_BYTES, MAX_FTL_RESOURCE_BYTES,
+        UiMessages, validate_catalog_schemas,
     };
     let source: &'static str = Box::leak("x".repeat(MAX_FTL_RESOURCE_BYTES).into_boxed_str());
     let count = MAX_FTL_CATALOG_BYTES / MAX_FTL_RESOURCE_BYTES + 1;
     // Duplicate declarations still count towards the envelope. The same
     // source slice avoids allocating the aggregate size in this fixture.
     let bytes: &'static [(&str, &str)] = Box::leak(vec![("en", source); count].into_boxed_slice());
-    let declarations: &'static [(&str, &str)] = Box::leak(
-        vec![("en", "value = Safe\n"); MAX_CATALOG_DECLARATIONS + 1].into_boxed_slice()
-    );
+    let declarations: &'static [(&str, &str)] =
+        Box::leak(vec![("en", "value = Safe\n"); MAX_CATALOG_DECLARATIONS + 1].into_boxed_slice());
     for (bundles, byte_limit) in [(bytes, true), (declarations, false)] {
         let expected = |error: &BundleBuildError| {
             if byte_limit {
@@ -426,7 +475,9 @@ fn catalog_envelope_is_rejected_before_eager_or_lazy_admission() {
             }
         };
         assert!(expected(&try_build_fluent_catalog(bundles).err().unwrap()));
-        assert!(expected(&validate_catalog_schemas(bundles, "en").unwrap_err()));
+        assert!(expected(
+            &validate_catalog_schemas(bundles, "en").unwrap_err()
+        ));
         let report = build_fluent_catalog_report(bundles);
         assert!(report.catalog().is_empty());
         assert_eq!(report.diagnostics().len(), 1);
@@ -457,14 +508,18 @@ fn parser_caps_combined_call_argument_count_in_both_modes() {
     assert!(parser::parse_runtime(exact.as_str()).is_ok());
     for source in [
         format!("value = {{ {} }}\nsafe = Safe\n", call(65)),
-        format!("value = Label\n    .detail = {{ {} }}\nsafe = Safe\n", call(65)),
+        format!(
+            "value = Label\n    .detail = {{ {} }}\nsafe = Safe\n",
+            call(65)
+        ),
     ] {
         for (resource, errors) in [
             parser::parse(source.as_str()).unwrap_err(),
             parser::parse_runtime(source.as_str()).unwrap_err(),
         ] {
             assert!(errors.iter().any(|error| matches!(
-                &error.kind, ErrorKind::TooManyCallArguments { max_count: 64 }
+                &error.kind,
+                ErrorKind::TooManyCallArguments { max_count: 64 }
             )));
             assert!(resource.body.iter().any(|entry| matches!(
                 entry, fluent_syntax::ast::Entry::Message(message) if message.id.name == "safe"
@@ -492,10 +547,14 @@ fn malformed_unicode_escape_diagnostics_preserve_utf8_boundaries() {
                 parser::parse(source.as_str()).unwrap_err(),
                 parser::parse_runtime(source.as_str()).unwrap_err(),
             ] {
-                let error = errors.iter().find(|error| matches!(
-                    &error.kind, ErrorKind::InvalidUnicodeEscapeSequence(_)
-                )).expect("specific Unicode diagnostic");
-                assert_eq!(error.kind, ErrorKind::InvalidUnicodeEscapeSequence(expected.to_string()));
+                let error = errors
+                    .iter()
+                    .find(|error| matches!(&error.kind, ErrorKind::InvalidUnicodeEscapeSequence(_)))
+                    .expect("specific Unicode diagnostic");
+                assert_eq!(
+                    error.kind,
+                    ErrorKind::InvalidUnicodeEscapeSequence(expected.to_string())
+                );
                 assert_eq!(source.get(error.pos.clone()), Some(bad));
                 assert!(resource.body.iter().any(|entry| matches!(
                     entry, fluent_syntax::ast::Entry::Message(message) if message.id.name == "safe"
@@ -519,19 +578,25 @@ fn malformed_unicode_escape_diagnostics_preserve_utf8_boundaries() {
         parser::parse_runtime(truncated).unwrap_err(),
     ] {
         let error = &errors[0];
-        assert_eq!(error.kind, ErrorKind::InvalidUnicodeEscapeSequence("12".into()));
+        assert_eq!(
+            error.kind,
+            ErrorKind::InvalidUnicodeEscapeSequence("12".into())
+        );
         assert_eq!(error.pos, truncated.len()..truncated.len());
     }
 
     // Owned parser input must obey the same boundary contract.
     let (_, errors) = parser::parse(String::from("value = { \"\\u12é\" }\n")).unwrap_err();
-    assert_eq!(errors[0].kind, ErrorKind::InvalidUnicodeEscapeSequence("12é".into()));
+    assert_eq!(
+        errors[0].kind,
+        ErrorKind::InvalidUnicodeEscapeSequence("12é".into())
+    );
 }
 
 #[test]
 fn unicode_decoders_agree_on_valid_and_malformed_escapes() {
-    use std::borrow::Cow;
     use fluent_syntax::unicode::{unescape_unicode, unescape_unicode_to_string};
+    use std::borrow::Cow;
 
     for (input, expected) in [
         ("Привет 🚀", "Привет 🚀"),
@@ -551,7 +616,10 @@ fn unicode_decoders_agree_on_valid_and_malformed_escapes() {
         assert_eq!(written, expected, "{input:?}");
         assert_eq!(unescape_unicode_to_string(input), expected, "{input:?}");
     }
-    assert!(matches!(unescape_unicode_to_string("Привет 🚀"), Cow::Borrowed(_)));
+    assert!(matches!(
+        unescape_unicode_to_string("Привет 🚀"),
+        Cow::Borrowed(_)
+    ));
 
     // A writer refusal must propagate instead of continuing to decode.
     struct Reject;

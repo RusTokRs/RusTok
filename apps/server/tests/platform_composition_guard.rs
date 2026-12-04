@@ -130,7 +130,10 @@ fn application_bootstrap_finalizes_one_provider_generation() {
     let events = inner
         .find("build_event_runtime(&runtime_ctx)")
         .expect("event runtime selection");
-    assert!(events < build, "select the publisher before providers capture it");
+    assert!(
+        events < build,
+        "select the publisher before providers capture it"
+    );
     for provider in [
         "configure_product_catalog_deployment(",
         "configure_profile_media_public_image_deployment(",

@@ -25,7 +25,9 @@ pub(super) fn select_profile(
             "// @publication" => include = publication,
             "// @compact" => include = !publication,
             "// @embedded-projections" => include = embedded_projections,
-            "// @end-publication" | "// @end-compact" | "// @end-embedded-projections" => include = true,
+            "// @end-publication" | "// @end-compact" | "// @end-embedded-projections" => {
+                include = true
+            }
             _ if include => output.push_str(line),
             _ => {}
         }
@@ -247,7 +249,10 @@ pub(super) fn render(
             "src/integrations/index.rs",
             include_str!("persistence/index.rs.in"),
         ),
-        ("src/integrations/index/reader.rs", include_str!("persistence/index_reader.rs.in")),
+        (
+            "src/integrations/index/reader.rs",
+            include_str!("persistence/index_reader.rs.in"),
+        ),
         (
             "src/integrations/index/publication.rs",
             include_str!("persistence/index_publication.rs.in"),

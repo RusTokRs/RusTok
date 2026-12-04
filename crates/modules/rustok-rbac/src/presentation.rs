@@ -138,9 +138,9 @@ pub trait RbacPresentationStore: Send + Sync {
 }
 
 fn next_copy_revision(revision: i64) -> Result<i64, DbErr> {
-    revision.checked_add(1).ok_or_else(|| {
-        DbErr::Custom("RBAC presentation copy revision exhausted".into())
-    })
+    revision
+        .checked_add(1)
+        .ok_or_else(|| DbErr::Custom("RBAC presentation copy revision exhausted".into()))
 }
 
 #[cfg(feature = "graphql")]
@@ -235,7 +235,13 @@ impl SeaOrmRbacPresentationStore {
         Self::ensure_known_resource(tenant_id, resource_kind, resource_key)?;
         let locale = StoredLocale::from(source_locale);
         let row = Self::insert_copy_on(
-            connection, tenant_id, resource_kind, resource_key, &locale, name, description,
+            connection,
+            tenant_id,
+            resource_kind,
+            resource_key,
+            &locale,
+            name,
+            description,
         )
         .await
         .map_err(|error| match error.sql_err() {
@@ -273,9 +279,16 @@ impl SeaOrmRbacPresentationStore {
         .await?;
 
         Self::verify_copy_on(
-            connection, tenant_id, resource_kind, resource_key, locale, 1, &name,
+            connection,
+            tenant_id,
+            resource_kind,
+            resource_key,
+            locale,
+            1,
+            &name,
             description.as_deref(),
-        ).await
+        )
+        .await
     }
 
     async fn verify_copy_on<C: ConnectionTrait>(
@@ -288,9 +301,10 @@ impl SeaOrmRbacPresentationStore {
         name: &str,
         description: Option<&str>,
     ) -> Result<Model, DbErr> {
-        let persisted = Self::load_model_on(connection, tenant_id, resource_kind, resource_key, locale)
-            .await?
-            .ok_or_else(|| DbErr::Custom("RBAC presentation copy is missing".into()))?;
+        let persisted =
+            Self::load_model_on(connection, tenant_id, resource_kind, resource_key, locale)
+                .await?
+                .ok_or_else(|| DbErr::Custom("RBAC presentation copy is missing".into()))?;
         if persisted.copy_revision != revision
             || persisted.name != name
             || persisted.description.as_deref() != description
@@ -311,7 +325,10 @@ impl SeaOrmRbacPresentationStore {
     ) -> Result<u64, DbErr> {
         let result = Entity::update_many()
             .col_expr(Column::Name, Expr::value(name.to_owned()))
-            .col_expr(Column::Description, Expr::value(description.map(str::to_owned)))
+            .col_expr(
+                Column::Description,
+                Expr::value(description.map(str::to_owned)),
+            )
             .col_expr(Column::CopyRevision, Expr::value(next_revision))
             .col_expr(Column::UpdatedAt, Expr::value(Utc::now().fixed_offset()))
             .filter(Column::TenantId.eq(current.tenant_id))
@@ -337,9 +354,12 @@ impl SeaOrmRbacPresentationStore {
         patch: RoleCopyPatch<'_>,
     ) -> Result<String, DbErr> {
         let kind = RbacPresentationResourceKind::Role;
-        let current = Self::load_model_on(connection, tenant_id, kind, resource_key, locale).await?;
+        let current =
+            Self::load_model_on(connection, tenant_id, kind, resource_key, locale).await?;
         let name = patch.name.unwrap_or_else(|| {
-            current.as_ref().map_or(patch.fallback_name, |copy| copy.name.as_str())
+            current
+                .as_ref()
+                .map_or(patch.fallback_name, |copy| copy.name.as_str())
         });
         let description = patch.description.unwrap_or_else(|| match current.as_ref() {
             Some(copy) => copy.description.as_deref(),
@@ -347,24 +367,44 @@ impl SeaOrmRbacPresentationStore {
         });
 
         let persisted = match current.as_ref() {
-            None => Self::insert_copy_on(
-                connection, tenant_id, kind, resource_key, locale, name.to_owned(),
-                description.map(str::to_owned),
-            ).await?,
+            None => {
+                Self::insert_copy_on(
+                    connection,
+                    tenant_id,
+                    kind,
+                    resource_key,
+                    locale,
+                    name.to_owned(),
+                    description.map(str::to_owned),
+                )
+                .await?
+            }
             Some(copy) => {
                 if copy.copy_revision < 1 {
-                    return Err(DbErr::Custom("invalid RBAC presentation copy revision".into()));
+                    return Err(DbErr::Custom(
+                        "invalid RBAC presentation copy revision".into(),
+                    ));
                 }
                 if copy.name == name && copy.description.as_deref() == description {
                     return Ok(copy.name.clone());
                 }
                 let revision = next_copy_revision(copy.copy_revision)?;
                 if Self::update_copy_on(connection, copy, revision, name, description).await? != 1 {
-                    return Err(DbErr::Custom("RBAC presentation copy changed during role update".into()));
+                    return Err(DbErr::Custom(
+                        "RBAC presentation copy changed during role update".into(),
+                    ));
                 }
                 Self::verify_copy_on(
-                    connection, tenant_id, kind, resource_key, locale, revision, name, description,
-                ).await?
+                    connection,
+                    tenant_id,
+                    kind,
+                    resource_key,
+                    locale,
+                    revision,
+                    name,
+                    description,
+                )
+                .await?
             }
         };
         Ok(persisted.name)
@@ -379,15 +419,16 @@ impl SeaOrmRbacPresentationStore {
         expected_copy_revision: i64,
         name: String,
         description: Option<String>,
-    ) -> Result<RbacLocalizedPresentation, RbacPresentationStoreError>
-    {
+    ) -> Result<RbacLocalizedPresentation, RbacPresentationStoreError> {
         Self::ensure_known_resource(tenant_id, resource_kind, resource_key)?;
         let locale = StoredLocale::from(source_locale.clone());
         // SQLite cannot upgrade a stale read snapshot to a writer. Admit the
         // write transaction before observing the revision, even for a replay.
         if connection.get_database_backend() == DbBackend::Sqlite {
             connection
-                .execute_unprepared("UPDATE rbac_localized_presentations SET copy_revision = copy_revision WHERE 0")
+                .execute_unprepared(
+                    "UPDATE rbac_localized_presentations SET copy_revision = copy_revision WHERE 0",
+                )
                 .await?;
         }
         let current =
@@ -410,8 +451,13 @@ impl SeaOrmRbacPresentationStore {
 
         let next_revision = next_copy_revision(current.copy_revision)?;
         let rows_affected = Self::update_copy_on(
-            connection, &current, next_revision, &name, description.as_deref(),
-        ).await?;
+            connection,
+            &current,
+            next_revision,
+            &name,
+            description.as_deref(),
+        )
+        .await?;
 
         if rows_affected == 0 {
             return match Self::load_model_on(
@@ -438,9 +484,16 @@ impl SeaOrmRbacPresentationStore {
         // Keep the write lock through readback and commit. A later writer
         // cannot substitute its revision or copy for this operation's result.
         let updated = Self::verify_copy_on(
-            connection, tenant_id, resource_kind, resource_key, &locale, next_revision,
-            &name, description.as_deref(),
-        ).await?;
+            connection,
+            tenant_id,
+            resource_kind,
+            resource_key,
+            &locale,
+            next_revision,
+            &name,
+            description.as_deref(),
+        )
+        .await?;
         try_into_domain(updated)
     }
 }
@@ -654,22 +707,43 @@ mod tests {
         assert_eq!(changed.copy_revision, 2);
         assert_eq!(changed.locale, stored_locale);
         assert!(matches!(
-            store.compare_and_set_source(
-                tenant_id, RbacPresentationResourceKind::Role, "admin", &source_locale,
-                1, "Stale".into(), None,
-            ).await,
+            store
+                .compare_and_set_source(
+                    tenant_id,
+                    RbacPresentationResourceKind::Role,
+                    "admin",
+                    &source_locale,
+                    1,
+                    "Stale".into(),
+                    None,
+                )
+                .await,
             Err(RbacPresentationStoreError::RevisionConflict { expected: 1 })
         ));
         assert!(matches!(
-            store.create_source(
-                tenant_id, RbacPresentationResourceKind::Role, "admin", source_locale,
-                "Duplicate".into(), None,
-            ).await,
+            store
+                .create_source(
+                    tenant_id,
+                    RbacPresentationResourceKind::Role,
+                    "admin",
+                    source_locale,
+                    "Duplicate".into(),
+                    None,
+                )
+                .await,
             Err(RbacPresentationStoreError::AlreadyExists)
         ));
         assert_eq!(
-            store.find_exact(tenant_id, RbacPresentationResourceKind::Role, "admin", &stored_locale)
-                .await.unwrap().unwrap(),
+            store
+                .find_exact(
+                    tenant_id,
+                    RbacPresentationResourceKind::Role,
+                    "admin",
+                    &stored_locale
+                )
+                .await
+                .unwrap()
+                .unwrap(),
             changed
         );
     }
@@ -680,21 +754,51 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let locale = RuntimeLocale::new("en").unwrap();
         let kind = RbacPresentationResourceKind::Role;
-        store.create_source(tenant_id, kind, "admin", locale.clone(), "Original".into(), None)
-            .await.unwrap();
-        store.db.execute_unprepared(
-            "UPDATE rbac_localized_presentations SET copy_revision = 9223372036854775807",
-        ).await.unwrap();
+        store
+            .create_source(
+                tenant_id,
+                kind,
+                "admin",
+                locale.clone(),
+                "Original".into(),
+                None,
+            )
+            .await
+            .unwrap();
+        store
+            .db
+            .execute_unprepared(
+                "UPDATE rbac_localized_presentations SET copy_revision = 9223372036854775807",
+            )
+            .await
+            .unwrap();
 
         assert!(matches!(
-            store.compare_and_set_source(
-                tenant_id, kind, "admin", &locale, i64::MAX, "Changed".into(), None,
-            ).await,
+            store
+                .compare_and_set_source(
+                    tenant_id,
+                    kind,
+                    "admin",
+                    &locale,
+                    i64::MAX,
+                    "Changed".into(),
+                    None,
+                )
+                .await,
             Err(RbacPresentationStoreError::Storage(_))
         ));
-        let unchanged = store.compare_and_set_source(
-            tenant_id, kind, "admin", &locale, i64::MAX, "Original".into(), None,
-        ).await.unwrap();
+        let unchanged = store
+            .compare_and_set_source(
+                tenant_id,
+                kind,
+                "admin",
+                &locale,
+                i64::MAX,
+                "Original".into(),
+                None,
+            )
+            .await
+            .unwrap();
         assert_eq!(unchanged.copy_revision, i64::MAX);
         assert_eq!(unchanged.name, "Original");
     }
@@ -710,11 +814,25 @@ mod tests {
              BEGIN UPDATE rbac_localized_presentations SET name = 'Rewritten' WHERE tenant_id = NEW.tenant_id; END",
         ).await.unwrap();
         assert!(matches!(
-            store.create_source(tenant_id, kind, "admin", locale.clone(), "Requested".into(), None).await,
+            store
+                .create_source(
+                    tenant_id,
+                    kind,
+                    "admin",
+                    locale.clone(),
+                    "Requested".into(),
+                    None
+                )
+                .await,
             Err(RbacPresentationStoreError::Storage(_))
         ));
-        assert!(store.find_exact(tenant_id, kind, "admin", &StoredLocale::from(locale))
-            .await.unwrap().is_none());
+        assert!(
+            store
+                .find_exact(tenant_id, kind, "admin", &StoredLocale::from(locale))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -723,22 +841,41 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let locale = RuntimeLocale::new("en").unwrap();
         let kind = RbacPresentationResourceKind::Role;
-        let original = store.create_source(
-            tenant_id, kind, "admin", locale.clone(), "Original".into(), None,
-        ).await.unwrap();
+        let original = store
+            .create_source(
+                tenant_id,
+                kind,
+                "admin",
+                locale.clone(),
+                "Original".into(),
+                None,
+            )
+            .await
+            .unwrap();
         store.db.execute_unprepared(
             "CREATE TRIGGER rewrite_rbac_copy AFTER UPDATE OF name ON rbac_localized_presentations \
              BEGIN UPDATE rbac_localized_presentations SET name = 'Rewritten' WHERE tenant_id = NEW.tenant_id; END",
         ).await.unwrap();
         assert!(matches!(
-            store.compare_and_set_source(
-                tenant_id, kind, "admin", &locale, 1, "Changed".into(), None,
-            ).await,
+            store
+                .compare_and_set_source(
+                    tenant_id,
+                    kind,
+                    "admin",
+                    &locale,
+                    1,
+                    "Changed".into(),
+                    None,
+                )
+                .await,
             Err(RbacPresentationStoreError::Storage(_))
         ));
         assert_eq!(
-            store.find_exact(tenant_id, kind, "admin", &StoredLocale::from(locale))
-                .await.unwrap().unwrap(),
+            store
+                .find_exact(tenant_id, kind, "admin", &StoredLocale::from(locale))
+                .await
+                .unwrap()
+                .unwrap(),
             original
         );
     }

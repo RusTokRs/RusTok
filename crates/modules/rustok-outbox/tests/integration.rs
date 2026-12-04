@@ -1193,13 +1193,9 @@ async fn postgres_owner_receipt_integrity_and_retention_lock_order() -> TestResu
             .is_err()
     );
     let completion_txn = db.begin().await.unwrap();
-    idempotency::complete(
-        &completion_txn,
-        lease,
-        &serde_json::json!({"ok": true}),
-    )
-    .await
-    .unwrap();
+    idempotency::complete(&completion_txn, lease, &serde_json::json!({"ok": true}))
+        .await
+        .unwrap();
     completion_txn.commit().await.unwrap();
     idempotency::release_retryable(
         &db,

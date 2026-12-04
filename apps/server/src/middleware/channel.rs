@@ -387,10 +387,12 @@ async fn resolve_request_facts(
     // HttpUserAdmission still carry oauth_apps.client_id; map it to the internal
     // oauth_apps.id primary key so OAuthAppEquals rules match binding records.
     if facts.oauth_app_id.is_none()
-        && parts.extensions
+        && parts
+            .extensions
             .get::<crate::extractors::auth::HttpUserAdmission>()
             .is_none()
-        && let Some(client_id) = parts.extensions
+        && let Some(client_id) = parts
+            .extensions
             .get::<AuthContextExtension>()
             .and_then(|auth| auth.0.client_id)
     {

@@ -183,7 +183,9 @@ mod tests {
         .with_idempotency_key("relay-pass-1")
         .with_deadline(Duration::from_secs(5));
         assert_eq!(
-            require_outbox_relay_policy(&tenant_service).unwrap_err().kind,
+            require_outbox_relay_policy(&tenant_service)
+                .unwrap_err()
+                .kind,
             PortErrorKind::Forbidden
         );
 

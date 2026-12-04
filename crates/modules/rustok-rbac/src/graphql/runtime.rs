@@ -178,9 +178,7 @@ pub struct RbacMutationAuthorityHandle(pub Arc<dyn RbacMutationAuthority>);
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter, RbacLockedMutationAuthority,
-    };
+    use super::{RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter, RbacLockedMutationAuthority};
     use rustok_api::Permission;
     use rustok_core::UserRole;
     use uuid::Uuid;

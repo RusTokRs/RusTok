@@ -17,11 +17,9 @@ struct TestMutationAuthority {
 impl RbacMutationAuthority for TestMutationAuthority {
     async fn prepare(&self) -> Result<(), RbacGraphqlRoleWriteError> {
         if let Some(db) = &self.rename_before_lock {
-            db.execute_unprepared(
-                "UPDATE roles SET slug = 'renamed_editor' WHERE slug = 'editor'",
-            )
-            .await
-            .map_err(|error| RbacGraphqlRoleWriteError::Internal(error.to_string()))?;
+            db.execute_unprepared("UPDATE roles SET slug = 'renamed_editor' WHERE slug = 'editor'")
+                .await
+                .map_err(|error| RbacGraphqlRoleWriteError::Internal(error.to_string()))?;
         }
         Ok(())
     }
@@ -1203,9 +1201,16 @@ async fn role_create_rejects_suppressed_or_rewritten_definition() {
         assert!(!response.errors.is_empty(), "{trigger}");
         let roles = schema.execute("{ roles { slug } }").await;
         assert!(roles.errors.is_empty(), "{:?}", roles.errors);
-        assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+        assert!(
+            roles.data.into_json().unwrap()["roles"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
-            rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
             0
         );
     }
@@ -1240,7 +1245,12 @@ async fn role_grant_readback_rejects_successful_insert_with_missing_effect() {
         if create {
             let roles = schema.execute("{ roles { slug } }").await;
             assert!(roles.errors.is_empty(), "{:?}", roles.errors);
-            assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+            assert!(
+                roles.data.into_json().unwrap()["roles"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
         } else {
             assert_eq!(
                 editor_state(&db).await,
@@ -1248,7 +1258,9 @@ async fn role_grant_readback_rejects_successful_insert_with_missing_effect() {
             );
         }
         assert_eq!(
-            rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
             generation
         );
     }
@@ -1276,7 +1288,9 @@ async fn role_update_rejects_rewritten_definition() {
         ("Editor".to_string(), vec!["posts:read".to_string()])
     );
     assert_eq!(
-        rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
         2
     );
 }
@@ -1661,7 +1675,10 @@ async fn undeclared_manage_of_disabled_resource_is_not_grantable() {
     struct DisabledMessenger;
     #[async_trait::async_trait]
     impl RbacModuleAvailabilityProvider for DisabledMessenger {
-        async fn permission_availability(&self, _: &Uuid) -> Option<rustok_rbac::PermissionAvailability> {
+        async fn permission_availability(
+            &self,
+            _: &Uuid,
+        ) -> Option<rustok_rbac::PermissionAvailability> {
             Some(messenger_disabled())
         }
     }
@@ -1674,25 +1691,47 @@ async fn undeclared_manage_of_disabled_resource_is_not_grantable() {
 
     let db = setup_test_db().await;
     let permissions = vec![Permission::SETTINGS_MANAGE, Permission::MESSAGES_MANAGE];
-    let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), permissions.clone());
+    let schema = test_schema(
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        permissions.clone(),
+    );
     let provider = RbacModuleAvailabilityHandle(std::sync::Arc::new(DisabledMessenger));
-    let catalog = schema.execute(async_graphql::Request::new(
-        "{ platformPermissions { id moduleSlug moduleStatus } }",
-    ).data(provider)).await;
+    let catalog = schema
+        .execute(
+            async_graphql::Request::new("{ platformPermissions { id moduleSlug moduleStatus } }")
+                .data(provider),
+        )
+        .await;
     assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
     let json = catalog.data.into_json().unwrap();
-    let item = json["platformPermissions"].as_array().unwrap().iter()
-        .find(|item| item["id"] == "messages:manage").unwrap();
+    let item = json["platformPermissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "messages:manage")
+        .unwrap();
     assert_eq!(item["moduleSlug"], "messenger");
     assert_eq!(item["moduleStatus"], "disabled");
     let response = schema.execute(async_graphql::Request::new(
         r#"mutation { createRole(input: {slug: "chat", name: "Chat", permissions: ["messages:manage"]}) { success } }"#,
     ).data(test_authority(permissions, Some(messenger_disabled()), false))).await;
     assert!(!response.errors.is_empty());
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 0);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        0
+    );
     let roles = schema.execute("{ roles { slug } }").await;
     assert!(roles.errors.is_empty(), "{:?}", roles.errors);
-    assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+    assert!(
+        roles.data.into_json().unwrap()["roles"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -1701,7 +1740,10 @@ async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects(
     let db = setup_test_db().await;
     let tenant_id = Uuid::new_v4();
     let schema = test_schema(
-        db.clone(), tenant_id, Uuid::new_v4(), vec![Permission::SETTINGS_MANAGE],
+        db.clone(),
+        tenant_id,
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE],
     );
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
@@ -1714,34 +1756,59 @@ async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects(
         vec![tenant_id.into()],
     )).await.unwrap();
 
-    let read = || db.query_one_raw(Statement::from_string(
+    let read = || {
+        db.query_one_raw(Statement::from_string(
         DbBackend::Sqlite,
         "SELECT c.name, c.description, c.copy_revision, r.name AS role_name FROM rbac_localized_presentations c JOIN roles r ON r.tenant_id = c.tenant_id AND r.slug = c.resource_key",
-    ));
+    ))
+    };
     let rename = r#"mutation { updateRole(input: {slug: "manager", name: "Lead"}) { success } }"#;
     for _ in 0..2 {
         let response = schema.execute(rename).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         let row = read().await.unwrap().unwrap();
         assert_eq!(row.try_get::<String>("", "name").unwrap(), "Lead");
-        assert_eq!(row.try_get::<Option<String>>("", "description").unwrap(), None);
+        assert_eq!(
+            row.try_get::<Option<String>>("", "description").unwrap(),
+            None
+        );
         assert_eq!(row.try_get::<i64>("", "copy_revision").unwrap(), 8);
     }
 
     db.execute_unprepared(
         "CREATE TRIGGER suppress_copy BEFORE UPDATE ON rbac_localized_presentations BEGIN SELECT RAISE(IGNORE); END",
     ).await.unwrap();
-    let changed = r#"mutation { updateRole(input: {slug: "manager", name: "Rejected"}) { success } }"#;
+    let changed =
+        r#"mutation { updateRole(input: {slug: "manager", name: "Rejected"}) { success } }"#;
     assert!(!schema.execute(changed).await.errors.is_empty());
-    assert_eq!(read().await.unwrap().unwrap().try_get::<String>("", "role_name").unwrap(), "Lead");
-    db.execute_unprepared("DROP TRIGGER suppress_copy").await.unwrap();
-    db.execute_unprepared("UPDATE rbac_localized_presentations SET copy_revision = 9223372036854775807").await.unwrap();
+    assert_eq!(
+        read()
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<String>("", "role_name")
+            .unwrap(),
+        "Lead"
+    );
+    db.execute_unprepared("DROP TRIGGER suppress_copy")
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "UPDATE rbac_localized_presentations SET copy_revision = 9223372036854775807",
+    )
+    .await
+    .unwrap();
     assert!(schema.execute(rename).await.errors.is_empty());
     assert!(!schema.execute(changed).await.errors.is_empty());
     let row = read().await.unwrap().unwrap();
     assert_eq!(row.try_get::<String>("", "role_name").unwrap(), "Lead");
     assert_eq!(row.try_get::<i64>("", "copy_revision").unwrap(), i64::MAX);
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 0);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]

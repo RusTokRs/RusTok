@@ -250,5 +250,4 @@ mod tests {
             .expect("zero-interval retention worker must exit immediately")
             .expect("worker task should exit cleanly");
     }
-
 }

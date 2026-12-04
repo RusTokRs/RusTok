@@ -346,7 +346,12 @@ impl OAuthTokenService {
         // is still current. Observe a fresh coherent read-only snapshot;
         // never retry, compensate, or classify a publication failure as replay.
         revalidate_oauth_publication(
-            db, &app, &prepared, recovery.as_ref(), require_email_verification, &clock,
+            db,
+            &app,
+            &prepared,
+            recovery.as_ref(),
+            require_email_verification,
+            &clock,
         )
         .await?;
         check_application_clock()?;
@@ -1307,9 +1312,9 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
         .filter(live.clone())
         .exec(tx)
         .await?;
-    let inconsistent = || sea_orm::DbErr::Custom(
-        "OAuth token revocation did not settle the admitted scope".into(),
-    );
+    let inconsistent = || {
+        sea_orm::DbErr::Custom("OAuth token revocation did not settle the admitted scope".into())
+    };
     if result.rows_affected != admitted.len() as u64 {
         return Err(inconsistent());
     }
@@ -1977,7 +1982,9 @@ async fn verify_exchange_app_settlement(
         .filter(oauth_apps::Column::TenantId.eq(expected.tenant_id))
         .one(tx)
         .await
-        .map_err(|_| OAuthTokenProtocolError::server_error("Failed to verify OAuth app settlement"))?;
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("Failed to verify OAuth app settlement")
+        })?;
     if stored.as_ref() != Some(expected) {
         return Err(OAuthTokenProtocolError::server_error(
             "Persisted OAuth app differs from expected settlement",
@@ -2506,15 +2513,25 @@ async fn revalidate_oauth_publication(
     use crate::models::tenants;
     use sea_orm::{AccessMode, IsolationLevel};
 
-    let unavailable = |_| OAuthTokenProtocolError::server_error("OAuth publication state unavailable");
-    let changed = || OAuthTokenProtocolError::invalid_grant("OAuth credential is no longer current");
+    let unavailable =
+        |_| OAuthTokenProtocolError::server_error("OAuth publication state unavailable");
+    let changed =
+        || OAuthTokenProtocolError::invalid_grant("OAuth credential is no longer current");
     let tx = match db.get_database_backend() {
-        DbBackend::Postgres => db
-            .begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
-            .await,
+        DbBackend::Postgres => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+        }
         // SQLite holds its read snapshot for the transaction; no write fence.
         DbBackend::Sqlite => db.begin().await,
-        _ => return Err(OAuthTokenProtocolError::server_error("Unsupported OAuth publication database")),
+        _ => {
+            return Err(OAuthTokenProtocolError::server_error(
+                "Unsupported OAuth publication database",
+            ));
+        }
     }
     .map_err(unavailable)?;
 
@@ -2535,13 +2552,16 @@ async fn revalidate_oauth_publication(
     let access = expected_prepared_token_row(db.get_database_backend(), &prepared.access_model)?;
     let refresh = match recovery {
         Some(window) => Some(window.successor.clone()),
-        None => prepared.refresh_model.as_ref()
+        None => prepared
+            .refresh_model
+            .as_ref()
             .map(|model| expected_prepared_token_row(db.get_database_backend(), model))
             .transpose()?,
     };
     let scopes = access.decoded_scopes().map_err(|_| changed())?;
     validate_scope_subset(&app.scopes_list(), &scopes)?;
-    if access.app_id != app.id || access.tenant_id != tenant.id
+    if access.app_id != app.id
+        || access.tenant_id != tenant.id
         || access.token_kind != oauth_tokens::TOKEN_KIND_ACCESS
     {
         return Err(changed());
@@ -2564,8 +2584,14 @@ async fn revalidate_oauth_publication(
             // The same consent scope/epoch and consumed-code checks used
             // under issuance locks also apply inside this coherent snapshot.
             let consent_id = validate_locked_oauth_consent(
-                &tx, &app, tenant.id, user_id, &scopes, access.consent_granted_at,
-            ).await?;
+                &tx,
+                &app,
+                tenant.id,
+                user_id,
+                &scopes,
+                access.consent_granted_at,
+            )
+            .await?;
             validate_token_consent_generation(&tx, &access, consent_id).await?;
         }
         None => {
@@ -2686,9 +2712,9 @@ fn required<'a>(
 mod tests {
     use super::{
         ClientAuthentication, OAuthClientOperation, PreparedOAuthTokens, REFRESH_TOKEN_GRANT,
-        USER_REFRESH_FAMILY_ABSOLUTE_LIFETIME_DAYS, authenticate_client, commit_refresh_rotation, lock_active_oauth_subject,
-        refresh_family_deadline, require_grant, resolve_client, scopes_for_refresh,
-        validate_requested_scopes,
+        USER_REFRESH_FAMILY_ABSOLUTE_LIFETIME_DAYS, authenticate_client, commit_refresh_rotation,
+        lock_active_oauth_subject, refresh_family_deadline, require_grant, resolve_client,
+        scopes_for_refresh, validate_requested_scopes,
     };
     use crate::models::{
         oauth_apps, oauth_authorization_codes as oauth_codes, oauth_consents, oauth_tokens,
@@ -2863,13 +2889,9 @@ mod tests {
         app.client_secret_hash = Some("stored-ssr-secret-hash".to_string());
 
         assert_eq!(
-            authenticate_client(
-                &app,
-                None,
-                OAuthClientOperation::DelegatedExchange,
-            )
-            .await
-            .unwrap(),
+            authenticate_client(&app, None, OAuthClientOperation::DelegatedExchange,)
+                .await
+                .unwrap(),
             ClientAuthentication::Public
         );
     }
@@ -2884,13 +2906,9 @@ mod tests {
         app.client_secret_hash = None;
 
         assert!(
-            authenticate_client(
-                &app,
-                None,
-                OAuthClientOperation::ClientCredentials,
-            )
-            .await
-            .is_err()
+            authenticate_client(&app, None, OAuthClientOperation::ClientCredentials,)
+                .await
+                .is_err()
         );
     }
 
@@ -2900,7 +2918,12 @@ mod tests {
 
         let mut client = app(serde_json::json!(["profile"]), serde_json::json!([]));
         for (kind, has_hash, supplies_secret, expected) in [
-            ("first_party", true, false, Some(ClientAuthentication::Public)),
+            (
+                "first_party",
+                true,
+                false,
+                Some(ClientAuthentication::Public),
+            ),
             (
                 "first_party",
                 true,
@@ -2914,7 +2937,12 @@ mod tests {
                 false,
                 Some(ClientAuthentication::Confidential),
             ),
-            ("third_party", false, false, Some(ClientAuthentication::Public)),
+            (
+                "third_party",
+                false,
+                false,
+                Some(ClientAuthentication::Public),
+            ),
             (
                 "third_party",
                 true,
@@ -4312,14 +4340,22 @@ mod tests {
         ))
         .await
         .unwrap();
-        let scope = || sea_orm::Condition::all()
-            .add(oauth_tokens::Column::FamilyId.eq(family));
+        let scope = || sea_orm::Condition::all().add(oauth_tokens::Column::FamilyId.eq(family));
         let now = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
         for (timing, effect) in [
             ("BEFORE", "SELECT RAISE(IGNORE)".to_string()),
-            ("AFTER", format!("UPDATE oauth_tokens SET revoked_at = NULL WHERE id = '{second}'")),
-            ("AFTER", format!("UPDATE oauth_tokens SET updated_at = NULL WHERE id = '{second}'")),
-            ("AFTER", format!("DELETE FROM oauth_tokens WHERE id = '{second}'")),
+            (
+                "AFTER",
+                format!("UPDATE oauth_tokens SET revoked_at = NULL WHERE id = '{second}'"),
+            ),
+            (
+                "AFTER",
+                format!("UPDATE oauth_tokens SET updated_at = NULL WHERE id = '{second}'"),
+            ),
+            (
+                "AFTER",
+                format!("DELETE FROM oauth_tokens WHERE id = '{second}'"),
+            ),
         ] {
             db.execute_unprepared(&format!(
                 "CREATE TRIGGER alter_revocation {timing} UPDATE OF revoked_at ON oauth_tokens
@@ -5673,7 +5709,12 @@ mod tests {
         assert!(window.ensure_live(window.rotated_at).is_ok());
         assert!(window.ensure_live(window.deadline).is_err());
         super::revalidate_oauth_publication(
-            &db, &client, &recovery, Some(&window), false, &test_clock,
+            &db,
+            &client,
+            &recovery,
+            Some(&window),
+            false,
+            &test_clock,
         )
         .await
         .expect("recovery publication uses the actual committed successor");
@@ -5708,16 +5749,19 @@ mod tests {
         .await
         .expect("rotate successor");
         let publication_error = super::revalidate_oauth_publication(
-            &db, &client, &recovery, Some(&window), false, &test_clock,
+            &db,
+            &client,
+            &recovery,
+            Some(&window),
+            false,
+            &test_clock,
         )
         .await
         .expect_err("superseded recovery must not publish the revoked bearer");
         assert_eq!(publication_error.error, "invalid_grant");
-        super::revalidate_oauth_publication(
-            &db, &client, &next_prepared, None, false, &test_clock,
-        )
-        .await
-        .expect("publication rejection must not revoke the newer head");
+        super::revalidate_oauth_publication(&db, &client, &next_prepared, None, false, &test_clock)
+            .await
+            .expect("publication rejection must not revoke the newer head");
         let used_app = oauth_apps::Entity::find_by_id(app_id)
             .one(&db)
             .await
@@ -5810,7 +5854,12 @@ mod tests {
             .expect("record password change");
         assert_eq!(
             super::revalidate_oauth_publication(
-                &db, &client, &next_prepared, None, false, &test_clock,
+                &db,
+                &client,
+                &next_prepared,
+                None,
+                false,
+                &test_clock,
             )
             .await
             .expect_err("publication must observe the changed password epoch")

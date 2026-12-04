@@ -38,8 +38,13 @@ fn grouping_decimal_separator_and_numbering_system_follow_cldr() {
 #[test]
 fn invalid_and_amplifying_decimal_inputs_are_rejected_without_echoing_values() {
     let formatter = UiDecimalFormatter::new("en", true).expect("formatter");
-    for value in ["", "-", ".5", "1.", " 12", "12 ", "1e32767", "NaN", "Inf", "1,000", "١٢", "+1", "1.2.3"] {
-        assert_eq!(formatter.format(value), Err(DecimalFormatError::InvalidDecimal));
+    for value in [
+        "", "-", ".5", "1.", " 12", "12 ", "1e32767", "NaN", "Inf", "1,000", "١٢", "+1", "1.2.3",
+    ] {
+        assert_eq!(
+            formatter.format(value),
+            Err(DecimalFormatError::InvalidDecimal)
+        );
     }
     let oversized = "9".repeat(MAX_DECIMAL_INPUT_LEN + 1);
     let error = formatter.format(&oversized).expect_err("input is bounded");
@@ -73,8 +78,13 @@ items = { $count ->
     let formatter = UiDecimalFormatter::new("en", true).expect("formatter");
     let display = formatter.format("1234").expect("format");
     let args = fluent_args!(count = 1234, display = display.as_str());
-    let rendered = messages.try_format(Some("en"), "items", Some(&args)).expect("message");
-    assert_eq!(rendered.replace(['\u{2068}', '\u{2069}'], ""), "1,234 items");
+    let rendered = messages
+        .try_format(Some("en"), "items", Some(&args))
+        .expect("message");
+    assert_eq!(
+        rendered.replace(['\u{2068}', '\u{2069}'], ""),
+        "1,234 items"
+    );
 }
 
 #[test]
@@ -93,22 +103,48 @@ items = { $count ->
     let lazy = LazyUiMessages::new("en", BUNDLES);
     let prepared = eager.prepare().expect("catalog");
     let args = fluent_args!(amount = 1234.5);
-    for (locale, expected) in [("en", "1,234.50"), ("de-DE", "1.234,50"), ("bn", "১,২৩৪.৫০")] {
+    for (locale, expected) in [
+        ("en", "1,234.50"),
+        ("de-DE", "1.234,50"),
+        ("bn", "১,২৩৪.৫০"),
+    ] {
         for result in [
             eager.try_format(Some(locale), "amount", Some(&args)),
             lazy.try_format(Some(locale), "amount", Some(&args)),
             prepared.try_format(Some(locale), "amount", Some(&args)),
         ] {
-            assert_eq!(result.expect("localized amount").replace(['\u{2068}', '\u{2069}'], ""), expected);
+            assert_eq!(
+                result
+                    .expect("localized amount")
+                    .replace(['\u{2068}', '\u{2069}'], ""),
+                expected
+            );
         }
     }
     assert_eq!(eager.t(Some("de"), "missing", "fallback"), "fallback");
-    assert_eq!(eager.try_format(Some("de"), "plain", Some(&args)).unwrap(), "1.234,5");
-    assert_eq!(eager.try_format(Some("de"), "ungrouped", Some(&args)).unwrap(), "001234,5");
+    assert_eq!(
+        eager.try_format(Some("de"), "plain", Some(&args)).unwrap(),
+        "1.234,5"
+    );
+    assert_eq!(
+        eager
+            .try_format(Some("de"), "ungrouped", Some(&args))
+            .unwrap(),
+        "001234,5"
+    );
     let args = fluent_args!(count = 1);
-    assert_eq!(eager.try_format(Some("en"), "items", Some(&args)).unwrap(), "one");
+    assert_eq!(
+        eager.try_format(Some("en"), "items", Some(&args)).unwrap(),
+        "one"
+    );
     let args = fluent_args!(count = 1234);
-    assert_eq!(eager.try_format(Some("en"), "items", Some(&args)).unwrap().replace(['\u{2068}', '\u{2069}'], ""), "1,234 items");
+    assert_eq!(
+        eager
+            .try_format(Some("en"), "items", Some(&args))
+            .unwrap()
+            .replace(['\u{2068}', '\u{2069}'], ""),
+        "1,234 items"
+    );
 }
 
 #[test]
@@ -125,9 +161,15 @@ fn unsafe_numeric_arguments_fail_before_fluent_plural_resolution() {
             lazy.try_format(Some("en"), "items", Some(&args)),
             prepared.try_format(Some("en"), "items", Some(&args)),
         ] {
-            assert!(matches!(result, Err(I18nError::InvalidNumericArgument { .. })));
+            assert!(matches!(
+                result,
+                Err(I18nError::InvalidNumericArgument { .. })
+            ));
         }
-        assert_eq!(eager.format(Some("en"), "items", Some(&args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en"), "items", Some(&args), "fallback"),
+            "fallback"
+        );
     }
 }
 
@@ -148,8 +190,20 @@ fn unsupported_or_unsafe_number_options_fail_at_ingestion() {
         "value = ok\n    .label = { NUMBER($n, useGrouping: \"invalid\") }\n",
         "-term = { NUMBER($n, minimumFractionDigits: 20) }\nvalue = { -term }\n",
     ] {
-        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
-        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
     }
 }
 
@@ -189,14 +243,22 @@ scaled = { NUMBER($n, minimumFractionDigits: 2, maximumFractionDigits: 2) ->
             prepared.try_format(Some("en"), key, Some(&args)),
         ] {
             assert_eq!(
-                result.expect("rounded message").replace(['\u{2068}', '\u{2069}'], ""),
+                result
+                    .expect("rounded message")
+                    .replace(['\u{2068}', '\u{2069}'], ""),
                 expected,
             );
         }
     }
-    assert_eq!(eager.try_format(Some("en"), "literal", None).unwrap(), "1.24");
+    assert_eq!(
+        eager.try_format(Some("en"), "literal", None).unwrap(),
+        "1.24"
+    );
     let args = fluent_args!(n = 1234.567);
-    assert_eq!(eager.try_format(Some("de"), "amount", Some(&args)).unwrap(), "1.234,57");
+    assert_eq!(
+        eager.try_format(Some("de"), "amount", Some(&args)).unwrap(),
+        "1.234,57"
+    );
 }
 
 #[test]
@@ -221,7 +283,9 @@ category = { NUMBER($n, maximumSignificantDigits: 1) ->
     ] {
         let args = fluent_args!(n = n);
         assert_eq!(
-            messages.try_format(Some("en"), key, Some(&args)).expect("number")
+            messages
+                .try_format(Some("en"), key, Some(&args))
+                .expect("number")
                 .replace(['\u{2068}', '\u{2069}'], ""),
             expected,
         );
@@ -244,19 +308,32 @@ overflow = { NUMBER($n, minimumSignificantDigits: 21) }
     let prepared = eager.prepare().expect("catalog");
     let wrong_type = fluent_args!(n = "not a number");
     let too_precise = fluent_args!(n = 0.0000000000000000001);
-    for (key, args) in [("value", &wrong_type), ("selector", &wrong_type), ("overflow", &too_precise)] {
+    for (key, args) in [
+        ("value", &wrong_type),
+        ("selector", &wrong_type),
+        ("overflow", &too_precise),
+    ] {
         for result in [
             eager.try_format(Some("en"), key, Some(args)),
             lazy.try_format(Some("en"), key, Some(args)),
             prepared.try_format(Some("en"), key, Some(args)),
         ] {
-            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+            assert!(matches!(
+                result,
+                Err(I18nError::NumericFormattingFailed { .. })
+            ));
         }
-        assert_eq!(eager.format(Some("en"), key, Some(args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en"), key, Some(args), "fallback"),
+            "fallback"
+        );
     }
     // The scope must not poison a subsequent successful call.
     let valid = fluent_args!(n = 2);
-    assert_eq!(eager.try_format(Some("en"), "value", Some(&valid)).unwrap(), "2");
+    assert_eq!(
+        eager.try_format(Some("en"), "value", Some(&valid)).unwrap(),
+        "2"
+    );
 }
 
 #[test]
@@ -274,22 +351,37 @@ fn ftl_numeric_literals_must_preserve_their_decimal_value() {
         "value = { NUMBER(0.1234567890123456789, style: \"percent\") }\n",
         "value = { $n ->\n    [9007199254740993] wrong\n   *[other] other\n}\n",
     ] {
-        assert!(matches!(
-            build_fluent_bundle("en", source),
-            Err(BundleBuildError::InvalidNumber { .. })
-        ), "{source}");
-        assert!(matches!(
-            extract_locale_entry_schemas("en", source),
-            Err(BundleBuildError::InvalidNumber { .. })
-        ), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
     }
 
     const SOURCE: &str = "scaled = { 1.00 }\nlarge = { 9007199254740992 }\nordinary = { 0.1 }\n";
     let messages = UiMessages::new("en", &[("en", SOURCE)]);
     let prepared = messages.prepare().unwrap();
-    assert_eq!(prepared.try_format(Some("en"), "scaled", None).unwrap(), "1.00");
-    assert_eq!(prepared.try_format(Some("en"), "large", None).unwrap(), "9,007,199,254,740,992");
-    assert_eq!(prepared.try_format(Some("en"), "ordinary", None).unwrap(), "0.1");
+    assert_eq!(
+        prepared.try_format(Some("en"), "scaled", None).unwrap(),
+        "1.00"
+    );
+    assert_eq!(
+        prepared.try_format(Some("en"), "large", None).unwrap(),
+        "9,007,199,254,740,992"
+    );
+    assert_eq!(
+        prepared.try_format(Some("en"), "ordinary", None).unwrap(),
+        "0.1"
+    );
 }
 
 #[test]
@@ -392,7 +484,11 @@ order = { $n ->
             prepared.for_locale(Some("en")).try_format(key, Some(&args)),
             lazy.for_locale(Some("en")).try_format(key, Some(&args)),
         ] {
-            assert_eq!(result.expect("numeric selector"), expected, "{key} with {n}");
+            assert_eq!(
+                result.expect("numeric selector"),
+                expected,
+                "{key} with {n}"
+            );
         }
     }
 }
@@ -408,20 +504,29 @@ fn duplicate_select_keys_fail_all_catalog_admission_paths() {
         "value = { $n ->\n    [one] first\n   *[one] shadowed\n}\n",
         "value = ok\n    .label = { $n ->\n        [2] first\n        [2.0] shadowed\n       *[other] other\n    }\n",
     ] {
-        assert!(matches!(
-            build_fluent_bundle("en", source),
-            Err(BundleBuildError::DuplicateVariantKey { .. })
-        ), "{source}");
-        assert!(matches!(
-            extract_locale_entry_schemas("en", source),
-            Err(BundleBuildError::DuplicateVariantKey { .. })
-        ), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", source),
+                Err(BundleBuildError::DuplicateVariantKey { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", source),
+                Err(BundleBuildError::DuplicateVariantKey { .. })
+            ),
+            "{source}"
+        );
         let report = rustok_ui_i18n::build_fluent_catalog_report(&[("en", source)]);
         assert!(report.catalog().is_empty());
-        assert!(matches!(
-            report.diagnostics(),
-            [BundleBuildError::DuplicateVariantKey { .. }]
-        ), "{source}");
+        assert!(
+            matches!(
+                report.diagnostics(),
+                [BundleBuildError::DuplicateVariantKey { .. }]
+            ),
+            "{source}"
+        );
     }
 }
 
@@ -442,8 +547,18 @@ second = { $n ->
     let messages = UiMessages::new("en", &[("en", SOURCE)]);
     let prepared = messages.prepare().expect("distinct keys");
     let args = fluent_args!(n = 1);
-    assert_eq!(prepared.try_format(Some("en"), "value", Some(&args)).unwrap(), "exact");
-    assert_eq!(prepared.try_format(Some("en"), "second", Some(&args)).unwrap(), "exact again");
+    assert_eq!(
+        prepared
+            .try_format(Some("en"), "value", Some(&args))
+            .unwrap(),
+        "exact"
+    );
+    assert_eq!(
+        prepared
+            .try_format(Some("en"), "second", Some(&args))
+            .unwrap(),
+        "exact again"
+    );
 }
 
 #[test]
@@ -505,9 +620,10 @@ fn vendored_fluent_plural_resolution_reports_invalid_operands_without_panicking(
 
     const SOURCE: &str = "items = { $count ->\n    [one] one\n   *[other] other\n}\n";
     let resource = FluentResource::try_new(SOURCE.to_string()).expect("valid resource");
-    let mut bundle: FluentBundle<FluentResource> =
-        FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_resource(resource).expect("resource registration");
+    let mut bundle: FluentBundle<FluentResource> = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle
+        .add_resource(resource)
+        .expect("resource registration");
     let message = bundle.get_message("items").expect("message");
     let pattern = message.value().expect("message value");
 

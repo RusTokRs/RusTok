@@ -226,12 +226,9 @@ impl SocialGraphIndexProjector {
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                transaction
-                    .rollback()
-                    .await
-                    .map_err(|rollback_error| {
-                        SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
-                    })?;
+                transaction.rollback().await.map_err(|rollback_error| {
+                    SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+                })?;
                 return Err(error.into());
             }
         };
@@ -240,12 +237,9 @@ impl SocialGraphIndexProjector {
         {
             let terminal_duplicate = matches!(&outcome, MutationApplyOutcome::Duplicate { .. })
                 && matches!(&error, sea_orm::DbErr::RecordNotFound(_));
-            transaction
-                .rollback()
-                .await
-                .map_err(|rollback_error| {
-                    SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
-                })?;
+            transaction.rollback().await.map_err(|rollback_error| {
+                SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+            })?;
             if terminal_duplicate {
                 // A duplicate outcome proves the exact owner inbox receipt was
                 // already durable before this delivery. Backfill its terminal ACK
@@ -301,10 +295,7 @@ impl SocialGraphIndexProjector {
             return Ok(());
         }
         OutboxConsumer::new(self.db.clone())
-            .backfill_contract_envelope_acknowledgement(
-                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-                envelope,
-            )
+            .backfill_contract_envelope_acknowledgement(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, envelope)
             .await
             .map(|_| ())
             .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
@@ -522,15 +513,14 @@ impl SocialGraphIndexConsumer {
             ) => return Err(SocialGraphIndexConsumerError::DlqPublishInProgress),
             None => false,
         };
-        let index_terminal = if !dlq_terminal
-            && consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE
-        {
-            self.projector
-                .has_terminal_receipt(&consumed.envelope)
-                .await?
-        } else {
-            false
-        };
+        let index_terminal =
+            if !dlq_terminal && consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+                self.projector
+                    .has_terminal_receipt(&consumed.envelope)
+                    .await?
+            } else {
+                false
+            };
         if consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE
             && !dlq_terminal
             && !index_terminal
@@ -907,7 +897,11 @@ mod tests {
             1
         );
         assert_eq!(
-            scalar_i64(&db, "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts").await,
+            scalar_i64(
+                &db,
+                "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts"
+            )
+            .await,
             2,
             "each exact source event has one terminal retention receipt"
         );

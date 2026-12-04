@@ -114,11 +114,7 @@ pub fn email_verification_url(
     token: &str,
     tenant_slug: &str,
 ) -> Result<String> {
-    email_verification_url_from_base(
-        &ctx.settings().email.reset_base_url,
-        token,
-        tenant_slug,
-    )
+    email_verification_url_from_base(&ctx.settings().email.reset_base_url, token, tenant_slug)
 }
 
 fn email_verification_url_from_base(
@@ -1041,14 +1037,8 @@ pub fn spawn_email_verification(
         }
     };
     let recipient = user.email.clone();
-    let _task = spawn_email_verification_send(
-        ctx,
-        email_service,
-        recipient,
-        token,
-        user.tenant_id,
-        config,
-    );
+    let _task =
+        spawn_email_verification_send(ctx, email_service, recipient, token, user.tenant_id, config);
 }
 
 /// Build a localized built-in auth email sender from server runtime context.
@@ -1121,8 +1111,7 @@ mod tests {
         .unwrap();
         let parsed = url::Url::parse(&url).unwrap();
         assert_eq!(parsed.path(), "/control/verify-email");
-        let query: std::collections::HashMap<_, _> =
-            parsed.query_pairs().into_owned().collect();
+        let query: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert_eq!(
             query.get("token").map(String::as_str),
             Some("verification-token")
@@ -1142,8 +1131,7 @@ mod tests {
         )
         .unwrap();
         let parsed = url::Url::parse(&url).unwrap();
-        let query: std::collections::HashMap<_, _> =
-            parsed.query_pairs().into_owned().collect();
+        let query: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert_eq!(query.get("token").map(String::as_str), Some("reset-token"));
         assert_eq!(query.get("tenant").map(String::as_str), Some("tenant-blue"));
     }
@@ -1223,17 +1211,31 @@ mod tests {
 
     #[test]
     fn render_email_verification_en_contains_token() {
-        let rendered = render_email_verification("en", "verify-token-123", "https://admin.example.test/verify-email?token=verify-token-123&tenant=demo").unwrap();
+        let rendered = render_email_verification(
+            "en",
+            "verify-token-123",
+            "https://admin.example.test/verify-email?token=verify-token-123&tenant=demo",
+        )
+        .unwrap();
         assert!(rendered.html.contains("verify-token-123"));
         assert!(rendered.text.contains("verify-token-123"));
-        assert!(rendered.html.contains("https://admin.example.test/verify-email?token=verify-token-123&amp;tenant=demo"));
-        assert!(rendered.text.contains("https://admin.example.test/verify-email?token=verify-token-123&tenant=demo"));
+        assert!(rendered.html.contains(
+            "https://admin.example.test/verify-email?token=verify-token-123&amp;tenant=demo"
+        ));
+        assert!(rendered.text.contains(
+            "https://admin.example.test/verify-email?token=verify-token-123&tenant=demo"
+        ));
         assert!(!rendered.subject.is_empty());
     }
 
     #[test]
     fn render_email_verification_ru_contains_token() {
-        let rendered = render_email_verification("ru", "verify-token-xyz", "https://admin.example.test/verify-email?token=verify-token-xyz&tenant=demo").unwrap();
+        let rendered = render_email_verification(
+            "ru",
+            "verify-token-xyz",
+            "https://admin.example.test/verify-email?token=verify-token-xyz&tenant=demo",
+        )
+        .unwrap();
         assert!(rendered.html.contains("verify-token-xyz"));
         assert!(rendered.text.contains("verify-token-xyz"));
         assert!(!rendered.subject.is_empty());
@@ -1241,8 +1243,18 @@ mod tests {
 
     #[test]
     fn render_email_verification_unknown_locale_falls_back_to_en() {
-        let en = render_email_verification("en", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
-        let de = render_email_verification("de", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
+        let en = render_email_verification(
+            "en",
+            "verify-token",
+            "https://admin.example.test/verify-email?token=verify-token&tenant=demo",
+        )
+        .unwrap();
+        let de = render_email_verification(
+            "de",
+            "verify-token",
+            "https://admin.example.test/verify-email?token=verify-token&tenant=demo",
+        )
+        .unwrap();
         assert_eq!(
             en.subject, de.subject,
             "unknown locale should fall back to English subject"
@@ -1251,8 +1263,18 @@ mod tests {
 
     #[test]
     fn render_email_verification_regional_russian_locale_uses_russian_templates() {
-        let base = render_email_verification("ru", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
-        let regional = render_email_verification("ru-RU", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
+        let base = render_email_verification(
+            "ru",
+            "verify-token",
+            "https://admin.example.test/verify-email?token=verify-token&tenant=demo",
+        )
+        .unwrap();
+        let regional = render_email_verification(
+            "ru-RU",
+            "verify-token",
+            "https://admin.example.test/verify-email?token=verify-token&tenant=demo",
+        )
+        .unwrap();
 
         assert_eq!(regional.subject, base.subject);
         assert_eq!(regional.text, base.text);
@@ -1301,7 +1323,9 @@ mod tests {
             .send_email_verification(EmailVerificationEmail {
                 to: "user@example.test".to_string(),
                 verification_token: "verify-token".to_string(),
-                verification_url: "https://admin.example.test/verify-email?token=verify-token&tenant=demo".to_string(),
+                verification_url:
+                    "https://admin.example.test/verify-email?token=verify-token&tenant=demo"
+                        .to_string(),
             })
             .await
             .unwrap();

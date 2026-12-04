@@ -596,9 +596,7 @@ mod tests {
             &stop,
             &first,
             Instant::now(),
-            poll_fn(|_| -> Poll<()> {
-                panic!("an expired connection must not be polled again")
-            }),
+            poll_fn(|_| -> Poll<()> { panic!("an expired connection must not be polled again") }),
         )
         .await;
         assert!(matches!(outcome, FirstRequest::DeadlineExpired));

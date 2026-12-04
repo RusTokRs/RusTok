@@ -27,8 +27,14 @@ pub(crate) enum FormattingFailure {
 impl FormattingFailure {
     pub(crate) fn bundle_error(self, locale: &str, message: String) -> BundleBuildError {
         match self {
-            Self::Number => BundleBuildError::InvalidNumber { locale: locale.to_string(), message },
-            Self::DateTime => BundleBuildError::InvalidDateTime { locale: locale.to_string(), message },
+            Self::Number => BundleBuildError::InvalidNumber {
+                locale: locale.to_string(),
+                message,
+            },
+            Self::DateTime => BundleBuildError::InvalidDateTime {
+                locale: locale.to_string(),
+                message,
+            },
         }
     }
 }
@@ -49,9 +55,7 @@ pub(crate) fn mark_format_failure(error: FormattingFailure) {
     });
 }
 
-pub(crate) fn with_format_failure<T>(
-    format: impl FnOnce() -> T,
-) -> (T, Option<FormattingFailure>) {
+pub(crate) fn with_format_failure<T>(format: impl FnOnce() -> T) -> (T, Option<FormattingFailure>) {
     struct Restore(Option<Option<FormattingFailure>>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -87,7 +91,9 @@ pub(crate) fn validate_pattern_formatting(
                     }
                 }
             }
-            Pending::Expression(ast::Expression::Inline(inline)) => pending.push(Pending::Inline(inline)),
+            Pending::Expression(ast::Expression::Inline(inline)) => {
+                pending.push(Pending::Inline(inline))
+            }
             Pending::Expression(ast::Expression::Select { selector, variants }) => {
                 if is_display_number_selector(selector) {
                     return Err(error(FormattingFailure::Number));
@@ -129,7 +135,10 @@ pub(crate) fn validate_pattern_formatting(
                 pending.push(Pending::Expression(expression));
             }
             Pending::Inline(ast::InlineExpression::FunctionReference { id, arguments }) => {
-                if !matches!(id.name, crate::bundle::NUMBER_FUNCTION | crate::bundle::DATETIME_FUNCTION) {
+                if !matches!(
+                    id.name,
+                    crate::bundle::NUMBER_FUNCTION | crate::bundle::DATETIME_FUNCTION
+                ) {
                     return Err(BundleBuildError::UnsupportedFunction {
                         locale: locale.to_string(),
                         message: message.to_string(),
@@ -143,9 +152,17 @@ pub(crate) fn validate_pattern_formatting(
                     return Err(error(FormattingFailure::DateTime));
                 }
                 pending.extend(arguments.positional.iter().map(Pending::Inline));
-                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
+                pending.extend(
+                    arguments
+                        .named
+                        .iter()
+                        .map(|argument| Pending::Inline(&argument.value)),
+                );
             }
-            Pending::Inline(ast::InlineExpression::TermReference { arguments: Some(arguments), .. }) => {
+            Pending::Inline(ast::InlineExpression::TermReference {
+                arguments: Some(arguments),
+                ..
+            }) => {
                 // Fluent 0.16 evaluates but discards positional term arguments.
                 // Only named arguments bind the term's local parameter scope.
                 if !arguments.positional.is_empty() {
@@ -154,7 +171,12 @@ pub(crate) fn validate_pattern_formatting(
                         message: message.to_string(),
                     });
                 }
-                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
+                pending.extend(
+                    arguments
+                        .named
+                        .iter()
+                        .map(|argument| Pending::Inline(&argument.value)),
+                );
             }
             Pending::Inline(_) => {}
         }

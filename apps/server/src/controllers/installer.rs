@@ -1476,10 +1476,17 @@ mod tests {
                 Utc::now(),
                 async { panic!("rejected installer must not execute") },
             );
-            assert!(ready.is_none(), "stop must fence admission before the drain");
+            assert!(
+                ready.is_none(),
+                "stop must fence admission before the drain"
+            );
             assert!(!ctx.shared_contains::<ActiveInstallerJobHandle>());
             assert!(
-                persistence.get_http_job(job_id).await.expect("lookup").is_none(),
+                persistence
+                    .get_http_job(job_id)
+                    .await
+                    .expect("lookup")
+                    .is_none(),
                 "rejected installer must not create a durable claim"
             );
             assert!(crate::services::app_lifecycle::drain_installer_job_tasks(&ctx).await);

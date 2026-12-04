@@ -1,5 +1,5 @@
 use super::options::Options;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -150,7 +150,10 @@ The command returns `CommandOutcome` or a typed `CliCoreError`.
             ),
         ),
         ("src/provider.rs".into(), provider(options)),
-        ("src/commands/mod.rs".into(), format!("pub(super) mod {operation};\n")),
+        (
+            "src/commands/mod.rs".into(),
+            format!("pub(super) mod {operation};\n"),
+        ),
         (format!("src/commands/{operation}.rs"), adapter),
         ("src/tests/mod.rs".into(), "mod contract;\n".into()),
         ("src/tests/contract.rs".into(), tests),

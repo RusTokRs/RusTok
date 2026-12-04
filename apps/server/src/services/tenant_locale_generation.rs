@@ -475,11 +475,7 @@ pub async fn start_tenant_locale_generation_listener(
 
     let local_task = tokio::spawn(run_until_stopped(
         stop.subscribe(),
-        supervise_local_listener(
-            listener.clone(),
-            initial_local,
-            initial_recovery_succeeded,
-        ),
+        supervise_local_listener(listener.clone(), initial_local, initial_recovery_succeeded),
     ));
     let redis_required = cache.redis_configuration_present();
     let redis_task = cache.redis_client_initialized().then(|| {

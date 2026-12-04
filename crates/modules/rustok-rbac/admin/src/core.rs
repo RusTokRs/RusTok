@@ -35,10 +35,7 @@ pub struct RbacAdminOverviewViewModel {
     pub module_permissions: Vec<RbacModulePermissionGroup>,
 }
 
-pub fn rbac_role_grid_columns(
-    locale: Option<&str>,
-    include_actions: bool,
-) -> Vec<GridColumnDef> {
+pub fn rbac_role_grid_columns(locale: Option<&str>, include_actions: bool) -> Vec<GridColumnDef> {
     let mut columns = vec![
         GridColumnDef::new("name", t(locale, "rbac.roles.name", "Role"))
             .width(200)
@@ -255,7 +252,9 @@ mod tests {
     #[test]
     fn role_permission_text_parser_trims_splits_and_deduplicates() {
         assert_eq!(
-            parse_role_permission_text(" users:read,\nproducts:update ; users:read \n\norders:read "),
+            parse_role_permission_text(
+                " users:read,\nproducts:update ; users:read \n\norders:read "
+            ),
             vec![
                 "orders:read".to_string(),
                 "products:update".to_string(),

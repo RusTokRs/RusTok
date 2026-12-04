@@ -49,7 +49,16 @@ fn request_extensions_are_projected_to_catalog_identity_after_validation() {
     );
     assert_eq!(
         locale_candidates(Some(UNICODE_EXTENSION), "fr-CA"),
-        vec!["en-US", "en-Latn-US", "en-Latn", "en", "fr-CA", "fr-Latn-CA", "fr-Latn", "fr"]
+        vec![
+            "en-US",
+            "en-Latn-US",
+            "en-Latn",
+            "en",
+            "fr-CA",
+            "fr-Latn-CA",
+            "fr-Latn",
+            "fr"
+        ]
     );
 }
 
@@ -68,10 +77,8 @@ fn invalid_extension_bearing_default_is_not_used_as_a_catalog_candidate() {
     use rustok_ui_i18n::{LazyUiMessages, UiMessages};
 
     const DEFAULT: &str = "fr-CA-u-ca-gregory";
-    const BUNDLES: &[(&str, &str)] = &[
-        ("en", "title = English\n"),
-        ("fr-CA", "title = Français\n"),
-    ];
+    const BUNDLES: &[(&str, &str)] =
+        &[("en", "title = English\n"), ("fr-CA", "title = Français\n")];
     let eager = UiMessages::new(DEFAULT, BUNDLES);
     let lazy = LazyUiMessages::new(DEFAULT, BUNDLES);
 
@@ -130,7 +137,10 @@ fn duplicate_base_variants_are_rejected_at_every_locale_boundary() {
         let report = build_fluent_catalog_report(&[(invalid, SOURCE), ("en", SOURCE)]);
         assert_eq!(report.catalog().len(), 1);
         assert!(report.catalog().contains_key("en"));
-        assert!(matches!(report.diagnostics(), [BundleBuildError::InvalidLocale { .. }]));
+        assert!(matches!(
+            report.diagnostics(),
+            [BundleBuildError::InvalidLocale { .. }]
+        ));
         let header = format!("{invalid}, en;q=0.5");
         assert_eq!(accept_language_locales(&header), vec!["en"]);
         assert_eq!(accept_language_catalog_locales(&header), vec!["en"]);
@@ -152,22 +162,40 @@ fn malformed_variant_declaration_does_not_shadow_a_valid_catalog_or_default() {
     let lazy = LazyUiMessages::new("en", BUNDLES);
     assert_eq!(eager.t(Some(VALID), "title", "fallback"), "Slovenian");
     assert_eq!(lazy.t(Some(VALID), "title", "fallback"), "Slovenian");
-    assert_eq!(lazy.declared_locales().collect::<Vec<_>>(), vec!["en", VALID]);
-    assert!(matches!(eager.initialization_diagnostics(), [BundleBuildError::InvalidLocale { .. }]));
-    assert!(matches!(lazy.declaration_diagnostics(), [BundleBuildError::InvalidLocale { .. }]));
-    assert!(matches!(eager.prepare(), Err(BundleBuildError::InvalidLocale { .. })));
-    assert!(matches!(lazy.validate(), Err(BundleBuildError::InvalidLocale { .. })));
+    assert_eq!(
+        lazy.declared_locales().collect::<Vec<_>>(),
+        vec!["en", VALID]
+    );
+    assert!(matches!(
+        eager.initialization_diagnostics(),
+        [BundleBuildError::InvalidLocale { .. }]
+    ));
+    assert!(matches!(
+        lazy.declaration_diagnostics(),
+        [BundleBuildError::InvalidLocale { .. }]
+    ));
+    assert!(matches!(
+        eager.prepare(),
+        Err(BundleBuildError::InvalidLocale { .. })
+    ));
+    assert!(matches!(
+        lazy.validate(),
+        Err(BundleBuildError::InvalidLocale { .. })
+    ));
 
-    const CLEAN: &[(&str, &str)] = &[
-        (VALID, "title = Slovenian\n"),
-        ("en", "title = English\n"),
-    ];
+    const CLEAN: &[(&str, &str)] = &[(VALID, "title = Slovenian\n"), ("en", "title = English\n")];
     let eager = UiMessages::new(INVALID, CLEAN);
     let lazy = LazyUiMessages::new(INVALID, CLEAN);
     assert_eq!(eager.t(None, "title", "fallback"), "English");
     assert_eq!(lazy.t(None, "title", "fallback"), "English");
-    assert!(matches!(eager.prepare(), Err(BundleBuildError::InvalidDefaultLocale { .. })));
-    assert!(matches!(lazy.validate(), Err(BundleBuildError::InvalidDefaultLocale { .. })));
+    assert!(matches!(
+        eager.prepare(),
+        Err(BundleBuildError::InvalidDefaultLocale { .. })
+    ));
+    assert!(matches!(
+        lazy.validate(),
+        Err(BundleBuildError::InvalidDefaultLocale { .. })
+    ));
 }
 
 #[test]

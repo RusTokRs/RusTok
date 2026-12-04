@@ -976,7 +976,11 @@ mod tests {
             let release = Arc::new(Notify::new());
             let mut dispatcher = EventDispatcher::with_config(
                 bus.clone(),
-                DispatcherConfig { fail_fast, max_concurrent: 2, ..Default::default() },
+                DispatcherConfig {
+                    fail_fast,
+                    max_concurrent: 2,
+                    ..Default::default()
+                },
             );
             dispatcher.register(HandlerBuilder::new(
                 "panicking_handler",
@@ -989,36 +993,57 @@ mod tests {
             if !predicate_panics && !fail_fast {
                 let entered = entered.clone();
                 let release = release.clone();
-                dispatcher.register(HandlerBuilder::new("peer", |_| true, move |_| {
-                    let entered = entered.clone();
-                    let release = release.clone();
-                    async move {
-                        entered.notify_one();
-                        release.notified().await;
-                        Ok(())
-                    }
-                }));
+                dispatcher.register(HandlerBuilder::new(
+                    "peer",
+                    |_| true,
+                    move |_| {
+                        let entered = entered.clone();
+                        let release = release.clone();
+                        async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(())
+                        }
+                    },
+                ));
             }
             let running = dispatcher.start();
             bus.publish_envelope(test_envelope()).unwrap();
             if !predicate_panics && !fail_fast {
                 tokio::time::timeout(Duration::from_secs(2), entered.notified())
-                    .await.expect("peer admitted");
+                    .await
+                    .expect("peer admitted");
                 assert_eq!(controller.current_depth(), 1);
                 running.request_stop();
                 let mut join = Box::pin(running.join());
-                assert!(tokio::time::timeout(Duration::from_millis(20), join.as_mut()).await.is_err());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(20), join.as_mut())
+                        .await
+                        .is_err()
+                );
                 release.notify_one();
-                assert!(tokio::time::timeout(Duration::from_secs(2), join)
-                    .await.expect("dispatcher drains").unwrap_err().is_panic());
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(2), join)
+                        .await
+                        .expect("dispatcher drains")
+                        .unwrap_err()
+                        .is_panic()
+                );
             } else {
                 tokio::time::timeout(Duration::from_secs(2), async {
                     while controller.current_depth() != 0 {
                         tokio::task::yield_now().await;
                     }
-                }).await.expect("panic releases admitted slot");
-                assert!(tokio::time::timeout(Duration::from_secs(2), running.stop())
-                    .await.expect("dispatcher drains").unwrap_err().is_panic());
+                })
+                .await
+                .expect("panic releases admitted slot");
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(2), running.stop())
+                        .await
+                        .expect("dispatcher drains")
+                        .unwrap_err()
+                        .is_panic()
+                );
             }
             assert_eq!(controller.current_depth(), 0);
         }

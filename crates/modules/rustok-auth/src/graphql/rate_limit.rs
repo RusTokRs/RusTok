@@ -262,12 +262,10 @@ impl Extension for AuthGraphqlRateLimitPolicyExtension {
                 "Auth GraphQL rate limiter is not configured"
             );
             return error_response(
-                FieldError::new("Auth rate limit backend unavailable").extend_with(
-                    |_, ext| {
-                        ext.set("code", "AUTH_RATE_LIMIT_BACKEND_UNAVAILABLE");
-                        ext.set("surface", surface);
-                    },
-                ),
+                FieldError::new("Auth rate limit backend unavailable").extend_with(|_, ext| {
+                    ext.set("code", "AUTH_RATE_LIMIT_BACKEND_UNAVAILABLE");
+                    ext.set("surface", surface);
+                }),
             );
         };
         let Some(tenant) = ctx.data_opt::<TenantContext>() else {

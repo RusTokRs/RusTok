@@ -409,7 +409,16 @@ var RichTextFrameController = class {
     this.session = crypto.randomUUID();
     if (options.draftKey) {
       const draft = localStorageDraftStorage.loadDraft(options.draftKey);
-      this.document = draft ?? options.document;
+      if (draft !== void 0 && validateRichTextDocument(draft, getRichTextProfile(options.profile), {
+        allowEmpty: true
+      }).valid) {
+        this.document = draft;
+      } else {
+        if (draft !== void 0) {
+          localStorageDraftStorage.clearDraft(options.draftKey);
+        }
+        this.document = options.document;
+      }
     } else {
       this.document = options.document;
     }
@@ -421,8 +430,16 @@ var RichTextFrameController = class {
     });
     this.maxMessageBytes = getRichTextProfile(options.profile).limits.max_json_bytes + MAX_PROTOCOL_OVERHEAD_BYTES;
     this.ready = new Promise((resolve, reject) => {
-      this.resolveReady = resolve;
-      this.rejectReady = reject;
+      this.resolveReady = () => {
+        if (this.readySettled) return;
+        this.readySettled = true;
+        resolve();
+      };
+      this.rejectReady = (reason) => {
+        if (this.readySettled) return;
+        this.readySettled = true;
+        reject(reason);
+      };
     });
     this.connect();
   }
@@ -438,6 +455,7 @@ var RichTextFrameController = class {
   editable;
   authoringContext;
   maxMessageBytes;
+  readySettled = false;
   resolveReady;
   rejectReady;
   cleanupHandshake;
@@ -601,6 +619,11 @@ var RichTextFrameController = class {
           return;
         }
         this.options.onError?.(message.payload.code, message.payload.message);
+        if (!this.readySettled) {
+          this.rejectReady(
+            new Error(message.payload.message || message.payload.code)
+          );
+        }
         break;
       }
       default:

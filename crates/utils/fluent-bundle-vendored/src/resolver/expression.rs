@@ -1,5 +1,5 @@
-use super::scope::Scope;
 use super::WriteValue;
+use super::scope::Scope;
 
 use std::borrow::Borrow;
 use std::fmt;
@@ -80,7 +80,6 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use crate::resolver::ResolverError;
@@ -93,7 +92,9 @@ mod tests {
         let resource = FluentResource::try_new(SOURCE.to_string()).expect("valid resource");
         let mut bundle: FluentBundle<FluentResource> =
             FluentBundle::new(vec!["en".parse().unwrap()]);
-        bundle.add_resource(resource).expect("resource registration");
+        bundle
+            .add_resource(resource)
+            .expect("resource registration");
         let message = bundle.get_message("items").expect("message");
         let pattern = message.value().expect("message value");
 

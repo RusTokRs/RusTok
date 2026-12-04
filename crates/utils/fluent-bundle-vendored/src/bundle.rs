@@ -21,7 +21,7 @@ use crate::entry::GetEntry;
 use crate::errors::{EntryKind, FluentError};
 use crate::memoizer::MemoizerKind;
 use crate::message::FluentMessage;
-use crate::resolver::{BoundedWriter, ResolveValue, Scope, WriteValue, MAX_FORMATTED_BYTES};
+use crate::resolver::{BoundedWriter, MAX_FORMATTED_BYTES, ResolveValue, Scope, WriteValue};
 use crate::resource::FluentResource;
 use crate::types::FluentValue;
 

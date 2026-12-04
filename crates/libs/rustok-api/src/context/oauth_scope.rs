@@ -84,7 +84,10 @@ mod tests {
             assert!(!scope_matches(&["*:*".to_string()], invalid));
             assert!(!scope_matches(&[invalid.to_string()], invalid));
         }
-        assert!(!scope_matches(&[" catalog:read ".to_string()], "catalog:read"));
+        assert!(!scope_matches(
+            &[" catalog:read ".to_string()],
+            "catalog:read"
+        ));
         assert!(is_oauth_scope_token("openid"));
         assert!(is_oauth_scope_token("catalog:read"));
         assert!(is_oauth_scope_token("ai:providers:*"));

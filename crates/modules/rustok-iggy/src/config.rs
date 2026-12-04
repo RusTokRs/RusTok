@@ -256,7 +256,9 @@ impl IggyConfig {
             ("dlq_max_age_days", self.retention.dlq_max_age_days),
         ] {
             if u64::from(days).checked_mul(Self::MICROS_PER_DAY).is_none() {
-                return Err(format!("Iggy retention setting {name} exceeds the broker duration range"));
+                return Err(format!(
+                    "Iggy retention setting {name} exceeds the broker duration range"
+                ));
             }
         }
         if u64::from(self.retention.domain_max_size_gb)
@@ -271,11 +273,11 @@ impl IggyConfig {
     /// Materialize the configured policy for every application topic.
     /// A zero age means never expire; a zero size means unlimited.
     pub fn topic_options(&self) -> std::collections::BTreeMap<String, TopicTopologyOptions> {
-        let expiry = |days: u32| {
-            (days > 0).then(|| u64::from(days).saturating_mul(Self::MICROS_PER_DAY))
-        };
-        let size = (self.retention.domain_max_size_gb > 0)
-            .then(|| u64::from(self.retention.domain_max_size_gb).saturating_mul(Self::BYTES_PER_GB));
+        let expiry =
+            |days: u32| (days > 0).then(|| u64::from(days).saturating_mul(Self::MICROS_PER_DAY));
+        let size = (self.retention.domain_max_size_gb > 0).then(|| {
+            u64::from(self.retention.domain_max_size_gb).saturating_mul(Self::BYTES_PER_GB)
+        });
         let policy = |days: u32, max_topic_size_bytes: Option<u64>| TopicTopologyOptions {
             message_expiry_micros: expiry(days),
             max_topic_size_bytes,
@@ -292,10 +294,7 @@ impl IggyConfig {
             "system".to_string(),
             policy(self.retention.system_max_age_days, None),
         );
-        options.insert(
-            "module-build".to_string(),
-            policy(0, None),
-        );
+        options.insert("module-build".to_string(), policy(0, None));
         options.insert(
             "dlq".to_string(),
             policy(self.retention.dlq_max_age_days, None),
@@ -592,10 +591,19 @@ mod tests {
         assert_eq!(connector_config.stream_name, "rustok");
         assert_eq!(connector_config.partitions, 8);
         let domain = connector_config.topic_options.get("domain").unwrap();
-        assert_eq!(domain.message_expiry_micros, Some(30 * IggyConfig::MICROS_PER_DAY));
-        assert_eq!(domain.max_topic_size_bytes, Some(10 * IggyConfig::BYTES_PER_GB));
+        assert_eq!(
+            domain.message_expiry_micros,
+            Some(30 * IggyConfig::MICROS_PER_DAY)
+        );
+        assert_eq!(
+            domain.max_topic_size_bytes,
+            Some(10 * IggyConfig::BYTES_PER_GB)
+        );
         assert_eq!(domain.durability, TopicDurability::Persisted);
-        assert_eq!(domain.consumer_offset_durability, TopicDurability::Persisted);
+        assert_eq!(
+            domain.consumer_offset_durability,
+            TopicDurability::Persisted
+        );
         assert_eq!(
             connector_config.topic_options["system"].message_expiry_micros,
             Some(7 * IggyConfig::MICROS_PER_DAY)

@@ -62,8 +62,25 @@ pub async fn create_role(
         selected_transport_path(),
         UiTransportRetrySafety::AtMostOnce,
         false,
-        || create_role_native(native_name, native_slug, native_description, native_permissions),
-        || graphql_adapter::create_role(token, tenant_slug, locale, name, slug, description, permissions),
+        || {
+            create_role_native(
+                native_name,
+                native_slug,
+                native_description,
+                native_permissions,
+            )
+        },
+        || {
+            graphql_adapter::create_role(
+                token,
+                tenant_slug,
+                locale,
+                name,
+                slug,
+                description,
+                permissions,
+            )
+        },
     )
     .await
 }
@@ -86,8 +103,25 @@ pub async fn update_role(
         selected_transport_path(),
         UiTransportRetrySafety::AtMostOnce,
         false,
-        || update_role_native(native_slug, native_name, native_description, native_permissions),
-        || graphql_adapter::update_role(token, tenant_slug, locale, slug, name, description, permissions),
+        || {
+            update_role_native(
+                native_slug,
+                native_name,
+                native_description,
+                native_permissions,
+            )
+        },
+        || {
+            graphql_adapter::update_role(
+                token,
+                tenant_slug,
+                locale,
+                slug,
+                name,
+                description,
+                permissions,
+            )
+        },
     )
     .await
 }

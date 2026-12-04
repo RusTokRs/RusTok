@@ -117,11 +117,14 @@ impl RbacArtifactPermissionAssignmentService {
         ensure_supported_backend(self.db.get_database_backend())?;
 
         let transaction = match self.db.get_database_backend() {
-            DbBackend::Postgres => self.db
-                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-                .await,
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                    .await
+            }
             _ => self.db.begin().await,
-        }.map_err(database_error)?;
+        }
+        .map_err(database_error)?;
         match self.assign_in_transaction(&transaction, command).await {
             Ok(result) => {
                 transaction.commit().await.map_err(database_error)?;
@@ -165,7 +168,8 @@ impl RbacArtifactPermissionAssignmentService {
         lock_operation_key(transaction, &command).await?;
         reserve_operation_visibility(transaction).await?;
         if let Some(existing) = find_operation(transaction, &command).await? {
-            return confirm_operation_replay(transaction, existing, &artifact_permission, &command).await;
+            return confirm_operation_replay(transaction, existing, &artifact_permission, &command)
+                .await;
         }
 
         if operation_key_consumed(transaction, &command).await? {
@@ -175,7 +179,8 @@ impl RbacArtifactPermissionAssignmentService {
         // Negative state is authority too: do not confuse a suppressed DML
         // effect or a filtered view with an already satisfied command.
         reserve_assignment_state_write(transaction).await?;
-        let previously_granted = assignment_state_on(transaction, &artifact_permission, &command).await?;
+        let previously_granted =
+            assignment_state_on(transaction, &artifact_permission, &command).await?;
 
         let operation_id = match insert_operation(transaction, &artifact_permission, &command)
             .await?
@@ -190,16 +195,25 @@ impl RbacArtifactPermissionAssignmentService {
                                 .to_string(),
                         )
                     })?;
-                return confirm_operation_replay(transaction, existing, &artifact_permission, &command).await;
+                return confirm_operation_replay(
+                    transaction,
+                    existing,
+                    &artifact_permission,
+                    &command,
+                )
+                .await;
             }
         };
 
         // A successful INSERT row count does not establish a durable receipt
         // or permanent key claim. Check both before any grant effect/Outbox.
-        let stored = find_operation(transaction, &command).await?
+        let stored = find_operation(transaction, &command)
+            .await?
             .ok_or_else(|| database_error("artifact operation receipt was not persisted"))?;
         if stored.id != operation_id {
-            return Err(database_error("artifact operation receipt identity mismatch"));
+            return Err(database_error(
+                "artifact operation receipt identity mismatch",
+            ));
         }
         confirm_operation_replay(transaction, stored, &artifact_permission, &command).await?;
 
@@ -211,14 +225,20 @@ impl RbacArtifactPermissionAssignmentService {
                 revoke_permission(transaction, &artifact_permission, &command).await?
             };
             if !affected {
-                return Err(database_error("artifact grant mutation did not affect exactly one row"));
+                return Err(database_error(
+                    "artifact grant mutation did not affect exactly one row",
+                ));
             }
         }
         // Confirm the exact postcondition even if a trigger reported a
         // successful row effect. A receipt must not confirm an absent grant
         // or a still-present revocation. No-op confirmations remain silent.
-        if assignment_state_on(transaction, &artifact_permission, &command).await? != command.granted {
-            return Err(database_error("artifact grant mutation did not establish the requested state"));
+        if assignment_state_on(transaction, &artifact_permission, &command).await?
+            != command.granted
+        {
+            return Err(database_error(
+                "artifact grant mutation did not establish the requested state",
+            ));
         }
         if changed {
             // Flush the actual queued owner increments before taking Outbox
@@ -297,7 +317,10 @@ impl SeaOrmArtifactPermissionAuthorizer {
                 .await
                 .map_err(database_error)?
                 .ok_or_else(|| database_error("artifact runtime authority visibility unavailable"))?;
-            if !visibility.try_get::<bool>("", "complete").map_err(database_error)? {
+            if !visibility
+                .try_get::<bool>("", "complete")
+                .map_err(database_error)?
+            {
                 return Err(database_error(
                     "artifact runtime authority requires current and complete grant visibility",
                 ));
@@ -345,7 +368,13 @@ impl SeaOrmArtifactPermissionAuthorizer {
         release_digest: &str,
     ) -> Result<(Vec<String>, u64), ArtifactPermissionAssignmentError> {
         let keys = Self::authorized_keys_on(
-            tx, tenant_id, user_id, installation_id, scope, module_slug, release_digest,
+            tx,
+            tenant_id,
+            user_id,
+            installation_id,
+            scope,
+            module_slug,
+            release_digest,
         )
         .await?;
         if tx.get_database_backend() == DbBackend::Postgres {
@@ -360,8 +389,13 @@ impl SeaOrmArtifactPermissionAuthorizer {
                 .await
                 .map_err(database_error)?
                 .ok_or_else(|| database_error("artifact lease generation visibility unavailable"))?;
-            if !visible.try_get::<bool>("", "complete").map_err(database_error)? {
-                return Err(database_error("artifact lease requires complete generation visibility"));
+            if !visible
+                .try_get::<bool>("", "complete")
+                .map_err(database_error)?
+            {
+                return Err(database_error(
+                    "artifact lease requires complete generation visibility",
+                ));
             }
         }
         let generation = crate::read_permission_invalidation_generation(tx)
@@ -549,7 +583,9 @@ async fn reserve_operation_visibility(
         // before any receipt read instead of upgrading below the key fence.
         tx.execute_unprepared(
             "LOCK TABLE rbac_artifact_operation_witnesses IN ROW EXCLUSIVE MODE NOWAIT",
-        ).await.map_err(database_error)?;
+        )
+        .await
+        .map_err(database_error)?;
         let row = tx.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
             "SELECT current_setting('transaction_isolation') = 'read committed'
@@ -557,8 +593,13 @@ async fn reserve_operation_visibility(
               AND NOT row_security_active('rbac_artifact_operation_witnesses'::regclass) AS complete",
         )).await.map_err(database_error)?
             .ok_or_else(|| database_error("artifact operation visibility unavailable"))?;
-        if !row.try_get::<bool>("", "complete").map_err(database_error)? {
-            return Err(database_error("artifact operation requires current and complete receipt visibility"));
+        if !row
+            .try_get::<bool>("", "complete")
+            .map_err(database_error)?
+        {
+            return Err(database_error(
+                "artifact operation requires current and complete receipt visibility",
+            ));
         }
     }
     Ok(())
@@ -572,7 +613,9 @@ async fn confirm_operation_replay(
 ) -> Result<ArtifactRolePermissionAssignmentResult, ArtifactPermissionAssignmentError> {
     let result = match_operation(existing, artifact_permission, command)?;
     if !operation_key_consumed(tx, command).await? {
-        return Err(database_error("artifact operation receipt has no permanent witness"));
+        return Err(database_error(
+            "artifact operation receipt has no permanent witness",
+        ));
     }
     Ok(result)
 }
@@ -684,7 +727,9 @@ async fn insert_operation(
     match result.rows_affected() {
         0 => Ok(None),
         1 => Ok(Some(operation_id)),
-        _ => Err(database_error("unexpected artifact operation insert row count")),
+        _ => Err(database_error(
+            "unexpected artifact operation insert row count",
+        )),
     }
 }
 
@@ -696,8 +741,10 @@ async fn lock_assignment_actor(
 ) -> Result<(), ArtifactPermissionAssignmentError> {
     let backend = transaction.get_database_backend();
     if backend == DbBackend::Postgres {
-        transaction.execute_unprepared("LOCK TABLE users IN ROW SHARE MODE NOWAIT")
-            .await.map_err(database_error)?;
+        transaction
+            .execute_unprepared("LOCK TABLE users IN ROW SHARE MODE NOWAIT")
+            .await
+            .map_err(database_error)?;
     }
     let sql = placeholders(
         backend,
@@ -735,8 +782,10 @@ async fn role_exists(
     let backend = transaction.get_database_backend();
     // Serialize against role deletion even for trusted owner-only callers.
     if backend == DbBackend::Postgres {
-        transaction.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
-            .await.map_err(database_error)?;
+        transaction
+            .execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+            .await
+            .map_err(database_error)?;
     }
     let sql = placeholders(
         backend,
@@ -823,14 +872,21 @@ async fn reserve_assignment_state_write(
     if tx.get_database_backend() == DbBackend::Postgres {
         tx.execute_unprepared(
             "LOCK TABLE rbac_artifact_role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
-        ).await.map_err(database_error)?;
+        )
+        .await
+        .map_err(database_error)?;
         let row = tx.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
             "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS complete",
         )).await.map_err(database_error)?
             .ok_or_else(|| database_error("artifact grant visibility unavailable"))?;
-        if !row.try_get::<bool>("", "complete").map_err(database_error)? {
-            return Err(database_error("artifact grant mutation requires current and complete visibility"));
+        if !row
+            .try_get::<bool>("", "complete")
+            .map_err(database_error)?
+        {
+            return Err(database_error(
+                "artifact grant mutation requires current and complete visibility",
+            ));
         }
     }
     Ok(())
@@ -855,9 +911,13 @@ async fn assignment_state_on(
     match row {
         None => Ok(false),
         Some(row) => {
-            let scope: String = row.try_get("", "permission_scope_key").map_err(database_error)?;
+            let scope: String = row
+                .try_get("", "permission_scope_key")
+                .map_err(database_error)?;
             if scope != artifact_permission.scope_key {
-                return Err(database_error("artifact grant has contradictory permission scope"));
+                return Err(database_error(
+                    "artifact grant has contradictory permission scope",
+                ));
             }
             Ok(true)
         }
@@ -1099,7 +1159,9 @@ mod tests {
         let role = Uuid::new_v4();
         let installation = Uuid::new_v4();
         let permission = Uuid::new_v4();
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = db.begin().await.unwrap();
         setup.execute_unprepared(&format!(
             "SET LOCAL search_path TO {schema};
@@ -1120,16 +1182,28 @@ mod tests {
             tx.execute_unprepared(&format!(
                 "SET LOCAL search_path TO {schema}; SELECT id FROM users WHERE id = '{actor}' FOR UPDATE"
             )).await.unwrap();
-            crate::lock_actor_role_grants_on(tx, tenant, actor).await.unwrap();
+            crate::lock_actor_role_grants_on(tx, tenant, actor)
+                .await
+                .unwrap();
         }
 
-        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        let fresh = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
         fence(&fresh, &schema, tenant, actor).await;
         assert_eq!(
             SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
-                &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
-                "sample", "digest",
-            ).await.unwrap(),
+                &fresh,
+                tenant,
+                actor,
+                installation,
+                ArtifactPermissionAssignmentScope::Platform,
+                "sample",
+                "digest",
+            )
+            .await
+            .unwrap(),
             vec!["sample.events.handle".to_string()]
         );
         fresh.rollback().await.unwrap();
@@ -1137,50 +1211,105 @@ mod tests {
         // Establish a stale snapshot without holding row fences, then revoke
         // under the same role lock used by the grant owner. Static revision
         // deliberately does not change.
-        let stale = db.begin_with_config(Some(IsolationLevel::RepeatableRead), None).await.unwrap();
-        stale.execute_unprepared(&format!(
-            "SET LOCAL search_path TO {schema}; SELECT 1 FROM rbac_artifact_role_permissions"
-        )).await.unwrap();
+        let stale = db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+            .await
+            .unwrap();
+        stale
+            .execute_unprepared(&format!(
+                "SET LOCAL search_path TO {schema}; SELECT 1 FROM rbac_artifact_role_permissions"
+            ))
+            .await
+            .unwrap();
         let writer = db.begin().await.unwrap();
-        writer.execute_unprepared(&format!(
+        writer
+            .execute_unprepared(&format!(
             "SET LOCAL search_path TO {schema}; SELECT id FROM roles WHERE id = '{role}' FOR UPDATE;
              DELETE FROM rbac_artifact_role_permissions"
-        )).await.unwrap();
+        ))
+            .await
+            .unwrap();
         writer.commit().await.unwrap();
         fence(&stale, &schema, tenant, actor).await;
         let error = SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
-            &stale, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
-            "sample", "digest",
-        ).await.unwrap_err();
-        assert!(error.to_string().contains("current and complete grant visibility"), "{error}");
+            &stale,
+            tenant,
+            actor,
+            installation,
+            ArtifactPermissionAssignmentScope::Platform,
+            "sample",
+            "digest",
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("current and complete grant visibility"),
+            "{error}"
+        );
         stale.rollback().await.unwrap();
 
-        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        let fresh = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
         fence(&fresh, &schema, tenant, actor).await;
         let holder = db.begin().await.unwrap();
         holder.execute_unprepared(&format!(
             "SET LOCAL search_path TO {schema}; LOCK TABLE rbac_artifact_permission_definitions IN ACCESS EXCLUSIVE MODE"
         )).await.unwrap();
-        fresh.execute_unprepared("SET LOCAL lock_timeout = '8s'").await.unwrap();
+        fresh
+            .execute_unprepared("SET LOCAL lock_timeout = '8s'")
+            .await
+            .unwrap();
         let error = tokio::time::timeout(
             Duration::from_secs(2),
             SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
-                &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
-                "sample", "digest",
+                &fresh,
+                tenant,
+                actor,
+                installation,
+                ArtifactPermissionAssignmentScope::Platform,
+                "sample",
+                "digest",
             ),
-        ).await.expect("late definition relation fence must not wait").unwrap_err();
-        assert!(error.to_string().contains("could not obtain lock on relation"), "{error}");
+        )
+        .await
+        .expect("late definition relation fence must not wait")
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("could not obtain lock on relation"),
+            "{error}"
+        );
         fresh.rollback().await.unwrap();
         holder.rollback().await.unwrap();
 
-        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        let fresh = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
         fence(&fresh, &schema, tenant, actor).await;
-        assert!(SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
-            &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
-            "sample", "digest",
-        ).await.unwrap().is_empty());
+        assert!(
+            SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+                &fresh,
+                tenant,
+                actor,
+                installation,
+                ArtifactPermissionAssignmentScope::Platform,
+                "sample",
+                "digest",
+            )
+            .await
+            .unwrap()
+            .is_empty()
+        );
         fresh.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[test]

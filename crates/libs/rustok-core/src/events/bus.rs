@@ -35,7 +35,10 @@ impl PrimaryEventReceiver {
     }
 
     pub fn close_admission(&self) {
-        *self.admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        *self
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
     }
 
     pub fn unread_len(&self) -> usize {
@@ -123,13 +126,21 @@ impl EventBus {
         let admission = self.primary_admission.as_ref().ok_or_else(|| {
             crate::Error::External("event bus does not require primary admission".to_owned())
         })?;
-        let mut active = admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut active = admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if *active {
-            return Err(crate::Error::External("primary event receiver already active".to_owned()));
+            return Err(crate::Error::External(
+                "primary event receiver already active".to_owned(),
+            ));
         }
-        let ownership = self.backpressure.as_ref()
+        let ownership = self
+            .backpressure
+            .as_ref()
             .and_then(|controller| controller.claim_primary_ownership())
-            .ok_or_else(|| crate::Error::External("previous event receiver still owns slots".to_owned()))?;
+            .ok_or_else(|| {
+                crate::Error::External("previous event receiver still owns slots".to_owned())
+            })?;
         let receiver = self.subscribe();
         *active = true;
         Ok(PrimaryEventReceiver {
@@ -280,7 +291,9 @@ impl EventBus {
         // telemetry stay outside the mutex; a refused send rolls back its own
         // reservation even if a successor subscribes in the meantime.
         let sent = if let Some(admission) = &self.primary_admission {
-            let active = admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let active = admission
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if *active {
                 Some(self.sender.send(envelope))
             } else {
@@ -294,7 +307,9 @@ impl EventBus {
                 backpressure.release();
             }
             self.stats.events_dropped.fetch_add(1, Ordering::Relaxed);
-            return Err(crate::Error::External("primary event receiver is not admitting publications".to_owned()));
+            return Err(crate::Error::External(
+                "primary event receiver is not admitting publications".to_owned(),
+            ));
         };
 
         match sent {

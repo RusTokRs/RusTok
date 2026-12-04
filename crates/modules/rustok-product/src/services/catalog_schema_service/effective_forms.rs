@@ -245,8 +245,8 @@ impl ProductCatalogSchemaService {
             uuid_filter_values(tenant_id, &category_ids);
         let locale_placeholder = format!("${}", category_values.len() + 1);
         category_values.push(locale.trim().to_string().into());
-        let category_group_rows = EffectiveGroupLabelRow::find_by_statement(
-            Statement::from_sql_and_values(
+        let category_group_rows =
+            EffectiveGroupLabelRow::find_by_statement(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
                 format!(
                     r#"
@@ -261,20 +261,18 @@ impl ProductCatalogSchemaService {
                     "#
                 ),
                 category_values,
-            ),
-        )
-        .all(&self.db)
-        .await?;
+            ))
+            .all(&self.db)
+            .await?;
         for row in order_effective_group_label_rows(category_group_rows, &category_rank, false)? {
             labels.insert(row.code, row.label);
         }
 
-        let (schema_placeholders, mut schema_values) =
-            uuid_filter_values(tenant_id, &category_ids);
+        let (schema_placeholders, mut schema_values) = uuid_filter_values(tenant_id, &category_ids);
         let schema_locale_placeholder = format!("${}", schema_values.len() + 1);
         schema_values.push(locale.trim().to_string().into());
-        let schema_group_rows = EffectiveGroupLabelRow::find_by_statement(
-            Statement::from_sql_and_values(
+        let schema_group_rows =
+            EffectiveGroupLabelRow::find_by_statement(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
                 format!(
                     r#"
@@ -292,10 +290,9 @@ impl ProductCatalogSchemaService {
                     "#
                 ),
                 schema_values,
-            ),
-        )
-        .all(&self.db)
-        .await?;
+            ))
+            .all(&self.db)
+            .await?;
         for row in order_effective_group_label_rows(schema_group_rows, &category_rank, true)? {
             labels.entry(row.code).or_insert(row.label);
         }
@@ -510,7 +507,6 @@ impl ProductCatalogSchemaService {
 
 const TAXONOMY_CATEGORY_READ_BATCH_SIZE: usize = 500;
 
-
 /// Orders group labels by the same Taxonomy ancestry used by effective schema inheritance.
 /// Category-local labels are applied root-to-leaf (the nearest category wins); schema labels
 /// are applied leaf-to-root (the nearest applicable schema fills any remaining group code).
@@ -540,10 +536,7 @@ fn order_effective_group_label_rows(
         rank_order.then_with(|| left_row.code.cmp(&right_row.code))
     });
 
-    Ok(ranked_rows
-        .into_iter()
-        .map(|(_, row)| row)
-        .collect())
+    Ok(ranked_rows.into_iter().map(|(_, row)| row).collect())
 }
 
 async fn load_product_category_ids<C>(connection: &C, tenant_id: Uuid) -> CommerceResult<Vec<Uuid>>

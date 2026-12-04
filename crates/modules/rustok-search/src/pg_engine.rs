@@ -1036,12 +1036,12 @@ fn empty_facets() -> Vec<SearchFacetGroup> {
 
 #[cfg(test)]
 mod tests {
-    use rustok_api::search_publication::SearchPublicationCopy;
     use super::{
         SearchAudienceDocumentScope, build_filter_clause, build_fts_cte, build_order_by_clause,
         build_typo_cte, should_run_typo_fallback,
     };
     use crate::{SearchRankingProfile, engine::SearchQuery};
+    use rustok_api::search_publication::SearchPublicationCopy;
     use uuid::Uuid;
 
     fn query_with_categories(category_ids: Vec<Uuid>) -> SearchQuery {

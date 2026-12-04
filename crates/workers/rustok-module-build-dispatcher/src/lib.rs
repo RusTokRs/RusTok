@@ -74,7 +74,10 @@ impl IggyModuleBuildDeliverySource {
 
     /// Releases the broker group without acknowledging an outstanding build.
     pub(crate) async fn shutdown(&self) -> Result<(), String> {
-        self.consumer.shutdown().await.map_err(|error| error.to_string())
+        self.consumer
+            .shutdown()
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Receives one validated queue delivery without committing its Iggy

@@ -1,5 +1,4 @@
 #![allow(clippy::print_stderr)]
-
 #![cfg(feature = "mod-product")]
 
 use std::{

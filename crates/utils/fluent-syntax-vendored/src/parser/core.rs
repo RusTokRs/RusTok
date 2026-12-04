@@ -194,12 +194,14 @@ where
 
             match self.get_attribute() {
                 Ok(attr) => attributes.push(attr),
-                Err(err) if matches!(
-                    &err.kind,
-                    ErrorKind::NestingLimitExceeded { .. }
-                        | ErrorKind::TooManyCallArguments { .. }
-                        | ErrorKind::InvalidUnicodeEscapeSequence(_)
-                ) => {
+                Err(err)
+                    if matches!(
+                        &err.kind,
+                        ErrorKind::NestingLimitExceeded { .. }
+                            | ErrorKind::TooManyCallArguments { .. }
+                            | ErrorKind::InvalidUnicodeEscapeSequence(_)
+                    ) =>
+                {
                     return Err(err);
                 }
                 Err(_) => {

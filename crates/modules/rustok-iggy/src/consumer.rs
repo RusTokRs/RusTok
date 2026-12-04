@@ -593,7 +593,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn persistent_root_consumer_refuses_valid_sealed_contracts_without_poison_classification() {
+    async fn persistent_root_consumer_refuses_valid_sealed_contracts_without_poison_classification()
+    {
         use rustok_events::{ContractEventEnvelope, InventoryReservationEvent};
 
         let envelope = ContractEventEnvelope::new(
@@ -630,7 +631,11 @@ mod tests {
             .receive_delivery()
             .await
             .expect_err("root-only consumer must refuse a sealed family");
-        assert!(error.to_string().contains("PersistentContractConsumerGroup"));
+        assert!(
+            error
+                .to_string()
+                .contains("PersistentContractConsumerGroup")
+        );
         assert!(acknowledged.lock().unwrap().is_empty());
     }
 

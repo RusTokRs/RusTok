@@ -481,7 +481,9 @@ impl SeoService {
         old_urls: &[String],
     ) -> SeoResult<()> {
         if source_event_id.is_nil() {
-            return Err(SeoError::validation("canonical redirect source event ID is nil"));
+            return Err(SeoError::validation(
+                "canonical redirect source event ID is nil",
+            ));
         }
         let settings = self.load_settings(tenant_id).await?;
         let txn = self.db.begin().await?;
@@ -942,15 +944,25 @@ async fn claim_canonical_redirect_receipt(
 ) -> SeoResult<bool> {
     let backend = txn.get_database_backend();
     let sql = match backend {
-        DbBackend::Postgres => "INSERT INTO seo_canonical_redirect_receipts (tenant_id, source_event_id) VALUES ($1, $2) ON CONFLICT (tenant_id, source_event_id) DO NOTHING",
-        DbBackend::Sqlite => "INSERT INTO seo_canonical_redirect_receipts (tenant_id, source_event_id) VALUES (?1, ?2) ON CONFLICT (tenant_id, source_event_id) DO NOTHING",
-        _ => return Err(SeoError::configuration("unsupported canonical redirect receipt database")),
+        DbBackend::Postgres => {
+            "INSERT INTO seo_canonical_redirect_receipts (tenant_id, source_event_id) VALUES ($1, $2) ON CONFLICT (tenant_id, source_event_id) DO NOTHING"
+        }
+        DbBackend::Sqlite => {
+            "INSERT INTO seo_canonical_redirect_receipts (tenant_id, source_event_id) VALUES (?1, ?2) ON CONFLICT (tenant_id, source_event_id) DO NOTHING"
+        }
+        _ => {
+            return Err(SeoError::configuration(
+                "unsupported canonical redirect receipt database",
+            ));
+        }
     };
-    let result = txn.execute_raw(Statement::from_sql_and_values(
-        backend,
-        sql,
-        vec![tenant_id.into(), source_event_id.into()],
-    )).await?;
+    let result = txn
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            vec![tenant_id.into(), source_event_id.into()],
+        ))
+        .await?;
     Ok(result.rows_affected() == 1)
 }
 
@@ -1095,8 +1107,13 @@ mod tests {
 
     #[tokio::test]
     async fn committed_canonical_rename_replay_does_not_undo_later_rename() {
-        use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
-        use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, EntityTrait, PaginatorTrait, Statement};
+        use rustok_outbox::{
+            OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus,
+        };
+        use sea_orm::{
+            ConnectOptions, ConnectionTrait, Database, DbBackend, EntityTrait, PaginatorTrait,
+            Statement,
+        };
         use sea_orm_migration::{MigrationTrait, SchemaManager};
 
         let mut options = ConnectOptions::new("sqlite::memory:");
@@ -1105,11 +1122,12 @@ mod tests {
         let manager = SchemaManager::new(&db);
         SysEventsMigration.up(&manager).await.unwrap();
         for migration in crate::migrations::migrations() {
-            if matches!(migration.name(),
+            if matches!(
+                migration.name(),
                 "m20260419_000003_create_seo_tables"
-                | "m20260421_000005_create_seo_event_deliveries"
-                | "m20260602_000006_create_seo_index_tracking"
-                | "m20261201_000014_add_canonical_redirect_receipts"
+                    | "m20260421_000005_create_seo_event_deliveries"
+                    | "m20260602_000006_create_seo_index_tracking"
+                    | "m20261201_000014_add_canonical_redirect_receipts"
             ) {
                 migration.up(&manager).await.unwrap();
             }
@@ -1125,10 +1143,12 @@ mod tests {
                 "auto_redirect_on_slug_change": true
             }).to_string().into()],
         )).await.unwrap();
-        let new_service = || super::SeoService::with_builtin_registry(
-            db.clone(),
-            TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
-        );
+        let new_service = || {
+            super::SeoService::with_builtin_registry(
+                db.clone(),
+                TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+            )
+        };
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
 
@@ -1136,29 +1156,41 @@ mod tests {
         // written. The receipt must roll back with both of them.
         db.execute_unprepared("CREATE TRIGGER reject_redirect_delivery BEFORE INSERT ON seo_event_deliveries BEGIN SELECT RAISE(ABORT, 'forced delivery failure'); END")
             .await.unwrap();
-        assert!(new_service().auto_redirect_on_canonical_url_changed(
-            tenant_id, first, "/b", &["/a".to_owned()],
-        ).await.is_err());
+        assert!(
+            new_service()
+                .auto_redirect_on_canonical_url_changed(tenant_id, first, "/b", &["/a".to_owned()],)
+                .await
+                .is_err()
+        );
         assert_eq!(seo_redirect::Entity::find().count(&db).await.unwrap(), 0);
         assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
-        db.execute_unprepared("DROP TRIGGER reject_redirect_delivery").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER reject_redirect_delivery")
+            .await
+            .unwrap();
 
-        new_service().auto_redirect_on_canonical_url_changed(
-            tenant_id, first, "/b", &["/a".to_owned()],
-        ).await.unwrap();
+        new_service()
+            .auto_redirect_on_canonical_url_changed(tenant_id, first, "/b", &["/a".to_owned()])
+            .await
+            .unwrap();
         assert!(SysEvents::find().count(&db).await.unwrap() > 0);
-        new_service().auto_redirect_on_canonical_url_changed(
-            tenant_id, second, "/c", &["/b".to_owned()],
-        ).await.unwrap();
+        new_service()
+            .auto_redirect_on_canonical_url_changed(tenant_id, second, "/c", &["/b".to_owned()])
+            .await
+            .unwrap();
         let before = seo_redirect::Entity::find().all(&db).await.unwrap();
         assert_eq!(before.len(), 2);
-        assert!(before.iter().all(|row| row.target_url == "/c" && row.is_active));
+        assert!(
+            before
+                .iter()
+                .all(|row| row.target_url == "/c" && row.is_active)
+        );
         let outgoing = SysEvents::find().count(&db).await.unwrap();
 
         // A new service models a restarted handler, not process-local dedupe.
-        new_service().auto_redirect_on_canonical_url_changed(
-            tenant_id, first, "/b", &["/a".to_owned()],
-        ).await.unwrap();
+        new_service()
+            .auto_redirect_on_canonical_url_changed(tenant_id, first, "/b", &["/a".to_owned()])
+            .await
+            .unwrap();
         let mut after = seo_redirect::Entity::find().all(&db).await.unwrap();
         let mut before = before;
         before.sort_by_key(|row| row.id);
@@ -1174,25 +1206,48 @@ mod tests {
 
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let manager = SchemaManager::new(&db);
-        let migration = crate::migrations::migrations().into_iter()
-            .find(|migration| migration.name() == "m20261201_000014_add_canonical_redirect_receipts")
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| {
+                migration.name() == "m20261201_000014_add_canonical_redirect_receipts"
+            })
             .expect("receipt migration registered");
         migration.up(&manager).await.unwrap();
         let tenant = Uuid::new_v4();
         let source = Uuid::new_v4();
 
         let txn = db.begin().await.unwrap();
-        assert!(super::claim_canonical_redirect_receipt(&txn, tenant, source).await.unwrap());
+        assert!(
+            super::claim_canonical_redirect_receipt(&txn, tenant, source)
+                .await
+                .unwrap()
+        );
         txn.rollback().await.unwrap();
 
         let txn = db.begin().await.unwrap();
-        assert!(super::claim_canonical_redirect_receipt(&txn, tenant, source).await.unwrap());
+        assert!(
+            super::claim_canonical_redirect_receipt(&txn, tenant, source)
+                .await
+                .unwrap()
+        );
         txn.commit().await.unwrap();
 
         let txn = db.begin().await.unwrap();
-        assert!(!super::claim_canonical_redirect_receipt(&txn, tenant, source).await.unwrap());
-        assert!(super::claim_canonical_redirect_receipt(&txn, Uuid::new_v4(), source).await.unwrap());
-        assert!(super::claim_canonical_redirect_receipt(&txn, tenant, Uuid::new_v4()).await.unwrap());
+        assert!(
+            !super::claim_canonical_redirect_receipt(&txn, tenant, source)
+                .await
+                .unwrap()
+        );
+        assert!(
+            super::claim_canonical_redirect_receipt(&txn, Uuid::new_v4(), source)
+                .await
+                .unwrap()
+        );
+        assert!(
+            super::claim_canonical_redirect_receipt(&txn, tenant, Uuid::new_v4())
+                .await
+                .unwrap()
+        );
         txn.commit().await.unwrap();
     }
 

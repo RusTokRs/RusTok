@@ -670,21 +670,42 @@ async fn public_revision_recheck_rejects_unpublished_and_republished_snapshots()
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let mut input = crate::tests::hardening::post_input("public-revision-fence");
     input.publish = true;
-    let post_id = service.create_post(tenant_id, admin.clone(), input).await.unwrap();
+    let post_id = service
+        .create_post(tenant_id, admin.clone(), input)
+        .await
+        .unwrap();
     let admitted = service.find_post(tenant_id, post_id).await.unwrap();
 
-    let versions = service.current_public_post_versions(tenant_id, &[post_id], None).await.unwrap();
+    let versions = service
+        .current_public_post_versions(tenant_id, &[post_id], None)
+        .await
+        .unwrap();
     assert_eq!(versions.get(&post_id), Some(&admitted.version));
 
-    service.unpublish_post(tenant_id, post_id, admin.clone()).await.unwrap();
-    let versions = service.current_public_post_versions(tenant_id, &[post_id], None).await.unwrap();
+    service
+        .unpublish_post(tenant_id, post_id, admin.clone())
+        .await
+        .unwrap();
+    let versions = service
+        .current_public_post_versions(tenant_id, &[post_id], None)
+        .await
+        .unwrap();
     assert!(!versions.contains_key(&post_id));
 
-    service.publish_post(tenant_id, post_id, admin).await.unwrap();
-    let versions = service.current_public_post_versions(tenant_id, &[post_id], None).await.unwrap();
+    service
+        .publish_post(tenant_id, post_id, admin)
+        .await
+        .unwrap();
+    let versions = service
+        .current_public_post_versions(tenant_id, &[post_id], None)
+        .await
+        .unwrap();
     assert!(versions.contains_key(&post_id));
     assert_ne!(versions.get(&post_id), Some(&admitted.version));
 
-    let foreign = service.current_public_post_versions(Uuid::new_v4(), &[post_id], None).await.unwrap();
+    let foreign = service
+        .current_public_post_versions(Uuid::new_v4(), &[post_id], None)
+        .await
+        .unwrap();
     assert!(foreign.is_empty());
 }

@@ -96,9 +96,11 @@ mod tests {
         .expect("insert active tenant");
 
         let tx = db.begin().await.expect("begin active tenant transaction");
-        assert!(lock_active_auth_tenant(&tx, tenant_id)
-            .await
-            .expect("active tenant lock"));
+        assert!(
+            lock_active_auth_tenant(&tx, tenant_id)
+                .await
+                .expect("active tenant lock")
+        );
         tx.commit().await.expect("commit active tenant lock");
 
         db.execute_raw(Statement::from_sql_and_values(
@@ -110,15 +112,21 @@ mod tests {
         .expect("deactivate tenant");
 
         let tx = db.begin().await.expect("begin inactive tenant transaction");
-        assert!(!lock_active_auth_tenant(&tx, tenant_id)
-            .await
-            .expect("inactive tenant rejected"));
-        assert!(!lock_active_auth_tenant(&tx, Uuid::new_v4())
-            .await
-            .expect("missing tenant rejected"));
-        assert!(!lock_active_auth_tenant(&tx, Uuid::nil())
-            .await
-            .expect("nil tenant rejected"));
+        assert!(
+            !lock_active_auth_tenant(&tx, tenant_id)
+                .await
+                .expect("inactive tenant rejected")
+        );
+        assert!(
+            !lock_active_auth_tenant(&tx, Uuid::new_v4())
+                .await
+                .expect("missing tenant rejected")
+        );
+        assert!(
+            !lock_active_auth_tenant(&tx, Uuid::nil())
+                .await
+                .expect("nil tenant rejected")
+        );
         tx.rollback().await.expect("rollback inactive transaction");
     }
 }

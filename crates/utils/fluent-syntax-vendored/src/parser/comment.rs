@@ -1,4 +1,4 @@
-use super::{core::Parser, core::Result, Slice};
+use super::{Slice, core::Parser, core::Result};
 use crate::ast;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

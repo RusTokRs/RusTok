@@ -17,9 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use rustok_product::services::catalog_references::{

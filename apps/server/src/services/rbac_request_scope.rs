@@ -622,23 +622,42 @@ impl rustok_api::admin_delegation::AdminDelegationAuthority for HostAdminDelegat
     ) -> Result<std::time::Duration, rustok_api::PortError> {
         use rustok_core::{PermissionScope, SecurityContext};
 
-        let denied = || rustok_api::PortError::forbidden(
-            "admin_delegation.denied", "Current tenant-wide permission is required",
-        );
+        let denied = || {
+            rustok_api::PortError::forbidden(
+                "admin_delegation.denied",
+                "Current tenant-wide permission is required",
+            )
+        };
         let principal = AuthPrincipalKind::from_authenticated_facts(
-            &auth.grant_type, auth.client_id, auth.session_id,
-        ).filter(|kind| kind.is_human_user()).ok_or_else(denied)?;
-        let scope = CURRENT_RBAC_SCOPE.try_with(|state| {
-            state.as_ref().filter(|state| state.scope.credential.is_some()).map(|state| Arc::clone(state))
-        }).ok().flatten().ok_or_else(denied)?;
-        ensure_graphql_scope_binding(&scope.scope, Some(auth), Some(principal)).map_err(|_| denied())?;
+            &auth.grant_type,
+            auth.client_id,
+            auth.session_id,
+        )
+        .filter(|kind| kind.is_human_user())
+        .ok_or_else(denied)?;
+        let scope = CURRENT_RBAC_SCOPE
+            .try_with(|state| {
+                state
+                    .as_ref()
+                    .filter(|state| state.scope.credential.is_some())
+                    .map(|state| Arc::clone(state))
+            })
+            .ok()
+            .flatten()
+            .ok_or_else(denied)?;
+        ensure_graphql_scope_binding(&scope.scope, Some(auth), Some(principal))
+            .map_err(|_| denied())?;
         // Use the narrower of the transport ceiling and the authenticated scope.
         // Keep the original inference of tenant-wide vs own-row access.
         let transport = rustok_core::security_context_from_access_token(
-            auth.user_id, &auth.grant_type, &auth.permissions,
+            auth.user_id,
+            &auth.grant_type,
+            &auth.permissions,
         );
         let admitted = SecurityContext::from_permissions(
-            scope.scope.role.clone(), Some(auth.user_id), scope.scope.permissions.iter().copied(),
+            scope.scope.role.clone(),
+            Some(auth.user_id),
+            scope.scope.permissions.iter().copied(),
         );
         if transport.get_scope(permission.resource, permission.action) != PermissionScope::All
             || admitted.get_scope(permission.resource, permission.action) != PermissionScope::All
@@ -649,17 +668,28 @@ impl rustok_api::admin_delegation::AdminDelegationAuthority for HostAdminDelegat
             .await
             .map_err(|error| {
                 tracing::warn!(%error, module, "Failed to verify delegated admin module policy");
-                rustok_api::PortError::unavailable("admin_delegation.policy_unavailable", "Module policy unavailable")
+                rustok_api::PortError::unavailable(
+                    "admin_delegation.policy_unavailable",
+                    "Module policy unavailable",
+                )
             })?;
         if !enabled {
             return Err(rustok_api::PortError::forbidden(
-                "admin_delegation.module_disabled", "Module is disabled for this tenant",
+                "admin_delegation.module_disabled",
+                "Module is disabled for this tenant",
             ));
         }
         ensure_scope_authority(Some(&self.0), &auth.tenant_id, &auth.user_id)
-            .await.map_err(|_| denied())?;
-        ensure_graphql_scope_binding(&scope.scope, Some(auth), Some(principal)).map_err(|_| denied())?;
-        let expires_at = scope.scope.credential.as_ref().ok_or_else(denied)?.expires_at;
+            .await
+            .map_err(|_| denied())?;
+        ensure_graphql_scope_binding(&scope.scope, Some(auth), Some(principal))
+            .map_err(|_| denied())?;
+        let expires_at = scope
+            .scope
+            .credential
+            .as_ref()
+            .ok_or_else(denied)?
+            .expires_at;
         let now = rustok_auth::application_clock::local_now().map_err(|_| denied())?;
         let remaining = (expires_at - now).to_std().map_err(|_| denied())?;
         Ok(remaining.min(std::time::Duration::from_secs(3)))
@@ -715,18 +745,29 @@ mod tests {
             scopes: Vec::new(),
             grant_type: "direct".into(),
         };
-        let authority = HostAdminDelegation::new(
-            sea_orm::Database::connect("sqlite::memory:").await.unwrap(),
-        );
-        let scope = RbacRequestScope::new(tenant, user, auth.permissions.clone(), UserRole::Customer);
+        let authority =
+            HostAdminDelegation::new(sea_orm::Database::connect("sqlite::memory:").await.unwrap());
+        let scope =
+            RbacRequestScope::new(tenant, user, auth.permissions.clone(), UserRole::Customer);
         let denied = |error: rustok_api::PortError| {
             assert_eq!(error.kind, PortErrorKind::Forbidden);
             assert_eq!(error.code, "admin_delegation.denied");
         };
-        denied(authority.authorize(&auth, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
+        denied(
+            authority
+                .authorize(&auth, "blog", Permission::POSTS_UPDATE)
+                .await
+                .unwrap_err(),
+        );
         with_rbac_request_scope(Some(scope.clone()), async {
-            denied(authority.authorize(&auth, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
-        }).await;
+            denied(
+                authority
+                    .authorize(&auth, "blog", Permission::POSTS_UPDATE)
+                    .await
+                    .unwrap_err(),
+            );
+        })
+        .await;
 
         let mut scope = scope;
         scope.credential = Some(RequestCredentialAuthority {
@@ -739,9 +780,20 @@ mod tests {
         with_rbac_request_scope(Some(scope), async {
             let mut changed = auth.clone();
             changed.permissions.push(Permission::POSTS_MANAGE);
-            denied(authority.authorize(&changed, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
-            denied(authority.authorize(&auth, "blog", Permission::POSTS_UPDATE).await.unwrap_err());
-        }).await;
+            denied(
+                authority
+                    .authorize(&changed, "blog", Permission::POSTS_UPDATE)
+                    .await
+                    .unwrap_err(),
+            );
+            denied(
+                authority
+                    .authorize(&auth, "blog", Permission::POSTS_UPDATE)
+                    .await
+                    .unwrap_err(),
+            );
+        })
+        .await;
     }
 
     #[tokio::test]

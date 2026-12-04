@@ -3906,16 +3906,28 @@ pub async fn create_outbox_event_envelope_integrity(
             )
             .await?;
             drop_outbox_event_envelope_integrity(manager).await?;
-            let scoped = manager.has_column("sys_event_consumers", "route_key").await?;
-            db.execute_unprepared(&render_consumer_route_guards(POSTGRES_EVENT_ENVELOPE_GUARD, scoped)).await?;
+            let scoped = manager
+                .has_column("sys_event_consumers", "route_key")
+                .await?;
+            db.execute_unprepared(&render_consumer_route_guards(
+                POSTGRES_EVENT_ENVELOPE_GUARD,
+                scoped,
+            ))
+            .await?;
             db.execute_unprepared("CREATE TRIGGER outbox_event_envelope_guard BEFORE UPDATE OR DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_envelope()").await?;
         }
         DbBackend::Sqlite => {
             db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
                 .await?;
             drop_outbox_event_envelope_integrity(manager).await?;
-            let scoped = manager.has_column("sys_event_consumers", "route_key").await?;
-            db.execute_unprepared(&render_consumer_route_guards(SQLITE_EVENT_ENVELOPE_GUARDS, scoped)).await?;
+            let scoped = manager
+                .has_column("sys_event_consumers", "route_key")
+                .await?;
+            db.execute_unprepared(&render_consumer_route_guards(
+                SQLITE_EVENT_ENVELOPE_GUARDS,
+                scoped,
+            ))
+            .await?;
         }
         _ => {
             return Err(DbErr::Migration(
@@ -4913,12 +4925,17 @@ pub async fn create_outbox_consumer_receipt_integrity(
         ));
     }
 
-    let scoped = manager.has_column("sys_event_consumers", "route_key").await?;
+    let scoped = manager
+        .has_column("sys_event_consumers", "route_key")
+        .await?;
     drop_outbox_consumer_receipt_integrity(manager).await?;
     match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared(&render_consumer_route_guards(POSTGRES_CONSUMER_RECEIPT_GUARDS, scoped))
-                .await?;
+            db.execute_unprepared(&render_consumer_route_guards(
+                POSTGRES_CONSUMER_RECEIPT_GUARDS,
+                scoped,
+            ))
+            .await?;
             db.execute_unprepared(
                 "CREATE TRIGGER outbox_consumer_registry_guard BEFORE INSERT OR UPDATE OR DELETE ON sys_event_consumers FOR EACH ROW EXECUTE FUNCTION outbox_guard_consumer_registry()"
             ).await?;
@@ -4933,8 +4950,11 @@ pub async fn create_outbox_consumer_receipt_integrity(
             ).await?;
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared(&render_consumer_route_guards(SQLITE_CONSUMER_RECEIPT_GUARDS, scoped))
-                .await?;
+            db.execute_unprepared(&render_consumer_route_guards(
+                SQLITE_CONSUMER_RECEIPT_GUARDS,
+                scoped,
+            ))
+            .await?;
         }
         _ => {
             return Err(DbErr::Migration(
@@ -5895,10 +5915,16 @@ async fn set_outbox_ack_time_integrity(
         };
         txn.execute_unprepared(&sql).await?;
     }
-    let scoped = SchemaManager::new(&txn).has_column("sys_event_consumers", "route_key").await?;
+    let scoped = SchemaManager::new(&txn)
+        .has_column("sys_event_consumers", "route_key")
+        .await?;
     match backend {
         DbBackend::Postgres if install => {
-            txn.execute_unprepared(&render_consumer_route_guards(POSTGRES_ACK_TIME_GUARD, scoped)).await?;
+            txn.execute_unprepared(&render_consumer_route_guards(
+                POSTGRES_ACK_TIME_GUARD,
+                scoped,
+            ))
+            .await?;
             for (table, name, operation) in ACK_TIME_TRIGGERS {
                 txn.execute_unprepared(&format!(
                     "CREATE TRIGGER {name} BEFORE {operation} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_ack_time()"
@@ -5910,7 +5936,11 @@ async fn set_outbox_ack_time_integrity(
                 .await?;
         }
         DbBackend::Sqlite if install => {
-            txn.execute_unprepared(&render_consumer_route_guards(SQLITE_ACK_TIME_GUARDS, scoped)).await?;
+            txn.execute_unprepared(&render_consumer_route_guards(
+                SQLITE_ACK_TIME_GUARDS,
+                scoped,
+            ))
+            .await?;
         }
         _ => {}
     }

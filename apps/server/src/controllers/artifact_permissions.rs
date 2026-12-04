@@ -323,8 +323,7 @@ pub fn router() -> crate::routes::ServerRouter {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArtifactPermissionAssignmentScopeRequest,
-        TransactionalArtifactPermissionEventPublisher,
+        ArtifactPermissionAssignmentScopeRequest, TransactionalArtifactPermissionEventPublisher,
         ensure_artifact_permission_control_plane,
     };
     use crate::error::Error;

@@ -230,13 +230,21 @@ fn known_diagnostics_reports_failed_default_without_loading_other_locales() {
     // Diagnostic references are cached, not regenerated per lookup.
     assert_eq!(lazy.t(Some("fr_CA"), "hello", "fallback"), "Hello");
     let again = lazy.known_diagnostics().collect::<Vec<_>>();
-    assert!(observed.iter().zip(&again).all(|(a, b)| std::ptr::eq(*a, *b)));
+    assert!(
+        observed
+            .iter()
+            .zip(&again)
+            .all(|(a, b)| std::ptr::eq(*a, *b))
+    );
     assert_eq!(again.len(), observed.len());
 
     assert_eq!(lazy.t(Some("de"), "hello", "fallback"), "Hello");
     assert_eq!(lazy.loaded_bundle_diagnostics().count(), 2);
     assert_eq!(lazy.known_diagnostics().count(), 4);
-    assert!(matches!(lazy.prepare(), Err(BundleBuildError::FluentParse { .. })));
+    assert!(matches!(
+        lazy.prepare(),
+        Err(BundleBuildError::FluentParse { .. })
+    ));
 }
 
 #[test]

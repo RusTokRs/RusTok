@@ -2464,7 +2464,9 @@ impl CatalogService {
         if input.has_changes() {
             if let Some(new_position) = input.position {
                 let target_index = usize::try_from(new_position).map_err(|_| {
-                    CommerceError::Validation("Product image position cannot be negative".to_owned())
+                    CommerceError::Validation(
+                        "Product image position cannot be negative".to_owned(),
+                    )
                 })?;
                 let ordered_images = entities::product_image::Entity::find()
                     .filter(entities::product_image::Column::ProductId.eq(product_id))

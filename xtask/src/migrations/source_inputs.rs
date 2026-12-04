@@ -1,7 +1,7 @@
 use super::{
-    commit, git, read_source, safe_relative, snapshot, snapshot_git_files, SourceSnapshot,
+    SourceSnapshot, commit, git, read_source, safe_relative, snapshot, snapshot_git_files,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,7 +18,7 @@ pub(super) use discovery::{compiler_sources, discover};
 pub(super) use discovery::{normalize as normalize_dep_path, parse_dep_info};
 pub(super) use inventory::bind_inventory;
 pub(super) use registry::{
-    registry_inputs, verify_registry_cache, ExternalPackage, RegistryVerification,
+    ExternalPackage, RegistryVerification, registry_inputs, verify_registry_cache,
 };
 
 #[derive(Deserialize)]

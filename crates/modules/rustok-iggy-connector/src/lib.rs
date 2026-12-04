@@ -64,8 +64,8 @@ pub const fn bundled_runtime_supported() -> bool {
 use futures_util::StreamExt;
 #[cfg(feature = "iggy")]
 use iggy::prelude::{
-    Checkpoint, Client, CommitPolicy, Consumer, ConsumerKind, Durability, Identifier,
-    IggyClient, IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions, StreamClient,
+    Checkpoint, Client, CommitPolicy, Consumer, ConsumerKind, Durability, Identifier, IggyClient,
+    IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions, StreamClient,
     StreamCreateOptions, TopicClient, TopicCreateOptions, TopicUpdateOptions,
 };
 
@@ -320,7 +320,9 @@ impl TopicTopologyOptions {
             return Err("message_expiry_micros must be positive; use None to never expire".into());
         }
         if self.max_topic_size_bytes == Some(0) {
-            return Err("max_topic_size_bytes must be positive; use None for unlimited size".into());
+            return Err(
+                "max_topic_size_bytes must be positive; use None for unlimited size".into(),
+            );
         }
         Ok(())
     }
@@ -534,7 +536,8 @@ pub trait IggyConnector: Send + Sync + 'static {
         boundary: &ConsumerGroupBoundary,
     ) -> Result<(), ConnectorError> {
         Err(ConnectorError::Config(format!(
-            "consumer cutover is unavailable for {}", boundary.stream()
+            "consumer cutover is unavailable for {}",
+            boundary.stream()
         )))
     }
 
@@ -544,7 +547,8 @@ pub trait IggyConnector: Send + Sync + 'static {
         boundary: &ConsumerGroupBoundary,
     ) -> Result<(), ConnectorError> {
         Err(ConnectorError::Config(format!(
-            "consumer cutover verification is unavailable for {}", boundary.stream()
+            "consumer cutover verification is unavailable for {}",
+            boundary.stream()
         )))
     }
 
@@ -1039,7 +1043,11 @@ impl ExternalConnector {
         topic: &str,
         partitions: u32,
     ) -> Result<TopicIncarnation, ConnectorError> {
-        Ok(Self::observe_topic_details(client, stream, topic, partitions).await?.0)
+        Ok(
+            Self::observe_topic_details(client, stream, topic, partitions)
+                .await?
+                .0,
+        )
     }
 
     #[cfg(feature = "iggy")]
@@ -1141,9 +1149,7 @@ impl ExternalConnector {
             .to_owned()
             .try_into()
             .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
-        policy
-            .validate()
-            .map_err(ConnectorError::Topology)?;
+        policy.validate().map_err(ConnectorError::Topology)?;
         let expected_message_expiry = policy
             .message_expiry_micros
             .map(IggyExpiry::from)
@@ -1170,9 +1176,7 @@ impl ExternalConnector {
                 consumer_offset_durability: expected_offset_durability.clone(),
                 ..TopicCreateOptions::default()
             };
-            if let Err(create_error) = client
-                .create_topic(stream_id, topic, &create_options)
-                .await
+            if let Err(create_error) = client.create_topic(stream_id, topic, &create_options).await
             {
                 // A concurrent replica may have won topic creation. Re-read
                 // below and verify every immutable and mutable policy field.
@@ -1368,7 +1372,9 @@ impl IggyConnector for ExternalConnector {
             }
             for (topic, policy) in &config.topic_options {
                 policy.validate().map_err(|error| {
-                    ConnectorError::Config(format!("invalid Iggy topic policy for {topic}: {error}"))
+                    ConnectorError::Config(format!(
+                        "invalid Iggy topic policy for {topic}: {error}"
+                    ))
                 })?;
             }
             let remote_config = config.external.clone();
@@ -1704,7 +1710,8 @@ impl IggyConnector for ExternalConnector {
         };
         let mut offsets = BTreeMap::new();
         for &(partition, _) in &expected.partitions {
-            let Some(offset) = cutover::stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?
+            let Some(offset) =
+                cutover::stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?
             else {
                 continue;
             };
@@ -1858,7 +1865,10 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
             .commit(*checkpoint)
             .await
             .map_err(|error: IggyError| ConnectorError::Receive(error.to_string()))?;
-        if self.consumer.get_last_stored_offset(broker_partition).is_none_or(|stored| stored < offset)
+        if self
+            .consumer
+            .get_last_stored_offset(broker_partition)
+            .is_none_or(|stored| stored < offset)
         {
             return Err(ConnectorError::Receive(
                 "Iggy did not confirm the delivered checkpoint for this cursor".into(),
@@ -2259,7 +2269,9 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         group: &str,
     ) -> Result<ConsumerGroupBoundary, ConnectorError> {
-        self.external.capture_group_boundary(stream, topic, group).await
+        self.external
+            .capture_group_boundary(stream, topic, group)
+            .await
     }
 
     async fn initialize_group_boundary(
@@ -2273,7 +2285,9 @@ impl IggyConnector for BundledConnector {
         &self,
         boundary: &ConsumerGroupBoundary,
     ) -> Result<(), ConnectorError> {
-        self.external.verify_initialized_group_boundary(boundary).await
+        self.external
+            .verify_initialized_group_boundary(boundary)
+            .await
     }
 
     async fn shutdown(&self) -> Result<(), ConnectorError> {

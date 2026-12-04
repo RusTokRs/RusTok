@@ -58,10 +58,11 @@ pub(super) async fn capture_with_budget<C: ConnectionTrait>(
         return Err(E::LimitExceeded);
     }
     // Narrow, current structural proof only. Never acquire a Product lock after child locks.
-    let Some(parent) = rustok_product::services::catalog_references::verify_variant_with_parent_in_conn(
-        conn, tenant, variant,
-    )
-    .await?
+    let Some(parent) =
+        rustok_product::services::catalog_references::verify_variant_with_parent_in_conn(
+            conn, tenant, variant,
+        )
+        .await?
     else {
         return Err(E::StateUnverified);
     };

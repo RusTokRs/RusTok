@@ -886,25 +886,45 @@ fn validate_auth_policy(config: &AuthConfig) -> Result<()> {
         "Validating auth configuration"
     );
     if config.issuer.trim().is_empty() {
-        return Err(AuthError::Internal("JWT issuer must not be empty".to_string()));
+        return Err(AuthError::Internal(
+            "JWT issuer must not be empty".to_string(),
+        ));
     }
     if config.audience.trim().is_empty() {
-        return Err(AuthError::Internal("JWT audience must not be empty".to_string()));
+        return Err(AuthError::Internal(
+            "JWT audience must not be empty".to_string(),
+        ));
     }
-    if !(MIN_ACCESS_EXPIRATION_SECS..=MAX_ACCESS_EXPIRATION_SECS).contains(&config.access_expiration) {
-        return Err(AuthError::Internal(format!("JWT access_expiration must be between {MIN_ACCESS_EXPIRATION_SECS} and {MAX_ACCESS_EXPIRATION_SECS} seconds")));
+    if !(MIN_ACCESS_EXPIRATION_SECS..=MAX_ACCESS_EXPIRATION_SECS)
+        .contains(&config.access_expiration)
+    {
+        return Err(AuthError::Internal(format!(
+            "JWT access_expiration must be between {MIN_ACCESS_EXPIRATION_SECS} and {MAX_ACCESS_EXPIRATION_SECS} seconds"
+        )));
     }
-    if !(MIN_REFRESH_EXPIRATION_SECS..=MAX_REFRESH_EXPIRATION_SECS).contains(&config.refresh_expiration) {
-        return Err(AuthError::Internal(format!("JWT refresh_expiration must be between {MIN_REFRESH_EXPIRATION_SECS} and {MAX_REFRESH_EXPIRATION_SECS} seconds")));
+    if !(MIN_REFRESH_EXPIRATION_SECS..=MAX_REFRESH_EXPIRATION_SECS)
+        .contains(&config.refresh_expiration)
+    {
+        return Err(AuthError::Internal(format!(
+            "JWT refresh_expiration must be between {MIN_REFRESH_EXPIRATION_SECS} and {MAX_REFRESH_EXPIRATION_SECS} seconds"
+        )));
     }
     if config.refresh_expiration < config.access_expiration {
-        return Err(AuthError::Internal("JWT refresh_expiration must be greater than or equal to access_expiration".to_string()));
+        return Err(AuthError::Internal(
+            "JWT refresh_expiration must be greater than or equal to access_expiration".to_string(),
+        ));
     }
-    if !(MIN_PASSWORD_LENGTH_FLOOR_CHARS..=MAX_MIN_PASSWORD_LENGTH_CHARS).contains(&config.min_password_length) {
-        return Err(AuthError::Internal(format!("min_password_length must be between {MIN_PASSWORD_LENGTH_FLOOR_CHARS} and {MAX_MIN_PASSWORD_LENGTH_CHARS} chars")));
+    if !(MIN_PASSWORD_LENGTH_FLOOR_CHARS..=MAX_MIN_PASSWORD_LENGTH_CHARS)
+        .contains(&config.min_password_length)
+    {
+        return Err(AuthError::Internal(format!(
+            "min_password_length must be between {MIN_PASSWORD_LENGTH_FLOOR_CHARS} and {MAX_MIN_PASSWORD_LENGTH_CHARS} chars"
+        )));
     }
     if !mac_root_is_valid(config.secret()) {
-        return Err(AuthError::Internal(format!("Auth MAC root must contain at least {MIN_SYMMETRIC_SECRET_BYTES} non-whitespace bytes and must not contain PEM key material")));
+        return Err(AuthError::Internal(format!(
+            "Auth MAC root must contain at least {MIN_SYMMETRIC_SECRET_BYTES} non-whitespace bytes and must not contain PEM key material"
+        )));
     }
     Ok(())
 }
@@ -1685,11 +1705,21 @@ mod tests {
         assert!(config.clone().with_expiration(0, 900).is_err());
         assert!(config.clone().with_issuer(" ").is_err());
         assert!(config.clone().with_audience("").is_err());
-        assert!(config.clone().with_min_password_length(MIN_PASSWORD_LENGTH_FLOOR_CHARS - 1).is_err());
-        let updated = config.clone().with_min_password_length(16).expect("a valid fixed policy update must succeed");
+        assert!(
+            config
+                .clone()
+                .with_min_password_length(MIN_PASSWORD_LENGTH_FLOOR_CHARS - 1)
+                .is_err()
+        );
+        let updated = config
+            .clone()
+            .with_min_password_length(16)
+            .expect("a valid fixed policy update must succeed");
         assert_eq!(updated.min_password_length(), 16);
 
-        let (live, _publisher) = config.into_cluster_jwt(1).expect("valid fixed config must promote to a live runtime");
+        let (live, _publisher) = config
+            .into_cluster_jwt(1)
+            .expect("valid fixed config must promote to a live runtime");
         assert!(live.clone().with_issuer("other-issuer").is_err());
         assert!(live.clone().with_audience("other-audience").is_err());
         assert!(live.clone().with_expiration(1800, 86_400).is_err());

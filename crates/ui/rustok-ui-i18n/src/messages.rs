@@ -16,12 +16,12 @@ use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_syntax::ast;
 
 use crate::bundle::{
-    FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
-    check_catalog_limits, check_resource_size, try_build_fluent_catalog_with_schemas,
+    FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report, check_catalog_limits,
+    check_resource_size, try_build_fluent_catalog_with_schemas,
 };
 use crate::decimal::is_safe_fluent_number;
-use crate::formatting::{FormattingFailure, validate_pattern_formatting, with_format_failure};
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
+use crate::formatting::{FormattingFailure, validate_pattern_formatting, with_format_failure};
 use crate::locale::{locale_candidates, parse_language_identifier};
 
 /// A successfully formatted Fluent value together with the catalog locale that supplied it.
@@ -608,12 +608,13 @@ fn charge_schema_variable(
     variable: &str,
 ) -> Result<(), BundleBuildError> {
     let cost = 64usize.saturating_add(variable.len());
-    *remaining = remaining.checked_sub(cost).ok_or_else(|| {
-        BundleBuildError::SchemaExpansionLimit {
-            locale: locale.to_string(),
-            max_units: MAX_SCHEMA_EXPANSION_UNITS,
-        }
-    })?;
+    *remaining =
+        remaining
+            .checked_sub(cost)
+            .ok_or_else(|| BundleBuildError::SchemaExpansionLimit {
+                locale: locale.to_string(),
+                max_units: MAX_SCHEMA_EXPANSION_UNITS,
+            })?;
     Ok(())
 }
 
@@ -1469,17 +1470,20 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 continue;
             };
 
-            if args.is_some_and(|args| args.iter().any(|(_, value)| {
-                matches!(value, FluentValue::Error)
-            })) {
+            if args.is_some_and(|args| {
+                args.iter()
+                    .any(|(_, value)| matches!(value, FluentValue::Error))
+            }) {
                 return LookupResult::Failed(I18nError::InvalidArgument {
                     locale: candidate.clone(),
                     key: part.diagnostic_key(key),
                 });
             }
-            if args.is_some_and(|args| args.iter().any(|(_, value)| {
+            if args.is_some_and(|args| {
+                args.iter().any(|(_, value)| {
                 matches!(value, FluentValue::Number(number) if !is_safe_fluent_number(number))
-            })) {
+            })
+            }) {
                 return LookupResult::Failed(I18nError::InvalidNumericArgument {
                     locale: candidate.clone(),
                     key: part.diagnostic_key(key),
@@ -1490,12 +1494,14 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 with_format_failure(|| bundle.format_pattern(pattern, args, &mut errors));
             if !errors.is_empty()
                 && (formatting_failure.is_none()
-                    || errors.iter().any(|error| !matches!(
-                        error,
-                        fluent_bundle::FluentError::ResolverError(
-                            fluent_bundle::resolver::ResolverError::FunctionFailed { .. }
+                    || errors.iter().any(|error| {
+                        !matches!(
+                            error,
+                            fluent_bundle::FluentError::ResolverError(
+                                fluent_bundle::resolver::ResolverError::FunctionFailed { .. }
+                            )
                         )
-                    )))
+                    }))
             {
                 return LookupResult::Failed(I18nError::FormattingFailed {
                     locale: candidate.clone(),
@@ -1508,7 +1514,9 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 let key = part.diagnostic_key(key);
                 return LookupResult::Failed(match failure {
                     FormattingFailure::Number => I18nError::NumericFormattingFailed { locale, key },
-                    FormattingFailure::DateTime => I18nError::DateTimeFormattingFailed { locale, key },
+                    FormattingFailure::DateTime => {
+                        I18nError::DateTimeFormattingFailed { locale, key }
+                    }
                 });
             }
             return LookupResult::Found {

@@ -51,8 +51,11 @@ pub(crate) async fn list_public_comments_for_target(
     // SQLite's ordinary read transaction already provides a stable snapshot.
     let txn = match db.get_database_backend() {
         DbBackend::Postgres => {
-            db.begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
-                .await?
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?
         }
         DbBackend::Sqlite => db.begin().await?,
         backend => {

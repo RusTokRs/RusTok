@@ -45,11 +45,9 @@ impl LazyBundle {
     }
 
     fn load(&self, locale: &str) -> Option<&ConcurrentFluentBundle> {
-        let result = self
-            .bundle
-            .get_or_init(|| {
-                build_fluent_bundle_from_parsed(self.langid.clone(), locale, self.source)
-            });
+        let result = self.bundle.get_or_init(|| {
+            build_fluent_bundle_from_parsed(self.langid.clone(), locale, self.source)
+        });
 
         if let Err(error) = result {
             self.diagnostic_logged.call_once(|| {
@@ -99,7 +97,10 @@ impl LazyCatalogIndex {
                 Ok(locale) => diagnostics.push(BundleBuildError::MissingDefaultLocale { locale }),
                 Err(error) => diagnostics.push(error),
             }
-            return Self { entries, diagnostics };
+            return Self {
+                entries,
+                diagnostics,
+            };
         }
 
         for &(locale, source) in bundles {

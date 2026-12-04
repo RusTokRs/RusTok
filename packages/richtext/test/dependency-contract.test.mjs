@@ -33,9 +33,12 @@ for (const host of ['next-frontend', 'next-admin']) {
       ...hostManifest.devDependencies,
     };
     assert.equal(dependencies.react, dependencies['react-dom']);
-    assert.equal(
-      dependencies['@types/react'],
-      dependencies['@types/react-dom'],
+    const [reactMajor, reactMinor] = dependencies.react.split('.');
+    const reactSeries = `${reactMajor}.${reactMinor}.`;
+    assert.ok(
+      dependencies['@types/react'].startsWith(reactSeries) &&
+        dependencies['@types/react-dom'].startsWith(reactSeries),
+      `Expected @types/react (${dependencies['@types/react']}) and @types/react-dom (${dependencies['@types/react-dom']}) to match React ${reactSeries}x`,
     );
     for (const name of [
       'react',

@@ -305,10 +305,7 @@ impl IggyModuleDeliveryConfig {
     }
 }
 
-async fn observe_topic_tasks(
-    mut tasks: JoinSet<rustok_core::Result<()>>,
-    failed: &AtomicBool,
-) {
+async fn observe_topic_tasks(mut tasks: JoinSet<rustok_core::Result<()>>, failed: &AtomicBool) {
     while let Some(result) = tasks.join_next().await {
         match result {
             Ok(Ok(())) => {}
@@ -463,7 +460,6 @@ async fn consume_outbox_topic(
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,7 +528,12 @@ mod tests {
         assert!(futures_util::poll!(&mut recovering).is_pending());
         signal.send(true).unwrap();
         let result: rustok_core::Result<Option<()>> = recovering.await;
-        assert!(result.unwrap_err().to_string().contains("cursor close failed"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("cursor close failed")
+        );
     }
 
     #[tokio::test]

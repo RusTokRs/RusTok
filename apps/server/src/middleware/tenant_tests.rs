@@ -122,10 +122,26 @@ async fn tenant_cache_rejects_mismatched_and_disabled_payloads_on_real_hits() {
     nil.id = Uuid::nil();
 
     let cases = [
-        (context.clone(), ResolvedTenantIdentifier::Uuid(Uuid::new_v4()), false),
-        (context.clone(), ResolvedTenantIdentifier::Slug("other".to_string()), false),
-        (context.clone(), ResolvedTenantIdentifier::Host("other.example.test".to_string()), false),
-        (nil, ResolvedTenantIdentifier::Slug(context.slug.clone()), false),
+        (
+            context.clone(),
+            ResolvedTenantIdentifier::Uuid(Uuid::new_v4()),
+            false,
+        ),
+        (
+            context.clone(),
+            ResolvedTenantIdentifier::Slug("other".to_string()),
+            false,
+        ),
+        (
+            context.clone(),
+            ResolvedTenantIdentifier::Host("other.example.test".to_string()),
+            false,
+        ),
+        (
+            nil,
+            ResolvedTenantIdentifier::Slug(context.slug.clone()),
+            false,
+        ),
         (inactive, ResolvedTenantIdentifier::Uuid(context.id), true),
     ];
     for (index, (payload, identifier, disabled)) in cases.into_iter().enumerate() {
@@ -153,9 +169,7 @@ async fn tenant_cache_rejects_mismatched_and_disabled_payloads_on_real_hits() {
 
         let fresh_key = format!("{key}-fresh");
         let error = infra
-            .get_or_load_with_coalescing(&fresh_key, &identifier, || async {
-                Ok(payload)
-            })
+            .get_or_load_with_coalescing(&fresh_key, &identifier, || async { Ok(payload) })
             .await
             .expect_err("invalid loader result must not be admitted or cached");
         if disabled {
@@ -177,9 +191,7 @@ async fn tenant_cache_rejects_mismatched_and_disabled_payloads_on_real_hits() {
     {
         let key = format!("tenant-context-valid-{index}");
         let loaded = infra
-            .get_or_load_with_coalescing(&key, &identifier, || async {
-                Ok(context.clone())
-            })
+            .get_or_load_with_coalescing(&key, &identifier, || async { Ok(context.clone()) })
             .await
             .unwrap();
         assert_eq!(loaded.id, context.id);

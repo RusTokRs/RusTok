@@ -1487,12 +1487,13 @@ pub(crate) async fn revalidate_request_credential(
     // Client policy, token registration, and delegated consent are one
     // credential observation. No locks or writes span the downstream effect.
     let tx = match db.get_database_backend() {
-        DatabaseBackend::Postgres => db
-            .begin_with_config(
+        DatabaseBackend::Postgres => {
+            db.begin_with_config(
                 Some(IsolationLevel::RepeatableRead),
                 Some(AccessMode::ReadOnly),
             )
-            .await,
+            .await
+        }
         DatabaseBackend::Sqlite => db.begin().await,
         _ => return Err(database_error),
     }

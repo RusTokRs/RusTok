@@ -96,7 +96,11 @@ impl PostService {
                 fallback_locale.as_deref(),
             )
             .await?;
-        if !can_read_this_post && !self.public_response_is_current(&response, channel_slug).await? {
+        if !can_read_this_post
+            && !self
+                .public_response_is_current(&response, channel_slug)
+                .await?
+        {
             return Err(BlogError::PostNotFound(post_id));
         }
         Ok(response)
@@ -237,7 +241,11 @@ impl PostService {
                 fallback_locale.as_deref(),
             )
             .await?;
-        if !can_read_this_post && !self.public_response_is_current(&response, channel_slug).await? {
+        if !can_read_this_post
+            && !self
+                .public_response_is_current(&response, channel_slug)
+                .await?
+        {
             return Ok(None);
         }
         Ok(Some(response))

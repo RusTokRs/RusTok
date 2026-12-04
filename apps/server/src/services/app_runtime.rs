@@ -830,10 +830,14 @@ mod tests {
     ) {
         let host = extensions.apply_to_host_runtime(
             rustok_api::HostRuntimeContext::new(ctx.db_clone())
-                .with_shared_value(crate::services::event_bus::transactional_event_bus_from_context(ctx))
+                .with_shared_value(
+                    crate::services::event_bus::transactional_event_bus_from_context(ctx),
+                )
                 .with_shared_value(registry.clone()),
         );
-        ctx.shared_insert(crate::services::host_runtime::SharedHostRuntimeContext(host));
+        ctx.shared_insert(crate::services::host_runtime::SharedHostRuntimeContext(
+            host,
+        ));
     }
 
     struct TestModuleWorkRegistration {

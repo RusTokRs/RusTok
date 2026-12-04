@@ -152,7 +152,10 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES)
+                    .await?;
                 Ok(())
             }
             // SQLite serializes writers; owner triggers still prevent orphaned
@@ -223,13 +226,11 @@ mod tests {
         let holder = tx(db, schema).await;
         holder.execute_unprepared(lock).await.unwrap();
         let writer = tx(db, schema).await;
-        let error = tokio::time::timeout(
-            Duration::from_secs(3),
-            writer.execute_unprepared(deletion),
-        )
-        .await
-        .expect("RBAC tenant cascade must not wait")
-        .unwrap_err();
+        let error =
+            tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(deletion))
+                .await
+                .expect("RBAC tenant cascade must not wait")
+                .unwrap_err();
         assert_eq!(
             rustok_core::resilience::retry::PostgresTransactionConflict::classify(
                 DatabaseBackend::Postgres,
@@ -337,10 +338,13 @@ mod tests {
         // Active artifact grants are not FK cascades and must be explicitly
         // revoked before either role or tenant deletion can proceed.
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared(&format!(
-            "INSERT INTO rbac_artifact_role_permissions
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO rbac_artifact_role_permissions
              VALUES ('{T}','{R}','80000000-0000-0000-0000-000000000001','posts:publish','{U}')"
-        )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         writer.commit().await.unwrap();
         reject_busy(
             &db,
@@ -374,9 +378,12 @@ mod tests {
         // before their parents. Permanent operation receipts/witnesses survive.
         // A locked row in another tenant does not widen this tenant's fence.
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared(&format!(
-            "SELECT id FROM roles WHERE id = '{OTHER_ROLE}' FOR UPDATE"
-        )).await.unwrap();
+        holder
+            .execute_unprepared(&format!(
+                "SELECT id FROM roles WHERE id = '{OTHER_ROLE}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
         tokio::time::timeout(
             Duration::from_secs(3),
@@ -385,17 +392,53 @@ mod tests {
                  DELETE FROM tenants WHERE id = '{T}';"
             )),
         ).await.expect("unrelated tenant rows must not block deletion").unwrap();
-        let generation =
-            crate::flush_static_relation_invalidation_generation(&writer)
-                .await
-                .unwrap();
-        assert_eq!(generation, 3, "one cutover plus two cascaded static relation deletes");
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM user_roles").await, 1);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM role_permissions").await, 1);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_role_permission_operations").await, 1);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_operation_witnesses").await, 1);
-        assert_eq!(value(&writer, &format!("SELECT COUNT(*) AS value FROM roles WHERE id = '{OTHER_ROLE}'")).await, 1);
-        assert_eq!(value(&writer, &format!("SELECT COUNT(*) AS value FROM roles WHERE id = '{SUPERADMIN_ROLE}'")).await, 1);
+        let generation = crate::flush_static_relation_invalidation_generation(&writer)
+            .await
+            .unwrap();
+        assert_eq!(
+            generation, 3,
+            "one cutover plus two cascaded static relation deletes"
+        );
+        assert_eq!(
+            value(&writer, "SELECT COUNT(*) AS value FROM user_roles").await,
+            1
+        );
+        assert_eq!(
+            value(&writer, "SELECT COUNT(*) AS value FROM role_permissions").await,
+            1
+        );
+        assert_eq!(
+            value(
+                &writer,
+                "SELECT COUNT(*) AS value FROM rbac_artifact_role_permission_operations"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            value(
+                &writer,
+                "SELECT COUNT(*) AS value FROM rbac_artifact_operation_witnesses"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            value(
+                &writer,
+                &format!("SELECT COUNT(*) AS value FROM roles WHERE id = '{OTHER_ROLE}'")
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            value(
+                &writer,
+                &format!("SELECT COUNT(*) AS value FROM roles WHERE id = '{SUPERADMIN_ROLE}'")
+            )
+            .await,
+            1
+        );
         writer.commit().await.unwrap();
         holder.rollback().await.unwrap();
 
@@ -436,26 +479,74 @@ mod tests {
             .await
             .unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
-        assert!(db.execute_unprepared("DELETE FROM roles WHERE id = 'r'").await.is_err());
-        assert!(db.execute_unprepared("DELETE FROM tenants WHERE id = 't'").await.is_err());
-        assert!(db.execute_unprepared("DELETE FROM tenants WHERE id = 'admin-tenant'").await.is_err());
+        assert!(
+            db.execute_unprepared("DELETE FROM roles WHERE id = 'r'")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared("DELETE FROM tenants WHERE id = 't'")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared("DELETE FROM tenants WHERE id = 'admin-tenant'")
+                .await
+                .is_err()
+        );
         db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = 't'; DELETE FROM tenants WHERE id = 't';").await.unwrap();
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM users").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles WHERE id = 'r'").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles WHERE id = 'admin-role'").await, 1);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM user_roles").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM role_permissions").await, 0);
+        assert_eq!(
+            value_sqlite(&db, "SELECT COUNT(*) AS count FROM users").await,
+            0
+        );
+        assert_eq!(
+            value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles WHERE id = 'r'").await,
+            0
+        );
+        assert_eq!(
+            value_sqlite(
+                &db,
+                "SELECT COUNT(*) AS count FROM roles WHERE id = 'admin-role'"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            value_sqlite(&db, "SELECT COUNT(*) AS count FROM user_roles").await,
+            0
+        );
+        assert_eq!(
+            value_sqlite(&db, "SELECT COUNT(*) AS count FROM role_permissions").await,
+            0
+        );
         assert_eq!(value_sqlite(&db, "SELECT generation AS count FROM rbac_invalidation_state WHERE scope = 'permissions'").await, 3);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM rbac_artifact_role_permission_operations").await, 1);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM rbac_artifact_operation_witnesses").await, 1);
+        assert_eq!(
+            value_sqlite(
+                &db,
+                "SELECT COUNT(*) AS count FROM rbac_artifact_role_permission_operations"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            value_sqlite(
+                &db,
+                "SELECT COUNT(*) AS count FROM rbac_artifact_operation_witnesses"
+            )
+            .await,
+            1
+        );
     }
 
     async fn value_sqlite(db: &DatabaseConnection, sql: &str) -> i64 {
-        db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite, sql.to_owned()))
-            .await
-            .unwrap()
-            .unwrap()
-            .try_get("", "count")
-            .unwrap()
+        db.query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            sql.to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 }

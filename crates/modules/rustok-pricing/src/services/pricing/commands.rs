@@ -1037,9 +1037,7 @@ impl PricingService {
             ));
         }
         if !rustok_product::services::catalog_references::variant_exists_in_conn(
-            &self.db,
-            tenant_id,
-            variant_id,
+            &self.db, tenant_id, variant_id,
         )
         .await?
         {

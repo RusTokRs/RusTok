@@ -61,7 +61,6 @@ pub use admin_mutations::{
 };
 pub use backfill::AuthUserBackfillDbReader;
 pub use bootstrap::{AuthUserBootstrapDbWriter, AuthUserBootstrapRecord, AuthUserBootstrapRequest};
-pub use tenant_admission::lock_active_auth_tenant;
 pub use config::{
     AuthConfig, AuthSettingsOverrides, JwtKeyringPublisher, JwtLeaseReadiness,
     MAX_JWT_KEYRING_DOCUMENT_BYTES, build_auth_config_from_document, validate_auth_config,
@@ -108,6 +107,7 @@ pub use rest::{
     SessionsResponse, TokenErrorResponse, TokenRequest, TokenResponse, UpdateProfileParams,
     UserInfo, UserItem, UserResponse, UsersListParams, UsersResponse, VerificationRequestResponse,
 };
+pub use tenant_admission::lock_active_auth_tenant;
 pub use worker_context::{
     WorkerServiceContextPort, WorkerServiceContextRequest, WorkerServiceContextRuntime,
 };

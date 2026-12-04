@@ -102,8 +102,11 @@ where
                 let width = if kind == 'u' { 4 } else { 6 };
                 // Consume only ASCII hex digits. A malformed escape cannot
                 // split a UTF-8 scalar or swallow unrelated following text.
-                let digits = rest.bytes().take(width)
-                    .take_while(|byte| byte.is_ascii_hexdigit()).count();
+                let digits = rest
+                    .bytes()
+                    .take(width)
+                    .take_while(|byte| byte.is_ascii_hexdigit())
+                    .count();
                 let decoded = if digits == width {
                     encode_unicode(Some(&rest[..digits]))
                 } else {

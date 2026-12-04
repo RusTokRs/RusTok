@@ -110,10 +110,12 @@ impl OAuthAppService {
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
         let stored_app = crate::models::oauth_apps::Entity::find_by_id(app.id)
             .filter(crate::models::oauth_apps::Column::TenantId.eq(app.tenant_id))
-            .one(tx).await?;
+            .one(tx)
+            .await?;
         let stored_user = crate::models::users::Entity::find_by_id(user.id)
             .filter(crate::models::users::Column::TenantId.eq(app.tenant_id))
-            .one(tx).await?;
+            .one(tx)
+            .await?;
         if stored_app.as_ref() != Some(app) || stored_user.as_ref() != Some(user) {
             return Err(Error::InternalServerError);
         }

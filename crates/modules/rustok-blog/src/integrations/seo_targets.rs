@@ -205,13 +205,15 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
 
 fn seo_post_service(runtime: &SeoTargetRuntimeContext) -> PostService {
     let mut service = PostService::new(runtime.db.clone(), runtime.event_bus.clone());
-    if let Some(port) = runtime.runtime_extensions
+    if let Some(port) = runtime
+        .runtime_extensions
         .get::<std::sync::Arc<dyn crate::ports::taxonomy::BlogTaxonomyPort>>()
         .cloned()
     {
         service = service.with_taxonomy_port(port);
     }
-    if let Some(port) = runtime.runtime_extensions
+    if let Some(port) = runtime
+        .runtime_extensions
         .get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>()
         .cloned()
     {
@@ -378,7 +380,6 @@ fn optional_post(result: crate::BlogResult<PostResponse>) -> AnyResult<Option<Po
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,19 +405,49 @@ mod tests {
             scope: SeoTargetLoadScope::PublicRoute,
             channel_slug: None,
         };
-        assert!(provider.load_target(&runtime, request).await.unwrap().is_none());
+        assert!(
+            provider
+                .load_target(&runtime, request)
+                .await
+                .unwrap()
+                .is_none()
+        );
         request.scope = SeoTargetLoadScope::Authoring;
-        assert!(provider.load_target(&runtime, request).await.unwrap().is_some());
-        post_service(&db, &event_bus).publish_post(tenant_id, post_id, admin()).await.unwrap();
+        assert!(
+            provider
+                .load_target(&runtime, request)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        post_service(&db, &event_bus)
+            .publish_post(tenant_id, post_id, admin())
+            .await
+            .unwrap();
         request.scope = SeoTargetLoadScope::PublicRoute;
-        assert!(provider.load_target(&runtime, request).await.unwrap().is_some());
+        assert!(
+            provider
+                .load_target(&runtime, request)
+                .await
+                .unwrap()
+                .is_some()
+        );
         crate::tests::hardening::allow_legacy_invalid_post_fixture(&db).await;
         use sea_orm::{ActiveModelTrait, EntityTrait, Set};
         let row = crate::entities::blog_post::Entity::find_by_id(post_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let mut active: crate::entities::blog_post::ActiveModel = row.into();
         active.published_at = Set(None);
         active.update(&db).await.unwrap();
-        assert!(provider.load_target(&runtime, request).await.unwrap().is_none());
+        assert!(
+            provider
+                .load_target(&runtime, request)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

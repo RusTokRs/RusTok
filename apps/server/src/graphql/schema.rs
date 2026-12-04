@@ -332,7 +332,9 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
         builder
             .data(search_rate_limiter)
             .data(rustok_api::graphql::PublicSearchGuard(|ctx| {
-                Box::pin(rustok_search::graphql::enforce_public_search_rate_limit(ctx))
+                Box::pin(rustok_search::graphql::enforce_public_search_rate_limit(
+                    ctx,
+                ))
             }))
     } else {
         builder

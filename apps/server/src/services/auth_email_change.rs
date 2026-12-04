@@ -510,11 +510,17 @@ impl AuthLifecycleService {
 
         let mut expected = user;
         expected.email = new_email.clone();
-        expected.email_verified_at = Some(
-            super::auth_lifecycle::recovery_persisted_timestamp(&tx, transition_at)?,
-        );
-        expected.recovery_revision = expected.recovery_revision.checked_add(1)
-            .ok_or(AuthLifecycleError::Internal(crate::error::Error::InternalServerError))?;
+        expected.email_verified_at = Some(super::auth_lifecycle::recovery_persisted_timestamp(
+            &tx,
+            transition_at,
+        )?);
+        expected.recovery_revision =
+            expected
+                .recovery_revision
+                .checked_add(1)
+                .ok_or(AuthLifecycleError::Internal(
+                    crate::error::Error::InternalServerError,
+                ))?;
         super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
         ensure_email_change_consumed(&tx, token_hash).await?;
         if let Some((session, _)) = proving_session.as_ref() {
@@ -1451,11 +1457,23 @@ mod tests {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         ensure_email_change_table(&db).await;
         let tenant = tenants::ActiveModel::new("Tenant", "email-change-settlement")
-            .insert(&db).await.unwrap();
-        let user = users::ActiveModel::new(tenant.id, "old-settlement@example.com", "password-hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
+        let user =
+            users::ActiveModel::new(tenant.id, "old-settlement@example.com", "password-hash")
+                .insert(&db)
+                .await
+                .unwrap();
         let token_hash = "a".repeat(64);
-        insert_pending_request(&db, tenant.id, &user, "new-settlement@example.com", &token_hash).await;
+        insert_pending_request(
+            &db,
+            tenant.id,
+            &user,
+            "new-settlement@example.com",
+            &token_hash,
+        )
+        .await;
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         db.execute_unprepared(
             "CREATE TRIGGER email_change_settlement_fault AFTER DELETE ON auth_email_change_requests
@@ -1475,12 +1493,20 @@ mod tests {
         let stored = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
         assert_eq!(stored.email, user.email);
         assert_eq!(stored.recovery_revision, user.recovery_revision);
-        assert!(AuthEmailChangeRequests::find()
-            .filter(auth_email_change_requests::Column::TokenHash.eq(&token_hash))
-            .one(&db).await.unwrap().is_some());
-        db.execute_unprepared("DROP TRIGGER email_change_settlement_fault").await.unwrap();
+        assert!(
+            AuthEmailChangeRequests::find()
+                .filter(auth_email_change_requests::Column::TokenHash.eq(&token_hash))
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        db.execute_unprepared("DROP TRIGGER email_change_settlement_fault")
+            .await
+            .unwrap();
         AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &token_hash, None)
-            .await.expect("challenge remains usable after rollback");
+            .await
+            .expect("challenge remains usable after rollback");
     }
 
     #[tokio::test]

@@ -109,11 +109,8 @@ async fn duplicate_delivery_updates_counter_and_outbox_once() -> TestResult<()> 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
     let (comments_port, comments_state) = support::comments::comments_port();
     comments_state.set_count(tenant_id, post_id, 0);
-    let handler = BlogCommentProjectionHandler::new(
-        test_db.db.clone(),
-        event_bus,
-        Some(comments_port),
-    );
+    let handler =
+        BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus, Some(comments_port));
     handler.handle(&envelope).await?;
     handler.handle(&envelope).await?;
 
@@ -429,11 +426,8 @@ async fn approval_counts_once_and_update_events_preserve_the_count() -> TestResu
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
     let (comments_port, comments_state) = support::comments::comments_port();
     comments_state.set_count(tenant_id, post_id, 0);
-    let handler = BlogCommentProjectionHandler::new(
-        test_db.db.clone(),
-        event_bus,
-        Some(comments_port),
-    );
+    let handler =
+        BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus, Some(comments_port));
     let created = comment_created_envelope(tenant_id, actor_id, comment_id, post_id);
     handler.handle(&created).await?;
 
@@ -492,11 +486,8 @@ async fn delete_before_create_stays_non_negative_and_replays_in_order() -> TestR
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
     let (comments_port, comments_state) = support::comments::comments_port();
     comments_state.set_count(tenant_id, post_id, 0);
-    let handler = BlogCommentProjectionHandler::new(
-        test_db.db.clone(),
-        event_bus,
-        Some(comments_port),
-    );
+    let handler =
+        BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus, Some(comments_port));
     let deleted = EventEnvelope::new(
         tenant_id,
         Some(actor_id),
@@ -551,11 +542,8 @@ async fn missing_post_delivery_is_terminal_without_cross_tenant_effects() -> Tes
     );
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
     let (comments_port, _) = support::comments::comments_port();
-    let handler = BlogCommentProjectionHandler::new(
-        test_db.db.clone(),
-        event_bus,
-        Some(comments_port),
-    );
+    let handler =
+        BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus, Some(comments_port));
 
     // Comments can deliver a previously committed event after Blog deletion.
     // A terminal missing target must acknowledge the obsolete event; retrying
@@ -603,11 +591,8 @@ async fn outbox_failure_rolls_back_counter_and_delivery_before_retry() -> TestRe
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
     let (comments_port, comments_state) = support::comments::comments_port();
     comments_state.set_count(tenant_id, post_id, 1);
-    let handler = BlogCommentProjectionHandler::new(
-        test_db.db.clone(),
-        event_bus,
-        Some(comments_port),
-    );
+    let handler =
+        BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus, Some(comments_port));
 
     test_db
         .db

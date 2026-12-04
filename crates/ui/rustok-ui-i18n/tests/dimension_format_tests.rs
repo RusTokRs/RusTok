@@ -17,7 +17,10 @@ fn percent_ratios_scale_exactly_and_use_locale_patterns() {
     assert_eq!(en.format("-0.125").unwrap(), "-12.5%");
     assert_eq!(en.format("0").unwrap(), "0%");
     assert_eq!(en.format("1.00").unwrap(), "100%");
-    assert_eq!(en.format("90071992547409.9300").unwrap(), "9,007,199,254,740,993.00%");
+    assert_eq!(
+        en.format("90071992547409.9300").unwrap(),
+        "9,007,199,254,740,993.00%"
+    );
 
     let tr = UiPercentFormatter::new("tr").unwrap();
     assert_eq!(tr.format("0.1250").unwrap(), "%12,50");
@@ -28,7 +31,10 @@ fn percent_ratios_scale_exactly_and_use_locale_patterns() {
 #[test]
 fn currency_display_preserves_exact_major_units_and_domain_scale() {
     let en = UiCurrencyFormatter::new("en-US").unwrap();
-    assert_eq!(en.format("9007199254740993.2500", "USD").unwrap(), "$9,007,199,254,740,993.2500");
+    assert_eq!(
+        en.format("9007199254740993.2500", "USD").unwrap(),
+        "$9,007,199,254,740,993.2500"
+    );
     assert_eq!(en.format("-12.50", "USD").unwrap(), "-$12.50");
     assert_eq!(en.format("12", "USD").unwrap(), "$12");
     assert!(en.format("12.345", "KWD").unwrap().contains("12.345"));
@@ -45,8 +51,14 @@ fn percent_and_currency_share_a_bounded_exact_input_contract() {
     let percent = UiPercentFormatter::new("en").unwrap();
     let money = UiCurrencyFormatter::new("en").unwrap();
     for input in ["", "1e99", "NaN", " 1", "1,000", "1.", "+1", "١٢"] {
-        assert_eq!(percent.format(input), Err(DecimalFormatError::InvalidDecimal));
-        assert_eq!(money.format(input, "USD"), Err(DecimalFormatError::InvalidDecimal));
+        assert_eq!(
+            percent.format(input),
+            Err(DecimalFormatError::InvalidDecimal)
+        );
+        assert_eq!(
+            money.format(input, "USD"),
+            Err(DecimalFormatError::InvalidDecimal)
+        );
     }
 
     let oversized = "9".repeat(MAX_DECIMAL_INPUT_LEN + 1);
@@ -58,10 +70,19 @@ fn percent_and_currency_share_a_bounded_exact_input_contract() {
     assert_eq!(money.format(&oversized, "USD"), Err(error));
 
     for code in ["", "usd", " USD", "US1", "US", "EURO", "€€€"] {
-        assert_eq!(money.format("1.20", code), Err(DecimalFormatError::InvalidCurrencyCode));
+        assert_eq!(
+            money.format("1.20", code),
+            Err(DecimalFormatError::InvalidCurrencyCode)
+        );
     }
-    assert!(matches!(UiCurrencyFormatter::new("invalid!locale"), Err(DecimalFormatError::InvalidLocale)));
-    assert!(matches!(UiPercentFormatter::new("invalid!locale"), Err(DecimalFormatError::InvalidLocale)));
+    assert!(matches!(
+        UiCurrencyFormatter::new("invalid!locale"),
+        Err(DecimalFormatError::InvalidLocale)
+    ));
+    assert!(matches!(
+        UiPercentFormatter::new("invalid!locale"),
+        Err(DecimalFormatError::InvalidLocale)
+    ));
 }
 
 #[test]
@@ -69,12 +90,22 @@ fn exact_money_and_percent_can_be_interpolated_without_numeric_coercion() {
     const SOURCE: &str = "offer = Price: { $price }; discount: { $discount }\n";
     const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
     let messages = UiMessages::new("en", BUNDLES);
-    let price = UiCurrencyFormatter::new("en-US").unwrap()
-        .format("9007199254740993.25", "USD").unwrap();
-    let discount = UiPercentFormatter::new("en-US").unwrap().format("0.125").unwrap();
+    let price = UiCurrencyFormatter::new("en-US")
+        .unwrap()
+        .format("9007199254740993.25", "USD")
+        .unwrap();
+    let discount = UiPercentFormatter::new("en-US")
+        .unwrap()
+        .format("0.125")
+        .unwrap();
     let args = fluent_args!(price = price.as_str(), discount = discount.as_str());
-    let rendered = messages.try_format(Some("en"), "offer", Some(&args)).unwrap();
-    assert_eq!(rendered.replace(['\u{2068}', '\u{2069}'], ""), "Price: $9,007,199,254,740,993.25; discount: 12.5%");
+    let rendered = messages
+        .try_format(Some("en"), "offer", Some(&args))
+        .unwrap();
+    assert_eq!(
+        rendered.replace(['\u{2068}', '\u{2069}'], ""),
+        "Price: $9,007,199,254,740,993.25; discount: 12.5%"
+    );
     assert!(rendered.contains('\u{2068}'));
     assert!(rendered.contains('\u{2069}'));
 }
@@ -97,21 +128,42 @@ field = Offer
     let args = fluent_args!(amount = "9007199254740993.2500", ratio = "0.1250");
     for locale in ["en", "de-DE"] {
         let catalog_locale = if locale == "en" { "en" } else { "de" };
-        let money = UiCurrencyFormatter::new(catalog_locale).unwrap()
-            .format("9007199254740993.2500", "EUR").unwrap();
-        let percent = UiPercentFormatter::new(catalog_locale).unwrap().format("0.1250").unwrap();
-        for (key, expected) in [("price", &money), ("literal", &money), ("discount", &percent), ("fixed", &percent)] {
+        let money = UiCurrencyFormatter::new(catalog_locale)
+            .unwrap()
+            .format("9007199254740993.2500", "EUR")
+            .unwrap();
+        let percent = UiPercentFormatter::new(catalog_locale)
+            .unwrap()
+            .format("0.1250")
+            .unwrap();
+        for (key, expected) in [
+            ("price", &money),
+            ("literal", &money),
+            ("discount", &percent),
+            ("fixed", &percent),
+        ] {
             for result in [
                 eager.try_format(Some(locale), key, Some(&args)),
                 lazy.try_format(Some(locale), key, Some(&args)),
                 prepared.try_format(Some(locale), key, Some(&args)),
             ] {
-                assert_eq!(result.unwrap().replace(['\u{2068}', '\u{2069}'], ""), *expected);
+                assert_eq!(
+                    result.unwrap().replace(['\u{2068}', '\u{2069}'], ""),
+                    *expected
+                );
             }
         }
-        let rendered = eager.try_format(Some(locale), "offer", Some(&args)).unwrap();
+        let rendered = eager
+            .try_format(Some(locale), "offer", Some(&args))
+            .unwrap();
         assert!(rendered.contains('\u{2068}') && rendered.contains('\u{2069}'));
-        assert_eq!(prepared.try_format_attribute(Some(locale), "field", "label", Some(&args)).unwrap().replace(['\u{2068}', '\u{2069}'], ""), percent);
+        assert_eq!(
+            prepared
+                .try_format_attribute(Some(locale), "field", "label", Some(&args))
+                .unwrap()
+                .replace(['\u{2068}', '\u{2069}'], ""),
+            percent
+        );
     }
 }
 
@@ -134,9 +186,15 @@ literal = { NUMBER(0.1250, style: "percent") }
         ("padded", 0.125678, "12.5678%"),
     ] {
         let args = fluent_args!(ratio = ratio);
-        assert_eq!(messages.try_format(Some("en"), key, Some(&args)).unwrap(), expected);
+        assert_eq!(
+            messages.try_format(Some("en"), key, Some(&args)).unwrap(),
+            expected
+        );
     }
-    assert_eq!(messages.try_format(Some("en"), "literal", None).unwrap(), "12.50%");
+    assert_eq!(
+        messages.try_format(Some("en"), "literal", None).unwrap(),
+        "12.50%"
+    );
 }
 
 #[test]
@@ -154,8 +212,20 @@ fn dimension_number_rejects_lossy_money_options_and_direct_selectors() {
         "value = { NUMBER($n, style: \"percent\") ->\n    [one] one\n   *[other] other\n}\n",
         "value = { NUMBER($n, style: \"currency\", currency: \"USD\") ->\n    [one] one\n   *[other] other\n}\n",
     ] {
-        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
-        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
     }
 }
 
@@ -175,19 +245,32 @@ items = { $count ->
     let prepared = eager.prepare().unwrap();
     let numeric = fluent_args!(amount = 12.50);
     let invalid = fluent_args!(amount = "not a number");
-    for (key, args) in [("money", &numeric), ("money", &invalid), ("percent", &invalid)] {
+    for (key, args) in [
+        ("money", &numeric),
+        ("money", &invalid),
+        ("percent", &invalid),
+    ] {
         for result in [
             eager.try_format(Some("en"), key, Some(args)),
             lazy.try_format(Some("en"), key, Some(args)),
             prepared.try_format(Some("en"), key, Some(args)),
         ] {
-            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+            assert!(matches!(
+                result,
+                Err(I18nError::NumericFormattingFailed { .. })
+            ));
         }
-        assert_eq!(eager.format(Some("en"), key, Some(args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en"), key, Some(args), "fallback"),
+            "fallback"
+        );
     }
     let valid = fluent_args!(count = 1, amount = "12.50");
     assert_eq!(
-        eager.try_format(Some("en"), "items", Some(&valid)).unwrap().replace(['\u{2068}', '\u{2069}'], ""),
+        eager
+            .try_format(Some("en"), "items", Some(&valid))
+            .unwrap()
+            .replace(['\u{2068}', '\u{2069}'], ""),
         "One item at $12.50",
     );
 }
@@ -201,10 +284,16 @@ money = { NUMBER("1.\u0032", style: "currency", currency: "\u0055SD") }
 "#;
     let messages = UiMessages::new("en", &[("en", SOURCE)]);
     let prepared = messages.prepare().unwrap();
-    assert_eq!(prepared.try_format(Some("en"), "value", None).unwrap(), "12.5%");
+    assert_eq!(
+        prepared.try_format(Some("en"), "value", None).unwrap(),
+        "12.5%"
+    );
     assert_eq!(
         prepared.try_format(Some("en"), "money", None).unwrap(),
-        UiCurrencyFormatter::new("en").unwrap().format("1.2", "USD").unwrap()
+        UiCurrencyFormatter::new("en")
+            .unwrap()
+            .format("1.2", "USD")
+            .unwrap()
     );
 
     const BAD: &str = r#"
@@ -213,8 +302,14 @@ value = { NUMBER($ratio, style: "\u0070ercent") ->
    *[other] other
 }
 "#;
-    assert!(matches!(build_fluent_bundle("en", BAD), Err(BundleBuildError::InvalidNumber { .. })));
-    assert!(matches!(extract_locale_entry_schemas("en", BAD), Err(BundleBuildError::InvalidNumber { .. })));
+    assert!(matches!(
+        build_fluent_bundle("en", BAD),
+        Err(BundleBuildError::InvalidNumber { .. })
+    ));
+    assert!(matches!(
+        extract_locale_entry_schemas("en", BAD),
+        Err(BundleBuildError::InvalidNumber { .. })
+    ));
 }
 
 #[test]

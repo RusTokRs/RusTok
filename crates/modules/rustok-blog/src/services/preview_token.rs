@@ -535,7 +535,12 @@ mod tests {
             .await
             .expect("lookup")
             .expect("token exists");
-        assert!(service.preview_token_is_live(&admitted).await.expect("live"));
+        assert!(
+            service
+                .preview_token_is_live(&admitted)
+                .await
+                .expect("live")
+        );
 
         let posts = post_service(&db, &events);
         posts

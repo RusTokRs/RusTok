@@ -1,5 +1,5 @@
-use super::scope::{BoundedWriter, Scope, MAX_FORMATTED_BYTES};
 use super::WriteValue;
+use super::scope::{BoundedWriter, MAX_FORMATTED_BYTES, Scope};
 
 use std::borrow::Borrow;
 use std::fmt;

@@ -61,8 +61,16 @@ pub(super) fn BlogShowcase(
         None,
     );
     let clear_filters_href = core::filter_query_href(selected_slug, None, None, None);
-    let remove_category_label = t(locale.as_deref(), "blog.filter.removeCategory", "Remove category filter");
-    let remove_tag_label = t(locale.as_deref(), "blog.filter.removeTag", "Remove tag filter");
+    let remove_category_label = t(
+        locale.as_deref(),
+        "blog.filter.removeCategory",
+        "Remove category filter",
+    );
+    let remove_tag_label = t(
+        locale.as_deref(),
+        "blog.filter.removeTag",
+        "Remove tag filter",
+    );
     let clear_search_label = t(locale.as_deref(), "blog.filter.clearSearch", "Clear search");
     let all_categories_href = remove_category_href.clone();
     let tag_for_links = active_tag.clone();

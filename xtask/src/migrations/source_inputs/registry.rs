@@ -1,12 +1,12 @@
 use super::{
     check_commit,
-    inventory::{read_completed_build, Side},
+    inventory::{Side, read_completed_build},
     write_report,
 };
 use crate::migrations::{
     assert_regular, collect_snapshot_files, digest, git, read_digest, read_source, safe_relative,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -334,7 +334,7 @@ fn archive_files(directory: &str, bytes: &[u8]) -> Result<BTreeMap<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flate2::{write::GzEncoder, Compression};
+    use flate2::{Compression, write::GzEncoder};
     use std::{
         env, fs, process,
         time::{SystemTime, UNIX_EPOCH},
@@ -389,15 +389,17 @@ mod tests {
             };
             let verified = check()?;
             assert_eq!(verified.source_files, 2);
-            assert!(verify_package(
-                &cache,
-                &extraction,
-                "crate-demo",
-                "1.0.0",
-                &digest(b"wrong archive"),
-                None,
-            )
-            .is_err());
+            assert!(
+                verify_package(
+                    &cache,
+                    &extraction,
+                    "crate-demo",
+                    "1.0.0",
+                    &digest(b"wrong archive"),
+                    None,
+                )
+                .is_err()
+            );
             let other_manifest = fixture.join("elsewhere.toml");
             fs::write(&other_manifest, b"manifest")?;
             let error = verify_package(
@@ -410,15 +412,19 @@ mod tests {
             )
             .err()
             .context("other resolved manifest path accepted")?;
-            assert!(error
-                .to_string()
-                .contains("outside the inspected registry source directory"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("outside the inspected registry source directory")
+            );
 
             fs::write(package.join("src/lib.rs"), b"modified")?;
             let error = check().err().context("modified extraction accepted")?;
-            assert!(error
-                .to_string()
-                .contains("bytes differ from archive: src/lib.rs"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("bytes differ from archive: src/lib.rs")
+            );
             fs::write(package.join("src/lib.rs"), b"original")?;
             fs::write(package.join("src/added.rs"), b"added")?;
             let error = check().err().context("extra cache file accepted")?;

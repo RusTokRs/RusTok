@@ -1,14 +1,14 @@
 use super::{check_commit, inventory::read_inventory, local_links, write_report};
 use crate::migrations::{digest, git, read_source, safe_relative, snapshot_git_files};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
 use syn::{
-    ext::IdentExt, punctuated::Punctuated, visit::Visit, Attribute, Expr, ImplItem, ItemImpl, Lit,
-    Stmt, Token,
+    Attribute, Expr, ImplItem, ItemImpl, Lit, Stmt, Token, ext::IdentExt, punctuated::Punctuated,
+    visit::Visit,
 };
 
 #[derive(Serialize)]
@@ -111,7 +111,9 @@ pub(in crate::migrations) fn discover(
     }
     eprintln!(
         "{} migration entrypoints, {checkable} with checked local links, {unresolved} unresolved; {} compiled paths tracked in the supplied Git commit, {} untracked, {outside} outside the build root",
-        output.entries.len(), tracked.len(), observed.len() - tracked.len()
+        output.entries.len(),
+        tracked.len(),
+        observed.len() - tracked.len()
     );
     write_report(&output)?;
     ensure!(
@@ -322,11 +324,13 @@ mod tests {
         assert!(read_dep_info(unix, "/tmp/other").is_err());
         assert!(read_dep_info(b"/target/export-migration-plan: src/a.rs", "/tmp/build").is_err());
         assert!(read_dep_info(b"/target/other: /tmp/build/a.rs", "/tmp/build").is_err());
-        assert!(read_dep_info(
-            b"/target/export-migration-plan: /tmp/build/../outside.rs",
-            "/tmp/build"
-        )
-        .is_err());
+        assert!(
+            read_dep_info(
+                b"/target/export-migration-plan: /tmp/build/../outside.rs",
+                "/tmp/build"
+            )
+            .is_err()
+        );
         Ok(())
     }
 
