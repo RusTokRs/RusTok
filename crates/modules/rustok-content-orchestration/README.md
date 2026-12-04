@@ -13,6 +13,10 @@
   present until Forum adopts the same canonical richtext contract. The bridge
   must not copy canonical Comments JSON into a legacy selectable-format field
   or silently flatten Forum Markdown.
+- Preserve lifecycle visibility during demotion: published Blog posts become
+  Open Forum topics, archived posts remain Archived, and drafts (including
+  scheduled drafts) are rejected because Forum has no equivalent draft/schedule
+  state. Unknown Blog statuses fail closed.
 - Provide host-neutral runtime construction helpers for the server host to register in its own runtime store.
 - Adapt Blog's embedded taxonomy port to Taxonomy owner operations on the caller's
   database transaction. Category deletion preserves Blog cleanup errors and
