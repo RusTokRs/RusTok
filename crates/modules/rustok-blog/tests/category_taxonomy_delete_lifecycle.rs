@@ -6,6 +6,7 @@ use std::sync::{
 use async_trait::async_trait;
 use rustok_blog::{
     BlogCategoryDeleteCleanupPort, BlogError, BlogModule, CategoryService, CreateCategoryInput,
+    ListCategoriesFilter,
 };
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
@@ -374,4 +375,47 @@ async fn delete_category_fails_closed_when_cleanup_port_is_missing() {
         .get(tenant_id, admin(), category_id, "en")
         .await
         .expect("the Category remains intact after a rejected delete");
+}
+
+
+#[tokio::test]
+async fn category_fallback_without_taxonomy_is_empty_and_mutations_fail_closed() {
+    let db = setup().await;
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let tenant_id = Uuid::new_v4();
+    let owner = CategoryService::new(db.clone(), events.clone()).with_taxonomy_port(
+        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
+    );
+    let category_id = owner
+        .create(tenant_id, admin(), create_input("Canonical", 0))
+        .await
+        .expect("the attached owner creates a canonical Category");
+
+    let fallback = CategoryService::new(db.clone(), events);
+    let (items, total) = fallback
+        .list(
+            tenant_id,
+            admin(),
+            ListCategoriesFilter {
+                locale: Some("en".to_string()),
+                page: 1,
+                per_page: 20,
+            },
+        )
+        .await
+        .expect("missing Taxonomy is an empty read fallback, not a projection invariant");
+    assert!(items.is_empty());
+    assert_eq!(total, 0);
+
+    let create_error = fallback
+        .create(tenant_id, admin(), create_input("Unsupported", 1))
+        .await
+        .expect_err("Category creation must require the Taxonomy owner");
+    assert!(matches!(create_error, BlogError::TaxonomyUnavailable));
+
+    let read_error = fallback
+        .get(tenant_id, admin(), category_id, "en")
+        .await
+        .expect_err("a fallback cannot claim canonical Category identity");
+    assert!(matches!(read_error, BlogError::CategoryNotFound(_)));
 }
