@@ -3,6 +3,75 @@ use super::*;
 /// The wiring, not just the predicate: a caller that patches `scheduled_at` on a post it has
 /// already published is refused, and publishing a scheduled draft clears the field.
 #[tokio::test]
+async fn due_scheduled_tenants_are_distinct_and_sorted() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = PostService::new(db.clone(), event_bus);
+    let first_tenant = Uuid::new_v4();
+    let second_tenant = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+
+    async fn create_draft(
+        service: &PostService,
+        tenant_id: Uuid,
+        admin: &SecurityContext,
+        slug: &str,
+    ) -> Uuid {
+        service
+            .create_post(
+                tenant_id,
+                admin.clone(),
+                CreatePostInput {
+                    command_id: Uuid::new_v4(),
+                    locale: "en".into(),
+                    title: format!("Scheduled {slug}"),
+                    content: crate::richtext::article_document_from_plain_text("Body"),
+                    excerpt: None,
+                    slug: Some(slug.into()),
+                    publish: false,
+                    tags: vec![],
+                    category_id: None,
+                    featured_image_url: None,
+                    seo_title: None,
+                    seo_description: None,
+                    channel_slugs: None,
+                    metadata: None,
+                    scheduled_at: None,
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    let post_ids = [
+        create_draft(&service, first_tenant, &admin, "due-first-a").await,
+        create_draft(&service, first_tenant, &admin, "due-first-b").await,
+        create_draft(&service, second_tenant, &admin, "due-second").await,
+    ];
+    let due_at = chrono::Utc::now() - chrono::Duration::minutes(5);
+    for post_id in post_ids {
+        blog_post::Entity::update_many()
+            .col_expr(
+                blog_post::Column::ScheduledAt,
+                sea_orm::sea_query::Expr::value(Some(due_at.fixed_offset())),
+            )
+            .filter(blog_post::Column::Id.eq(post_id))
+            .exec(&db)
+            .await
+            .unwrap();
+    }
+
+    let mut expected = vec![first_tenant, second_tenant];
+    expected.sort_unstable();
+    assert_eq!(
+        service.list_tenants_with_due_scheduled_posts().await.unwrap(),
+        expected
+    );
+}
+
+#[tokio::test]
 async fn published_posts_reject_a_schedule_patch() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
