@@ -150,6 +150,10 @@ where
                         <a class="hover:text-primary underline underline-offset-4" href="/reset">
                             {t_local("auth.resetLink", "Forgot password?")}
                         </a>
+                        " · "
+                        <a class="hover:text-primary underline underline-offset-4" href="/verify-email">
+                            {t_local("auth.verifyEmailLink", "Verify email")}
+                        </a>
                     </p>
                 </div>
             </div>
