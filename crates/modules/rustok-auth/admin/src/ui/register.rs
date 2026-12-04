@@ -61,7 +61,7 @@ where
             {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
-                    navigate("/dashboard", Default::default());
+                    navigate("/verify-email", Default::default());
                 }
                 Err(e) => {
                     set_form_state.set(FormState::with_form_error(format!("{}", e)));
