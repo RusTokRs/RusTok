@@ -2190,7 +2190,7 @@ Runtime, build, browser, gatekeeper, and automated tests remain maintainer-owned
 - Blog FBA registry schema v16 and Comments projection evidence schema v7 describe the authoritative absolute-count projection. Event IDs are exact-delivery identities, not causal order. Runtime/remote evidence is still pending.
 - `storefront_comment_form_active_source_verified`: Blog owns the public comment write surface; the composer is available only when Comments is `AVAILABLE`.
 - `comment_form_policy = source_verified_hide_on_provider_absence`: unavailable and timeout states preserve the article and explicit read-availability message while hiding the composer.
-- `storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending`: both storefront transports suppress cached items on Comments unavailability/timeout; `cachedSnapshot=false`, `items=[]`, and `total=0` in degraded responses. The bounded snapshot writer remains transition-only until persisted-count reconciliation and post-cutover observation are complete.
+- `storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending`: both storefront transports apply `suppress_cached_thread_items` on Comments unavailability/timeout; degraded responses set `cachedSnapshot=false`, `items=[]`, and `total=0`. The bounded snapshot writer remains transition-only until persisted-count reconciliation and post-cutover observation are complete.
 - `fallback_vocabulary_for_active_storefront_write_surface`: `comment_form_fallback = source_verified`; source guards and evidence describe the fail-closed contract. Runtime/browser execution and compile tests remain pending and were not run in this review.
 
 
