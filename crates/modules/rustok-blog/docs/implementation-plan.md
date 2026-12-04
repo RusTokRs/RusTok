@@ -173,21 +173,22 @@ Step 1 is complete for the current code paths:
   the Next Blog Search adapter parses other payload fields but not
   `comment_count`. The payload remains externally visible and third-party
   consumers are not inventoried, so do not silently remove this field.
-- The public snapshot is a real storefront behavior, not an unused cache.
+- The public snapshot is transition-only storage, not an outage fallback.
   GraphQL `GqlPost.public_comments` calls
   `list_public_comments_with_snapshot` and returns availability,
-  `cachedSnapshot`, items and total. Next storefront uses the cached flag for
-  outage/timeout messaging and pagination; Leptos uses it to show only a real
-  cached snapshot and never enables replies while Comments is unavailable.
+  `cachedSnapshot`, items and total. On unavailable/timeout it returns
+  `cachedSnapshot=false`, empty items and total zero; Next and Leptos preserve
+  the article and explicit availability message without rendering cached bodies
+  or enabling the composer/reply actions.
 - The server snapshot adapter uses the canonical Cache capability with a
   15-minute TTL and a 10,000-key bound. Snapshot identity includes tenant,
   post, requested/fallback locale, channel, page size/page and the Blog
   projection revision; the identity digest is schema v3.
 - `public_comments_projection_cursor` is consumed only by the snapshot
   wrapper: before/after the live Comments read to avoid writing a mixed
-  snapshot, and during degraded fallback to select the matching cached
-  generation. Live comment pages themselves are read directly from the
-  Comments owner port.
+  snapshot. A degraded cache lookup is a diagnostic probe only; its result is
+  discarded because the projection revision cannot prove moderation freshness.
+  Live comment pages themselves are read directly from the Comments owner port.
 - `BlogCommentProjectionHandler` consumes the four Comments lifecycle facts
   for Blog-post targets. It records delivery/idempotency state, maintains the
   denormalized count and advances the snapshot revision. It publishes the
@@ -460,7 +461,7 @@ requests cannot overwrite another session. The stable principal/tenant scope
 preserves unsaved input during same-user token refresh. Reactions use current
 authentication scope, exact counters and canonical reload after uncertain writes.
 The actual Leptos discussion island composes Reactions and the Comments editor;
-unavailable/read-only cached threads cannot enable replies.
+unavailable/timeout threads are never rendered; read-only live threads cannot enable replies.
 
 Native admin input, including category commands, uses the existing platform JSON codec. This preserves null,
 richtext and numeric widget properties through the actual server-function HTTP
@@ -2049,7 +2050,7 @@ permission gating. Source composition and Fly registry installation are complete
    `CommentService::from_runtime_capabilities`, and retain all-seven-operation
    adapter parity, naturally contended PostgreSQL retry-frequency evidence, full
    server-host restart recovery, browser parity for typed unavailable/timeout
-   article rendering, cached thread snapshots, selected-path comment-form
+   article rendering with no cached thread bodies, selected-path comment-form
    failures, approved-only reads, moderation, pagination, first-thread identity, and
    unrelated insert storage error propagation.
 6. **Execute and retain canonical Blog article evidence.** Apply all migrations
