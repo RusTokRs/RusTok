@@ -28,10 +28,7 @@ pub const MAX_FTL_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum number of declarations (including invalid or duplicate locales).
 pub const MAX_CATALOG_DECLARATIONS: usize = 512;
 
-pub(crate) fn check_resource_size(
-    locale: &str,
-    source: &str,
-) -> Result<(), BundleBuildError> {
+pub(crate) fn check_resource_size(locale: &str, source: &str) -> Result<(), BundleBuildError> {
     if source.len() > MAX_FTL_RESOURCE_BYTES {
         return Err(BundleBuildError::ResourceTooLarge {
             locale: locale.to_string(),
@@ -52,9 +49,9 @@ pub(crate) fn check_catalog_limits(bundles: &[(&str, &str)]) -> Result<(), Bundl
             max_count: MAX_CATALOG_DECLARATIONS,
         });
     }
-    let total = bundles.iter().fold(0usize, |sum, (_, source)| {
-        sum.saturating_add(source.len())
-    });
+    let total = bundles
+        .iter()
+        .fold(0usize, |sum, (_, source)| sum.saturating_add(source.len()));
     if total > MAX_FTL_CATALOG_BYTES {
         return Err(BundleBuildError::CatalogTooLarge {
             length: total,
@@ -119,8 +116,7 @@ pub(crate) fn build_fluent_bundle_from_parsed(
     normalized_locale: &str,
     ftl_source: &str,
 ) -> Result<FluentBundle<FluentResource>, BundleBuildError> {
-    build_fluent_bundle_with_schema(langid, normalized_locale, ftl_source)
-        .map(|(bundle, _)| bundle)
+    build_fluent_bundle_with_schema(langid, normalized_locale, ftl_source).map(|(bundle, _)| bundle)
 }
 
 fn build_fluent_bundle_with_schema(
@@ -143,7 +139,9 @@ fn build_fluent_bundle_with_schema(
         })?;
     let datetime = DateTimeCache::new(normalized_locale);
     bundle
-        .add_function(DATETIME_FUNCTION, move |positional, named| datetime.format(positional, named))
+        .add_function(DATETIME_FUNCTION, move |positional, named| {
+            datetime.format(positional, named)
+        })
         .map_err(|error| BundleBuildError::AddResource {
             locale: normalized_locale.to_string(),
             errors: vec![error],
@@ -265,7 +263,10 @@ pub fn build_fluent_catalog_report(bundles: &[(&str, &str)]) -> FluentCatalogBui
 
     if let Err(error) = check_catalog_limits(bundles) {
         diagnostics.push(error);
-        return FluentCatalogBuildReport { catalog, diagnostics };
+        return FluentCatalogBuildReport {
+            catalog,
+            diagnostics,
+        };
     }
 
     for (locale, ftl_source) in bundles {

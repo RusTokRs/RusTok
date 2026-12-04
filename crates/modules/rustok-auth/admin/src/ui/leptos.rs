@@ -9,3 +9,4 @@ pub use super::reset::ResetPassword;
 pub use super::security::Security;
 pub use super::user_details::UserDetails;
 pub use super::users::Users;
+pub use super::verify_email::VerifyEmail;

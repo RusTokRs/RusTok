@@ -404,6 +404,82 @@ pub(super) async fn forgot_password_native(
     }
 }
 
+#[server(prefix = "/api/fn", endpoint = "auth/confirm-password-reset")]
+pub(super) async fn confirm_password_reset_native(
+    token: String,
+    password: String,
+    tenant: String,
+) -> Result<(), ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let _response: RestStatusResponse = auth_rest_post(
+            "/api/auth/reset/confirm",
+            &json!({ "token": token, "password": password }),
+            None,
+            Some(tenant),
+        )
+        .await?;
+        Ok(())
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (token, password, tenant);
+        Err(ServerFnError::new(
+            "auth/confirm-password-reset requires the `ssr` feature",
+        ))
+    }
+}
+
+#[server(prefix = "/api/fn", endpoint = "auth/request-email-verification")]
+pub(super) async fn request_email_verification_native(
+    email: String,
+    tenant: String,
+) -> Result<(), ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let _response: RestStatusResponse = auth_rest_post(
+            "/api/auth/verify/request",
+            &json!({ "email": email }),
+            None,
+            Some(tenant),
+        )
+        .await?;
+        Ok(())
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (email, tenant);
+        Err(ServerFnError::new(
+            "auth/request-email-verification requires the `ssr` feature",
+        ))
+    }
+}
+
+#[server(prefix = "/api/fn", endpoint = "auth/confirm-email-verification")]
+pub(super) async fn confirm_email_verification_native(
+    token: String,
+    tenant: String,
+) -> Result<(), ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let _response: RestStatusResponse = auth_rest_post(
+            "/api/auth/verify/confirm",
+            &json!({ "token": token }),
+            None,
+            Some(tenant),
+        )
+        .await?;
+        Ok(())
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (token, tenant);
+        Err(ServerFnError::new(
+            "auth/confirm-email-verification requires the `ssr` feature",
+        ))
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "auth/current-user")]
 pub(super) async fn current_user_native(
     token: String,
@@ -420,6 +496,7 @@ pub(super) async fn current_user_native(
                 email: response.email,
                 name: response.name,
                 role: response.role,
+                email_verification_required: false,
                 permissions: response.permissions,
             }),
         })

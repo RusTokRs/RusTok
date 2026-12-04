@@ -55,6 +55,20 @@ export default async function SignInViewPage() {
           <UserAuthForm />
           <p className='text-muted-foreground px-8 text-center text-sm'>
             <Link
+              href='/reset-password'
+              className='hover:text-primary underline underline-offset-4'
+            >
+              {t('resetLink')}
+            </Link>
+            {' · '}
+            <Link
+              href='/verify-email'
+              className='hover:text-primary underline underline-offset-4'
+            >
+              {t('verifyEmailLink')}
+            </Link>
+            {' · '}
+            <Link
               href='/auth/sign-up'
               className='hover:text-primary underline underline-offset-4'
             >

@@ -739,14 +739,24 @@ impl AuthContext {
 
     pub fn is_authenticated(&self) -> bool {
         self.client_scope().is_ready()
-            && self.user.try_get().flatten().is_some()
+            && self
+                .user
+                .try_get()
+                .flatten()
+                .is_some_and(|user| !user.email_verification_required)
             && self.session.try_get().flatten().is_some()
             && !self.is_token_expired()
     }
 
-    /// Do not hand a retained, uncertain session to transport consumers as if it were verified.
+    /// Do not hand an unverified or otherwise uncertain session to transport consumers.
     pub fn get_token(&self) -> Option<String> {
-        if !self.client_scope().is_ready() {
+        if !self.client_scope().is_ready()
+            || !self
+                .user
+                .try_get()
+                .flatten()
+                .is_some_and(|user| !user.email_verification_required)
+        {
             return None;
         }
         self.session.try_get().flatten().map(|s| s.token)
@@ -921,6 +931,7 @@ mod tests {
             email: "user@example.test".into(),
             name: None,
             role: "user".into(),
+            email_verification_required: false,
             permissions: Vec::new(),
         }
     }
@@ -1058,6 +1069,23 @@ mod tests {
             assert!(transition.complete(false));
             assert!(!auth.is_authenticated());
             assert_eq!(auth.get_token(), None);
+        });
+    }
+
+    #[test]
+    fn email_verification_requirement_blocks_authentication_and_access_tokens() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            auth.session_state.set(Some(session()));
+            let mut pending_user = user();
+            pending_user.email_verification_required = true;
+            auth.user_state.set(Some(pending_user));
+
+            assert!(!auth.is_authenticated());
+            assert_eq!(auth.get_token(), None);
+            // The tenant remains available to the public verification flow.
+            assert_eq!(auth.get_tenant().as_deref(), Some("shop"));
         });
     }
 

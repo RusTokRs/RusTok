@@ -13,6 +13,10 @@ pub struct AuthUser {
     pub email: String,
     pub name: Option<String>,
     pub role: String,
+    /// True only when this account must verify its email before protected
+    /// authentication flows are admitted by the server.
+    #[serde(default)]
+    pub email_verification_required: bool,
     /// Effective RBAC permission snapshot (`"{resource}:{action}"` strings,
     /// e.g. `pages:update`) as resolved by the backend auth service. The
     /// role string stays for display only; capability decisions must read

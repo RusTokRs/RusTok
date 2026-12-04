@@ -211,7 +211,9 @@ fn parse_preference(range: &str, source_index: usize) -> Option<AcceptLanguagePr
     // Do not normalize CR/LF, other control bytes or Unicode whitespace into
     // otherwise valid preferences (including inside ignored parameters).
     if !range.is_ascii()
-        || range.bytes().any(|byte| byte.is_ascii_control() && byte != b'\t')
+        || range
+            .bytes()
+            .any(|byte| byte.is_ascii_control() && byte != b'\t')
     {
         return None;
     }
@@ -258,9 +260,9 @@ fn parse_preference(range: &str, source_index: usize) -> Option<AcceptLanguagePr
 
 fn is_parameter_name(name: &str) -> bool {
     !name.is_empty()
-        && name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
-        })
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
 }
 
 fn parse_quality(value: &str) -> Option<u16> {
@@ -358,7 +360,9 @@ mod tests {
     #[test]
     fn malformed_field_bytes_do_not_become_valid_preferences() {
         assert_eq!(
-            accept_language_locales("fr\r\n, de;ignored=\0, \u{a0}es, ja;q=1\x7f, \ten;q=0.8\t, ru;q=0.7"),
+            accept_language_locales(
+                "fr\r\n, de;ignored=\0, \u{a0}es, ja;q=1\x7f, \ten;q=0.8\t, ru;q=0.7"
+            ),
             vec!["en", "ru"]
         );
     }
@@ -378,13 +382,18 @@ mod tests {
     fn preferred_single_pass_matches_ordered_projections() {
         let oversized = "a".repeat(MAX_ACCEPT_LANGUAGE_LEN + 1);
         let too_many = std::iter::repeat_n("en", MAX_ACCEPT_LANGUAGE_RANGES + 1)
-            .collect::<Vec<_>>().join(",");
+            .collect::<Vec<_>>()
+            .join(",");
         for header in [
-            "", "*, fr;q=0, de;q=0.5, en;q=0.5",
+            "",
+            "*, fr;q=0, de;q=0.5, en;q=0.5",
             "iw;q=0.3, he;q=0.9, HE;q=0.5",
             "de-DE-u-nu-latn;q=0.9, en;q=0.5",
             "fr;q 0, en;q=0.1, ru;q=1",
-            "en;q=0, *;q=1", "en, fr", oversized.as_str(), too_many.as_str(),
+            "en;q=0, *;q=1",
+            "en, fr",
+            oversized.as_str(),
+            too_many.as_str(),
         ] {
             assert_eq!(
                 preferred_locale_from_accept_language(Some(header)),

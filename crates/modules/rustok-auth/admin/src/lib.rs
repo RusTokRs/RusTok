@@ -18,5 +18,5 @@ mod contract_tests;
 
 pub use ui::{
     AcceptInvite, AuthAdmin, Login, OAuthAppsPage, Profile, Register, ResetPassword, Security,
-    UserDetails, Users,
+    UserDetails, Users, VerifyEmail,
 };

@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos_router::hooks::use_query_map;
 use rustok_auth_ui::ui::leptos::hooks::use_tenant;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
@@ -22,17 +23,35 @@ where
     };
 
     let tenant_signal = use_tenant();
+    let query = use_query_map();
+    let query_tenant = query.get_untracked().get("tenant").unwrap_or_default();
+    let initial_tenant = if query_tenant.trim().is_empty() {
+        tenant_signal.get().unwrap_or_default()
+    } else {
+        query_tenant
+    };
+    let initial_token = query.get_untracked().get("token").unwrap_or_default();
+    let confirmation_mode = !initial_token.trim().is_empty();
 
-    let initial_tenant = tenant_signal.get().unwrap_or_default();
     let (tenant, set_tenant) = signal(initial_tenant);
     let (email, set_email) = signal(String::new());
+    let (token, set_token) = signal(initial_token);
+    let (password, set_password) = signal(String::new());
+    let (confirm_password, set_confirm_password) = signal(String::new());
     let (form_state, set_form_state) = signal(FormState::idle());
     let (success_message, set_success_message) = signal(Option::<String>::None);
+    let (confirmed, set_confirmed) = signal(false);
 
     let error_required_msg = StoredValue::new(t_local(
         "reset.errorRequired",
         "Tenant and email are required.",
     ));
+    let confirm_required_msg = StoredValue::new(t_local(
+        "reset.confirmRequired",
+        "Tenant, reset token and new password are required.",
+    ));
+    let mismatch_msg =
+        StoredValue::new(t_local("reset.passwordMismatch", "Passwords do not match."));
 
     let on_request = Callback::new(move |_| {
         let request = match prepare_password_reset_request(tenant.get(), email.get()) {
@@ -52,9 +71,48 @@ where
                     set_form_state.set(FormState::idle());
                     set_success_message.set(Some(message));
                 }
-                Err(e) => {
-                    set_form_state.set(FormState::with_form_error(e.to_string()));
+                Err(error) => {
+                    set_form_state.set(FormState::with_form_error(error.to_string()));
                     set_success_message.set(None);
+                }
+            }
+        });
+    });
+
+    let on_confirm = Callback::new(move |_| {
+        let tenant_value = tenant.get().trim().to_string();
+        let token_value = token.get().trim().to_string();
+        let password_value = password.get();
+        if tenant_value.is_empty() || token_value.is_empty() || password_value.is_empty() {
+            set_form_state.set(FormState::with_form_error(confirm_required_msg.get_value()));
+            return;
+        }
+        if password_value != confirm_password.get() {
+            set_form_state.set(FormState::with_form_error(mismatch_msg.get_value()));
+            return;
+        }
+
+        set_form_state.set(FormState::submitting());
+        set_success_message.set(None);
+
+        spawn_local(async move {
+            match rustok_auth_ui::transport::confirm_password_reset(
+                token_value,
+                password_value,
+                tenant_value,
+            )
+            .await
+            {
+                Ok(()) => {
+                    set_form_state.set(FormState::idle());
+                    set_confirmed.set(true);
+                    set_success_message.set(Some(t_local(
+                        "reset.confirmSuccess",
+                        "Your password has been updated. You can now sign in.",
+                    )));
+                }
+                Err(error) => {
+                    set_form_state.set(FormState::with_form_error(error.to_string()));
                 }
             }
         });
@@ -67,7 +125,9 @@ where
                     {t_local("reset.badge", "Password recovery")}
                 </span>
                 <h1 class="text-4xl font-semibold">{t_local("reset.heroTitle", "Recover access safely")}</h1>
-                <p class="text-lg text-primary-foreground/80">{t_local("reset.heroSubtitle", "Request a reset email, then finish the update with a secure token.")}</p>
+                <p class="text-lg text-primary-foreground/80">
+                    {t_local("reset.heroSubtitle", "Request a reset email, then finish the update with a secure token.")}
+                </p>
                 <div class="grid gap-2">
                     <p class="text-sm font-semibold">
                         {t_local("reset.heroListTitle", "Token-based flow")}
@@ -81,10 +141,18 @@ where
                 <div class="flex flex-col gap-5 rounded-xl border border-border bg-card p-8 shadow-md">
                     <div>
                         <h2 class="text-2xl font-semibold text-card-foreground">
-                            {t_local("reset.title", "Request reset email")}
+                            {if confirmation_mode {
+                                t_local("reset.confirmTitle", "Set a new password")
+                            } else {
+                                t_local("reset.title", "Request reset email")
+                            }}
                         </h2>
                         <p class="text-muted-foreground">
-                            {t_local("reset.subtitle", "We'll send a secure reset link to your inbox.")}
+                            {if confirmation_mode {
+                                t_local("reset.confirmSubtitle", "Enter the token from your email and choose a new password.")
+                            } else {
+                                t_local("reset.subtitle", "We'll send a secure reset link to your inbox.")
+                            }}
                         </p>
                     </div>
                     <div class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
@@ -101,9 +169,37 @@ where
                             {move || success_message.get().unwrap_or_default()}
                         </div>
                     </Show>
-                    <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
-                    <Input value=email set_value=set_email placeholder="admin@rustok.io" label=t_local("reset.emailLabel", "Email") />
-                    <Button on_click=on_request class="w-full">{t_local("reset.requestSubmit", "Send reset link")}</Button>
+                    {if confirmation_mode {
+                        view! {
+                            <Show when=move || !confirmed.get()>
+                                <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
+                                <Input value=token set_value=set_token placeholder="reset-token" label=t_local("reset.tokenLabel", "Reset token") />
+                                <Input value=password set_value=set_password type_="password" placeholder="••••••••" label=t_local("reset.newPasswordLabel", "New password") />
+                                <Input value=confirm_password set_value=set_confirm_password type_="password" placeholder="••••••••" label=t_local("reset.confirmPasswordLabel", "Confirm new password") />
+                                <Button on_click=on_confirm disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
+                                    {move || if form_state.get().is_submitting {
+                                        t_local("reset.confirmSubmitting", "Updating password...")
+                                    } else {
+                                        t_local("reset.confirmSubmit", "Update password")
+                                    }}
+                                </Button>
+                            </Show>
+                        }
+                        .into_any()
+                    } else {
+                        view! {
+                            <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
+                            <Input value=email set_value=set_email placeholder="admin@rustok.io" label=t_local("reset.emailLabel", "Email") />
+                            <Button on_click=on_request disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
+                                {move || if form_state.get().is_submitting {
+                                    t_local("reset.requestSubmitting", "Sending...")
+                                } else {
+                                    t_local("reset.requestSubmit", "Send reset link")
+                                }}
+                            </Button>
+                        }
+                        .into_any()
+                    }}
                     <div class="flex justify-between gap-3 text-sm">
                         <a class="text-primary hover:underline underline-offset-4" href="/login">
                             {t_local("reset.loginLink", "Back to sign in")}

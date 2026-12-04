@@ -110,6 +110,8 @@ struct RestUserInfo {
     status: String,
     #[serde(default)]
     permissions: Vec<String>,
+    #[serde(default)]
+    email_verification_required: bool,
 }
 
 #[cfg(feature = "ssr")]
@@ -188,6 +190,7 @@ fn rest_payload_to_native(payload: RestAuthResponse, tenant: String) -> NativeAu
             email: payload.user.email,
             name: payload.user.name,
             role: payload.user.role,
+            email_verification_required: payload.user.email_verification_required,
             permissions: payload.user.permissions,
         },
         session: AuthSession {
@@ -419,6 +422,49 @@ pub async fn forgot_password(email: String, tenant: String) -> Result<String, Au
                 .map_err(|error| map_server_auth_error(error, false))
         }
         UiTransportPath::Graphql => graphql_adapter::forgot_password_graphql(email, tenant).await,
+    }
+}
+
+pub async fn confirm_password_reset(
+    token: String,
+    password: String,
+    tenant: String,
+) -> Result<(), AuthError> {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            native_server_adapter::confirm_password_reset_native(token, password, tenant)
+                .await
+                .map_err(|error| map_server_auth_error(error, false))
+        }
+        UiTransportPath::Graphql => {
+            cookie_adapter::confirm_password_reset_direct(token, password, tenant).await
+        }
+    }
+}
+
+pub async fn request_email_verification(email: String, tenant: String) -> Result<(), AuthError> {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            native_server_adapter::request_email_verification_native(email, tenant)
+                .await
+                .map_err(|error| map_server_auth_error(error, false))
+        }
+        UiTransportPath::Graphql => {
+            cookie_adapter::request_email_verification_direct(email, tenant).await
+        }
+    }
+}
+
+pub async fn confirm_email_verification(token: String, tenant: String) -> Result<(), AuthError> {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            native_server_adapter::confirm_email_verification_native(token, tenant)
+                .await
+                .map_err(|error| map_server_auth_error(error, false))
+        }
+        UiTransportPath::Graphql => {
+            cookie_adapter::confirm_email_verification_direct(token, tenant).await
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 //! Direct browser authentication against the server's HttpOnly cookie
-//! session endpoints (`/api/auth/session/*`).
+//! session endpoints and same-origin public token lifecycle endpoints.
 //!
 //! The refresh token is held by the server in an HttpOnly cookie and
 //! never enters JavaScript-readable memory: responses contain only
@@ -34,6 +34,8 @@ struct CookieUserInfo {
     status: String,
     #[serde(default)]
     permissions: Vec<String>,
+    #[serde(default)]
+    email_verification_required: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,7 +43,7 @@ struct StatusResponse {
     status: String,
 }
 
-fn confirmed_logout(response: StatusResponse) -> Result<(), AuthError> {
+fn require_ok_status(response: StatusResponse) -> Result<(), AuthError> {
     if response.status == "ok" {
         Ok(())
     } else {
@@ -55,6 +57,7 @@ fn to_user_session(payload: CookieSessionResponse, tenant: String) -> (AuthUser,
         email: payload.user.email,
         name: payload.user.name,
         role: payload.user.role,
+        email_verification_required: payload.user.email_verification_required,
         permissions: payload.user.permissions,
     };
     let session = AuthSession {
@@ -70,16 +73,7 @@ fn cookie_session_is_same_origin(endpoint: &reqwest::Url, page_origin: &str) -> 
     endpoint.origin().ascii_serialization() == page_origin
 }
 
-fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
-    if !matches!(
-        path,
-        "/api/auth/session/login"
-            | "/api/auth/session/register"
-            | "/api/auth/session/refresh"
-            | "/api/auth/session/logout"
-    ) {
-        return Err(AuthError::Network);
-    }
+fn checked_auth_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
     let endpoint = reqwest::Url::parse(&format!("{}{path}", api_url.trim_end_matches('/')))
         .map_err(|_| AuthError::Network)?;
     if !matches!(endpoint.scheme(), "http" | "https")
@@ -93,8 +87,7 @@ fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, Au
     }
     #[cfg(target_arch = "wasm32")]
     {
-        // Fetch sends same-origin cookies by default. A cross-origin logout could otherwise
-        // return "ok" for an absent cookie while the real session remains live.
+        // Direct browser auth endpoints must stay on the page origin.
         let page_origin = web_sys::window()
             .and_then(|window| window.location().origin().ok())
             .ok_or(AuthError::Network)?;
@@ -105,13 +98,38 @@ fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, Au
     Ok(endpoint)
 }
 
+fn cookie_session_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
+    if !matches!(
+        path,
+        "/api/auth/session/login"
+            | "/api/auth/session/register"
+            | "/api/auth/session/refresh"
+            | "/api/auth/session/logout"
+    ) {
+        return Err(AuthError::Network);
+    }
+    checked_auth_endpoint(api_url, path)
+}
+
+fn public_auth_endpoint(api_url: &str, path: &str) -> Result<reqwest::Url, AuthError> {
+    if !matches!(
+        path,
+        "/api/auth/reset/confirm" | "/api/auth/verify/request" | "/api/auth/verify/confirm"
+    ) {
+        return Err(AuthError::Network);
+    }
+    checked_auth_endpoint(api_url, path)
+}
+
 // Native reqwest follows redirects by default, including credential-bearing
 // POST bodies on 307/308. Reject redirects before forwarding anything.
 #[cfg(not(target_arch = "wasm32"))]
 static HTTP_CLIENT: std::sync::LazyLock<Result<reqwest::Client, reqwest::Error>> =
-    std::sync::LazyLock::new(|| reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build());
+    std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+    });
 
 #[cfg(not(target_arch = "wasm32"))]
 fn http_client() -> Result<&'static reqwest::Client, AuthError> {
@@ -320,8 +338,10 @@ pub(super) async fn accept_invite_direct(
     tenant: String,
 ) -> Result<String, AuthError> {
     let endpoint = reqwest::Url::parse(&format!(
-        "{}/api/auth/invite/accept", get_api_url().trim_end_matches('/')
-    )).map_err(|_| AuthError::Network)?;
+        "{}/api/auth/invite/accept",
+        get_api_url().trim_end_matches('/')
+    ))
+    .map_err(|_| AuthError::Network)?;
     if !matches!(endpoint.scheme(), "http" | "https")
         || !endpoint.username().is_empty()
         || endpoint.password().is_some()
@@ -334,15 +354,68 @@ pub(super) async fn accept_invite_direct(
     // Use the same nonredirecting transport as session requests. On wasm
     // this also enforces SameOrigin and rejects redirects before forwarding.
     let payload: AcceptInviteResponse = request_session(
-        endpoint, &tenant,
+        endpoint,
+        &tenant,
         Some(json!({
             "token": invite_token,
             "password": password,
             "name": name,
         })),
-        false, false, None,
-    ).await?;
+        false,
+        false,
+        None,
+    )
+    .await?;
     Ok(payload.email)
+}
+
+async fn post_public_auth<T: serde::de::DeserializeOwned>(
+    path: &str,
+    tenant: &str,
+    body: serde_json::Value,
+) -> Result<T, AuthError> {
+    let endpoint = public_auth_endpoint(&get_api_url(), path)?;
+    request_session(endpoint, tenant, Some(body), false, false, None).await
+}
+
+pub(super) async fn confirm_password_reset_direct(
+    token: String,
+    password: String,
+    tenant: String,
+) -> Result<(), AuthError> {
+    let response: StatusResponse = post_public_auth(
+        "/api/auth/reset/confirm",
+        &tenant,
+        json!({ "token": token, "password": password }),
+    )
+    .await?;
+    require_ok_status(response)
+}
+
+pub(super) async fn request_email_verification_direct(
+    email: String,
+    tenant: String,
+) -> Result<(), AuthError> {
+    let response: StatusResponse = post_public_auth(
+        "/api/auth/verify/request",
+        &tenant,
+        json!({ "email": email }),
+    )
+    .await?;
+    require_ok_status(response)
+}
+
+pub(super) async fn confirm_email_verification_direct(
+    token: String,
+    tenant: String,
+) -> Result<(), AuthError> {
+    let response: StatusResponse = post_public_auth(
+        "/api/auth/verify/confirm",
+        &tenant,
+        json!({ "token": token }),
+    )
+    .await?;
+    require_ok_status(response)
 }
 
 pub(super) async fn sign_out_cookie(
@@ -446,6 +519,26 @@ mod tests {
     }
 
     #[test]
+    fn direct_public_auth_allows_only_reset_and_verification_lifecycle_paths() {
+        for path in [
+            "/api/auth/reset/confirm",
+            "/api/auth/verify/request",
+            "/api/auth/verify/confirm",
+        ] {
+            let endpoint = public_auth_endpoint("https://shop.example/prefix/", path).unwrap();
+            assert_eq!(endpoint.path(), format!("/prefix{path}"));
+        }
+        for path in [
+            "/api/auth/reset/request",
+            "/api/auth/login",
+            "/api/auth/session/logout",
+            "/api/auth/admin",
+        ] {
+            assert!(public_auth_endpoint("https://shop.example", path).is_err());
+        }
+    }
+
+    #[test]
     fn direct_cookie_session_requires_the_browser_page_origin() {
         let endpoint = reqwest::Url::parse("https://shop.example/api/auth/session/logout").unwrap();
         assert!(cookie_session_is_same_origin(
@@ -488,7 +581,11 @@ mod tests {
 
     #[tokio::test]
     async fn direct_cookie_logout_does_not_accept_a_redirected_ok() {
-        for status in ["302 Found", "307 Temporary Redirect", "308 Permanent Redirect"] {
+        for status in [
+            "302 Found",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ] {
             let (target, mut target_request) = mock_api("200 OK", r#"{"status":"ok"}"#, "").await;
             let headers = format!("location: {target}/another-endpoint\r\n");
             let (url, request) = mock_api(status, "", &headers).await;
@@ -497,8 +594,12 @@ mod tests {
                 Err(AuthError::Network)
             );
             assert!(request.await.unwrap().starts_with("POST "));
-            assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut target_request)
-                .await.is_err(), "redirect target must receive no request");
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(100), &mut target_request)
+                    .await
+                    .is_err(),
+                "redirect target must receive no request"
+            );
             target_request.abort();
         }
     }

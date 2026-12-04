@@ -40,6 +40,7 @@ where
     let (confirm_password, set_confirm_password) = signal(String::new());
     let (form_state, set_form_state) = signal(FormState::idle());
     let (accepted_notice, set_accepted_notice) = signal(Option::<String>::None);
+    let (accepted_email, set_accepted_email) = signal(String::new());
 
     let required_msg = StoredValue::new(t_local(
         "acceptInvite.errorRequired",
@@ -93,17 +94,19 @@ where
                 }
             };
 
+            let email_for_verification = email.clone();
+            let tenant_for_verification = tenant_val.clone();
             match auth.sign_in(email, password_val, tenant_val).await {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
                     navigate("/dashboard", Default::default());
                 }
                 Err(_) => {
-                    // The account exists; only the automatic sign-in
-                    // failed (for example, email verification is
-                    // required first). Send the user to the login
-                    // screen with a clear notice.
+                    // The account exists; automatic sign-in can be blocked
+                    // until the invited mailbox has completed verification.
                     set_form_state.set(FormState::idle());
+                    set_accepted_email.set(email_for_verification);
+                    set_tenant.set(tenant_for_verification);
                     set_accepted_notice.set(Some(accepted_msg.get_value()));
                 }
             }
@@ -113,6 +116,24 @@ where
     let go_login = {
         let navigate = navigate.clone();
         Callback::new(move |_| navigate("/login", Default::default()))
+    };
+    let go_verify_email = {
+        let navigate = navigate.clone();
+        let tenant = tenant.clone();
+        let accepted_email = accepted_email.clone();
+        Callback::new(move |_| {
+            let tenant_value = tenant.get();
+            let email_value = accepted_email.get();
+            let mut query_values = std::collections::BTreeMap::new();
+            query_values.insert("tenant", tenant_value);
+            query_values.insert("email", email_value);
+            let query = serde_urlencoded::to_string(query_values).unwrap_or_default();
+            if query.is_empty() {
+                navigate("/verify-email", Default::default());
+            } else {
+                navigate(&format!("/verify-email?{query}"), Default::default());
+            }
+        })
     };
 
     view! {
@@ -160,6 +181,9 @@ where
                                 <div class="rounded-md bg-primary/10 border border-primary/20 px-4 py-2 text-sm text-foreground">
                                     {move || accepted_notice.get().unwrap_or_default()}
                                 </div>
+                                <Button on_click=go_verify_email>
+                                    {t_local("acceptInvite.verifyEmail", "Verify email")}
+                                </Button>
                                 <Button on_click=go_login>
                                     {t_local("acceptInvite.goLogin", "Go to sign in")}
                                 </Button>

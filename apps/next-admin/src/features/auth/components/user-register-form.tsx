@@ -2,7 +2,7 @@
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
-import { signIn } from 'next-auth/react';
+import { getSession, signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -40,7 +40,10 @@ export default function UserRegisterForm() {
         router.push('/auth/sign-in');
       } else {
         toast.success(t('success'));
-        router.push('/dashboard');
+        const session = await getSession();
+        router.push(
+          session?.user.emailVerificationRequired ? '/verify-email' : '/dashboard'
+        );
         router.refresh();
       }
     } catch (err) {

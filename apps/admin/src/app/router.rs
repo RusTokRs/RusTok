@@ -15,7 +15,7 @@ use crate::shared::ui::LanguageToggle;
 use crate::widgets::app_shell::AppLayout;
 use rustok_auth_admin::{
     AcceptInvite, Login, OAuthAppsPage, Profile, Register, ResetPassword, Security, UserDetails,
-    Users,
+    Users, VerifyEmail,
 };
 
 #[component]
@@ -29,6 +29,8 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/register") view=|| view! { <Register language_toggle=|| view! { <LanguageToggle /> } /> } />
                         <Route path=path!("/accept-invite") view=|| view! { <AcceptInvite language_toggle=|| view! { <LanguageToggle /> } /> } />
                         <Route path=path!("/reset") view=|| view! { <ResetPassword language_toggle=|| view! { <LanguageToggle /> } /> } />
+                        <Route path=path!("/reset-password") view=|| view! { <ResetPassword language_toggle=|| view! { <LanguageToggle /> } /> } />
+                        <Route path=path!("/verify-email") view=|| view! { <VerifyEmail language_toggle=|| view! { <LanguageToggle /> } /> } />
                         <Route path=path!("/install") view=InstallerPage />
 
                         <ParentRoute path=path!("") view=ProtectedRoute>

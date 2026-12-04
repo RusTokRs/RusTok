@@ -56,11 +56,18 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
             request
           });
 
-          const tenant = await fetchCurrentTenant(
-            issued.accessToken,
-            tenantSlug
-          );
-          if (tenant && tenant.id !== issued.tenantId) throw new Error('Tenant identity mismatch');
+          // Email verification is enforced by the API's protected extractors.
+          // An unverified registration cannot call the current-tenant endpoint yet;
+          // the signed session response already carries the tenant identity.
+          if (!issued.user.emailVerificationRequired) {
+            const tenant = await fetchCurrentTenant(
+              issued.accessToken,
+              tenantSlug
+            );
+            if (tenant && tenant.id !== issued.tenantId) {
+              throw new Error('Tenant identity mismatch');
+            }
+          }
           await persistRustokSessionCookies(issued);
 
           return {
@@ -69,6 +76,7 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
             name: issued.user.name,
             role: issued.user.role,
             status: issued.user.status,
+            emailVerificationRequired: issued.user.emailVerificationRequired,
             tenantSlug,
             tenantId: issued.tenantId,
             rustokSessionId: issued.sessionId
@@ -97,6 +105,7 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
         token.id = user.id ?? '';
         token.role = String(user.role ?? '');
         token.status = String(user.status ?? '');
+        token.emailVerificationRequired = user.emailVerificationRequired === true;
         token.tenantSlug =
           typeof user.tenantSlug === 'string' ? user.tenantSlug : null;
         token.tenantId =
@@ -118,6 +127,7 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
       session.user.id = String(token.id ?? '');
       session.user.role = String(token.role ?? '');
       session.user.status = String(token.status ?? '');
+      session.user.emailVerificationRequired = token.emailVerificationRequired === true;
       session.user.tenantSlug =
         typeof token.tenantSlug === 'string' ? token.tenantSlug : null;
       session.user.tenantId =
@@ -143,6 +153,23 @@ export { handlers, signIn, auth };
 
 // The raw Auth.js signOut helper stays private. The route admits the caller
 // before any mutation; Auth.js cleanup runs only after owner confirmation.
+// Password reset revokes every server-side session before returning success.
+// Clear the corresponding browser credentials locally without attempting a second
+// revocation against an already-revoked session.
+export async function clearLocalAuthAfterPasswordReset(): Promise<void> {
+  try {
+    const target = await clearAuthJsSession({
+      redirect: false,
+      redirectTo: '/auth/sign-in'
+    });
+    if (typeof target !== 'string') {
+      throw new Error('Auth.js local session cleanup was not confirmed');
+    }
+  } finally {
+    await clearRustokSessionCookies();
+  }
+}
+
 export async function confirmedSignOut(request: Request): Promise<Response> {
   return handleConfirmedLogout(request, {
     async readIdentity() {

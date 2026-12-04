@@ -34,6 +34,7 @@ export interface RustokSessionUser {
   name: string | null;
   role: string;
   status: string;
+  emailVerificationRequired: boolean;
 }
 
 export interface RustokSessionCredentials {
@@ -94,6 +95,7 @@ function parseSessionResponse(value: unknown): SessionResponse {
     typeof record.email !== 'string' ||
     typeof record.role !== 'string' ||
     typeof record.status !== 'string' ||
+    typeof record.email_verification_required !== 'boolean' ||
     (record.name !== null && typeof record.name !== 'string')
   ) {
     throw new Error('Invalid session response');
@@ -107,7 +109,8 @@ function parseSessionResponse(value: unknown): SessionResponse {
       email: record.email,
       name: typeof record.name === 'string' ? record.name : null,
       role: record.role,
-      status: record.status
+      status: record.status,
+      emailVerificationRequired: record.email_verification_required
     }
   };
 }

@@ -80,7 +80,9 @@ impl fmt::Display for DateTimeFormatError {
             Self::InvalidDateTime => "Invalid or out-of-range date/time",
             Self::MissingTime => "Date/time input has no time fields",
             Self::InvalidTimeZone => "Invalid or unsupported IANA time zone",
-            Self::AmbiguousLocalTime => "Ambiguous local time; provide an explicit offset or UTC instant",
+            Self::AmbiguousLocalTime => {
+                "Ambiguous local time; provide an explicit offset or UTC instant"
+            }
             Self::NonexistentLocalTime => "Local time does not exist in the specified time zone",
         })
     }
@@ -126,10 +128,10 @@ impl UiDateTimeFormatter {
                     UiTimeStyle::Short => T::hm(),
                     UiTimeStyle::Medium => T::hms(),
                 },
-            ).map(|formatter| Formatter::Time(Box::new(formatter))),
-            (Some(UiDateStyle::Full), None) =>
-                DateTimeFormatter::try_new(prefs, YMDE::long())
-                    .map(|formatter| Formatter::FullDate(Box::new(formatter))),
+            )
+            .map(|formatter| Formatter::Time(Box::new(formatter))),
+            (Some(UiDateStyle::Full), None) => DateTimeFormatter::try_new(prefs, YMDE::long())
+                .map(|formatter| Formatter::FullDate(Box::new(formatter))),
             (Some(UiDateStyle::Full), Some(time)) => {
                 let fields = match time {
                     UiTimeStyle::Short => YMDE::long().with_time_hm(),
@@ -157,7 +159,8 @@ impl UiDateTimeFormatter {
                     }
                 }
             }
-        }.map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
+        }
+        .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
         Ok(Self { formatter })
     }
 
@@ -210,11 +213,7 @@ impl UiDateTimeFormatter {
         self.format_parts(local.date(), Some(local))
     }
 
-    fn format_unix_in_zone(
-        &self,
-        millis: i64,
-        zone: Tz,
-    ) -> Result<String, DateTimeFormatError> {
+    fn format_unix_in_zone(&self, millis: i64, zone: Tz) -> Result<String, DateTimeFormatError> {
         let local = resolve_zoned_millis(millis, zone)?;
         self.format_parts(local.date(), Some(local))
     }

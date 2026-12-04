@@ -39,6 +39,7 @@ pub struct EmailDeliveryMetricsSnapshot {
 pub struct EmailVerificationEmail {
     pub to: String,
     pub verification_token: String,
+    pub verification_url: String,
 }
 
 #[derive(Clone)]
@@ -107,16 +108,59 @@ pub fn email_err(err: EmailError) -> Error {
     Error::Message(err.to_string())
 }
 
+/// Build a direct email-verification URL using the configured admin origin.
+pub fn email_verification_url(
+    ctx: &ServerRuntimeContext,
+    token: &str,
+    tenant_slug: &str,
+) -> Result<String> {
+    email_verification_url_from_base(
+        &ctx.settings().email.reset_base_url,
+        token,
+        tenant_slug,
+    )
+}
+
+fn email_verification_url_from_base(
+    base_url: &str,
+    token: &str,
+    tenant_slug: &str,
+) -> Result<String> {
+    let mut url = url::Url::parse(base_url)
+        .map_err(|error| Error::Message(format!("Invalid email verification URL: {error}")))?;
+    let reset_path = url.path().trim_end_matches('/');
+    let base_path = reset_path
+        .rsplit_once('/')
+        .map(|(prefix, _)| prefix)
+        .unwrap_or_default();
+    url.set_path(&format!("{base_path}/verify-email"));
+    url.set_query(None);
+    url.set_fragment(None);
+    url.query_pairs_mut()
+        .append_pair("token", token)
+        .append_pair("tenant", tenant_slug);
+    Ok(url.to_string())
+}
+
 /// Build password reset URL from settings + token.
-pub fn password_reset_url(ctx: &ServerRuntimeContext, token: &str) -> Result<String> {
+pub fn password_reset_url(
+    ctx: &ServerRuntimeContext,
+    token: &str,
+    tenant_slug: &str,
+) -> Result<String> {
     let config = rustok_email::EmailConfig {
         reset_base_url: ctx.settings().email.reset_base_url.clone(),
         ..Default::default()
     };
+    let reset_url = rustok_email::EmailService::password_reset_url(&config, token);
+    add_tenant_to_password_reset_url(&reset_url, tenant_slug)
+}
 
-    Ok(rustok_email::EmailService::password_reset_url(
-        &config, token,
-    ))
+fn add_tenant_to_password_reset_url(reset_url: &str, tenant_slug: &str) -> Result<String> {
+    let mut url = url::Url::parse(reset_url)
+        .map_err(|error| Error::Message(format!("Invalid password reset URL: {error}")))?;
+    url.query_pairs_mut().append_pair("tenant", tenant_slug);
+    Ok(url.to_string())
 }
 
 // ── Template rendering for the built-in auth emails ─────────────────────────
@@ -231,10 +275,14 @@ pub fn render_password_reset(
 pub fn render_email_verification(
     locale: &str,
     verification_token: &str,
+    verification_url: &str,
 ) -> std::result::Result<RenderedEmail, EmailError> {
     use rustok_email::template::render_tera_string;
 
-    let vars = serde_json::json!({ "verification_token": verification_token });
+    let vars = serde_json::json!({
+        "verification_token": verification_token,
+        "verification_url": verification_url
+    });
 
     let (subj_t, text_t, html_t) = localized_auth_templates(
         locale,
@@ -405,7 +453,11 @@ impl BuiltInAuthEmailSender for TemplatedSmtpMailerAdapter {
         &self,
         email: EmailVerificationEmail,
     ) -> std::result::Result<(), EmailError> {
-        let rendered = match render_email_verification(&self.locale, &email.verification_token) {
+        let rendered = match render_email_verification(
+            &self.locale,
+            &email.verification_token,
+            &email.verification_url,
+        ) {
             Ok(rendered) => rendered,
             Err(error) => {
                 let result = Err(error);
@@ -866,6 +918,7 @@ pub fn spawn_email_verification_send(
     email_service: Box<dyn BuiltInAuthEmailSender>,
     recipient: String,
     verification_token: String,
+    tenant_id: Uuid,
     config: &crate::auth::AuthConfig,
 ) -> tokio::task::JoinHandle<()> {
     let credential = RecoveryEmailCredential::Verification {
@@ -873,15 +926,25 @@ pub fn spawn_email_verification_send(
         token: verification_token.clone(),
         recipient: recipient.clone(),
     };
+    let email_ctx = ctx.clone();
     spawn_email_task(
         ctx,
         "send_email_verification",
         Some(credential),
         move || async move {
+            let tenant = crate::models::tenants::Entity::find_by_id(tenant_id)
+                .one(email_ctx.db())
+                .await
+                .map_err(|error| EmailError::Build(error.to_string()))?
+                .ok_or_else(|| EmailError::Build("Verification tenant was not found".into()))?;
+            let verification_url =
+                email_verification_url(&email_ctx, &verification_token, &tenant.slug)
+                    .map_err(|error| EmailError::Build(error.to_string()))?;
             email_service
                 .send_email_verification(EmailVerificationEmail {
                     to: recipient,
                     verification_token,
+                    verification_url,
                 })
                 .await
         },
@@ -974,7 +1037,14 @@ pub fn spawn_email_verification(
         }
     };
     let recipient = user.email.clone();
-    let _task = spawn_email_verification_send(ctx, email_service, recipient, token, config);
+    let _task = spawn_email_verification_send(
+        ctx,
+        email_service,
+        recipient,
+        token,
+        user.tenant_id,
+        config,
+    );
 }
 
 /// Build a localized built-in auth email sender from server runtime context.
@@ -1035,6 +1105,43 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_verification_url_uses_configured_origin_and_tenant_slug() {
+        let url = email_verification_url_from_base(
+            "https://admin.example.test/control/reset-password?legacy=ignored",
+            "verification-token",
+            "tenant-green",
+        )
+        .unwrap();
+        let parsed = url::Url::parse(&url).unwrap();
+        assert_eq!(parsed.path(), "/control/verify-email");
+        let query: std::collections::HashMap<_, _> =
+            parsed.query_pairs().into_owned().collect();
+        assert_eq!(
+            query.get("token").map(String::as_str),
+            Some("verification-token")
+        );
+        assert_eq!(
+            query.get("tenant").map(String::as_str),
+            Some("tenant-green")
+        );
+        assert!(!query.contains_key("legacy"));
+    }
+
+    #[test]
+    fn password_reset_url_keeps_token_and_adds_tenant_slug() {
+        let url = add_tenant_to_password_reset_url(
+            "https://admin.example.com/reset-password?token=reset-token",
+            "tenant-blue",
+        )
+        .unwrap();
+        let parsed = url::Url::parse(&url).unwrap();
+        let query: std::collections::HashMap<_, _> =
+            parsed.query_pairs().into_owned().collect();
+        assert_eq!(query.get("token").map(String::as_str), Some("reset-token"));
+        assert_eq!(query.get("tenant").map(String::as_str), Some("tenant-blue"));
+    }
 
     #[test]
     fn render_password_reset_en_contains_url() {
@@ -1111,15 +1218,17 @@ mod tests {
 
     #[test]
     fn render_email_verification_en_contains_token() {
-        let rendered = render_email_verification("en", "verify-token-123").unwrap();
+        let rendered = render_email_verification("en", "verify-token-123", "https://admin.example.test/verify-email?token=verify-token-123&tenant=demo").unwrap();
         assert!(rendered.html.contains("verify-token-123"));
         assert!(rendered.text.contains("verify-token-123"));
+        assert!(rendered.html.contains("https://admin.example.test/verify-email?token=verify-token-123&amp;tenant=demo"));
+        assert!(rendered.text.contains("https://admin.example.test/verify-email?token=verify-token-123&tenant=demo"));
         assert!(!rendered.subject.is_empty());
     }
 
     #[test]
     fn render_email_verification_ru_contains_token() {
-        let rendered = render_email_verification("ru", "verify-token-xyz").unwrap();
+        let rendered = render_email_verification("ru", "verify-token-xyz", "https://admin.example.test/verify-email?token=verify-token-xyz&tenant=demo").unwrap();
         assert!(rendered.html.contains("verify-token-xyz"));
         assert!(rendered.text.contains("verify-token-xyz"));
         assert!(!rendered.subject.is_empty());
@@ -1127,8 +1236,8 @@ mod tests {
 
     #[test]
     fn render_email_verification_unknown_locale_falls_back_to_en() {
-        let en = render_email_verification("en", "verify-token").unwrap();
-        let de = render_email_verification("de", "verify-token").unwrap();
+        let en = render_email_verification("en", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
+        let de = render_email_verification("de", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
         assert_eq!(
             en.subject, de.subject,
             "unknown locale should fall back to English subject"
@@ -1137,8 +1246,8 @@ mod tests {
 
     #[test]
     fn render_email_verification_regional_russian_locale_uses_russian_templates() {
-        let base = render_email_verification("ru", "verify-token").unwrap();
-        let regional = render_email_verification("ru-RU", "verify-token").unwrap();
+        let base = render_email_verification("ru", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
+        let regional = render_email_verification("ru-RU", "verify-token", "https://admin.example.test/verify-email?token=verify-token&tenant=demo").unwrap();
 
         assert_eq!(regional.subject, base.subject);
         assert_eq!(regional.text, base.text);
@@ -1187,6 +1296,7 @@ mod tests {
             .send_email_verification(EmailVerificationEmail {
                 to: "user@example.test".to_string(),
                 verification_token: "verify-token".to_string(),
+                verification_url: "https://admin.example.test/verify-email?token=verify-token&tenant=demo".to_string(),
             })
             .await
             .unwrap();

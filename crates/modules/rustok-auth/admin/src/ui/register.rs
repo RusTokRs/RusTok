@@ -50,6 +50,8 @@ where
         set_form_state.set(FormState::submitting());
 
         spawn_local(async move {
+            let verification_email = request.email.clone();
+            let verification_tenant = request.tenant.clone();
             match auth
                 .sign_up(
                     request.email,
@@ -61,7 +63,19 @@ where
             {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
-                    navigate("/dashboard", Default::default());
+                    let verification_required = auth
+                        .user()
+                        .get_untracked()
+                        .is_some_and(|user| user.email_verification_required);
+                    if verification_required {
+                        let mut query_values = std::collections::BTreeMap::new();
+                        query_values.insert("tenant", verification_tenant);
+                        query_values.insert("email", verification_email);
+                        let query = serde_urlencoded::to_string(query_values).unwrap_or_default();
+                        navigate(&format!("/verify-email?{query}"), Default::default());
+                    } else {
+                        navigate("/dashboard", Default::default());
+                    }
                 }
                 Err(e) => {
                     set_form_state.set(FormState::with_form_error(format!("{}", e)));
