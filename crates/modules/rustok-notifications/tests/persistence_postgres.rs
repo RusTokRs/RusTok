@@ -1,6 +1,12 @@
 use rustok_core::MigrationSource;
-use rustok_notifications::NotificationsModule;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use rustok_notifications::{
+    NotificationEventIntake, NotificationIntakeSource, NotificationOutboxIntakeOutcome,
+    NotificationOutboxIntakeResult, NotificationSourceEventRef, NotificationSourceSlug,
+    NotificationTypeKey, NotificationsModule, entities::source_inbox,
+};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait, PaginatorTrait,
+};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -116,7 +122,7 @@ async fn notification_persistence_enforces_postgres_invariants()
             .await
             .is_err());
 
-        assert!(db
+        let foreign_actor_error = db
             .execute_unprepared(&notification_insert(
                 Uuid::new_v4(),
                 tenant,
@@ -130,7 +136,40 @@ async fn notification_persistence_enforces_postgres_invariants()
                 "pg-cross-tenant-actor",
             ))
             .await
-            .is_err());
+            .expect_err("notification actor must belong to its tenant");
+        assert!(foreign_actor_error.to_string().contains("notification actor tenant mismatch"));
+
+        let foreign_notification = Uuid::new_v4();
+        db.execute_unprepared(&notification_insert(
+            foreign_notification,
+            foreign_tenant,
+            foreign_user,
+            None,
+            Uuid::new_v4(),
+            "unread",
+            None,
+            None,
+            "{}",
+            "pg-foreign-notification",
+        )).await?;
+        let job = Uuid::new_v4();
+        let candidate = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "INSERT INTO notification_fanout_jobs
+                 (id, tenant_id, source_slug, source_event_id, source_revision, notification_type, descriptor_json)
+             VALUES ('{job}', '{tenant}', 'forum', '{source_event}', 1, 'forum.topic.created', '{{}}');
+             INSERT INTO notification_fanout_items
+                 (id, tenant_id, fanout_job_id, recipient_id, idempotency_key)
+             VALUES ('{candidate}', '{tenant}', '{job}', '{recipient}', 'pg-candidate');
+             UPDATE notification_fanout_items
+             SET status = 'processed', notification_id = '{notification_id}', processed_at = CURRENT_TIMESTAMP
+             WHERE id = '{candidate}';"
+        )).await?;
+        let foreign_notification_error = db.execute_unprepared(&format!(
+            "UPDATE notification_fanout_items SET notification_id = '{foreign_notification}'
+             WHERE id = '{candidate}'"
+        )).await.expect_err("candidate cannot reference a notification from another tenant");
+        assert!(foreign_notification_error.to_string().contains("notification fanout item tenant mismatch"));
 
         assert!(db
             .execute_unprepared(&notification_insert(
@@ -185,7 +224,8 @@ async fn notification_persistence_enforces_postgres_invariants()
             .await
             .is_err());
 
-        Ok::<(), sea_orm::DbErr>(())
+        verify_intake_source_transition(&db, tenant).await?;
+        Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;
 
@@ -194,6 +234,73 @@ async fn notification_persistence_enforces_postgres_invariants()
         .await;
     result?;
     cleanup?;
+    Ok(())
+}
+
+async fn verify_intake_source_transition(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const EVENT_TYPE: &str = "messenger.message.dispatched";
+    let intake = NotificationEventIntake::new(db.clone());
+    let conversation = Uuid::new_v4();
+    let historical_event = Uuid::new_v4();
+    let message_source = Uuid::new_v4();
+    let event_ref = |id, revision| {
+        NotificationSourceEventRef::new(
+            tenant,
+            id,
+            NotificationSourceSlug::new("messenger").unwrap(),
+            NotificationTypeKey::new(EVENT_TYPE).unwrap(),
+            revision,
+        )
+    };
+    let accepted = |outcome| -> NotificationOutboxIntakeResult {
+        match outcome {
+            NotificationOutboxIntakeOutcome::Accepted(receipt) => receipt,
+            other => panic!("expected intake acceptance, got {other:?}"),
+        }
+    };
+    let historical = accepted(
+        intake
+            .process_event(
+                historical_event,
+                EVENT_TYPE,
+                1,
+                Ok(event_ref(conversation, 41)?),
+            )
+            .await?,
+    );
+    let source = NotificationIntakeSource::from(event_ref(message_source, 41)?)
+        .with_previous_id(conversation)?;
+    let replay = accepted(
+        intake
+            .process_source_event(historical_event, EVENT_TYPE, 1, Ok(source.clone()))
+            .await?,
+    );
+    let new_envelope = accepted(
+        intake
+            .process_source_event(Uuid::new_v4(), EVENT_TYPE, 1, Ok(source))
+            .await?,
+    );
+    assert!(replay.replayed);
+    assert_eq!(replay.source_inbox_id, historical.source_inbox_id);
+    assert_eq!(new_envelope.source_inbox_id, historical.source_inbox_id);
+
+    let second_key = Uuid::new_v4();
+    let second = NotificationIntakeSource::from(event_ref(second_key, 42)?)
+        .with_previous_id(conversation)?;
+    let second_message = accepted(
+        intake
+            .process_source_event(Uuid::new_v4(), EVENT_TYPE, 1, Ok(second))
+            .await?,
+    );
+    let inbox = source_inbox::Entity::find_by_id(second_message.source_inbox_id)
+        .one(db)
+        .await?
+        .expect("second message creates an inbox record");
+    assert_eq!(inbox.source_event_id, second_key);
+    assert_eq!(source_inbox::Entity::find().count(db).await?, 2);
     Ok(())
 }
 

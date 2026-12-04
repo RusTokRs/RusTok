@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::discovery;
 
+#[expect(clippy::print_stdout, reason = "The hotspots command writes its ranking to stdout")]
 pub(crate) fn run(
     root: &Path,
     targets: &[discovery::Target],

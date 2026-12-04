@@ -68,14 +68,18 @@ only after the heartbeat's commit is decoded in order. Heartbeats stay in
 PostgreSQL and carry no event or Iggy delivery obligation.
 
 The first reader records the admitted Iggy route while it holds the slot,
-before forwarding any event. The route includes the observed topic and
-partition incarnations. Later startups require the same route and a WAL
+before the journal accepts new writes or forwards events. Initializing the
+PostgreSQL checkpoint alone leaves writes closed. Once a reader has bound
+the route, the writer can record events while the publisher is offline
+provided PostgreSQL retains the admitted WAL. The route includes the observed
+topic and partition incarnations. Later startups require the same route and a WAL
 checkpoint can advance only under that binding. Moving to another broker
 or rebuilding a topic requires a coordinated transition.
 
 The publisher and module consumer accept host shutdown signals. The publisher
 finishes the current WAL transaction and saves its final checkpoint before
-closing the replication connection. If the final WAL feedback was still
+closing the replication connection. It verifies that PostgreSQL has released
+its reader's slot ownership before shutdown succeeds. If the final WAL feedback was still
 pending, a new reader can replay the same accepted event. The consumer
 finishes an admitted effect and its acknowledgement, leaves later deliveries
 pending and closes its group cursor before the connector can be shut down.

@@ -836,6 +836,28 @@ impl AuthLifecycleService {
         Ok(user)
     }
 
+    /// Validate new credentials and finish Argon2 before opening the owner transaction.
+    pub(crate) async fn prepare_new_user(
+        email: &str,
+        password: &str,
+        name: Option<String>,
+        min_password_length: usize,
+    ) -> std::result::Result<PreparedNewUser, AuthLifecycleError> {
+        let email = normalize_email(email).map_err(AuthLifecycleError::from)?;
+        let name = normalize_display_name(name.as_deref()).map_err(AuthLifecycleError::from)?;
+        validate_password_policy(password, min_password_length).map_err(AuthLifecycleError::from)?;
+        let password_hash = hash_password_async(password.to_owned())
+            .await
+            .map_err(AuthLifecycleError::from)?;
+
+        Ok(PreparedNewUser {
+            email,
+            name,
+            password_hash,
+            email_verified_at: None,
+        })
+    }
+
     pub(crate) async fn create_user_in_tx<C>(
         db: &C,
         tenant_id: uuid::Uuid,

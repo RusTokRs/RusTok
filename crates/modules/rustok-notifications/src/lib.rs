@@ -225,9 +225,10 @@ pub use module::NotificationsModule;
 #[cfg(feature = "server")]
 pub use outbox_intake::{
     DEFAULT_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE,
-    NotificationEventIntake, NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
-    NotificationOutboxIntakeBatchResult, NotificationOutboxIntakeCursor,
-    NotificationOutboxIntakeFailure, NotificationOutboxIntakeOutcome, NotificationOutboxIntakePage,
+    NotificationEventIntake, NotificationIntakeSource, NotificationOutboxEnvelopeDecoder,
+    NotificationOutboxEnvelopeRecord, NotificationOutboxIntakeBatchResult,
+    NotificationOutboxIntakeCursor, NotificationOutboxIntakeFailure,
+    NotificationOutboxIntakeOutcome, NotificationOutboxIntakePage,
     NotificationOutboxIntakeReceiptPort, NotificationOutboxIntakeRejection,
     NotificationOutboxIntakeResult, NotificationOutboxIntakeWorker,
 };

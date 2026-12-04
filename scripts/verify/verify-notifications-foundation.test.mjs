@@ -44,7 +44,7 @@ const files = {
     fn register() { ensure_notification_source_registry(); }
   `,
   "crates/modules/rustok-notifications/src/module.rs": `
-    fn dependencies() -> &'static [&'static str] { &["outbox"] }
+    fn dependencies() -> &'static [&'static str] { &[] }
   `,
   "crates/modules/rustok-notifications/src/keys.rs": `
     const SOURCE_SLUG_MAX_BYTES: usize = 64;
@@ -93,6 +93,14 @@ try {
   if (baseline.status !== 0) {
     throw new Error(`valid fixture failed:\n${baseline.stdout}\n${baseline.stderr}`);
   }
+
+  const modulePath = "crates/modules/rustok-notifications/src/module.rs";
+  write(modulePath, 'fn dependencies() -> &\'static [&\'static str] { &["outbox"] }');
+  const outboxDependency = run();
+  if (outboxDependency.status === 0 || !outboxDependency.stderr.includes("cannot require Outbox")) {
+    throw new Error(`Outbox dependency fixture did not fail correctly:\n${outboxDependency.stdout}\n${outboxDependency.stderr}`);
+  }
+  write(modulePath, files[modulePath]);
 
   write(
     "crates/demo/src/lib.rs",

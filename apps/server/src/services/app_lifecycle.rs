@@ -510,10 +510,9 @@ pub(crate) fn runtime_worker_snapshots(ctx: &ServerRuntimeContext) -> Vec<Runtim
         RuntimeWorkerSnapshot {
             name: "iggy_module_delivery",
             required: local
-                && event_runtime.as_ref().is_some_and(|runtime| {
-                    runtime.delivery_profile
-                        == crate::common::settings::EventDeliveryProfile::OutboxIggy
-                }),
+                && event_runtime
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.delivery_profile.requires_iggy()),
             finished: ctx
                 .shared_map::<IggyModuleDeliveryWorkerHandle, _>(|worker| !worker.is_ready()),
         },
@@ -785,6 +784,81 @@ pub(crate) fn additional_runtime_worker_snapshots(
     snapshots
 }
 
+/// The caller owns the host worker startup reservation. The registration lock
+/// keeps the prepared consumer and relay from publishing after shutdown.
+async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
+    let runtime = ctx
+        .shared_get::<std::sync::Arc<EventRuntime>>()
+        .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
+    let relay = match &runtime.relay_config {
+        Some(config)
+            if !published_worker_running::<OutboxRelayWorkerHandle>(
+                ctx,
+                "Outbox relay worker",
+                OutboxRelayWorkerHandle::is_finished,
+            )? =>
+        {
+            Some(config.clone())
+        }
+        _ => None,
+    };
+    let mut consumer = if runtime.delivery_profile.requires_iggy()
+        && !published_worker_running::<IggyModuleDeliveryWorkerHandle>(
+            ctx,
+            "Iggy module delivery",
+            IggyModuleDeliveryWorkerHandle::is_finished,
+        )? {
+        let config = ctx
+            .shared_get::<IggyModuleDeliveryConfig>()
+            .ok_or_else(|| {
+                Error::Message(
+                    "Iggy module delivery is missing from the selected event runtime".into(),
+                )
+            })?;
+        Some(config.start(stop.subscribe()).await?)
+    } else {
+        None
+    };
+
+    if relay.is_none() && consumer.is_none() {
+        return Ok(());
+    }
+
+    let registration = DirectWorkerRegistrationLock::ensure(ctx);
+    {
+        let _guard = registration
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !stop.is_stopping() {
+            // Both starts are governed by the selected profile. When the
+            // transition still uses a relay, require the Iggy cursors first.
+            if let Some(worker) = consumer.take() {
+                ctx.shared_insert(worker);
+            }
+            if let Some(config) = relay {
+                ctx.shared_insert(spawn_relay_worker_handle(config, stop.subscribe()));
+            }
+        }
+    }
+    if let Some(worker) = consumer {
+        drain_iggy_module_delivery(ctx, worker).await;
+    }
+    Ok(())
+}
+
+async fn drain_iggy_module_delivery(
+    ctx: &ServerRuntimeContext,
+    worker: IggyModuleDeliveryWorkerHandle,
+) {
+    let (task, failed) = worker.into_task();
+    if !await_runtime_worker_shutdown("Iggy module delivery", Some(task)).await
+        || failed.load(Ordering::Acquire)
+    {
+        record_runtime_shutdown_failure(ctx, "Iggy module delivery");
+    }
+}
+
 /// Start runtime workers from framework-neutral server runtime state.
 pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeContext) -> Result<()> {
     let settings = runtime_ctx.settings().clone();
@@ -860,60 +934,9 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
 
     let stop_rx = stop_handle.subscribe();
 
-    if !published_worker_running::<OutboxRelayWorkerHandle>(
-        &runtime_ctx,
-        "Outbox relay worker",
-        OutboxRelayWorkerHandle::is_finished,
-    )? {
-        let event_runtime = runtime_ctx
-            .shared_get::<std::sync::Arc<EventRuntime>>()
-            .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
-
-        if let Some(relay_config) = event_runtime.relay_config.clone() {
-            let iggy_worker = if event_runtime.delivery_profile
-                == crate::common::settings::EventDeliveryProfile::OutboxIggy
-                && !published_worker_running::<IggyModuleDeliveryWorkerHandle>(
-                    &runtime_ctx,
-                    "Iggy module delivery",
-                    IggyModuleDeliveryWorkerHandle::is_finished,
-                )?
-            {
-                let config = runtime_ctx
-                    .shared_get::<IggyModuleDeliveryConfig>()
-                    .ok_or_else(|| {
-                        Error::Message(
-                            "Iggy module delivery is missing from the selected event runtime".into(),
-                        )
-                    })?;
-                Some(config.start(stop_rx.clone()).await?)
-            } else {
-                None
-            };
-            let registration = DirectWorkerRegistrationLock::ensure(&runtime_ctx);
-            let worker_to_close = {
-                let _guard = registration
-                    .0
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !stop_handle.is_stopping() {
-                    if let Some(worker) = iggy_worker {
-                        runtime_ctx.shared_insert(worker);
-                    }
-                    runtime_ctx
-                        .shared_insert(spawn_relay_worker_handle(relay_config, stop_rx.clone()));
-                    None
-                } else {
-                    iggy_worker
-                }
-            };
-            if let Some(worker) = worker_to_close {
-                let (task, _) = worker.into_task();
-                await_runtime_worker_shutdown("Iggy module delivery", Some(task)).await;
-            }
-            if stop_handle.is_stopping() {
-                return Ok(());
-            }
-        }
+    start_event_delivery_workers(&runtime_ctx, &stop_handle).await?;
+    if stop_handle.is_stopping() {
+        return Ok(());
     }
 
     if !published_worker_running::<OutboxRetentionWorkerHandle>(
@@ -1353,12 +1376,7 @@ async fn drain_runtime_workers(
         if let Some(worker) =
             take_direct_worker_for_shutdown::<IggyModuleDeliveryWorkerHandle>(runtime_ctx)
         {
-            let (task, failed) = worker.into_task();
-            if !await_runtime_worker_shutdown("Iggy module delivery", Some(task)).await
-                || failed.load(Ordering::Acquire)
-            {
-                failures.record("Iggy module delivery");
-            }
+            drain_iggy_module_delivery(runtime_ctx, worker).await;
         }
     };
 
@@ -3349,6 +3367,72 @@ mod tests {
             .expect("subscribed receiver should observe stop signal");
         assert!(*initial_rx.borrow());
         assert!(*subscribed_rx.borrow());
+    }
+
+    #[tokio::test]
+    async fn iggy_consumer_admission_is_independent_of_outbox_relay() {
+        use crate::common::settings::{EventDeliveryProfile, RuntimeHostMode};
+
+        for relay_running in [false, true] {
+            let db = sea_orm::DatabaseConnection::default();
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = RuntimeHostMode::Worker;
+            let ctx = ServerRuntimeContext::new(db.clone(), settings);
+            let stop = super::StopHandle::ensure(&ctx);
+            let local = Arc::new(MemoryTransport::new());
+            let relay_config = relay_running.then(|| RelayRuntimeConfig {
+                interval: Duration::from_secs(60),
+                relay: OutboxRelay::new(db, local.clone()),
+            });
+            ctx.shared_insert(Arc::new(EventRuntime {
+                delivery_profile: EventDeliveryProfile::OutboxIggy,
+                iggy_mode: Some(rustok_iggy::IggyMode::External),
+                transport: local.clone(),
+                listener_bus: local.event_bus(),
+                relay_config,
+                outbox_retention: None,
+                channel_capacity: 128,
+                relay_fallback_active: false,
+            }));
+            if relay_running {
+                let mut stopped = stop.subscribe();
+                ctx.shared_insert(OutboxRelayWorkerHandle {
+                    instance_id: 1,
+                    _handle: tokio::spawn(async move {
+                        stopped
+                            .wait_for(|requested| *requested)
+                            .await
+                            .expect("test stop signal");
+                    }),
+                });
+            }
+
+            let snapshots = super::runtime_worker_snapshots(&ctx);
+            let iggy = snapshots
+                .iter()
+                .find(|worker| worker.name == "iggy_module_delivery")
+                .unwrap();
+            assert!(iggy.required);
+            assert_eq!(iggy.finished, None);
+            let outbox = snapshots
+                .iter()
+                .find(|worker| worker.name == "outbox_relay")
+                .unwrap();
+            assert_eq!(outbox.required, relay_running);
+
+            let error = super::start_event_delivery_workers(&ctx, &stop)
+                .await
+                .expect_err("missing Iggy consumer setup must fail startup");
+            assert!(
+                error
+                    .to_string()
+                    .contains("Iggy module delivery is missing")
+            );
+            stop.stop().await;
+            if let Some(worker) = ctx.shared_take::<OutboxRelayWorkerHandle>() {
+                worker.join().await.unwrap();
+            }
+        }
     }
 
     #[tokio::test]

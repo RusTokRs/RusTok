@@ -4,13 +4,22 @@
 provides a reusable library and a standalone binary. `xtask` delegates its
 `doctor` command to the same library.
 
+## Checking catalog coverage
+
+Run `cargo xtask doctor coverage` from the repository. Use `--json` for
+a mapping by pattern ID and counts for source checks, Cargo diagnostics, and
+owner review. Coverage reads the working-tree hygiene catalog and reports
+whether every implemented diagnostic has documentation. A missing catalog entry
+for an active rule returns exit code 2. Source and compiler findings still
+require the evidence applicable to their actual scope.
+
 ## Selecting files
 
 Run commands from the repository root. With no target option, Doctor inspects
 `crates/modules`. When invoked from a subdirectory, it inspects that directory.
 Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
-`--all-modules`, or `crates/`, `apps/`, and `xtask/` with `--all`.
+`--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
 Unknown and ambiguous crate names return exit code 2.
 Target options are mutually exclusive: combining selectors returns exit code 2
 instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
@@ -19,6 +28,33 @@ The Git selectors examine full files. `--changed` selects tracked changes
 relative to HEAD and untracked files. `--diff REF` selects tracked changes
 relative to a commit and `--staged` reads the staged blobs, even if the
 working-tree files have since changed. Git selectors require Git.
+
+## Checking new findings
+
+```text
+cargo xtask doctor hygiene --diff main --only-new --strict --suggest-fixes
+cargo xtask doctor hygiene --changed --only-new --json
+```
+
+`--only-new` runs the same source rules on both versions of each selected
+Rust file. It finds Git-detected renames and uses the matching Cargo manifest
+from each version. The `--changed` selection compares against HEAD and includes
+untracked files. `--diff REF` compares directly with the specified commit and
+selects tracked changes. A change to the development-only dependency set
+also checks otherwise unchanged Rust files under the affected manifest.
+
+Each baseline occurrence offsets one finding with the same rule, diagnostic
+name, displayed source text, severity, and confidence in the corresponding file.
+Line number shifts preserve matches. Identical repeated occurrences are
+interchangeable for this comparison. With `--json`, `baseline.commit` identifies
+the exact comparison commit and `baseline.existing_findings` counts the matches
+omitted before severity and ignore filters. Ordinary diff mode lists the full
+findings for the selected files.
+
+Strict mode gates newly reported high-confidence findings. Heuristic findings
+remain visible for review. The CI job uses the pull request base SHA and the
+default merge checkout. Cargo diagnostic import is available on regular hygiene
+scans. Comparing those diagnostics requires a capture of both builds.
 
 ## Hygiene findings
 
@@ -37,6 +73,15 @@ check only models direct top-level local guard bindings and explicit
 drop(guard); it does not prove lock types or overlapping lifetimes. Test-only
 files, build scripts, vendored files, and inline test scopes are excluded from
 these production findings.
+
+The lint exception rules inspect Rust `allow` and `expect` attributes, including
+multiline lists and nested `cfg_attr`, in production, CLI, build, and test files.
+They report broad scopes and groups and local exceptions without a reason.
+The test skip rule reports the skip log line and successful return, with a
+command template for checking the harness without its external dependency.
+These rules emit heuristic findings. Feature evaluation, macro
+expansion, Cargo lint configuration, and cross-function skip propagation are
+outside the source check.
 
 The column-filtered update-trigger heuristic inspects migration SQL literals.
 It cannot establish which migrations are active, whether a BEFORE trigger
@@ -87,6 +132,7 @@ the scanned content and append comments with the original line numbers.
 Requested report files are written even for an empty result and alongside JSON
 output. Report paths must be distinct from each other, scanned files, and the
 imported diagnostics file.
+GitHub annotations include remediation guidance when used with `--suggest-fixes`.
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.
 
@@ -134,6 +180,11 @@ writing a report. When Cargo reports success, ordinary severity, confidence,
 and exit-code behavior apply. A successful build covers only its selected
 configuration. The span match checks location and text, so the caller remains
 responsible for capture provenance and freshness.
+
+Use the [catalog's diagnostic table](../../../../docs/standards/logic-hygiene-patterns.md#rustc-and-clippy-diagnostics)
+to choose the lint options for the pattern you are verifying. A cast can produce
+more than one diagnostic at the same location. Doctor preserves each distinct
+lint code and deduplicates replayed diagnostics from multiple targets.
 
 See the [Cargo JSON message contract](https://doc.rust-lang.org/cargo/reference/external-tools.html)
 and [rustc span format](https://doc.rust-lang.org/rustc/json.html#diagnostics).

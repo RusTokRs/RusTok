@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-03](./2026-12-03-tenant-parent-cascade-lock-admission.md) | Tenant Parent Cascade and Cross-Owner Lock Admission | Accepted | In progress | Extends [Tenant admission fence for session credential issuance](./2026-11-28-auth-session-tenant-admission.md), [Registry Trigger & Durable Generation Authority](./2026-12-02-registry-trigger-durable-generation-authority.md), and [Durable RBAC static role grant revision](./2026-11-27-rbac-role-grant-revision.md) |
 | [2026-12-03](./2026-12-03-separate-outbox-and-iggy-profiles.md) | Separate Outbox and Iggy delivery profiles | Accepted | In progress | Extends [Acknowledged local root-event delivery](./2026-11-18-acknowledged-root-event-delivery.md) |
 | [2026-12-03](./2026-12-03-index-query-graph.md) | Query Graph execution inside rustok-index | Proposed | Not started | Extends [Index Engine](./2026-07-23-index-engine-rewrite.md) and [Distribution owner reads](./2026-11-08-distribution-index-owner-read-contracts.md) |
 | [2026-12-03](./2026-12-03-independent-iggy-event-delivery.md) | Independent Iggy publication and module delivery | Accepted | In progress | Extends [Global event delivery profiles](./2026-07-23-global-event-delivery-profiles.md) and [Acknowledged local root-event delivery](./2026-11-18-acknowledged-root-event-delivery.md) |

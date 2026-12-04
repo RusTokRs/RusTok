@@ -19,6 +19,7 @@ struct Options {
     staged: bool,
     changed: bool,
     diff: Option<String>,
+    only_new: bool,
     summary_only: bool,
     strict: bool,
     severity: Option<String>,
@@ -34,7 +35,9 @@ struct Options {
     cargo_diagnostics: Option<PathBuf>,
 }
 
+#[expect(clippy::print_stdout, reason = "The command help is written to stdout")]
 fn usage() {
+    println!("Usage: cargo xtask doctor coverage [--json]");
     println!(
         "Usage: cargo xtask doctor hotspots [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF] [--top N] [--json]"
     );
@@ -44,7 +47,7 @@ fn usage() {
     println!("  [--severity P0|P1|P2] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]");
     println!("  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]");
     println!("  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]");
-    println!("  [--cargo-diagnostics FILE]");
+    println!("  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]");
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
@@ -70,6 +73,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--staged" => options.staged = true,
             "--changed" => options.changed = true,
             "--diff" => options.diff = Some(value()?),
+            "--only-new" => options.only_new = true,
             "--summary-only" => options.summary_only = true,
             "--strict" => options.strict = true,
             "--severity" => options.severity = Some(value()?),
@@ -156,6 +160,15 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     {
         return Err("hotspots accepts selection, --top and --json options".to_owned());
     }
+    if options.only_new && (options.hotspots || !(options.changed || options.diff.is_some())) {
+        return Err("--only-new requires hygiene with --diff REF or --changed".to_owned());
+    }
+    if options.only_new && options.cargo_diagnostics.is_some() {
+        return Err(
+            "--only-new compares source findings; --cargo-diagnostics has no baseline capture"
+                .to_owned(),
+        );
+    }
     if options.json && options.annotations {
         return Err("--json and --github-annotations cannot be combined".to_owned());
     }
@@ -209,13 +222,13 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
         discovery::walk(root, &selected, &mut files)?;
         description = format!("path: {}", path.display());
     } else if options.all {
-        for name in ["crates", "apps", "xtask"] {
+        for name in ["crates", "apps", "ops", "xtask"] {
             let path = root.join(name);
             if path.exists() {
                 discovery::walk(root, &path, &mut files)?;
             }
         }
-        description = "workspace (all crates & apps)".to_owned();
+        description = "workspace (crates, apps, ops, and xtask)".to_owned();
     } else if options.all_modules {
         discovery::walk(root, &root.join("crates/modules"), &mut files)?;
         description = "crates/modules (all)".to_owned();
@@ -244,28 +257,35 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
 fn load_dev_only_crates_by_manifest(
     root: &Path,
     targets: &[discovery::Target],
-) -> BTreeMap<PathBuf, BTreeSet<String>> {
+    baseline: Option<&BTreeMap<PathBuf, discovery::Target>>,
+) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
     let mut manifests = BTreeMap::new();
+    let mut absent = BTreeSet::new();
     for target in targets {
         let mut dir = target.path.parent();
         while let Some(current) = dir {
-            let candidate = current.join("Cargo.toml");
-            if !manifests.contains_key(&candidate) {
-                let full_path = root.join(&candidate);
-                if full_path.is_file() {
-                    let parsed = fs::read_to_string(&full_path)
-                        .map(|text| parse_dev_only_crates(&text))
-                        .unwrap_or_default();
-                    manifests.insert(candidate, parsed);
+            let path = current.join("Cargo.toml");
+            if manifests.contains_key(&path) {
+                break;
+            }
+            if !absent.contains(&path) {
+                let content = match baseline {
+                    Some(tree) => tree
+                        .get(&path)
+                        .map(|manifest| discovery::read(root, manifest))
+                        .transpose()?,
+                    None => discovery::read_manifest(root, &path)?,
+                };
+                if let Some(content) = content {
+                    manifests.insert(path, parse_dev_only_crates(&content));
                     break;
                 }
-            } else {
-                break;
+                absent.insert(path);
             }
             dir = current.parent();
         }
     }
-    manifests
+    Ok(manifests)
 }
 
 fn dev_only_crates_for_target<'a>(
@@ -289,8 +309,9 @@ fn scan(
     threads: usize,
     capture_sources: bool,
     cargo_diagnostics: Option<&CargoDiagnostics>,
+    baseline_manifests: Option<&BTreeMap<PathBuf, discovery::Target>>,
 ) -> Result<Vec<(Vec<Finding>, Option<String>)>, String> {
-    let manifests = load_dev_only_crates_by_manifest(root, targets);
+    let manifests = load_dev_only_crates_by_manifest(root, targets, baseline_manifests)?;
     let empty_crates = BTreeSet::new();
     let workers = if targets.len() > 20 {
         threads.min(targets.len()).max(1)
@@ -333,6 +354,39 @@ fn scan(
         }
         Ok(output)
     })
+}
+
+fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
+    fn kind(finding: &Finding) -> (&'static str, &'static str, Severity, bool) {
+        (
+            finding.pattern_id,
+            finding.rule_name,
+            finding.severity,
+            finding.confidence == Confidence::High,
+        )
+    }
+
+    let mut counts = BTreeMap::<_, BTreeMap<&str, usize>>::new();
+    for finding in previous {
+        *counts
+            .entry(kind(finding))
+            .or_default()
+            .entry(&finding.content)
+            .or_default() += 1;
+    }
+    let before = findings.len();
+    findings.retain(|finding| {
+        let Some(count) = counts
+            .get_mut(&kind(finding))
+            .and_then(|sources| sources.get_mut(finding.content.as_str()))
+            .filter(|count| **count > 0)
+        else {
+            return true;
+        };
+        *count -= 1;
+        false
+    });
+    before - findings.len()
 }
 
 fn threshold(severity: Severity, limit: &str) -> bool {
@@ -393,9 +447,23 @@ fn validate_outputs(
     Ok(())
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "The CLI emits JSON and build status on stdout"
+)]
 fn execute(options: Options) -> Result<i32, String> {
     let root = root()?;
-    let (targets, description) = targets(&root, &options)?;
+    let baseline = options
+        .only_new
+        .then(|| discovery::baseline(&root, options.diff.as_deref()))
+        .transpose()?;
+    let (targets, mut description) = match &baseline {
+        Some(base) => (
+            base.current.clone(),
+            format!("new findings since {}", base.commit),
+        ),
+        None => targets(&root, &options)?,
+    };
     if options.hotspots {
         return crate::hotspots::run(
             &root,
@@ -418,22 +486,47 @@ fn execute(options: Options) -> Result<i32, String> {
     let threads = options
         .threads
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |value| value.get()));
+    let mut previous_findings = BTreeMap::new();
+    if let Some(base) = &baseline {
+        let previous_targets: Vec<_> = base.previous.values().cloned().collect();
+        let scanned = scan(
+            &root,
+            &previous_targets,
+            threads,
+            false,
+            None,
+            Some(&base.manifests),
+        )?;
+        for (path, (findings, _)) in base.previous.keys().zip(scanned) {
+            previous_findings.insert(path, findings);
+        }
+    }
+    let mut existing_findings = 0;
     let mut findings = Vec::new();
     let mut sources = BTreeMap::new();
-    for (index, (items, content)) in scan(
+    for (index, (mut items, content)) in scan(
         &root,
         &targets,
         threads,
         options.patch.is_some(),
         cargo_diagnostics.as_ref(),
+        None,
     )?
     .into_iter()
     .enumerate()
     {
+        if let Some(previous) = previous_findings.get(&targets[index].path) {
+            existing_findings += remove_existing(&mut items, previous);
+        }
         if let Some(content) = content {
             sources.insert(targets[index].path.clone(), content);
         }
         findings.extend(items);
+    }
+    if baseline.is_some() {
+        description.push_str(&format!(
+            " ({existing_findings} matching baseline findings omitted)"
+        ));
     }
     findings.retain(|finding| {
         !options.ignored.contains(finding.pattern_id)
@@ -473,6 +566,12 @@ fn execute(options: Options) -> Result<i32, String> {
         let mut payload = serde_json::json!({
             "target": description, "scanned_files": count, "total_findings": findings.len(), "findings": findings,
         });
+        if let Some(base) = &baseline {
+            payload["baseline"] = serde_json::json!({
+                "commit": base.commit,
+                "existing_findings": existing_findings,
+            });
+        }
         if let Some(success) = build_succeeded {
             payload["cargo_diagnostics"] = serde_json::json!({ "build_succeeded": success });
         }
@@ -494,14 +593,35 @@ fn execute(options: Options) -> Result<i32, String> {
         options.all || options.all_modules,
     );
     if options.annotations {
-        report::annotations(&findings);
+        report::annotations(&findings, options.suggest_fixes);
     }
     Ok(exit)
 }
 
 /// Run the doctor CLI and return the diagnostic or operational exit code.
+#[expect(
+    clippy::print_stderr,
+    reason = "CLI errors go to stderr so stdout remains usable"
+)]
 pub fn run(args: &[String]) -> i32 {
-    match parse(args).and_then(|options| options.map_or(Ok(0), execute)) {
+    let result = if let [command, rest @ ..] = args
+        && command == "coverage"
+    {
+        match rest {
+            [] => root().and_then(|root| crate::catalog::run(&root, false)),
+            [option] if option == "--json" => {
+                root().and_then(|root| crate::catalog::run(&root, true))
+            }
+            [option] if matches!(option.as_str(), "--help" | "-h") => {
+                usage();
+                Ok(0)
+            }
+            _ => Err("coverage accepts only --json".to_owned()),
+        }
+    } else {
+        parse(args).and_then(|options| options.map_or(Ok(0), execute))
+    };
+    match result {
         Ok(code) => code,
         Err(error) => {
             eprintln!("[ERROR] {error}");

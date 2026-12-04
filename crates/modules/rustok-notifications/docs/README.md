@@ -66,7 +66,8 @@ subscriptions, group-key population, and the group-summary access path:
 4. `m20260723_000013_add_outbox_intake_receipts`;
 5. `m20260723_000014_add_outbox_intake_rejections`;
 6. `m20260726_000015_populate_notification_group_keys`;
-7. `m20260726_000016_add_notification_group_summary_index`.
+7. `m20260726_000016_add_notification_group_summary_index`;
+8. `m20261204_000017_fix_notification_tenant_guard`.
 
 Accepted and rejected intake outcomes are keyed by outbox event ID and mutually
 exclusive. Source inbox and accepted receipt commit in one transaction. Permanent
@@ -104,6 +105,16 @@ verifies the Outbox row and includes the Outbox acknowledgement in the
 owner transaction. Both paths share the same owner tables and event identities.
 For compatibility the receipt tables and their delivered-event ID column retain
 their Outbox names.
+
+Messenger notification sources are keyed per message. The decoder also provides
+the conversation ID used by earlier intake versions. Both paths reuse existing
+inboxes and receipts for the same tenant, source, type, and message revision.
+Later messages in that conversation receive their own inbox entries. Stop
+all old-version intake workers before deploying this decoder. Any earlier
+terminal rejections remain available for quarantine review. To find prior
+message identity conflicts, filter `notification_outbox_intake_rejections`
+by `messenger.message.dispatched` and `NOTIFICATION_SOURCE_IDENTITY_CONFLICT`,
+then inspect the retained source event before deciding how to recover it.
 
 `NotificationOutboxIntakeWorker` selects supported committed `sys_events` rows in
 stable `created_at/id` order, 32 by default and 64 maximum. Accepted receipts and

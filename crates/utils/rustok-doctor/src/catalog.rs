@@ -1,0 +1,193 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::Serialize;
+
+const CATALOG: &str = "docs/standards/logic-hygiene-patterns.md";
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Coverage {
+    Source,
+    Compiler,
+    OwnerReview,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Rule {
+    id: &'static str,
+    coverage: Coverage,
+}
+
+impl Rule {
+    pub(crate) const fn id(self) -> &'static str {
+        self.id
+    }
+}
+
+pub(crate) mod rule {
+    use super::{Coverage, Rule};
+
+    macro_rules! rules {
+        ($( $name:ident = $id:literal => $coverage:ident, )+) => {
+            $(
+                pub(crate) const $name: Rule = Rule {
+                    id: $id,
+                    coverage: Coverage::$coverage,
+                };
+            )+
+            pub(super) const ACTIVE: &[Rule] = &[$($name),+];
+        };
+    }
+
+    rules! {
+        ANTI_SWALLOW = "P-ANTI-SWALLOW" => Source,
+        ATOMIC_BACKPRESSURE = "P-ATOMIC-BACKPRESSURE" => Source,
+        BATCH_QUERY = "P-BATCH-QUERY" => Source,
+        BLOCKING_IO_IN_ASYNC = "P-BLOCKING-IO-IN-ASYNC" => Source,
+        BOUNDED_OWNER_FACTS = "P-BOUNDED-OWNER-FACTS" => Source,
+        BYTE_SLICE_PANIC = "P-BYTE-SLICE-PANIC" => Source,
+        CHECK_THEN_UNWRAP = "P-CHECK-THEN-UNWRAP" => Source,
+        CLIENT_PER_REQUEST = "P-CLIENT-PER-REQUEST" => Source,
+        DEAD_TWIN = "P-DEAD-TWIN" => Source,
+        DEV_DEP_PROD_LEAK = "P-DEV-DEP-PROD-LEAK" => Source,
+        DISTRIBUTED_LEASE_OWNER = "P-DISTRIBUTED-LEASE-OWNER" => Source,
+        FAIL_CLOSED = "P-FAIL-CLOSED" => Source,
+        FILTER_DROPPED_ERROR = "P-FILTER-DROPPED-ERROR" => Source,
+        GRPC_DEADLINE_STATUS = "P-GRPC-DEADLINE-STATUS" => Source,
+        HOTPATH_ALLOC = "P-HOTPATH-ALLOC" => Source,
+        ID_ENTROPY = "P-ID-ENTROPY" => Source,
+        JSON_DECODE_DEFAULT = "P-JSON-DECODE-DEFAULT" => Source,
+        LEPTOS_DEAD_SIGNAL = "P-LEPTOS-DEAD-SIGNAL" => Source,
+        LINT_SUPPRESSION = "P-LINT-SUPPRESSION" => Source,
+        LOG_RAW_PRINT = "P-LOG-RAW-PRINT" => Source,
+        LOOP_HELPER_AWAIT = "P-LOOP-HELPER-AWAIT" => Source,
+        LOSSY_JSON_NUMBER = "P-LOSSY-JSON-NUMBER" => Source,
+        MAP_ERR_STRING_CONVERSION_MISMATCH = "P-MAP-ERR-STRING-CONVERSION-MISMATCH" => Source,
+        MIGRATION_PANIC = "P-MIGRATION-PANIC" => Source,
+        NIL_IDENTITY_FALLBACK = "P-NIL-IDENTITY-FALLBACK" => Source,
+        NIL_UUID_COMPARE = "P-NIL-UUID-COMPARE" => Source,
+        ORPHAN_SPAWN = "P-ORPHAN-SPAWN" => Source,
+        OUTBOX_DETACHED = "P-OUTBOX-DETACHED" => Source,
+        PTR_ARG = "P-PTR-ARG" => Source,
+        RAW_SQL_INTERP = "P-RAW-SQL-INTERP" => Source,
+        RELEASE_SECURITY_MODE_DRIFT = "P-RELEASE-SECURITY-MODE-DRIFT" => Source,
+        RUST_ARC_NONSEND_SYNC = "P-RUST-ARC-NONSEND-SYNC" => Compiler,
+        RUST_AWAIT_HOLDING_REFCELL = "P-RUST-AWAIT-HOLDING-REFCELL" => Compiler,
+        RUST_FFI_UNWIND_BOUNDARY = "P-RUST-FFI-UNWIND-BOUNDARY" => Source,
+        RUST_LET_UNDERSCORE_FUTURE = "P-RUST-LET-UNDERSCORE-FUTURE" => Compiler,
+        RUST_LET_UNDERSCORE_LOCK = "P-RUST-LET-UNDERSCORE-LOCK" => Compiler,
+        RUST_LOCK_ORDER_CYCLE = "P-RUST-LOCK-ORDER-CYCLE" => Source,
+        RUST_LOSSY_NUMERIC_CAST = "P-RUST-LOSSY-NUMERIC-CAST" => Compiler,
+        RUST_SELECT_CANCEL_UNSAFE = "P-RUST-SELECT-CANCEL-UNSAFE" => Source,
+        RUST_STATIC_MUT_REFERENCE = "P-RUST-STATIC-MUT-REFERENCE" => Compiler,
+        RUST_UNSAFE_SEND_SYNC_CONTRACT = "P-RUST-UNSAFE-SEND-SYNC-CONTRACT" => Source,
+        RUST_UNUSED_IO_AMOUNT = "P-RUST-UNUSED-IO-AMOUNT" => Compiler,
+        SHADOW_MACRO_HIJACK = "P-SHADOW-MACRO-HIJACK" => Source,
+        SILENT_EVENT_DISCARD = "P-SILENT-EVENT-DISCARD" => Source,
+        SLOP_COMMENT = "P-SLOP-COMMENT" => Source,
+        SPLIT_INHERENT_IMPL_HACK = "P-SPLIT-INHERENT-IMPL-HACK" => Source,
+        SQLITE_UNLOCKED_RACE = "P-SQLITE-UNLOCKED-RACE" => Source,
+        SQLSTATE_DISCRIM = "P-SQLSTATE-DISCRIM" => Source,
+        STALE_ALLOW_LINT = "P-STALE-ALLOW-LINT" => Source,
+        STRUCTURED_TRACE = "P-STRUCTURED-TRACE" => Source,
+        SYNC_LOCK_AWAIT = "P-SYNC-LOCK-AWAIT" => Source,
+        SYNC_SLEEP_AWAIT = "P-SYNC-SLEEP-AWAIT" => Source,
+        TENANT_FALLBACK_LEAK = "P-TENANT-FALLBACK-LEAK" => Source,
+        TEST_SKIP_AS_PASS = "P-TEST-SKIP-AS-PASS" => Source,
+        THISERROR_SOURCE_FIELD_COLLISION = "P-THISERROR-SOURCE-FIELD-COLLISION" => Source,
+        TLS_DANGER_BYPASS = "P-TLS-DANGER-BYPASS" => Source,
+        TRIGGER_ROW_CHANGE = "P-TRIGGER-ROW-CHANGE" => Source,
+        TRY_FROM_LEN_PANIC = "P-TRY-FROM-LEN-PANIC" => Source,
+        TXN_ROLLBACK_SWALLOW = "P-TXN-ROLLBACK-SWALLOW" => Source,
+        TYPED_DOMAIN_ERROR = "P-TYPED-DOMAIN-ERROR" => Source,
+        UNBOUNDED_ALLOC_OOM = "P-UNBOUNDED-ALLOC-OOM" => Source,
+        UNFINISHED_CODE = "P-UNFINISHED-CODE" => Source,
+        UNSAFE_VEC_SETLEN = "P-UNSAFE-VEC-SETLEN" => Source,
+        ZERO_INCLUDE = "P-ZERO-INCLUDE" => Source,
+        ZERO_PANIC_PROD = "P-ZERO-PANIC-PROD" => Source,
+    }
+}
+
+#[derive(Serialize)]
+struct CatalogReport<'a> {
+    catalog: &'static str,
+    source_rules: usize,
+    compiler_rules: usize,
+    owner_review: usize,
+    patterns: BTreeMap<&'a str, Coverage>,
+}
+
+fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
+    static IDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bP-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b").expect("valid pattern ID regex")
+    });
+    let documented: BTreeSet<_> = IDS.find_iter(markdown).map(|id| id.as_str()).collect();
+    let active: BTreeMap<_, _> = rule::ACTIVE
+        .iter()
+        .map(|rule| (rule.id, rule.coverage))
+        .collect();
+    if active.len() != rule::ACTIVE.len() {
+        return Err("Duplicate diagnostic ID in the Doctor rule registry".to_owned());
+    }
+    let missing: Vec<_> = active
+        .keys()
+        .copied()
+        .filter(|id| !documented.contains(id))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("Missing from {CATALOG}: {}", missing.join(", ")));
+    }
+
+    let mut report = CatalogReport {
+        catalog: CATALOG,
+        source_rules: 0,
+        compiler_rules: 0,
+        owner_review: 0,
+        patterns: BTreeMap::new(),
+    };
+    for id in documented {
+        let coverage = active.get(id).copied().unwrap_or(Coverage::OwnerReview);
+        match coverage {
+            Coverage::Source => report.source_rules += 1,
+            Coverage::Compiler => report.compiler_rules += 1,
+            Coverage::OwnerReview => report.owner_review += 1,
+        }
+        report.patterns.insert(id, coverage);
+    }
+    Ok(report)
+}
+
+#[expect(
+    clippy::print_stdout,
+    reason = "The catalog command writes its coverage report to stdout"
+)]
+pub(crate) fn run(root: &Path, json: bool) -> Result<i32, String> {
+    let path = root.join(CATALOG);
+    let markdown =
+        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let report = coverage(&markdown)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
+        );
+    } else {
+        println!(
+            "{} source rules, {} compiler rules, {} patterns for owner review",
+            report.source_rules, report.compiler_rules, report.owner_review
+        );
+        for (id, coverage) in report.patterns {
+            let label = match coverage {
+                Coverage::Source => "source",
+                Coverage::Compiler => "compiler",
+                Coverage::OwnerReview => "owner review",
+            };
+            println!("{id}  {label}");
+        }
+    }
+    Ok(0)
+}

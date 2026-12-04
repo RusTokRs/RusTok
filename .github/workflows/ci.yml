@@ -99,6 +99,29 @@ jobs:
           npm run verify:blog:admin-boundary
           npm run verify:blog:storefront-boundary
 
+  doctor:
+    name: RusToK Doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # A pull request checkout needs its merge commit and base parent.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo test --locked -p rustok-doctor
+      - name: Check new hygiene findings
+        if: github.event_name == 'pull_request'
+        env:
+          DOCTOR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: >-
+          cargo run --quiet --locked -p rustok-doctor -- hygiene
+          --diff "$DOCTOR_BASE_SHA" --only-new --strict --suggest-fixes --github-annotations
+
   audit:
     name: Security Audit
     runs-on: ubuntu-latest
@@ -485,7 +508,7 @@ jobs:
     name: CI Success
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [fmt, clippy, check, platform-contract, audit, deny, typos, doc, udeps, coverage, sbom, build-crates, build-server, build-storefront, migration-smoke, doc-tests, next-apps, server-library-docs-snapshot, reference-artifacts]
+    needs: [fmt, clippy, check, platform-contract, doctor, audit, deny, typos, doc, udeps, coverage, sbom, build-crates, build-server, build-storefront, migration-smoke, doc-tests, next-apps, server-library-docs-snapshot, reference-artifacts]
     if: always()
     steps:
       - name: Check all jobs
@@ -494,6 +517,7 @@ jobs:
              [[ "${{ needs.clippy.result }}" != "success" ]] || \
              [[ "${{ needs.check.result }}" != "success" ]] || \
              [[ "${{ needs.platform-contract.result }}" != "success" ]] || \
+             [[ "${{ needs.doctor.result }}" != "success" ]] || \
              [[ "${{ needs.audit.result }}" != "success" ]] || \
              [[ "${{ needs.deny.result }}" != "success" ]] || \
              [[ "${{ needs.typos.result }}" != "success" ]] || \

@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::parse_dev_only_crates;
+
 #[derive(Clone)]
 pub(crate) struct Target {
     pub path: PathBuf,
@@ -89,19 +91,18 @@ pub(crate) fn staged(root: &Path) -> Result<Vec<Target>, String> {
     Ok(targets.into_values().collect())
 }
 
+fn commit_at(root: &Path, reference: &str) -> Result<String, String> {
+    let revision = format!("{reference}^{{commit}}");
+    String::from_utf8(git(
+        root,
+        &["rev-parse", "--verify", "--end-of-options", &revision],
+    )?)
+    .map(|commit| commit.trim().to_owned())
+    .map_err(|error| error.to_string())
+}
+
 pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target>, String> {
-    let commit = if let Some(reference) = reference {
-        let revision = format!("{reference}^{{commit}}");
-        String::from_utf8(git(
-            root,
-            &["rev-parse", "--verify", "--end-of-options", &revision],
-        )?)
-        .map_err(|error| error.to_string())?
-        .trim()
-        .to_owned()
-    } else {
-        "HEAD".to_owned()
-    };
+    let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
     let mut files = git(
         root,
         &[
@@ -134,6 +135,197 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
         .into_iter()
         .map(|path| Target { path, blob: None })
         .collect())
+}
+
+pub(crate) struct Baseline {
+    pub commit: String,
+    pub current: Vec<Target>,
+    pub previous: BTreeMap<PathBuf, Target>,
+    pub manifests: BTreeMap<PathBuf, Target>,
+}
+
+pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline, String> {
+    let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
+    let changes = git(
+        root,
+        &[
+            "diff",
+            "--name-status",
+            "--no-color",
+            "--find-renames",
+            "--diff-filter=ADMRTU",
+            "-z",
+            &commit,
+            "--",
+        ],
+    )?;
+    let mut tree = source_and_manifests_at(root, &commit)?;
+    let mut records = nul_records(&changes);
+    let mut selected = BTreeSet::new();
+    let mut previous = BTreeMap::new();
+    let mut manifests = BTreeSet::new();
+
+    while let Some(status) = records.next() {
+        let path = next_git_path(&mut records)?;
+        let current = if status.starts_with(b"R") {
+            next_git_path(&mut records)?
+        } else {
+            path.clone()
+        };
+        for manifest in [&path, &current] {
+            if manifest.ends_with("Cargo.toml") {
+                manifests.insert(manifest.clone());
+            }
+        }
+        if status == b"D" || !is_rust_file(&current) {
+            continue;
+        }
+        if status == b"U" {
+            return Err(format!("Unmerged Rust file: {}", current.display()));
+        }
+        if !is_working_file(root, &current)? {
+            continue;
+        }
+        if is_rust_file(&path)
+            && let Some(base_file) = tree.remove(&path)
+        {
+            previous.insert(current.clone(), base_file);
+        }
+        selected.insert(current);
+    }
+
+    if reference.is_none() {
+        let untracked = git(
+            root,
+            &["ls-files", "--others", "--exclude-standard", "-z", "--"],
+        )?;
+        for path in nul_records(&untracked) {
+            let path = path_from_bytes(path)?;
+            if path.ends_with("Cargo.toml") {
+                manifests.insert(path);
+                continue;
+            }
+            if is_rust_file(&path)
+                && is_working_file(root, &path)?
+                && selected.insert(path.clone())
+                && let Some(base_file) = tree.remove(&path)
+            {
+                previous.insert(path, base_file);
+            }
+        }
+    }
+
+    let affected = changed_manifest_dirs(root, &tree, manifests)?;
+    if !affected.is_empty() {
+        for (path, target) in &tree {
+            if is_rust_file(path)
+                && affected.iter().any(|directory| path.starts_with(directory))
+                && !selected.contains(path)
+                && is_working_file(root, path)?
+            {
+                previous.insert(path.clone(), target.clone());
+                selected.insert(path.clone());
+            }
+        }
+    }
+
+    Ok(Baseline {
+        commit,
+        current: selected
+            .into_iter()
+            .map(|path| Target { path, blob: None })
+            .collect(),
+        previous,
+        manifests: tree
+            .into_iter()
+            .filter(|(path, _)| path.ends_with("Cargo.toml"))
+            .collect(),
+    })
+}
+
+fn changed_manifest_dirs(
+    root: &Path,
+    tree: &BTreeMap<PathBuf, Target>,
+    manifests: BTreeSet<PathBuf>,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut changed = BTreeSet::new();
+    for path in manifests {
+        let current = read_manifest(root, &path)?;
+        let previous = tree
+            .get(&path)
+            .map(|target| read(root, target))
+            .transpose()?;
+        if current.as_deref().map(parse_dev_only_crates)
+            != previous.as_deref().map(parse_dev_only_crates)
+            && let Some(parent) = path.parent()
+        {
+            changed.insert(parent.to_path_buf());
+        }
+    }
+    Ok(changed)
+}
+
+pub(crate) fn read_manifest(root: &Path, path: &Path) -> Result<Option<String>, String> {
+    if !is_working_file(root, path)? {
+        return Ok(None);
+    }
+    let path = root.join(path);
+    fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn source_and_manifests_at(root: &Path, commit: &str) -> Result<BTreeMap<PathBuf, Target>, String> {
+    let tree = git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+    let mut entries = BTreeMap::new();
+    for record in nul_records(&tree) {
+        let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
+            return Err("invalid Git tree record".to_owned());
+        };
+        let path = path_from_bytes(&record[separator + 1..])?;
+        if !is_rust_file(&path) && !path.ends_with("Cargo.toml") {
+            continue;
+        }
+        let metadata =
+            std::str::from_utf8(&record[..separator]).map_err(|error| error.to_string())?;
+        let mut fields = metadata.split_ascii_whitespace();
+        match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some("100644" | "100755"), Some("blob"), Some(blob), None) => {
+                entries.insert(
+                    path.clone(),
+                    Target {
+                        path,
+                        blob: Some(blob.to_owned()),
+                    },
+                );
+            }
+            (Some("120000"), Some("blob"), Some(_), None) => {}
+            _ => return Err(format!("unexpected Git tree record for {}", path.display())),
+        }
+    }
+    Ok(entries)
+}
+
+fn nul_records(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    data.split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+}
+
+fn next_git_path<'a>(records: &mut impl Iterator<Item = &'a [u8]>) -> Result<PathBuf, String> {
+    path_from_bytes(records.next().ok_or("missing path in Git diff record")?)
+}
+
+fn is_rust_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "rs")
+}
+
+fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
+    let file = root.join(path);
+    match file.symlink_metadata() {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    }
 }
 
 pub(crate) fn walk(

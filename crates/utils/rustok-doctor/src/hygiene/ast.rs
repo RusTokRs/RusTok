@@ -1,3 +1,7 @@
+use crate::catalog::{Rule, rule::*};
+
+mod suppressions;
+
 use std::collections::BTreeSet;
 
 use proc_macro2::{Spacing, TokenTree};
@@ -6,7 +10,7 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, ItemImpl, Macro, Member,
+    Attribute, Block, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, ItemImpl, LitStr, Macro, Member,
     Meta, Pat, Path, Signature, Stmt, Token,
 };
 
@@ -14,21 +18,25 @@ use super::Severity;
 
 pub(super) struct AstFinding {
     pub line: usize,
-    pub pattern_id: &'static str,
+    pub pattern_id: Rule,
     pub rule_name: &'static str,
     pub severity: Severity,
     pub message: String,
     pub suggested_fix: String,
 }
 
-pub(super) fn scan(source: &str) -> Vec<AstFinding> {
+pub(super) fn scan(source: &str, test_file: bool, scan_production: bool) -> Vec<AstFinding> {
     let Ok(file) = syn::parse_file(source) else {
         return Vec::new();
     };
 
-    let mut visitor = AstVisitor::default();
-    visitor.visit_file(&file);
-    visitor.findings
+    let mut findings = suppressions::scan(&file, test_file);
+    if scan_production {
+        let mut visitor = AstVisitor::default();
+        visitor.visit_file(&file);
+        findings.extend(visitor.findings);
+    }
+    findings
 }
 
 #[derive(Default)]
@@ -40,7 +48,7 @@ impl AstVisitor {
     fn add(
         &mut self,
         line: usize,
-        pattern_id: &'static str,
+        pattern_id: Rule,
         rule_name: &'static str,
         severity: Severity,
         message: impl Into<String>,
@@ -69,7 +77,7 @@ impl AstVisitor {
 
         self.add(
             signature.span().start().line,
-            "P-RUST-FFI-UNWIND-BOUNDARY",
+            RUST_FFI_UNWIND_BOUNDARY,
             "Panic-Capable Operation at Non-Unwinding FFI Boundary",
             Severity::High,
             format!(
@@ -97,7 +105,7 @@ impl AstVisitor {
 
         self.add(
             item.span().start().line,
-            "P-RUST-UNSAFE-SEND-SYNC-CONTRACT",
+            RUST_UNSAFE_SEND_SYNC_CONTRACT,
             "Manual Unsafe Send/Sync Contract",
             Severity::High,
             format!(
@@ -155,7 +163,7 @@ impl AstVisitor {
 
                     self.add(
                         right.line,
-                        "P-RUST-LOCK-ORDER-CYCLE",
+                        RUST_LOCK_ORDER_CYCLE,
                         "Opposite Lock Acquisition Order",
                         Severity::High,
                         format!(
@@ -166,6 +174,39 @@ impl AstVisitor {
                     );
                 }
             }
+        }
+    }
+
+    fn check_split_inherent_impl(&mut self, item: &ItemImpl) {
+        if item.trait_.is_some() {
+            return;
+        }
+        let includes: Vec<_> = item
+            .items
+            .iter()
+            .filter_map(|member| {
+                let ImplItem::Macro(member) = member else {
+                    return None;
+                };
+                let directive = &member.mac;
+                if last_segment(&directive.path).as_deref() != Some("include") {
+                    return None;
+                }
+                let paths = directive
+                    .parse_body_with(Punctuated::<LitStr, Token![,]>::parse_terminated)
+                    .ok()?;
+                (paths.len() == 1 && paths[0].value().ends_with(".rs")).then_some(directive)
+            })
+            .collect();
+        if includes.len() > 1 {
+            self.add(
+                includes[0].span().start().line,
+                SPLIT_INHERENT_IMPL_HACK,
+                "Inherent Impl Split Across Includes",
+                Severity::High,
+                "An inherent impl loads methods or associated items from multiple literal Rust files.",
+                "Use ordinary modules for coherent inherent impl blocks or extract helpers with explicit interfaces.",
+            );
         }
     }
 }
@@ -201,6 +242,7 @@ impl<'ast> Visit<'ast> for AstVisitor {
         }
         self.check_unsafe_send_sync(item);
         self.check_lock_order(item);
+        self.check_split_inherent_impl(item);
         visit::visit_item_impl(self, item);
     }
 
@@ -209,7 +251,7 @@ impl<'ast> Visit<'ast> for AstVisitor {
             if let Some(method) = select_cancel_unsafe_method(&item.tokens) {
                 self.add(
                     item.span().start().line,
-                    "P-RUST-SELECT-CANCEL-UNSAFE",
+                    RUST_SELECT_CANCEL_UNSAFE,
                     "Cancellation-Unsafe Future in select! Branch",
                     Severity::High,
                     format!(

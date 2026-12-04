@@ -9,8 +9,8 @@
  */
 
 use icu_locale::{
-    Direction as IcuDirection, Locale as IcuLocale, LocaleCanonicalizer, LocaleDirectionality,
-    LocaleExpander, LocaleFallbacker,
+    Direction as IcuDirection, LanguageIdentifier as IcuLanguageIdentifier, Locale as IcuLocale,
+    LocaleCanonicalizer, LocaleDirectionality, LocaleExpander, provider::Baked, subtags::Script,
 };
 use unic_langid::LanguageIdentifier;
 
@@ -282,19 +282,7 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
     }
 
     if langid.region.is_some() {
-        // Parent-locale data is keyed by the CLDR-equivalent regional spelling.
-        // If the authored script is the region's likely script, use that
-        // scriptless spelling for parent lookup (e.g. en-Latn-GB -> en-GB).
-        let mut parent_locale = langid.clone();
-        if langid.script.is_some()
-            && langid.script
-                == regional_script
-                    .as_ref()
-                    .and_then(|locale| locale.script.clone())
-        {
-            parent_locale.script = None;
-        }
-        push_cldr_regional_parents(candidates, &parent_locale);
+        push_cldr_regional_parents(candidates, &langid);
     }
 
     let mut script_parent = if langid.script.is_some() {
@@ -321,19 +309,9 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
 // Returns the likely script for this language/region pair without allowing
 // maximization to replace an unknown language with an unrelated likely one.
 fn regional_script_branch(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
-    let expander = LocaleExpander::new_extended();
-    let mut regional = langid
-        .to_string()
-        .parse::<icu_locale::LanguageIdentifier>()
-        .ok()?;
-    let original_language = regional.language;
-    regional.script = None;
+    let mut regional = langid.to_string().parse::<IcuLanguageIdentifier>().ok()?;
     regional.variants.clear();
-    expander.maximize(&mut regional);
-
-    if regional.language != original_language || regional.script.is_none() {
-        return None;
-    }
+    regional.script = Some(likely_regional_script(&regional)?);
     regional.to_string().parse().ok()
 }
 
@@ -359,62 +337,75 @@ fn push_regional_equivalent(
     }
 }
 
-/// Use compiled CLDR regional inheritance without allowing ICU data fallback
-/// to introduce another message language (e.g. hi-Latn to en-IN).
+/// Look up explicit CLDR parents before data-locale normalization drops a script
+/// that is part of the parent key, as in zh-Hant-MO.
 fn push_cldr_regional_parents(candidates: &mut Vec<String>, langid: &LanguageIdentifier) {
-    let Ok(locale) = langid.to_string().parse::<IcuLocale>() else {
+    let Ok(mut locale) = langid.to_string().parse::<IcuLanguageIdentifier>() else {
         return;
     };
-    let fallbacker = LocaleFallbacker::new().for_config(Default::default());
-    let mut fallback = fallbacker.fallback_for(locale.into());
+    let Some(region) = locale.region else {
+        return;
+    };
+    let mut visited = vec![region];
+    let mut likely_script = likely_regional_script(&locale);
 
-    // The normalized initial data locale is not a parent.
-    while !fallback.get().is_unknown() {
-        fallback.step();
-        if fallback.get().is_unknown() {
-            break;
-        }
-        let Ok(parent) = fallback.get().to_string().parse::<LanguageIdentifier>() else {
+    while let Some(parent) = cldr_parent(&locale, likely_script) {
+        let Some(region) = parent.region else {
             break;
         };
-        if parent.language != langid.language || parent.region.is_none() {
+        let parent_likely_script = likely_regional_script(&parent);
+        if parent.language != locale.language
+            || visited.contains(&region)
+            || locale.script.or(likely_script).is_some_and(|script| {
+                parent.script.or(parent_likely_script) != Some(script)
+            })
+        {
             break;
         }
-        if parent.region == langid.region {
-            continue;
-        }
-        if parent.script.is_none()
-            && let Some(inferred) = infer_script(&parent)
-        {
-            push_langid_candidate(candidates, &inferred);
-        }
-        push_langid_candidate(candidates, &parent);
+        let Ok(candidate) = parent.to_string().parse::<LanguageIdentifier>() else {
+            break;
+        };
+        push_langid_candidate(candidates, &candidate);
+        visited.push(region);
+        locale = parent;
+        likely_script = parent_likely_script;
     }
 }
 
-fn infer_script(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
-    let expander = LocaleExpander::new_extended();
-    let mut regional = langid
-        .to_string()
-        .parse::<icu_locale::LanguageIdentifier>()
-        .ok()?;
-    let original_language = regional.language;
-    let mut language = regional.clone();
-    language.region = None;
+fn cldr_parent(
+    locale: &IcuLanguageIdentifier,
+    likely_script: Option<Script>,
+) -> Option<IcuLanguageIdentifier> {
+    let parents = &Baked::SINGLETON_LOCALE_PARENTS_V1.parents;
+    let lookup = |locale: &IcuLanguageIdentifier| {
+        parents.get_copied_by(|key| locale.strict_cmp(key).reverse())
+    };
+    let mut key = locale.clone();
+    key.script = locale.script.or(likely_script);
+    let (language, script, region) = lookup(&key).or_else(|| {
+        // A scriptless rule applies only to the region's ordinary script.
+        if key.script.is_some() && key.script == likely_script {
+            key.script = None;
+            lookup(&key)
+        } else {
+            None
+        }
+    })?;
+    let mut parent = IcuLanguageIdentifier::from(language);
+    parent.script = script;
+    parent.region = region;
+    Some(parent)
+}
 
-    expander.maximize(&mut regional);
-    expander.maximize(&mut language);
-
-    // Regional script branches for ordinary requests are handled separately.
-    // Here, add a branch only when a CLDR regional parent changes the language's
-    // usual script, avoiding redundant script-qualified parent candidates.
-    if regional.language != original_language
-        || regional.script.is_none()
-        || regional.script == language.script
-    {
-        return None;
+fn likely_regional_script(locale: &IcuLanguageIdentifier) -> Option<Script> {
+    let mut regional = locale.clone();
+    regional.script = None;
+    LocaleExpander::new_extended().maximize(&mut regional);
+    if regional.language == locale.language {
+        regional.script
+    } else {
+        None
     }
-    regional.to_string().parse().ok()
 }
 
 /// Pushes a normalized locale and its progressively less-specific structural

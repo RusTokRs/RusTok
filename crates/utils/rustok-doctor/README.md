@@ -4,8 +4,10 @@
 `xtask` command and the standalone binary call the same library.
 
 ```text
+cargo xtask doctor coverage
 cargo xtask doctor hygiene --crate product
 cargo xtask doctor hygiene --changed
+cargo xtask doctor hygiene --diff main --only-new --strict --suggest-fixes
 cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20
 ```
@@ -18,6 +20,12 @@ impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
 The scanner selects full files in Git modes and reads staged content from Git
 index blobs.
+
+Use `--only-new` with a Git base to gate new source findings and keep the
+ordinary diff report available for reviewing existing findings.
+
+[Coverage](docs/README.md#checking-catalog-coverage) lists every pattern in the
+catalog with its source, compiler, or owner review status.
 
 Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
 from a Cargo JSON capture of the working tree. Doctor reads the capture

@@ -104,7 +104,7 @@ Exact replay does not advance the security epoch or reserve a new receipt.
 Clear-quarantine retains the same slug/role/receipt/state order but does not
 advance the security epoch.
 
-### Independent durable authorities
+## Sources of truth and ownership
 
 - Registry release mutation remains platform slug -> activation -> release
   authority witness -> publication request (when present) -> release row ->
@@ -118,8 +118,19 @@ advance the security epoch.
   global permission generation, registry release revisions and the Modules
   security epoch are distinct witnesses. They must never share counters.
 
-These are workflow-specific partial orders, not a claim that every transaction
-in the repository has been proven deadlock-free.
+## Data, transaction, and concurrency boundary
+
+The child admission triggers and native FK cascades share the tenant DELETE
+transaction. Modules identity admission, slug selection, RBAC authorization,
+receipt, mutation and event persistence share the command transaction.
+Preserve the lock order of each workflow until commit or rollback.
+
+## Context dimensions
+
+Tenant identity scopes all child queries and application authorization.
+The host resolves the tenant and direct-session credential before Modules
+checks the policy for the requested slug. The database uses persisted role
+and grant identities to validate authorization and lifecycle changes.
 
 ## Invariants
 
@@ -175,12 +186,22 @@ lock retries are forbidden; retry, where explicitly supported, belongs at the
 whole owner transaction boundary after successful rollback. No external effect
 is replayed inside the transaction.
 
-## Migration and verification
+## Migration and cutover
 
 - Auth migration: `m20261203_000005_fence_auth_tenant_parent_cascade`.
 - RBAC migration: `m20261203_000006_fence_rbac_tenant_parent_cascades`.
 - Modules security authorization is split into identity admission before the
   platform slug and RBAC authority after it.
+
+## Alternatives considered
+
+- Relying on nested child triggers leaves the parent transaction holding the
+  tenant row before it discovers a conflicting descendant.
+- Implicit deletion of artifact-role grants would lose live owner-managed
+  authorization state without an explicit revocation.
+
+## Verification
+
 - Source regressions cover busy Auth/RBAC tenant descendants and relation
   modes, unrelated-tenant isolation, artifact-grant and reserved-role rejection,
   immutable receipt retention, static permission-generation advancement,
@@ -188,6 +209,12 @@ is replayed inside the transaction.
   PostgreSQL/SQLite execution, scoped compilation, migration smoke, and
   cross-process contention evidence remain pending. No production-readiness
   promotion is implied.
+
+## Consequences
+
+Busy descendants make a tenant deletion fail promptly. Maintenance callers
+must retry the whole transaction when lock contention clears. Operators must
+explicitly revoke live artifact grants before parent deletion.
 
 ## Non-goals
 

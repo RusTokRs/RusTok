@@ -49,7 +49,7 @@ fn request_extensions_are_projected_to_catalog_identity_after_validation() {
     );
     assert_eq!(
         locale_candidates(Some(UNICODE_EXTENSION), "fr-CA"),
-        vec!["en-US", "en", "fr-CA", "fr"]
+        vec!["en-US", "en-Latn-US", "en-Latn", "en", "fr-CA", "fr-Latn-CA", "fr-Latn", "fr"]
     );
 }
 

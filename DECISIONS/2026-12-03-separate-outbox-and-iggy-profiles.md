@@ -96,9 +96,11 @@ Persist the furthest position authorized by broker acceptance before sending
 WAL feedback. A checkpoint can cover a batch of complete transactions. A
 restart with PostgreSQL feedback behind that checkpoint can replay safely, but
 a slot ahead of the checkpoint is incompatible and cannot admit new events.
-Bind the checkpoint to the admitted broker route before forwarding the first
-event. During idle periods, use a PostgreSQL heartbeat transaction to advance
-past unrelated WAL in replication order.
+Bind the checkpoint to the admitted broker route before accepting new events.
+Once bound, the journal can accept new events while the publisher is offline
+as long as PostgreSQL retains the admitted WAL. During idle periods, use a
+PostgreSQL heartbeat transaction to advance past unrelated WAL in replication
+order.
 
 ## Context dimensions
 
@@ -163,10 +165,15 @@ while retaining their host-owned selection and independent handler semantics.
   reject a different broker stream and confirm idle WAL progress without
   publishing a heartbeat to Iggy. Graceful stop checkpoints a partially
   filled publication batch and lets an admitted handler complete before
-  closing its cursor. Both connector fixtures use the checkpoint command
+  closing its cursor. Publisher shutdown also checks release of its PostgreSQL
+  slot ownership. Both connector fixtures use the checkpoint command
   and verify that repeated initialization fails. A PostgreSQL run with
   the documented SQL grants accepted one of two concurrent initializations
   and preserved the slot's original position on a later retry.
+  An initialized checkpoint without an admitted broker refuses a new event
+  and leaves the owner transaction and publication evidence unchanged after
+  rollback. Both connector fixtures verify delivery of an event written while
+  the confirmed publisher is stopped.
 - The standalone Outbox server integration test verified transactional
   rollback, delivery of a committed event to its module handler, and
   acknowledged completion on SQLite with no Iggy transport.

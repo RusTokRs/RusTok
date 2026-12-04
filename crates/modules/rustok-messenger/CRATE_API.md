@@ -43,6 +43,7 @@ This inventory describes source entry points. Release readiness, current gaps an
 - `MessengerNotificationSourceProviderFactory`
 - `MESSENGER_SOURCE`, `MESSAGE_DISPATCHED_TYPE`, `MESSENGER_CONVERSATION_TARGET`
 - `messenger_source_slug`, `message_dispatched_type`, `messenger_conversation_target_kind`
+- The provider resolves both the message source ID from `rustok_events::messenger_message_source_id` and the historical conversation ID paired with the message revision.
 
 ### Transports & GraphQL
 - `axum_router`, `router`, `MessengerHttpRuntime`

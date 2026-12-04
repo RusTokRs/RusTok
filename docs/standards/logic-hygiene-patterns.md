@@ -16,6 +16,9 @@ inventory below identifies confirmed cases. Other entries are review guidance
 until an actual owner path and its behavior have been verified. Illustrative
 snippets describe techniques and must be checked against the owner's contract.
 Doctor findings are candidates whose impact and confidence are reported separately.
+Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
+pattern ID in this file. The examples below apply whether the rule has an
+automatic diagnostic or requires evidence from the owner.
 
 ## Confirmed cases in RusToK
 
@@ -25,6 +28,11 @@ without evidence of a failure is recorded separately below.
 
 | Pattern | Observed defect and fix | Evidence |
 | --- | --- | --- |
+| `P-EVENT-AGGREGATE-KEY-REUSE` | Messenger reused the conversation UUID as the source key for every message, so Notifications treated the next message as a conflicting revision. Derive a stable per-message source ID from immutable owner facts. Reuse an old intake record only on an exact tenant, source, type, and revision match. Detect with `rg -n 'MessengerMessageDispatched\|messenger_message_source_id\|with_previous_id' apps/server/src/services crates/libs/rustok-events crates/modules/rustok-notifications`. Category: event processing. Dimensions: identity and replay integrity. | [Decoder](../../apps/server/src/services/notification_outbox_intake_worker.rs), [Identity regression](../../crates/modules/rustok-notifications/tests/outbox_intake_sqlite.rs) |
+| `P-PG-TRIGGER-RECORD-SHAPE` | PostgreSQL evaluated a shared trigger condition against a column missing on the triggering table. Move each table's `NEW` field access inside its own PL/pgSQL `CASE TG_TABLE_NAME` branch. Detect with `rg -n 'TG_TABLE_NAME.*AND NEW\.' crates/modules`. Category: persistence. Dimensions: branch completeness and side-effect execution. | [Guard migration](../../crates/modules/rustok-notifications/src/migrations/m20261204_000017_fix_notification_tenant_guard.rs), [PostgreSQL regression](../../crates/modules/rustok-notifications/tests/persistence_postgres.rs) |
+| `P-EVENT-WORKER-ADMISSION` | A running Outbox relay skipped Iggy consumer validation during repeated startup. A runtime without a relay skipped that consumer entirely. Check each worker required by the selected runtime, and open the required consumer cursors before spawning a new relay. Detect the coupled startup with `rg -n 'start_event_delivery_workers\|published_worker_running::<IggyModuleDeliveryWorkerHandle>' apps/server/src/services/app_lifecycle.rs`. Category: event delivery. Dimensions: startup ordering and branch completeness. | [Worker startup and regression](../../apps/server/src/services/app_lifecycle.rs) |
+| `P-IGGY-WRITE-BEFORE-ROUTE-ADMISSION` | Initializing the WAL position allowed writes before any publisher verified the intended broker. Require `checkpoint.broker_route IS NOT NULL` in the same SQL statement that reserves and appends the first event. A retained WAL slot can still accept writes after an admitted publisher stops. Detect with `rg -n -e 'checkpoint.broker_route IS NOT NULL' -e 'pg_logical_emit_message' crates/modules/rustok-iggy/src/postgres_journal.rs`. Category: event delivery. Dimensions: admission ordering and recovery. | [Journal](../../crates/modules/rustok-iggy/src/postgres_journal.rs), [PostgreSQL regression](../../crates/modules/rustok-iggy/tests/postgres_journal.rs) |
+| `P-IGGY-WAL-SLOT-RELEASE` | The replication client could close before PostgreSQL released its slot, causing an immediate restart to fail with an active-reader error. After client shutdown, verify that the departing backend PID no longer holds the slot and bound the wait. Preserve the original processing error if both processing and cleanup fail. Detect with `rg -n -e 'SLOT_RELEASE_TIMEOUT' -e 'active_pid' crates/modules/rustok-iggy/src/postgres_journal.rs`. Category: event delivery. Dimensions: shutdown ordering and recovery. | [Journal](../../crates/modules/rustok-iggy/src/postgres_journal.rs), [Iggy restart scenarios](../../crates/modules/rustok-iggy/tests/postgres_journal.rs) |
 | `P-IGGY-WAL-READER-AUTHORITY` | The journal accepted a matching slot name from a separately configured endpoint. PostgreSQL clusters can reuse slot names. Read the slot from the writer database, validate the gated replication session with `identify_system()`, then verify that its backend PID holds that slot at the unchanged position. Detect with `rg -n -e connect_gated -e identify_system -e wait_started crates/modules/rustok-iggy/src/postgres_journal.rs`. Category: event delivery. Dimensions: identity and startup ordering. | [Journal](../../crates/modules/rustok-iggy/src/postgres_journal.rs), [PostgreSQL fixture](../../crates/modules/rustok-iggy/tests/postgres_journal.rs) |
 | `P-OUTBOX-DRAIN-RELAY-RETIREMENT` | The relay route transition accepts fresh pending events because a relay still delivers them afterward. Stopping Outbox would strand those rows. For relay retirement call `IggyCutover::verify_standalone_drain` with deployment-wide publisher quiescence. Check every pending or failed row, open attempt, unsettled cursor, and required acknowledgement. Reuse the retention consumer predicate so route and receipt-time checks agree. Detect with `rg -n -e verify_drained -e verify_standalone_drain crates/modules/rustok-outbox/src/iggy_cutover.rs`. Category: event delivery. Dimensions: state transitions and side-effect completeness. | [Drain check](../../crates/modules/rustok-outbox/src/iggy_cutover.rs), [Drain fixtures](../../crates/modules/rustok-outbox/src/iggy_cutover/tests.rs) |
 | `P-OUTBOX-CAUSAL-EVIDENCE` | Product Index loaded the exact root event and actor from `sys_events`. Retention or selecting Iggy could leave its owner refresh ledger without causal proof. Persist the scope and actor with `record_refresh_cause_in_tx` in the transaction that publishes the root and captures the refresh targets. The refresh writer validates that record and calls `publish_contract_once_in_tx`. Detect source-store lookups with `rg -n 'SysEvents::find_by_id\|FROM sys_events' crates/modules/*/src/services`. Category: source of truth. Dimensions: side-effect completeness and recovery. | [Capture](../../crates/modules/rustok-product/src/services/write_transaction.rs), [Publication](../../crates/modules/rustok-product/src/services/index_refresh_publication.rs) |
@@ -2116,13 +2124,31 @@ let category = self.taxonomy()?
 ---
 
 ### Pattern 42: Inherent Impl Splitting via Textual Inclusion (`P-SPLIT-INHERENT-IMPL-HACK`)
-* **Category:** Code Structure & Clean Architecture. **Dimension:** Modular cohesion.
-* **Problem:** In Rust, inherent method blocks (`impl Foo { ... }`) must reside in the exact module where `struct Foo` is defined. To mechanically split large files without designing traits or free functions, authors cut methods into sibling `.rs` files and stitch them back together with multiple `include!("foo/subfile.rs")`. This produces bogus `unused import: super::*` warnings and prevents files from functioning as valid standalone Rust modules.
-* **Pattern Solution:**
-  1. Extract capabilities into domain traits: traits can be implemented in any module across the crate (`impl MyTrait for Foo`).
-  2. Or extract free helper functions in submodules (`pub(super) async fn do_work(service: &Foo, ...)`), with `impl Foo` serving as a clean dispatcher.
-  3. Keep coherent inherent methods in the parent module if state is tightly coupled.
-* **Detection:** Doctor rule `P-ZERO-INCLUDE` / `P-SPLIT-INHERENT-IMPL-HACK`: flags any `include!(...)` used to stitch source code files together.
+
+- **Category** — Module structure.
+- **Logic dimension** — Cohesion.
+- Multiple literal `include!("fragment.rs")` directives inside one inherent impl splice
+  source fragments into the item scope. The included fragments depend on that
+  scope for imports and resolution.
+- An inherent impl can reside in a different module in the same crate. Put
+  coherent impl blocks in ordinary modules where field visibility permits it,
+  or extract helpers with explicit arguments.
+
+```rust
+mod read {
+    use super::Store;
+
+    impl Store {
+        pub fn read(&self, key: &str) -> Option<String> {
+            self.read_entry(key)
+        }
+    }
+}
+```
+
+Doctor flags an inherent impl with at least two direct literal Rust includes.
+The generic `P-ZERO-INCLUDE` rule covers literal includes elsewhere. The
+specific rule uses syntax and does not expand macros.
 
 ---
 
@@ -2202,7 +2228,9 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-CANONICAL-DIGEST` | Cryptographic integrity | Variable-length elements prefixed with length in signatures/hashes | Manual |
 | `P-PTR-ARG` | API design | Borrowed slices used instead of &String, &Vec, &PathBuf | High: &String, &Vec, or &PathBuf in function parameters |
 | `P-BLOCKING-IO-IN-ASYNC` | Concurrency | Asynchronous tasks use non-blocking I/O or spawn_blocking | High: synchronous std::fs or std::process::Command in async fn |
-| `P-STALE-ALLOW-LINT` | Code completeness | Unused or deprecated code tested, deleted, or marked with #[expect(..., reason = "...")] | Medium: bare #[allow(dead_code)], #[allow(unused_imports)], #[allow(unused_mut)], #[allow(deprecated)], or crate-wide #![allow(deprecated)] |
+| `P-STALE-ALLOW-LINT` | Code completeness | Complete the migration or scope an exception to one item with a reason | Heuristic AST check for broad or unexplained dead-code, unused, and deprecated lint exceptions |
+| `P-LINT-SUPPRESSION` | Verification | Specific exception with a reason on the smallest affected item | Heuristic AST check for broad scope, lint groups, hidden stale expectations, and missing reasons |
+| `P-TEST-SKIP-AS-PASS` | Verification | Report test prerequisites through the test runner | Heuristic AST check for a logged skip followed by a successful early return |
 | `P-LOG-RAW-PRINT` | Observability | Production code uses tracing macros instead of raw stdout/stderr prints | High: direct println!, eprintln!, or dbg! in non-CLI/non-test code |
 | `P-TYPED-DOMAIN-ERROR` | Error handling | Library and domain modules propagate strongly-typed domain errors with thiserror | High: Result with bare String, &str, or anyhow in domain/library signatures |
 | `P-CHECK-THEN-UNWRAP` | Reliability | Atomic pattern matching (if let / match) used instead of check-then-unwrap | High: if .is_some()/.is_ok() followed by .unwrap()/.expect() |
@@ -2219,7 +2247,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-LOOP-HELPER-AWAIT` | Performance | Queries in loops batched even through helper methods | Heuristic: database helper calls inside loop bodies |
 | `P-BYTE-SLICE-PANIC` | Reliability | Byte slice decoders verify length before constant range indexing | Heuristic: range index on buffer without bounds check |
 | `P-SHADOW-MACRO-HIJACK` | Architecture | Modules and macros not shadowed before textual inclusion | High: local shims or macro_rules! before include! |
-| `P-SPLIT-INHERENT-IMPL-HACK` | Architecture | Inherent impl blocks not mechanically split across include! files | High: series of include! stitching struct impls |
+| `P-SPLIT-INHERENT-IMPL-HACK` | Architecture | Inherent impl blocks not mechanically split across include! files | Heuristic AST: multiple literal Rust includes in one inherent impl |
 | `P-DEV-DEP-PROD-LEAK` | Build invariants | Production code only uses dependencies declared in [dependencies] | High: dev-only dependency referenced in non-test source |
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error variant function pointers match parameter types | Heuristic: .map_err(Constructor) with string-variant on typed error |
 | `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic: invalid `#[from]` on tuple/struct variant or mismatched error source attribute |
@@ -2235,7 +2263,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-RUST-BLOCKING-TASK-CANCELLATION` | Task lifecycle | Timeout/abort does not imply a started spawn_blocking operation stopped | Manual: trace JoinHandle ownership and cooperative cancellation |
 | `P-RUST-UNBOUNDED-CHANNEL` | Resource bounds | Producer admission and queue growth are bounded under slow consumers | Manual: inspect unbounded channels and end-to-end backpressure |
 | `P-RUST-POISON-RECOVERY` | State integrity | Mutex poison recovery revalidates or restores protected invariants | Manual: inspect PoisonError recovery and post-panic state |
-| `P-RUST-LOSSY-NUMERIC-CAST` | Numeric integrity | Numeric conversions preserve range, sign and precision | External: Clippy cast lints plus owner-level range review |
+| `P-RUST-LOSSY-NUMERIC-CAST` | Numeric integrity | Numeric conversions preserve range, sign and precision | Compiler import: four Clippy cast lints plus owner-level range review |
 | `P-RUST-SERDE-REQUIRED-DEFAULT` | Serialization contract | Required authority and domain fields cannot silently default when absent | Manual: compare Serde defaults with the owning schema contract |
 | `P-RUST-DROP-BLOCKING` | Resource lifecycle | Destructors do not block, wait indefinitely or attempt async shutdown | Manual: inspect Drop bodies and prefer explicit close/shutdown |
 | `P-RUST-LET-UNDERSCORE-FUTURE` | Async lifecycle | Required futures are polled or supervised | Clippy `let_underscore_future` |
@@ -2276,6 +2304,9 @@ cargo xtask doctor hygiene --changed
 # Scan changes relative to a base branch
 cargo xtask doctor hygiene --diff main
 
+# Gate only source findings introduced since the base
+cargo xtask doctor hygiene --diff main --only-new --strict --suggest-fixes
+
 # Filter by minimum severity (P0 = critical only, P1 = high+, P2 = all)
 cargo xtask doctor hygiene --crate commerce --severity P0
 
@@ -2305,6 +2336,9 @@ findings emitted before failure.
 
 Git modes select files and scan their full contents. A pre-existing match in a
 selected file can fail a gate even when the matching line was not edited.
+Use [`--only-new`](../../crates/utils/rustok-doctor/docs/README.md#checking-new-findings)
+to compare source findings against the Git baseline. The pull request job
+uses the recorded base commit.
 
 The patch keeps flagged Rust statements intact and appends advisory comments with
 their original line numbers. Check a working-tree patch with `git apply --check`
@@ -2317,6 +2351,21 @@ The Leptos rule recognizes effect, memo, and `view!` delimiters. An empty report
 indicates zero matches for the selected rules, sources, and available
 diagnostics. Verify behavioral invariants with the owner's tests and runtime
 evidence.
+
+### Doctor coverage
+
+Run `cargo xtask doctor coverage` from the repository. Add `--json` for the
+complete mapping keyed by pattern ID. The command compares this catalog with
+the same rule IDs used by the source scanner and Cargo diagnostics importer.
+
+- `source` uses lexical or AST checks on selected Rust source.
+- `compiler` requires a Cargo JSON capture with the relevant diagnostics.
+- `owner_review` requires the pattern's documented source review, owner tests,
+  or other evidence. This includes database, deployment, and cross-owner
+  invariants whose correctness depends on behavior.
+
+The command returns exit code 2 if an active diagnostic ID is missing from this
+catalog. Run coverage after adding or renaming a detector or catalog entry.
 
 ### Rustc and Clippy diagnostics
 
@@ -2334,6 +2383,7 @@ on the owning package.
 | `P-RUST-STATIC-MUT-REFERENCE` | P0 high | A reference to `static mut` places aliasing requirements across potentially reentrant or concurrent access. Prefer an immutable `static` that holds a suitable atomic, mutex, or one-time initializer. | [Rust 2024 `static_mut_refs`](https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html) |
 | `P-RUST-AWAIT-HOLDING-REFCELL` | P1 heuristic | A dynamic borrow across suspension may conflict with reentrant access. An inner scope can compute an owned value and end the borrow before `.await`. Review explicit drops and the actual borrow lifetime. | [Clippy `await_holding_refcell_ref`](https://rust-lang.github.io/rust-clippy/master/index.html#await_holding_refcell_ref) |
 | `P-RUST-ARC-NONSEND-SYNC` | P2 heuristic | An atomic reference count leaves the inner type's thread-safety requirements in place. Use `Rc` for local ownership where the API permits it, or use an inner type with the required synchronization guarantees. | [Clippy `arc_with_non_send_sync`](https://rust-lang.github.io/rust-clippy/master/index.html#arc_with_non_send_sync) |
+| `P-RUST-LOSSY-NUMERIC-CAST` | P2 heuristic | Prove that the admitted inputs preserve width, sign, and precision. Use checked conversions or an exact representation at domain boundaries. | `clippy::cast_possible_truncation`, `clippy::cast_possible_wrap`, `clippy::cast_sign_loss`, `clippy::cast_precision_loss` |
 
 ---
 
@@ -3146,29 +3196,57 @@ async fn load_template(path: &Path) -> Result<String, Error> {
 Detection: `cargo xtask doctor hygiene --crate <crate>`.
 Doctor flags direct calls to `std::fs::` inside functions declared with `async fn`.
 
-## P-STALE-ALLOW-LINT — Prohibit bare dead-code, unused, and deprecation lint suppressions
+## P-STALE-ALLOW-LINT — Require a scope and reason for code-completeness exceptions
 
-- **Category:** Production readiness, refactoring hygiene, and incomplete code detection.
-- **Logic dimensions:** Branch completeness, state transitions.
-- **Observed behavior:** Attaching `#[allow(dead_code)]`, `#[allow(unused_imports)]`, `#[allow(unused_mut)]`, or `#[allow(deprecated)]` masks abandoned stubs, incomplete features, unfinished architectural cutovers, and unverified logic chains from the compiler. Placing `#![allow(deprecated)]` at crate or file level (including in integration tests) silences deprecation diagnostics across the entire compilation unit, hiding both transitional bridges that still require Phase-4 removal and unrelated future deprecations. Unlike `#[expect(..., reason = "...")]` (stabilized in Rust 1.81), `#[allow]` permanently silences the warning even after the transitional bridge is removed or callers are migrated. Observed in SEO bulk processing ([bulk.rs](../../crates/modules/rustok-seo/src/services/bulk.rs)) and in `rustok-brand` integration tests prior to the Phase-4 `brand_products` contract cutover.
-- **Remediation:** Complete the migration off the deprecated or unused API and remove the suppression; add active tests and callers, delete dead code, or—when a transitional bridge is intentionally retained during an active cutover—scope `#[expect(deprecated, reason = "...")]` (or `#[expect(dead_code, reason = "...")]`) strictly to the affected item with an explicit reason instead of file-wide `#![allow(...)]`.
+- **Category** — Code completeness and refactoring.
+- **Logic dimensions** — Branch completeness and state transitions.
+- Bare suppressions for `dead_code`, `unused_imports`, `unused_mut`,
+  `unused_variables`, and `deprecated` can hide abandoned code and unfinished
+  migrations. A file-wide deprecation exception also covers unrelated future
+  uses. RusToK has used these in SEO bulk processing and Brand integration tests.
+- Remove abandoned code, complete the migration, or scope a necessary
+  expectation to the specific item with a reason.
 
 ```rust
-// Masked dead/deprecated code: compiler never reminds author to finish refactoring
-#![allow(deprecated)]
-#[allow(dead_code)]
-fn parse_bulk_csv(...) -> SeoResult<Vec<BulkImportRow>> { ... }
-
-// Self-cleaning expectation: compiler warns once the bridge or stub is no longer needed
-#[expect(dead_code, reason = "planned bulk ingestion API for milestone 4")]
-fn parse_bulk_csv(...) -> SeoResult<Vec<BulkImportRow>> { ... }
-
-#[expect(deprecated, reason = "transitional brand_products fallback until phase 4 drop")]
-async fn read_legacy_link(...) { ... }
+#[expect(deprecated, reason = "Required by the old API during the documented migration")]
+fn read_compat_catalog() { /* call the legacy API */ }
 ```
 
-Detection: `cargo xtask doctor hygiene --crate <crate>`.
-Doctor detects bare `#[allow(dead_code)]` on function definitions, `#[allow(unused_imports | unused_mut)]`, and `#[allow(deprecated)]` in non-test, non-migration crates, as well as crate/file-level `#![allow(deprecated)]` in both production and test crates.
+Doctor parses the attribute in production and test files, including inside
+`cfg_attr`. It reports broad dead-code and unused suppressions as `P-DEAD-TWIN`
+and other findings in this family as `P-STALE-ALLOW-LINT`.
+
+## P-LINT-SUPPRESSION — Review broad and unexplained lint exceptions
+
+- **Category** — Verification and maintainability.
+- **Logic dimensions** — Branch completeness and failure visibility.
+- A whole-test-file `#![allow(clippy::print_stderr)]` in Index covered every
+  future stderr call. The same scope appears in
+  [Forum tests](../../apps/server/tests/forum_versioned_invalidation_multi_process_serialization.rs).
+  [Pricing admin](../../crates/modules/rustok-pricing/admin/src/transport/native_server_adapter/mod.rs)
+  shows module-wide exemptions for unused imports and argument count.
+  Feature-gated suppressions also occur in
+  [Product admin](../../crates/modules/rustok-product/admin/src/transport/admin_catalog_graphql.rs).
+- Repair the underlying issue. When a diagnostic is expected on one item, name
+  that lint with `#[expect(..., reason = "...")]` on the smallest affected item.
+  Rust can then report a stale expectation after the underlying condition disappears.
+  Use a narrowly scoped `allow` with a reason when the documented exception can
+  be valid in configurations where the lint does not fire.
+
+```rust
+#[expect(clippy::print_stdout, reason = "The evidence collector reads this stdout record")]
+fn emit_evidence(version: &str) {
+    println!("version={version}");
+}
+```
+
+Doctor reports `allow` and `expect` on files, modules, impls, and traits,
+specific exceptions without a nonempty string reason, and exceptions for
+`warnings`, `unused`, Clippy groups, or `unfulfilled_lint_expectations` at
+any scope. The AST pass checks nested `cfg_attr` without evaluating features or
+expanding macros. It reports review candidates, including CLI and test code.
+Run `cargo xtask doctor hygiene --changed` or use `rg -n 'allow\(|expect\(' crates apps xtask`
+for an initial inventory.
 
 ## P-LOG-RAW-PRINT — Prohibit direct stdout/stderr prints in production runtime code
 
@@ -3187,7 +3265,8 @@ tracing::info!(%user_id, %tenant_id, "User authenticated successfully");
 
 Detection: `cargo xtask doctor hygiene --crate <crate>` or
 `rg -n '\b(println|eprintln|dbg)!\s*\(' crates/ apps/`.
-Doctor flags raw print macros in non-test, non-CLI production crates.
+Doctor flags raw print macros in production code outside test, CLI, and build
+contexts, including invocations with parentheses, braces, or brackets.
 
 ## P-TEST-SKIP-AS-PASS — Report missing integration test prerequisites
 
@@ -3215,6 +3294,35 @@ Find candidates with `rg -n -A 6 'let Some\(database_url\) = ' crates/modules -g
 and inspect early returns for a successful result.
 See the [Index harness](../../crates/modules/rustok-index/tests/drift_finding_locale_scope_postgres_test.rs)
 and [CI step](../../.github/workflows/index-contract-ci.yml).
+
+Doctor reports a candidate when a test-context `if` or `let ... else` branch
+prints or logs an explicit skip and then returns `Ok(())`, `Ok(None)`, or unit
+through a bare `return`. For `Ok(None)`, inspect callers to see whether the
+test returns success. The heuristic finding includes the log location and the
+return expression. To verify it, run the affected test without its external
+dependency and inspect its runner status with `--show-output`.
+
+## P-CLDR-PARENT-SCRIPT-KEY — Preserve script-specific parent lookup keys
+
+- **Category** — Locale resolution.
+- **Logic dimensions** — Identity and branch completeness.
+- ICU data-locale normalization removed a likely script
+  before catalog parent lookup. The `zh-Hant-MO` catalog request lost its
+  explicit `zh-Hant-HK` parent and reached the generic script catalog first.
+- Look up the explicit or inferred script key in the compiled
+  CLDR parent map first. Allow the scriptless key only for the region's likely
+  script. Follow regional parents in the same language and script and stop on
+  repeated regions.
+
+```rust
+let mut key = locale.clone();
+key.script = locale.script.or(likely_script);
+let explicit_parent = lookup(&key);
+```
+
+Find data-locale fallback consumers with `rg -n 'LocaleFallbacker|fallback_for\(' crates/ui`.
+See the [catalog resolver](../../crates/ui/rustok-ui-i18n/src/locale.rs)
+and [regional fallback regression](../../crates/ui/rustok-ui-i18n/tests/structured_locale_fallback_tests.rs).
 
 ## P-LOSSY-JSON-NUMBER — Preserve numeric identity at validation and UI boundaries
 
@@ -3277,6 +3385,51 @@ Doctor flags fields named `source` with string types inside types deriving `this
 
 
 ## Distributed event delivery, leases, and backpressure
+
+### Preserve source identity when one aggregate produces several effects
+
+Messenger events for one conversation used the same notification inbox key.
+Each message represents a separate effect, even when notifications group
+them under one conversation target. Build the per-message key from the
+conversation and message ID. Supply the previous key only for matching an
+already persisted record of the same message.
+
+```rust,ignore
+let source = source_event_ref(
+    tenant_id,
+    messenger_message_source_id(conversation_id, message_id),
+    MESSENGER_SOURCE,
+    MESSENGER_MESSAGE_DISPATCHED,
+    message_id,
+)?
+.with_previous_id(conversation_id)?;
+```
+
+Admission matches tenant, source, type, and revision before reusing a previous
+inbox. The next message gets a new inbox. Retry a delivered envelope under the
+same transport UUID and require the existing receipt to identify the same message.
+
+### Branch on the table before reading table-specific trigger fields
+
+The Notifications PostgreSQL guard serves two tables with different row types.
+Evaluate the table name as a PL/pgSQL control-flow statement so PostgreSQL
+only prepares expressions that refer to fields present in that table.
+
+```sql
+CASE TG_TABLE_NAME
+    WHEN 'notifications' THEN
+        IF NEW.actor_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM users
+            WHERE users.id = NEW.actor_id AND users.tenant_id = NEW.tenant_id
+        ) THEN
+            RAISE EXCEPTION 'notification actor tenant mismatch' USING ERRCODE = '23514';
+        END IF;
+    -- Other table branches use their own columns.
+END CASE;
+```
+
+Exercise successful writes on both tables and reject attempts to link rows
+across tenants.
 
 ### Lease ownership must be unique across replicas
 
@@ -3708,7 +3861,11 @@ Reference: [std::sync::Mutex poisoning](https://doc.rust-lang.org/std/sync/struc
 - **Category:** Numeric integrity. **Logic dimensions:** calculation and boundary validation.
 - **Failure:** as conversions can truncate integer width, change signedness, wrap values, or lose floating-point precision. The impact is especially serious for money, limits, timestamps, IDs, pagination, and protocol fields.
 - **Canonical remediation:** use TryFrom/TryInto for fallible range changes, checked arithmetic for operations that can overflow, and domain-appropriate decimal or integer representations for exact values.
-- **Doctor detection:** no dedicated AST rule yet. Run the relevant Clippy cast lints (cast_possible_truncation, cast_sign_loss, cast_possible_wrap, and cast_precision_loss) and review the source/target range at the owning boundary. This is distinct from P-TRY-FROM-LEN-PANIC, which targets panicking conversions from lengths, and P-LOSSY-JSON-NUMBER, which is specific to JSON number precision.
+Doctor imports all four Clippy cast lints listed under
+[Rustc and Clippy diagnostics](#rustc-and-clippy-diagnostics). It keeps distinct
+lint causes even on the same cast. Verify the input range and precision at the
+owning boundary. The source checks for panicking length conversions and JSON
+number coercion remain documented under their own pattern IDs.
 - **Regression:** cover minimum, maximum, negative, out-of-range, and precision-boundary values for each externally supplied numeric field.
 
 Reference: [Rust Reference — numeric casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#numeric-cast).

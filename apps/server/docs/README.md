@@ -951,9 +951,10 @@ spelling; server translation queries use SeaQuery's expression trait.
 
 REST invite acceptance retains its tenant/auth middleware boundary and skips
 unrelated channel and guest-cart resolution. The early dispatcher calls the
-registered controller; both entry paths share one bounded (64 KiB) JSON object
-decoder, require a single JSON Content-Type (HTTP 415 otherwise), and delegate
-to the same lifecycle service. Invalid or oversized bodies return HTTP 400
+registered controller. Both entry paths resolve the trusted request locale
+inside that controller before decoding the bounded (64 KiB) JSON object.
+The decoder requires a single JSON Content-Type (HTTP 415 otherwise).
+Both entry paths delegate to the same lifecycle service. Invalid or oversized bodies return HTTP 400
 without exposing credential values. Source regression authored, unrun.
 
 Invite acceptance and user-admin revocation share a transaction-scoped
@@ -974,6 +975,12 @@ until the ledger can witness dynamic authority. Storage failures during role aut
 than being reported as invalid invitations. Administrative user creation and
 password replacement enforce the runtime's configured minimum password length,
 matching public account lifecycle operations.
+
+Registration, administrative provisioning, invitation and bootstrap account
+creation share credential preparation before opening their write transactions.
+Preparation uses Auth's canonical email and display-name normalization and
+password policy. Trusted bootstrap marks verification inside the transaction
+after admitting the active tenant.
 
 OAuth authorization-code issuance, direct consent grants, client-credentials
 exchange, code exchange and refresh rotation/recovery fence the active tenant

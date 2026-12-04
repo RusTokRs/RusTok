@@ -120,12 +120,13 @@ fn cldr_regional_parents_precede_generic_language_and_default() {
         ("en-GB", "en-001", "en"),
         ("pt-AO", "pt-PT", "pt"),
         ("zh-Hant-MO", "zh-Hant-HK", "zh-Hant"),
+        ("zh-MO", "zh-Hant-HK", "zh-Hant"),
     ] {
         let candidates = locale_candidates(Some(requested), "en");
         let parent_index = candidates
             .iter()
             .position(|tag| tag == parent)
-            .expect("CLDR regional parent must be present");
+            .unwrap_or_else(|| panic!("{requested} must include {parent}: {candidates:?}"));
         let generic_index = candidates
             .iter()
             .position(|tag| tag == generic)
@@ -161,6 +162,9 @@ fn regional_inheritance_does_not_introduce_unrelated_languages() {
     let candidates = locale_candidates(Some("hi-Latn-IN"), "fr");
     assert!(!candidates.iter().any(|tag| tag == "en-IN" || tag == "en-001"));
     assert_eq!(candidates.last().map(String::as_str), Some("en"));
+
+    let conflicting_script = locale_candidates(Some("en-Cyrl-GB"), "en");
+    assert!(!conflicting_script.iter().any(|tag| tag == "en-001"));
 
     let unknown = locale_candidates(Some("und-TW"), "en");
     assert!(!unknown.iter().any(|tag| tag.starts_with("zh")));

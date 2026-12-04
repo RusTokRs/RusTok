@@ -74,6 +74,10 @@ fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     result
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "The CLI writes its human-readable report to stdout"
+)]
 pub(crate) fn print(
     findings: &[Finding],
     count: usize,
@@ -347,7 +351,11 @@ pub(crate) fn patch(
     Ok(patch)
 }
 
-pub(crate) fn annotations(findings: &[Finding]) {
+#[expect(
+    clippy::print_stdout,
+    reason = "GitHub Actions reads annotation commands from stdout"
+)]
+pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
     for finding in findings {
         let level =
             if finding.confidence == Confidence::High && finding.severity == Severity::Critical {
@@ -357,8 +365,12 @@ pub(crate) fn annotations(findings: &[Finding]) {
             } else {
                 "notice"
             };
-        let message = finding
-            .message
+        let mut message = finding.message.clone();
+        if suggestions && let Some(fix) = &finding.suggested_fix {
+            message.push_str(" Suggested fix. ");
+            message.push_str(fix);
+        }
+        let message = message
             .replace('%', "%25")
             .replace('\n', " ")
             .replace('\r', "");

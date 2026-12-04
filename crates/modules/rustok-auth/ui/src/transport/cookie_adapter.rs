@@ -433,13 +433,14 @@ async fn sign_out_cookie_at(
     let endpoint = cookie_session_endpoint(api_url, "/api/auth/session/logout")?;
     let payload: StatusResponse =
         request_session(endpoint, &tenant, None, true, false, expected_session_id).await?;
-    confirmed_logout(payload)
+    require_ok_status(payload)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{
-        AuthError, cookie_session_endpoint, cookie_session_is_same_origin, sign_out_cookie_at,
+        AuthError, cookie_session_endpoint, cookie_session_is_same_origin, public_auth_endpoint,
+        sign_out_cookie_at,
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

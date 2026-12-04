@@ -49,7 +49,7 @@ fn lazy_lookup_preserves_attributes_provenance_and_prepared_candidates() {
 
     assert_eq!(
         translator.candidates(),
-        &["fr-CA".to_string(), "fr".to_string(), "en".to_string()]
+        &["fr-CA", "fr-Latn-CA", "fr-Latn", "fr", "en"]
     );
     assert_eq!(
         translator.format_attribute("card", "label", None, "fallback"),

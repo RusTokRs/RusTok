@@ -5,13 +5,14 @@ use std::time::Duration;
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, ForumMentionEvent,
+    messenger_message_source_id,
 };
 use rustok_notifications::api::{
     NotificationSourceEventRef, NotificationSourceSlug, NotificationTypeKey,
 };
 use rustok_notifications::{
     DEFAULT_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, NotificationError, NotificationEventIntake,
-    NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
+    NotificationIntakeSource, NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
     NotificationOutboxIntakeOutcome, NotificationOutboxIntakeReceiptPort,
     NotificationOutboxIntakeWorker, NotificationResult,
 };
@@ -53,6 +54,14 @@ impl NotificationOutboxEnvelopeDecoder for ServerNotificationOutboxEnvelopeDecod
         &self,
         record: &NotificationOutboxEnvelopeRecord,
     ) -> NotificationResult<NotificationSourceEventRef> {
+        self.decode_source(record)
+            .map(NotificationIntakeSource::into_current)
+    }
+
+    fn decode_source(
+        &self,
+        record: &NotificationOutboxEnvelopeRecord,
+    ) -> NotificationResult<NotificationIntakeSource> {
         let envelope = match serde_json::from_value::<ContractEventEnvelope>(record.payload.clone())
         {
             Ok(envelope) => envelope,
@@ -79,7 +88,7 @@ impl NotificationOutboxEnvelopeDecoder for ServerNotificationOutboxEnvelopeDecod
 /// Decode the canonical envelope used by both durable transports.
 fn decode_notification_event(
     envelope: &ContractEventEnvelope,
-) -> NotificationResult<NotificationSourceEventRef> {
+) -> NotificationResult<NotificationIntakeSource> {
     let tenant_id = envelope.tenant_id();
     let event_id = envelope.id();
     match envelope
@@ -107,13 +116,18 @@ fn decode_notification_event(
             conversation_id,
             message_id,
             ..
-        }) => source_event_ref(
-            tenant_id,
-            *conversation_id,
-            MESSENGER_SOURCE,
-            MESSENGER_MESSAGE_DISPATCHED,
-            u64::try_from(*message_id).map_err(|_| NotificationError::InvalidEvent)?,
-        ),
+        }) => {
+            let revision =
+                u64::try_from(*message_id).map_err(|_| NotificationError::InvalidEvent)?;
+            source_event_ref(
+                tenant_id,
+                messenger_message_source_id(*conversation_id, revision),
+                MESSENGER_SOURCE,
+                MESSENGER_MESSAGE_DISPATCHED,
+                revision,
+            )?
+            .with_previous_id(*conversation_id)
+        }
         _ => Err(NotificationError::InvalidEvent),
     }
 }
@@ -172,7 +186,7 @@ impl NotificationIntakeTransport {
         })?;
         let outcome = self
             .intake
-            .process_event(
+            .process_source_event(
                 event_id,
                 event_type,
                 schema_version,
@@ -478,7 +492,7 @@ fn source_event_ref(
     source_slug: &str,
     event_type: &str,
     source_revision: u64,
-) -> NotificationResult<NotificationSourceEventRef> {
+) -> NotificationResult<NotificationIntakeSource> {
     NotificationSourceEventRef::new(
         tenant_id,
         event_id,
@@ -486,6 +500,7 @@ fn source_event_ref(
         NotificationTypeKey::new(event_type).map_err(|_| NotificationError::InvalidEvent)?,
         source_revision,
     )
+    .map(Into::into)
     .map_err(|_| NotificationError::InvalidEvent)
 }
 
@@ -527,9 +542,13 @@ mod tests {
         assert!(*late_subscriber.borrow());
     }
 
-    use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, ForumMentionEvent};
+    use rustok_events::{
+        ContractEventEnvelope, DomainEvent, EventEnvelope, ForumMentionEvent,
+        messenger_message_source_id,
+    };
     use rustok_notifications::{
-        NotificationError, NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
+        NotificationError, NotificationIntakeSource, NotificationOutboxEnvelopeDecoder,
+        NotificationOutboxEnvelopeRecord,
     };
     use uuid::Uuid;
 
@@ -646,6 +665,99 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn delivered_messenger_messages_reuse_historical_intake_without_outbox() {
+        use rustok_core::{MigrationSource, events::MemoryTransport};
+        use rustok_notifications::{NotificationOutboxIntakeOutcome, NotificationsModule};
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        use sea_orm_migration::SchemaManager;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id TEXT PRIMARY KEY);
+             CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);",
+        )
+        .await
+        .unwrap();
+        let schema = SchemaManager::new(&db);
+        for migration in NotificationsModule.migrations() {
+            migration.up(&schema).await.unwrap();
+        }
+        assert!(!schema.has_table("sys_events").await.unwrap());
+
+        let tenant_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+        let conversation_id = Uuid::new_v4();
+        let sender_id = Uuid::new_v4();
+        let message = |message_id| {
+            ContractEventEnvelope::from_root_envelope(EventEnvelope::new(
+                tenant_id,
+                Some(sender_id),
+                DomainEvent::MessengerMessageDispatched {
+                    conversation_id,
+                    sender_id,
+                    message_id,
+                },
+            ))
+            .unwrap()
+        };
+        let first = message(41);
+        let second = message(42);
+        let historical = || {
+            super::source_event_ref(
+                tenant_id,
+                conversation_id,
+                MESSENGER_SOURCE,
+                MESSENGER_MESSAGE_DISPATCHED,
+                41,
+            )
+            .map(NotificationIntakeSource::into_current)
+        };
+        let intake = super::NotificationEventIntake::new(db.clone());
+        let initial = intake
+            .process_event(first.id(), first.event_type(), 1, historical())
+            .await
+            .unwrap();
+
+        let downstream = std::sync::Arc::new(MemoryTransport::new());
+        let _subscription = downstream.subscribe();
+        let adapter = super::with_notification_event_intake(db.clone(), downstream);
+        adapter.publish_contract(first.clone()).await.unwrap();
+        adapter.publish_contract(second.clone()).await.unwrap();
+        adapter.publish_contract(second.clone()).await.unwrap();
+        let accepted = |outcome| match outcome {
+            NotificationOutboxIntakeOutcome::Accepted(receipt) => receipt,
+            other => panic!("expected intake acceptance, got {other:?}"),
+        };
+        let initial = accepted(initial);
+        let first = accepted(
+            intake
+                .process_event(first.id(), first.event_type(), 1, historical())
+                .await
+                .unwrap(),
+        );
+        let second = accepted(
+            intake
+                .process_source_event(
+                    second.id(),
+                    second.event_type(),
+                    1,
+                    decode_notification_event(&second),
+                )
+                .await
+                .unwrap(),
+        );
+        assert!(first.replayed && second.replayed);
+        assert_eq!(first.source_inbox_id, initial.source_inbox_id);
+        assert_ne!(second.source_inbox_id, initial.source_inbox_id);
+    }
+
     #[test]
     fn decoder_claims_and_decodes_messenger_message_dispatched() {
         let tenant_id = Uuid::new_v4();
@@ -674,7 +786,10 @@ mod tests {
             .decode(&record)
             .expect("messenger envelope decodes");
         assert_eq!(decoded.tenant_id(), tenant_id);
-        assert_eq!(decoded.event_id(), conversation_id);
+        assert_eq!(
+            decoded.event_id(),
+            messenger_message_source_id(conversation_id, 42)
+        );
         assert_eq!(decoded.source().as_str(), MESSENGER_SOURCE);
         assert_eq!(decoded.event_type().as_str(), MESSENGER_MESSAGE_DISPATCHED);
         assert_eq!(decoded.source_revision(), 42);
@@ -688,10 +803,35 @@ mod tests {
             .decode(&sealed)
             .unwrap();
         assert_eq!(sealed_event, decoded);
+        let expected = NotificationIntakeSource::from(decoded)
+            .with_previous_id(conversation_id)
+            .unwrap();
         assert_eq!(
             decode_notification_event(&broker_envelope).unwrap(),
-            decoded
+            expected
         );
+        assert_eq!(
+            ServerNotificationOutboxEnvelopeDecoder
+                .decode_source(&sealed)
+                .unwrap(),
+            expected
+        );
+        let next = ContractEventEnvelope::from_root_envelope(EventEnvelope::new(
+            tenant_id,
+            Some(sender_id),
+            DomainEvent::MessengerMessageDispatched {
+                conversation_id,
+                message_id: message_id + 1,
+                sender_id,
+            },
+        ))
+        .unwrap();
+        let next_source = decode_notification_event(&next).unwrap().into_current();
+        assert_eq!(
+            next_source.event_id(),
+            messenger_message_source_id(conversation_id, 43)
+        );
+
         let mismatched_id = NotificationOutboxEnvelopeRecord {
             outbox_event_id: Uuid::new_v4(),
             ..sealed

@@ -89,7 +89,7 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 
 ## Persistence
 
-The owner exposes seven ordered PostgreSQL/SQLite migrations:
+The owner exposes eight ordered PostgreSQL/SQLite migrations:
 
 1. `m20260721_000010_create_notification_persistence`;
 2. `m20260722_000011_create_notification_source_inbox`;
@@ -97,7 +97,8 @@ The owner exposes seven ordered PostgreSQL/SQLite migrations:
 4. `m20260723_000013_add_outbox_intake_receipts`;
 5. `m20260723_000014_add_outbox_intake_rejections`;
 6. `m20260726_000015_populate_notification_group_keys`;
-7. `m20260726_000016_add_notification_group_summary_index`.
+7. `m20260726_000016_add_notification_group_summary_index`;
+8. `m20261204_000017_fix_notification_tenant_guard`.
 
 Accepted envelopes receive a durable receipt linked to the semantic source
 inbox row. Permanently invalid envelopes receive an owner-local quarantine row;
@@ -116,6 +117,10 @@ The seventh migration adds `idx_notifications_group_summary`, a partial index ov
 non-archived grouped rows ordered by exact recipient latest activity. Existing
 `idx_notifications_group` continues to serve exact group scans, bounded group-state
 selection, and stored counts.
+
+The eighth corrects the PostgreSQL tenant guard for notification and fan-out
+item writes. The guard checks only the fields of the table that invoked it.
+Earlier schema versions can use the corrected guard during rollback.
 
 Global `rustok-migrations` composition remains a maintainer verification gate.
 

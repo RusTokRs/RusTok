@@ -139,13 +139,15 @@ fn is_exact_decimal(value: &str) -> bool {
 // integer/fraction operands in u64. Limit the visible fraction to 19 digits:
 // 10^19 and every 19-digit coefficient fit in u64, including zero padding.
 pub(crate) const MAX_FLUENT_FRACTION_DIGITS: usize = 19;
+// The first magnitude outside the u64 operand range is exactly representable in f64.
+const FLUENT_INTEGER_LIMIT: f64 = (1_u128 << u64::BITS) as f64;
 const MAX_FLUENT_INTEGER_DIGITS: usize = 21;
 const MAX_FLUENT_SIGNIFICANT_DIGITS: usize = 21;
 
 pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
     let options = &number.options;
     if !number.value.is_finite()
-        || number.value.abs() >= 18_446_744_073_709_551_616.0
+        || number.value.abs() >= FLUENT_INTEGER_LIMIT
         || options.style != FluentNumberStyle::Decimal
         || options.currency.is_some()
         || options.maximum_fraction_digits.is_some()

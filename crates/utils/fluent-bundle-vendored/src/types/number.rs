@@ -238,7 +238,7 @@ macro_rules! from_num {
 }
 
 const MAX_PLURAL_FRACTION_DIGITS: usize = 19;
-const MAX_PLURAL_INTEGER_VALUE: f64 = 18_446_744_073_709_551_616.0;
+const MAX_PLURAL_INTEGER_VALUE: f64 = (1_u128 << u64::BITS) as f64;
 
 impl TryFrom<&FluentNumber> for PluralOperands {
     type Error = &'static str;

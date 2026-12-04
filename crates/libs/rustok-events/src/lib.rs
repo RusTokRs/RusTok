@@ -28,6 +28,7 @@ mod inventory_source;
 mod localized_index;
 mod marketplace_listing;
 mod marketplace_seller;
+mod messenger;
 mod product_index_refresh;
 mod rbac_artifact_permission;
 mod rbac_role_mutation;
@@ -86,6 +87,7 @@ pub use marketplace_listing::{
 pub use marketplace_seller::{
     MARKETPLACE_SELLER_EVENT_SCHEMAS, MarketplaceSellerEvent, marketplace_seller_event_schema,
 };
+pub use messenger::messenger_message_source_id;
 pub use product_index_refresh::{
     MAX_PRODUCT_INDEX_REFRESH_LOCALE_BYTES, PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
     PRODUCT_INDEX_REFRESH_EVENT_SCHEMA_VERSION, PRODUCT_INDEX_REFRESH_EVENT_SCHEMAS,

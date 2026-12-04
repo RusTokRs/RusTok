@@ -48,10 +48,10 @@ fn deprecated_compatibility_symbols_remain_callable_before_1_0() {
 
     let mut candidates = Vec::new();
     push_locale_candidate(&mut candidates, Some("en-US"));
-    assert_eq!(candidates, vec!["en-US", "en"]);
+    assert_eq!(candidates, vec!["en-US", "en-Latn-US", "en-Latn", "en"]);
 
     push_unique(&mut candidates, "fr");
-    assert_eq!(candidates, vec!["en-US", "en", "fr"]);
+    assert_eq!(candidates, vec!["en-US", "en-Latn-US", "en-Latn", "en", "fr"]);
 
     let parsed: Result<LanguageIdentifier, _> = "en-US".parse();
     assert!(parsed.is_ok());

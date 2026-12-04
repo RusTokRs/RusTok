@@ -91,11 +91,53 @@ pub struct NotificationOutboxEnvelopeRecord {
     pub payload: serde_json::Value,
 }
 
+/// Decoded source facts and an optional former ID for this exact source revision.
+/// The previous ID is used only to find existing evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NotificationIntakeSource {
+    current: NotificationSourceEventRef,
+    previous_id: Option<Uuid>,
+}
+
+impl NotificationIntakeSource {
+    pub fn with_previous_id(mut self, previous_id: Uuid) -> NotificationResult<Self> {
+        if previous_id.is_nil() || previous_id == self.current.event_id() {
+            return Err(NotificationError::InvalidEvent);
+        }
+        self.previous_id = Some(previous_id);
+        Ok(self)
+    }
+
+    pub fn into_current(self) -> NotificationSourceEventRef {
+        self.current
+    }
+
+    fn matches_id(&self, id: Uuid) -> bool {
+        id == self.current.event_id() || self.previous_id == Some(id)
+    }
+}
+
+impl From<NotificationSourceEventRef> for NotificationIntakeSource {
+    fn from(current: NotificationSourceEventRef) -> Self {
+        Self {
+            current,
+            previous_id: None,
+        }
+    }
+}
+
 pub trait NotificationOutboxEnvelopeDecoder: Send + Sync {
     fn decode(
         &self,
         envelope: &NotificationOutboxEnvelopeRecord,
     ) -> NotificationResult<NotificationSourceEventRef>;
+
+    fn decode_source(
+        &self,
+        envelope: &NotificationOutboxEnvelopeRecord,
+    ) -> NotificationResult<NotificationIntakeSource> {
+        self.decode(envelope).map(Into::into)
+    }
 
     /// Event types this decoder claims out of the shared outbox.
     ///
@@ -414,7 +456,7 @@ impl NotificationOutboxIntakeWorker {
         };
         let outcome = self
             .intake
-            .process_in_transaction(&txn, identity, || self.decoder.decode(&envelope))
+            .process_in_transaction(&txn, identity, || self.decoder.decode_source(&envelope))
             .await?;
         self.acknowledge_outbox_event_in_transaction(&txn, outbox_event_id, &row.event_type)
             .await?;
@@ -503,6 +545,23 @@ impl NotificationEventIntake {
         schema_version: i16,
         decoded: NotificationResult<NotificationSourceEventRef>,
     ) -> NotificationResult<NotificationOutboxIntakeOutcome> {
+        self.process_source_event(
+            event_id,
+            event_type,
+            schema_version,
+            decoded.map(Into::into),
+        )
+        .await
+    }
+
+    /// Accepts source facts including a prior ID for replay of persisted evidence.
+    pub async fn process_source_event(
+        &self,
+        event_id: Uuid,
+        event_type: &str,
+        schema_version: i16,
+        decoded: NotificationResult<NotificationIntakeSource>,
+    ) -> NotificationResult<NotificationOutboxIntakeOutcome> {
         let txn = self.begin_event(event_id).await?;
         let identity = IntakeEventIdentity {
             id: event_id,
@@ -560,7 +619,7 @@ impl NotificationEventIntake {
         &self,
         txn: &DatabaseTransaction,
         identity: IntakeEventIdentity<'_>,
-        decode: impl FnOnce() -> NotificationResult<NotificationSourceEventRef>,
+        decode: impl FnOnce() -> NotificationResult<NotificationIntakeSource>,
     ) -> NotificationResult<NotificationOutboxIntakeOutcome> {
         let outbox_event_id = identity.id;
         let accepted = intake_receipt::Entity::find_by_id(outbox_event_id)
@@ -574,7 +633,7 @@ impl NotificationEventIntake {
             (Some(existing), None) => {
                 let source_event =
                     decode().map_err(|_| NotificationError::SourceIdentityConflict)?;
-                if source_event.event_type().as_str() != identity.event_type {
+                if source_event.current.event_type().as_str() != identity.event_type {
                     return Err(NotificationError::SourceIdentityConflict);
                 }
                 ensure_receipt_identity(&existing, outbox_event_id, &source_event)?;
@@ -590,7 +649,7 @@ impl NotificationEventIntake {
                         // A decoder cannot silently acknowledge a different
                         // event type under the source UUID, even without an
                         // attached generic receipt port.
-                        if source_event.event_type().as_str() != identity.event_type {
+                        if source_event.current.event_type().as_str() != identity.event_type {
                             return Err(NotificationError::SourceIdentityConflict);
                         }
                         // Preserve the outer source fence if acceptance fails
@@ -626,9 +685,20 @@ impl NotificationEventIntake {
         &self,
         txn: &DatabaseTransaction,
         outbox_event_id: Uuid,
-        source_event: NotificationSourceEventRef,
+        source: NotificationIntakeSource,
     ) -> NotificationResult<NotificationOutboxIntakeResult> {
-        let source_revision = source_revision_i64(&source_event)?;
+        let source_event = &source.current;
+        let source_revision = source_revision_i64(source_event)?;
+        if let Some(previous_id) = source.previous_id
+            && let Some(inbox) = source_inbox_for(source_event, previous_id)
+                .filter(source_inbox::Column::SourceRevision.eq(source_revision))
+                .one(txn)
+                .await?
+        {
+            return self
+                .record_acceptance(txn, outbox_event_id, &source, inbox)
+                .await;
+        }
         let timestamp = now();
         source_inbox::Entity::insert(source_inbox::ActiveModel {
             id: Set(Uuid::new_v4()),
@@ -661,24 +731,32 @@ impl NotificationEventIntake {
         .exec_without_returning(txn)
         .await?;
 
-        let inbox = source_inbox::Entity::find()
-            .filter(source_inbox::Column::TenantId.eq(source_event.tenant_id()))
-            .filter(source_inbox::Column::SourceSlug.eq(source_event.source().as_str()))
-            .filter(source_inbox::Column::SourceEventId.eq(source_event.event_id()))
+        let inbox = source_inbox_for(source_event, source_event.event_id())
             .one(txn)
             .await?
             .ok_or(NotificationError::InvalidEvent)?;
-        ensure_source_inbox_identity(&inbox, &source_event)?;
+        self.record_acceptance(txn, outbox_event_id, &source, inbox)
+            .await
+    }
 
+    async fn record_acceptance(
+        &self,
+        txn: &DatabaseTransaction,
+        event_id: Uuid,
+        source: &NotificationIntakeSource,
+        inbox: source_inbox::Model,
+    ) -> NotificationResult<NotificationOutboxIntakeResult> {
+        let event = &source.current;
+        ensure_intake_inbox_identity(&inbox, source)?;
         intake_receipt::Entity::insert(intake_receipt::ActiveModel {
-            outbox_event_id: Set(outbox_event_id),
-            tenant_id: Set(source_event.tenant_id()),
-            event_type: Set(source_event.event_type().as_str().to_string()),
-            source_slug: Set(source_event.source().as_str().to_string()),
-            source_event_id: Set(source_event.event_id()),
-            source_revision: Set(source_revision),
+            outbox_event_id: Set(event_id),
+            tenant_id: Set(event.tenant_id()),
+            event_type: Set(event.event_type().as_str().to_string()),
+            source_slug: Set(event.source().as_str().to_string()),
+            source_event_id: Set(inbox.source_event_id),
+            source_revision: Set(inbox.source_revision),
             source_inbox_id: Set(inbox.id),
-            created_at: Set(timestamp),
+            created_at: Set(now()),
         })
         .on_conflict(
             OnConflict::column(intake_receipt::Column::OutboxEventId)
@@ -688,11 +766,14 @@ impl NotificationEventIntake {
         .exec_without_returning(txn)
         .await?;
 
-        let receipt = intake_receipt::Entity::find_by_id(outbox_event_id)
+        let receipt = intake_receipt::Entity::find_by_id(event_id)
             .one(txn)
             .await?
             .ok_or(NotificationError::InvalidEvent)?;
-        ensure_receipt_identity(&receipt, outbox_event_id, &source_event)?;
+        ensure_receipt_identity(&receipt, event_id, source)?;
+        if receipt.source_inbox_id != inbox.id {
+            return Err(NotificationError::SourceIdentityConflict);
+        }
         Ok(intake_result(receipt, false))
     }
 
@@ -742,13 +823,24 @@ fn source_revision_i64(event: &NotificationSourceEventRef) -> NotificationResult
     i64::try_from(event.source_revision()).map_err(|_| NotificationError::InvalidEvent)
 }
 
-fn ensure_source_inbox_identity(
+fn source_inbox_for(
+    source: &NotificationSourceEventRef,
+    id: Uuid,
+) -> sea_orm::Select<source_inbox::Entity> {
+    source_inbox::Entity::find()
+        .filter(source_inbox::Column::TenantId.eq(source.tenant_id()))
+        .filter(source_inbox::Column::SourceSlug.eq(source.source().as_str()))
+        .filter(source_inbox::Column::SourceEventId.eq(id))
+}
+
+fn ensure_intake_inbox_identity(
     inbox: &source_inbox::Model,
-    event: &NotificationSourceEventRef,
+    source: &NotificationIntakeSource,
 ) -> NotificationResult<()> {
+    let event = &source.current;
     if inbox.tenant_id != event.tenant_id()
         || inbox.source_slug != event.source().as_str()
-        || inbox.source_event_id != event.event_id()
+        || !source.matches_id(inbox.source_event_id)
         || inbox.event_type != event.event_type().as_str()
         || inbox.source_revision != source_revision_i64(event)?
     {
@@ -760,13 +852,14 @@ fn ensure_source_inbox_identity(
 fn ensure_receipt_identity(
     receipt: &intake_receipt::Model,
     outbox_event_id: Uuid,
-    event: &NotificationSourceEventRef,
+    source: &NotificationIntakeSource,
 ) -> NotificationResult<()> {
+    let event = &source.current;
     if receipt.outbox_event_id != outbox_event_id
         || receipt.tenant_id != event.tenant_id()
         || receipt.event_type != event.event_type().as_str()
         || receipt.source_slug != event.source().as_str()
-        || receipt.source_event_id != event.event_id()
+        || !source.matches_id(receipt.source_event_id)
         || receipt.source_revision != source_revision_i64(event)?
     {
         return Err(NotificationError::SourceIdentityConflict);

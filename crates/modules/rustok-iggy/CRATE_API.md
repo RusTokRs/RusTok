@@ -26,7 +26,8 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   a transaction for an independent publication. Write-once calls compare a
   digest of canonical event facts and retain the envelope from the first append.
   `initialize_checkpoint` records an idle slot and its initial position during
-  the first Iggy cutover. Both writer and publisher require that checkpoint.
+  the first Iggy cutover. The publisher requires that checkpoint. The writer
+  also requires the first publisher to have bound the admitted Iggy route.
   `open_publisher` verifies the replication session against this writer's
   database connection and pins the admitted Iggy route before forwarding.
   `forward_batch` persists one
@@ -34,7 +35,8 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   acknowledgement and before applying the PostgreSQL replication feedback.
   During idle periods, it checkpoints a PostgreSQL heartbeat transaction.
   `PostgresJournalPublisher::run` accepts a host stop signal, completes an
-  admitted transaction and saves the final checkpoint before closing the slot.
+  admitted transaction and saves the final checkpoint before closing its
+  connection and verifying release of the slot.
 - `IggyModuleConsumer` invokes the existing acknowledged module listeners and
   commits the broker offset after persisting completion evidence. Replay at the
   same or a later offset requires the same route, group, topic, partition,

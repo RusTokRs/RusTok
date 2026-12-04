@@ -61,6 +61,58 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
 }
 
 #[tokio::test]
+#[ignore = "requires a fresh PostgreSQL database with logical WAL"]
+async fn initialized_journal_refuses_writes_before_first_broker_admission() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let manager = SchemaManager::new(&db);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    const SLOT: &str = "unbound_journal";
+    db.execute_unprepared("CREATE PUBLICATION unbound_journal")
+        .await?;
+    db.execute_unprepared(
+        "SELECT pg_catalog.pg_create_logical_replication_slot('unbound_journal', 'pgoutput')",
+    )
+    .await?;
+    let journal = Arc::new(PostgresJournalTransport::new(
+        db.clone(),
+        PostgresEventJournal::new(SLOT)?,
+    )?);
+    journal.initialize_checkpoint(SLOT).await?;
+    let before = position(&db, SLOT).await?;
+    let nonce = Uuid::new_v4();
+    db.execute_unprepared("CREATE TABLE journal_owner_fixture (id uuid PRIMARY KEY)")
+        .await?;
+    let txn = db.begin().await?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO journal_owner_fixture VALUES ($1)",
+        [nonce.into()],
+    ))
+    .await?;
+    let result = TransactionalEventBus::new(journal)
+        .write_event(&txn, product_updated(nonce))
+        .await;
+    assert!(matches!(result, Err(rustok_core::Error::External(message))
+        if message.contains("admitted broker route")));
+    txn.rollback().await?;
+    let evidence = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT EXISTS (SELECT 1 FROM journal_owner_fixture)
+            AND NOT EXISTS (SELECT 1 FROM iggy_event_publications)
+            AND EXISTS (SELECT 1 FROM iggy_journal_checkpoint WHERE broker_route IS NULL)
+            AS prevented",
+        ))
+        .await?
+        .ok_or("expected journal admission evidence")?;
+    assert!(evidence.try_get::<bool>("", "prevented")?);
+    assert_eq!(position(&db, SLOT).await?, before);
+    assert_outbox_absent(&db).await?;
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires an isolated PostgreSQL with logical WAL and an isolated Iggy broker"]
 async fn committed_journal_messages_reach_iggy_without_outbox() -> TestResult<()> {
     check_journal_delivery(IggyConfig {
@@ -312,6 +364,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         wait_for_position(&db, &slot, idle_checkpoint).await?;
         assert_outbox_absent(&db).await?;
         publisher.shutdown().await?;
+        assert_slot_idle(&db, &slot).await?;
         let mut replacement_config = broker.config().clone();
         replacement_config.mode = IggyMode::External;
         replacement_config.topology.stream_name = format!("other-journal-{fixture}");
@@ -329,9 +382,11 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         assert_eq!(duplicate.envelope.id(), root.id);
         consumer.acknowledge(&duplicate).await?;
 
-        let publisher = transport.open_publisher(replication.clone(), broker.clone()).await?;
         let last = product_updated(tenant);
+        // The previously admitted route still accepts owner writes while the
+        // publisher's slot is idle. Restart must deliver the parked event.
         transport.publish(last.clone()).await?;
+        let publisher = transport.open_publisher(replication.clone(), broker.clone()).await?;
         let publisher = tokio::time::timeout(
             Duration::from_secs(5),
             publisher.forward_batch(NonZeroUsize::new(2).unwrap(), Duration::from_millis(40)),
@@ -358,6 +413,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         assert_eq!(message.envelope.id(), accepted.id);
         stop.send_replace(true);
         tokio::time::timeout(Duration::from_secs(5), task).await???;
+        assert_slot_idle(&db, &slot).await?;
         consumer.acknowledge(&message).await?;
         let admitted = checkpoint_position(&db).await?;
         assert!(admitted > before_shutdown);
@@ -383,11 +439,16 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
             "SELECT pg_catalog.pg_logical_emit_message(true, 'rustok.events', 'invalid fixture frame')",
         ).await?;
         batch.commit().await?;
+        let (_stop, stopped) = watch::channel(false);
         assert!(
-            tokio::time::timeout(Duration::from_secs(8), publisher.forward_transaction())
-                .await?
-                .is_err()
+            tokio::time::timeout(
+                Duration::from_secs(8),
+                publisher.run(NonZeroUsize::new(1).unwrap(), Duration::from_millis(40), stopped),
+            )
+            .await?
+            .is_err(),
         );
+        assert_slot_idle(&db, &slot).await?;
         let first = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
             .await??
             .ok_or("expected first event in partial transaction")?;
@@ -425,6 +486,19 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
     result?;
     cleanup?;
     shutdown?;
+    Ok(())
+}
+
+async fn assert_slot_idle(db: &DatabaseConnection, slot: &str) -> TestResult<()> {
+    let active = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT active FROM pg_catalog.pg_replication_slots WHERE slot_name::text = $1",
+            [slot.into()],
+        ))
+        .await?
+        .ok_or("expected replication slot")?;
+    assert!(!active.try_get::<bool>("", "active")?);
     Ok(())
 }
 

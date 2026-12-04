@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::State,
-    http::{Extensions, HeaderMap, Request},
+    http::{Extensions, HeaderMap, Request, request::Parts},
     middleware::Next,
     response::Response,
 };
@@ -330,7 +330,7 @@ fn channel_cache(ctx: &ServerRuntimeContext) -> Arc<ChannelResolutionCache> {
 
 pub async fn resolve(
     State(ctx): State<ServerRuntimeContext>,
-    mut req: Request<Body>,
+    req: Request<Body>,
     next: Next,
 ) -> Result<Response, axum::http::StatusCode> {
     tracing::debug!(
@@ -345,13 +345,14 @@ pub async fn resolve(
         return Ok(next.run(req).await);
     };
 
-    let facts = resolve_request_facts(&ctx, tenant.id, &req).await?;
+    let (mut parts, body) = req.into_parts();
+    let facts = resolve_request_facts(&ctx, tenant.id, &parts).await?;
     let context = resolve_channel_context_for_facts(&ctx, facts.clone()).await?;
     let selected_channel_id = context.as_ref().map(|context| context.id);
     if let Some(context) = context {
-        req.extensions_mut()
-            .insert(ChannelContextExtension(context));
+        parts.extensions.insert(ChannelContextExtension(context));
     }
+    let req = Request::from_parts(parts, body);
 
     tracing::debug!(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
@@ -371,27 +372,25 @@ pub async fn resolve(
 async fn resolve_request_facts(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-    req: &Request<Body>,
+    parts: &Parts,
 ) -> Result<RequestFacts, axum::http::StatusCode> {
     let mut facts = build_request_facts(
         tenant_id,
-        req.headers(),
-        req.uri().query(),
-        peer_ip_from_extensions(req.extensions()),
+        &parts.headers,
+        parts.uri.query(),
+        peer_ip_from_extensions(&parts.extensions),
         ctx.settings(),
-        req.extensions(),
+        &parts.extensions,
     )?;
 
     // Custom routers or tests that attach AuthContextExtension without
     // HttpUserAdmission still carry oauth_apps.client_id; map it to the internal
     // oauth_apps.id primary key so OAuthAppEquals rules match binding records.
     if facts.oauth_app_id.is_none()
-        && req
-            .extensions()
+        && parts.extensions
             .get::<crate::extractors::auth::HttpUserAdmission>()
             .is_none()
-        && let Some(client_id) = req
-            .extensions()
+        && let Some(client_id) = parts.extensions
             .get::<AuthContextExtension>()
             .and_then(|auth| auth.0.client_id)
     {

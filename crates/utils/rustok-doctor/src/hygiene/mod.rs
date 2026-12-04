@@ -1,3 +1,5 @@
+use crate::catalog::{Rule, rule::*};
+
 mod ast;
 mod sql;
 
@@ -85,28 +87,27 @@ impl Scan<'_> {
     fn add(
         &mut self,
         line: usize,
-        pattern_id: &'static str,
+        pattern_id: Rule,
         rule_name: &'static str,
         severity: Severity,
         message: impl Into<String>,
         fix: impl Into<String>,
     ) {
         self.findings.push(Finding {
-            pattern_id,
+            pattern_id: pattern_id.id(),
             rule_name,
             severity,
-            confidence: if pattern_id == "P-ZERO-INCLUDE"
-                || pattern_id == "P-SHADOW-MACRO-HIJACK"
-                || pattern_id == "P-SPLIT-INHERENT-IMPL-HACK"
-                || pattern_id == "P-TRY-FROM-LEN-PANIC"
-                || pattern_id == "P-MIGRATION-PANIC"
-                || pattern_id == "P-DISTRIBUTED-LEASE-OWNER"
-                || pattern_id == "P-NIL-IDENTITY-FALLBACK"
-                || pattern_id == "P-NIL-UUID-COMPARE"
-                || pattern_id == "P-SQLITE-UNLOCKED-RACE"
-                || pattern_id == "P-SILENT-EVENT-DISCARD"
-                || pattern_id == "P-THISERROR-SOURCE-FIELD-COLLISION"
-                || pattern_id == "P-DEV-DEP-PROD-LEAK"
+            confidence: if pattern_id == ZERO_INCLUDE
+                || pattern_id == SHADOW_MACRO_HIJACK
+                || pattern_id == TRY_FROM_LEN_PANIC
+                || pattern_id == MIGRATION_PANIC
+                || pattern_id == DISTRIBUTED_LEASE_OWNER
+                || pattern_id == NIL_IDENTITY_FALLBACK
+                || pattern_id == NIL_UUID_COMPARE
+                || pattern_id == SQLITE_UNLOCKED_RACE
+                || pattern_id == SILENT_EVENT_DISCARD
+                || pattern_id == THISERROR_SOURCE_FIELD_COLLISION
+                || pattern_id == DEV_DEP_PROD_LEAK
             {
                 Confidence::High
             } else {
@@ -635,55 +636,6 @@ pub fn scan_crate_source(
                 || re!(r"\bmod\s+tests?\b").is_match(code_part);
         if !scan.test_file
             && !scan.build_file
-            && !scan.migration
-            && test_scopes.is_empty()
-            && !pending_test
-            && !test_attribute
-        {
-            if re!(r"^#\s*\[\s*allow\s*\(\s*dead_code\s*\)\s*\]").is_match(code_part) {
-                let next_code = scan
-                    .lines
-                    .iter()
-                    .skip(index + 1)
-                    .take(3)
-                    .map(|l| l.syntax.trim())
-                    .find(|s| !s.is_empty())
-                    .unwrap_or("");
-                if re!(r"\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+").is_match(next_code) {
-                    scan.add(
-                        line_number,
-                        "P-STALE-ALLOW-LINT",
-                        "Suppressed Dead Code Without Expectation",
-                        Severity::Medium,
-                        "Function suppressed using bare '#[allow(dead_code)]'. Dead functions mask incomplete features or abandoned stubs.",
-                        "Either add tests/callers, delete unused code, or migrate to '#[expect(dead_code, reason = \"...\")]' if temporarily required.",
-                    );
-                }
-            } else if re!(r"^#\s*\[\s*allow\s*\([^)]*\bdeprecated\b").is_match(code_part) {
-                scan.add(
-                    line_number,
-                    "P-STALE-ALLOW-LINT",
-                    "Suppressed Deprecated Lint Without Expectation",
-                    Severity::Medium,
-                    "Code suppressed using bare '#[allow(deprecated)]'. Bare deprecation suppression hides unfinished cutovers and transitional legacy bridges.",
-                    "Migrate off the deprecated API, or use '#[expect(deprecated, reason = \"...\")]' strictly on the transitional call site.",
-                );
-            } else if re!(r"^#\s*\[\s*allow\s*\(\s*(?:unused_imports|unused_mut)\s*\)\s*\]")
-                .is_match(code_part)
-                || re!(r"\(\s*#\s*\[\s*allow\s*\(\s*dead_code\s*\)\s*\]").is_match(code_part)
-            {
-                scan.add(
-                    line_number,
-                    "P-STALE-ALLOW-LINT",
-                    "Suppressed Unused Lint Without Expectation",
-                    Severity::Medium,
-                    "Code suppressed using bare #[allow(...)]. Replace with genuine implementation or precise #[cfg(...)] feature gating.",
-                    "Remove the suppression attribute and guard the item with proper feature flags or domain logic.",
-                );
-            }
-        }
-        if !scan.test_file
-            && !scan.build_file
             && test_scopes.is_empty()
             && !pending_test
             && !test_attribute
@@ -691,7 +643,7 @@ pub fn scan_crate_source(
                 .iter()
                 .any(|position| *position >= line_start && *position < offset)
         {
-            scan.add(line_number, "P-TRIGGER-ROW-CHANGE", "Column-Filtered Update Trigger", Severity::High,
+            scan.add(line_number, TRIGGER_ROW_CHANGE, "Column-Filtered Update Trigger", Severity::High,
                 "Column-filtered AFTER UPDATE trigger may miss changes made by a BEFORE trigger. Check the active migration chain and database semantics.",
                 "If another trigger derives a watched column, observe row changes with the owner-approved trigger predicate.");
         }
@@ -706,7 +658,7 @@ pub fn scan_crate_source(
         {
             scan.add(
                 line_number,
-                "P-MIGRATION-PANIC",
+                MIGRATION_PANIC,
                 "Panicking Migration Failure Path",
                 Severity::High,
                 "Calling unreachable!(...) or panic!(...) inside database migration. Migrations must return typed DbErr::Custom on unsupported dialects.",
@@ -729,7 +681,7 @@ pub fn scan_crate_source(
             if let Some(marker) = marker {
                 scan.add(
                     line_number,
-                    "P-UNFINISHED-CODE",
+                    UNFINISHED_CODE,
                     "Lingering Incomplete Marker",
                     Severity::Medium,
                     format!(
@@ -748,7 +700,7 @@ pub fn scan_crate_source(
             {
                 scan.add(
                     line_number,
-                    "P-SLOP-COMMENT",
+                    SLOP_COMMENT,
                     "Captain-Obvious Redundant Comment",
                     Severity::Medium,
                     "Comment mechanically restates the adjacent code without explaining domain invariants or rationale.",
@@ -844,7 +796,7 @@ pub fn scan_crate_source(
                 if !has_source_false {
                     scan.add(
                         line_number,
-                        "P-THISERROR-SOURCE-FIELD-COLLISION",
+                        THISERROR_SOURCE_FIELD_COLLISION,
                         "Colliding thiserror Source Field",
                         Severity::High,
                         "Field named 'source' with a String type inside a #[derive(thiserror::Error)] type. thiserror treats 'source' as the error cause (std::error::Error::source), causing E0599 compilation error.",
@@ -875,7 +827,7 @@ pub fn scan_crate_source(
                         r":\s*(?:Option\s*<\s*)?&(?:String|Vec\s*<|PathBuf)\b|&\[\s*&String\s*\]"
                     );
                     if ptr_arg.is_match(after_paren) {
-                        scan.add(line_number, "P-PTR-ARG", "Overly Restrictive Pointer Argument", Severity::High,
+                        scan.add(line_number, PTR_ARG, "Overly Restrictive Pointer Argument", Severity::High,
                             "Function takes an immutable reference to an owned container ('&String', '&Vec', or '&PathBuf') instead of a borrowed slice ('&str', '&[T]', or '&Path').",
                             "Change parameter to a borrowed slice ('&str', '&[T]', or '&Path') to accept both borrowed and owned callers without unnecessary allocations.");
                     }
@@ -888,7 +840,7 @@ pub fn scan_crate_source(
                 let ptr_arg =
                     re!(r":\s*(?:Option\s*<\s*)?&(?:String|Vec\s*<|PathBuf)\b|&\[\s*&String\s*\]");
                 if ptr_arg.is_match(code_part) {
-                    scan.add(line_number, "P-PTR-ARG", "Overly Restrictive Pointer Argument", Severity::High,
+                    scan.add(line_number, PTR_ARG, "Overly Restrictive Pointer Argument", Severity::High,
                         "Function takes an immutable reference to an owned container ('&String', '&Vec', or '&PathBuf') instead of a borrowed slice ('&str', '&[T]', or '&Path').",
                         "Change parameter to a borrowed slice ('&str', '&[T]', or '&Path') to accept both borrowed and owned callers without unnecessary allocations.");
                 }
@@ -921,7 +873,7 @@ pub fn scan_crate_source(
                     .iter()
                     .any(|previous| previous.syntax.contains("instrument"))
             {
-                scan.add(line_number, "P-STRUCTURED-TRACE", "Contextual Trace Spans", Severity::Medium,
+                scan.add(line_number, STRUCTURED_TRACE, "Contextual Trace Spans", Severity::Medium,
                     format!("Candidate mutation '{function}' has no nearby instrumentation marker."),
                     "Verify that the owner entry point has the required operation and tenant context.");
             }
@@ -933,7 +885,7 @@ pub fn scan_crate_source(
             if re!(r"\bstd::thread::sleep\s*\(").is_match(code_part) {
                 scan.add(
                     line_number,
-                    "P-SYNC-SLEEP-AWAIT",
+                    SYNC_SLEEP_AWAIT,
                     "Sync Sleep in Async Code",
                     Severity::Critical,
                     "Blocking sleep appears in an async function. Verify which thread executes it.",
@@ -946,7 +898,7 @@ pub fn scan_crate_source(
             if blocking_fs.is_match(code_part) {
                 scan.add(
                     line_number,
-                    "P-BLOCKING-IO-IN-ASYNC",
+                    BLOCKING_IO_IN_ASYNC,
                     "Blocking I/O in Async Code",
                     Severity::High,
                     "Synchronous std::fs I/O appears in an async function. This blocks the Tokio executor worker thread.",
@@ -956,7 +908,7 @@ pub fn scan_crate_source(
             if re!(r"\bstd::process::Command::new\s*\(").is_match(code_part) {
                 scan.add(
                     line_number,
-                    "P-BLOCKING-IO-IN-ASYNC",
+                    BLOCKING_IO_IN_ASYNC,
                     "Blocking Process Execution in Async Code",
                     Severity::High,
                     "Synchronous std::process::Command appears in an async function. This blocks the Tokio executor worker thread.",
@@ -986,7 +938,7 @@ pub fn scan_crate_source(
                     .map(|(name, guard)| (name.clone(), *guard))
                     .collect();
                 for (name, (acquired, _)) in active {
-                    scan.add(line_number, "P-SYNC-LOCK-AWAIT", "Sync Lock Held Across Await", Severity::Critical,
+                    scan.add(line_number, SYNC_LOCK_AWAIT, "Sync Lock Held Across Await", Severity::Critical,
                         format!("Possible synchronous guard '{name}' from line {acquired} across .await."),
                         format!("Verify the guard type and end '{name}' scope before awaiting when possible."));
                     guards.remove(&name);
@@ -1035,13 +987,13 @@ pub fn scan_crate_source(
             thiserror_depth = None;
         }
     }
-    if !scan.test_file && !scan.build_file && !scan.vendored {
-        for finding in ast::scan(content) {
+    if !scan.vendored {
+        for finding in ast::scan(content, scan.test_file, !scan.test_file && !scan.build_file) {
             if finding.line == 0 || finding.line > scan.lines.len() {
                 continue;
             }
             scan.findings.push(Finding {
-                pattern_id: finding.pattern_id,
+                pattern_id: finding.pattern_id.id(),
                 rule_name: finding.rule_name,
                 severity: finding.severity,
                 confidence: Confidence::Heuristic,
@@ -1125,7 +1077,7 @@ fn check_rules(
                 .file_stem()
                 .and_then(|value| value.to_str())
                 .unwrap_or(included);
-            scan.add(number, "P-ZERO-INCLUDE", "Zero Include Slop", Severity::High,
+            scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
                 format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", &found[0]),
                 format!("Declare mod {module}; and expose only the required items."));
 
@@ -1133,7 +1085,7 @@ fn check_rules(
                 prev.syntax.contains("_shim") || prev.syntax.contains("macro_rules! format")
             });
             if has_shadow_shim {
-                scan.add(number, "P-SHADOW-MACRO-HIJACK", "Shadow Macro & Module Include Hijack", Severity::High,
+                scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,
                     format!("Shadow module or macro hijacking before include!('{}'). Local shims or macros used to alter ambient scope.", included),
                     "Refactor underlying code with explicit typed parameters, traits, or error boundaries.");
             }
@@ -1157,7 +1109,7 @@ fn check_rules(
                 .captures(&window).filter(|capture| capture.get(0).is_some_and(|found| found.start() < syntax.len())) {
                 if !continuation_of_discarded {
                 let operation = &capture[1];
-                scan.add(number, "P-TXN-ROLLBACK-SWALLOW", "Transaction Error Converted to Option", Severity::Critical,
+                scan.add(number, TXN_ROLLBACK_SWALLOW, "Transaction Error Converted to Option", Severity::Critical,
                     format!("{operation} error is converted to Option. Check whether the failure is observable and affects recovery."),
                     "Handle the finalization error while preserving the primary error and recovery contract.");
                 }
@@ -1170,7 +1122,7 @@ fn check_rules(
                 .collect::<Vec<_>>()
                 .join("\n");
             if json_decode_defaults(&window, syntax.len()) {
-                scan.add(number, "P-JSON-DECODE-DEFAULT", "JSON Decode Failure Defaulted", Severity::High,
+                scan.add(number, JSON_DECODE_DEFAULT, "JSON Decode Failure Defaulted", Severity::High,
                     "JSON decode failure becomes a default value. Verify compatibility policy and whether invalid stored data must be surfaced.",
                     "Propagate a typed decode error, or explicitly handle and observe a documented compatibility fallback.");
             }
@@ -1182,7 +1134,7 @@ fn check_rules(
                 .collect::<Vec<_>>()
                 .join("\n");
             if filter_discards_errors(&window, syntax.len()) {
-                scan.add(number, "P-FILTER-DROPPED-ERROR", "Fallible Items Silently Dropped", Severity::High,
+                scan.add(number, FILTER_DROPPED_ERROR, "Fallible Items Silently Dropped", Severity::High,
                     "filter_map converts item errors to None. Check whether partial results or lost diagnostics are allowed by the owner.",
                     "Propagate item errors or explicitly record and handle rejected items under the owner contract.");
             }
@@ -1194,7 +1146,7 @@ fn check_rules(
                 .collect::<Vec<_>>()
                 .join("\n");
             if orphan_task_spawn(&window, syntax.len()) {
-                scan.add(number, "P-ORPHAN-SPAWN", "Unsupervised Task Spawn", Severity::High,
+                scan.add(number, ORPHAN_SPAWN, "Unsupervised Task Spawn", Severity::High,
                     "Unsupervised background task spawned without retaining its JoinHandle. Panics are silently swallowed and the task will not participate in lifecycle shutdown.",
                     "Bind to a JoinHandle, store in a JoinSet or task supervisor, or pass a CancellationToken to manage task lifecycle.");
             }
@@ -1203,7 +1155,7 @@ fn check_rules(
             let set_len = re!(r"\b([A-Za-z_]\w*)\s*\.\s*set_len\s*\(");
             if let Some(captures) = set_len.captures(text) {
                 let var = &captures[1];
-                scan.add(number, "P-UNSAFE-VEC-SETLEN", "Unchecked Vector Length Mutation", Severity::Critical,
+                scan.add(number, UNSAFE_VEC_SETLEN, "Unchecked Vector Length Mutation", Severity::Critical,
                     format!("Direct invocation of 'set_len' on '{var}' exposes uninitialized memory if capacity or bounds diverge."),
                     "Use resize, extend, or validate length <= capacity() with explicit memory initialization before setting length.");
             }
@@ -1235,36 +1187,36 @@ fn check_rules(
                 } else {
                     "Handle the rollback failure while preserving the primary operation error."
                 };
-                scan.add(number, "P-TXN-ROLLBACK-SWALLOW", "Ignored Transaction Finalization Result", Severity::Critical,
+                scan.add(number, TXN_ROLLBACK_SWALLOW, "Ignored Transaction Finalization Result", Severity::Critical,
                     format!("Ignored {operation} result on a transaction-like value."), fix);
             } else if re!(r"let\s+_\s*=\s*(?:\w+_)?(?:nonce|signal|state)\.get\(\);").is_match(&statement) {
                 let boundaries_before = reactive.partition_point(|boundary| *boundary <= statement_offset);
                 if boundaries_before % 2 == 0 {
-                    scan.add(number, "P-LEPTOS-DEAD-SIGNAL", "Dead Reactive Signal Read", Severity::High,
+                    scan.add(number, LEPTOS_DEAD_SIGNAL, "Dead Reactive Signal Read", Severity::High,
                         "Discarded signal read outside a recognized reactive scope. Verify the actual reactive consumer.",
                         "If tracking is required, read the signal in the owning reactive consumer.");
                 }
             } else if re!(r"\blet\s+_\s*=\s*(?:(?:tokio|std\s*::\s*thread)\s*::\s*(?:task\s*::\s*)?)?spawn\s*\(").is_match(&statement) {
                 // Handled directly by P-ORPHAN-SPAWN above
             } else if re!(r"\b(?:\w+\s*\(|await\b)").is_match(&statement) {
-                scan.add(number, "P-ANTI-SWALLOW", "Zero Error Swallowing", Severity::High,
+                scan.add(number, ANTI_SWALLOW, "Zero Error Swallowing", Severity::High,
                     "Discarded call result via 'let _ ='. Verify whether it can fail.",
                     "Propagate a required failure or record an explicitly best-effort failure.");
             }
             }
         }
         if re!(r"\b(?:std::hint::)?black_box\s*\(").is_match(text) {
-            scan.add(number, "P-ANTI-SWALLOW", "Dummy Compiler Suppression", Severity::High,
+            scan.add(number, ANTI_SWALLOW, "Dummy Compiler Suppression", Severity::High,
                 "Abuse of 'black_box' in production service code. Do not fake variable usage to silence linter.",
                 "Remove black_box and handle or return the underlying value.");
         }
     }
 
     if !test_context && !scan.build_file {
-        if !scan.cli_file && re!(r"\b(?:println|eprintln|dbg)\s*!\s*\(").is_match(text) {
+        if !scan.cli_file && re!(r"\b(?:println|eprintln|dbg)\s*!\s*[({\[]").is_match(text) {
             scan.add(
                 number,
-                "P-LOG-RAW-PRINT",
+                LOG_RAW_PRINT,
                 "Structured Logging Over Raw Print",
                 Severity::High,
                 "Direct println!, eprintln!, or dbg! in production runtime code. Use tracing::{info, warn, error, debug}!.",
@@ -1289,7 +1241,7 @@ fn check_rules(
             if let Some(err_type) = bare_result_error_type(text) {
                 scan.add(
                     number,
-                    "P-TYPED-DOMAIN-ERROR",
+                    TYPED_DOMAIN_ERROR,
                     "Typed Domain Error",
                     Severity::High,
                     format!(
@@ -1300,7 +1252,7 @@ fn check_rules(
             } else if re!(r"\banyhow\s*::").is_match(text) {
                 scan.add(
                     number,
-                    "P-TYPED-DOMAIN-ERROR",
+                    TYPED_DOMAIN_ERROR,
                     "Typed Domain Error",
                     Severity::High,
                     "Direct use of anyhow in library or domain module. Library crates and domain modules must use strongly typed errors via thiserror.",
@@ -1324,7 +1276,7 @@ fn check_rules(
                 if window.contains(&unwrap_pattern) || window.contains(&expect_prefix) {
                     scan.add(
                         number,
-                        "P-CHECK-THEN-UNWRAP",
+                        CHECK_THEN_UNWRAP,
                         "Check-Then-Unwrap Anti-Pattern",
                         Severity::High,
                         format!(
@@ -1349,7 +1301,7 @@ fn check_rules(
                 r"\b(?:reqwest\s*::\s*)?Client\s*::\s*new\s*\(\s*\)|\b(?:reqwest\s*::\s*)?ClientBuilder\s*::\s*new\s*\(\s*\)|\b(?:tokio\s*::\s*net\s*::\s*|std\s*::\s*net\s*::\s*)?UdpSocket\s*::\s*bind\s*\("
             );
             if client_alloc.is_match(text) {
-                scan.add(number, "P-CLIENT-PER-REQUEST", "Per-Request Client / Socket Allocation", Severity::High,
+                scan.add(number, CLIENT_PER_REQUEST, "Per-Request Client / Socket Allocation", Severity::High,
                     "Instantiating an HTTP client or socket per async call or in a loop risks socket exhaustion and destroys connection pooling.",
                     "Instantiate once in a long-lived struct, shared state, or static LazyLock and reuse it across requests.");
             }
@@ -1360,7 +1312,7 @@ fn check_rules(
                 r"\b(?:rustls\s*::\s*(?:\w+\s*::\s*)*danger\b|(?:HandshakeSignatureValid|ServerCertVerified)\s*::\s*assertion\s*\(\s*\)|danger_accept_invalid_certs\s*\(\s*true\s*\)|danger_accept_invalid_hostnames\s*\(\s*true\s*\))"
             );
             if let Some(matched) = tls_bypass.find(text) {
-                scan.add(number, "P-TLS-DANGER-BYPASS", "Disabled TLS Certificate Verification", Severity::Critical,
+                scan.add(number, TLS_DANGER_BYPASS, "Disabled TLS Certificate Verification", Severity::Critical,
                     format!("Disabled TLS certificate or signature verification ('{}'). This bypasses MITM protection.", matched.as_str()),
                     "Verify certificates using trusted root authorities rather than asserting validity.");
             }
@@ -1372,7 +1324,7 @@ fn check_rules(
                 .map(|l| l.syntax.as_str())
                 .collect();
             if let Some(var) = unbounded_network_allocation(&window) {
-                scan.add(number, "P-UNBOUNDED-ALLOC-OOM", "Unbounded Network Buffer Allocation", Severity::Critical,
+                scan.add(number, UNBOUNDED_ALLOC_OOM, "Unbounded Network Buffer Allocation", Severity::Critical,
                     format!("Vector allocated with length from '{var}' without an upper bound check. Risks Out-Of-Memory panic on malformed headers."),
                     "Validate length <= MAX_PAYLOAD_BYTES (or ensure_frame_size) before allocating the buffer.");
             }
@@ -1391,7 +1343,7 @@ fn check_rules(
                     && (text.contains("static") || text.contains("const")))
             {
                 if !scan.has_invariant(index, text) {
-                    scan.add(number, "P-ZERO-PANIC-PROD", "Zero Production Panics", Severity::High,
+                    scan.add(number, ZERO_PANIC_PROD, "Zero Production Panics", Severity::High,
                         "Calling .expect() or .unwrap() in production path. Return typed DomainError / PortError.",
                         "Use '?' operator with .map_err(DomainError::from) or return Result.");
                 }
@@ -1399,7 +1351,7 @@ fn check_rules(
             if re!(r"\.unwrap_err\s*\(").is_match(text) {
                 scan.add(
                     number,
-                    "P-ZERO-PANIC-PROD",
+                    ZERO_PANIC_PROD,
                     "Zero Production Panics",
                     Severity::High,
                     "Calling .unwrap_err() in production path. Match on Result explicitly.",
@@ -1409,7 +1361,7 @@ fn check_rules(
             if re!(r"\bpanic!\s*\(").is_match(text) {
                 scan.add(
                     number,
-                    "P-ZERO-PANIC-PROD",
+                    ZERO_PANIC_PROD,
                     "Zero Production Panics",
                     Severity::High,
                     "Calling panic!(...) in production path. Return typed DomainError / PortError.",
@@ -1420,7 +1372,7 @@ fn check_rules(
                 if !scan.has_invariant(index, text) {
                     scan.add(
                         number,
-                        "P-ZERO-PANIC-PROD",
+                        ZERO_PANIC_PROD,
                         "Zero Production Panics",
                         Severity::High,
                         "Calling unreachable!(...) in production path. Document invariant or handle branch defensively.",
@@ -1433,7 +1385,7 @@ fn check_rules(
         if re!(r"\b(?:u64|usize|i64|u32)\s*::\s*try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)\b").is_match(text) {
             scan.add(
                 number,
-                "P-TRY-FROM-LEN-PANIC",
+                TRY_FROM_LEN_PANIC,
                 "Infallible Length Cast Panic Risk",
                 Severity::High,
                 "Using fallible try_from().expect() on .len(). Casting 'len as u64' is infallible on 32- and 64-bit systems.",
@@ -1447,7 +1399,7 @@ fn check_rules(
         {
             scan.add(
                 number,
-                "P-LOSSY-JSON-NUMBER",
+                LOSSY_JSON_NUMBER,
                 "Lossy Floating-Point Conversion of Integer",
                 Severity::High,
                 "Casting 64-bit integer JSON value to f64. Integers above 2^53 lose precision and round when converted to f64.",
@@ -1458,7 +1410,7 @@ fn check_rules(
         if re!(r#"\b(?:claim_lease|claim_execution|acquire_lease)\s*\([^)]*format!\s*\(\s*"worker-[^"]*"\s*,[^)]*\)"#).is_match(text) {
             scan.add(
                 number,
-                "P-DISTRIBUTED-LEASE-OWNER",
+                DISTRIBUTED_LEASE_OWNER,
                 "Non-Unique Distributed Lease Owner",
                 Severity::High,
                 "Lease owner uses a process-local counter. Across concurrent replicas this causes split-brain and competing writers under the same owner token.",
@@ -1471,7 +1423,7 @@ fn check_rules(
         {
             scan.add(
                 number,
-                "P-MAP-ERR-STRING-CONVERSION-MISMATCH",
+                MAP_ERR_STRING_CONVERSION_MISMATCH,
                 "Bare Function Pointer MapErr to String-Taking Error Constructor",
                 Severity::High,
                 "Passing a String-taking error variant or constructor directly as a function pointer to .map_err(). Non-String errors implementing Display will fail to compile under active features.",
@@ -1499,7 +1451,7 @@ fn check_rules(
             {
                 scan.add(
                     number,
-                    "P-ATOMIC-BACKPRESSURE",
+                    ATOMIC_BACKPRESSURE,
                     "Non-Atomic Queue Capacity Reservation",
                     Severity::High,
                     "Load-then-increment sequence on queue capacity. Concurrent tasks can exceed capacity bounds.",
@@ -1520,7 +1472,7 @@ fn check_rules(
             if window.contains(".lock_exclusive()") && !scan.has_invariant(index, text) {
                 scan.add(
                     number,
-                    "P-SQLITE-UNLOCKED-RACE",
+                    SQLITE_UNLOCKED_RACE,
                     "SQLite Row Lock Bypass",
                     Severity::High,
                     "Bypassing lock_exclusive() for SQLite without documenting immediate transaction isolation.",
@@ -1535,7 +1487,7 @@ fn check_rules(
         {
             scan.add(
                 number,
-                "P-SILENT-EVENT-DISCARD",
+                SILENT_EVENT_DISCARD,
                 "Silent Domain Event Discard",
                 Severity::High,
                 "Silent discarding of event publication via 'let _ =' or '.ok()'. Failed event dispatch causes state desynchronization.",
@@ -1559,7 +1511,7 @@ fn check_rules(
         {
             scan.add(
                 number,
-                "P-BYTE-SLICE-PANIC",
+                BYTE_SLICE_PANIC,
                 "Unchecked Slice Range Indexing",
                 Severity::High,
                 "Direct range indexing on byte buffer without length check. Truncated inputs will panic.",
@@ -1571,7 +1523,7 @@ fn check_rules(
     if !test_context && (re!(r"\b(?:[A-Z0-9_]+_)?SHORT_ID_LEN(?:GTH)?\s*(?::\s*usize)?\s*=\s*12\b|\.\s*simple\s*\(\s*\)\s*\.\s*to_string\s*\(\s*\)\s*\[\s*0?\s*\.\.\s*12\s*\]").is_match(text)
         || re!(r#"(?i)\b(?:route_)?short_(?:id|identity)"?\s+VARCHAR\s*\(\s*12\s*\)"#).is_match(&code))
     {
-        scan.add(number, "P-ID-ENTROPY", "Bounded Identifier Entropy", Severity::Medium,
+        scan.add(number, ID_ENTROPY, "Bounded Identifier Entropy", Severity::Medium,
             "Possible 12-hex identifier. Verify generator entropy and the uniqueness scope.",
             "Use an owner-defined collision policy and preserve existing route compatibility.");
     }
@@ -1604,7 +1556,7 @@ fn check_rules(
         }) {
             scan.add(
                 number,
-                "P-FAIL-CLOSED",
+                FAIL_CLOSED,
                 "Fail-Closed Security Floor",
                 Severity::Critical,
                 "PermissionScope::None may grant access. Verify the caller's decision contract.",
@@ -1627,7 +1579,7 @@ fn check_rules(
             || matched_with_literals(generic, &code, &syntax)
                 .is_some_and(|captures| hint.is_match(&captures[1]))
         {
-            scan.add(number, "P-SQLSTATE-DISCRIM", "SQLSTATE Error Mapping", Severity::High,
+            scan.add(number, SQLSTATE_DISCRIM, "SQLSTATE Error Mapping", Severity::High,
                 "Brittle string matching on error message. Discriminate using SQLSTATE (23505, P0001).",
                 "Match on db_err.sql_state() == Some(\"23505\") or \"P0001\".");
         }
@@ -1636,7 +1588,7 @@ fn check_rules(
         && !re!(r"^\s*(?:for\s+[^;{]+?\s+in\b|while\b)").is_match(text)
         && re!(r"\.(?:one|all|one_by_id|query_one|query_all)\s*\(\s*&?(?:(?:\w+\.)?\w*(?:txn|tx|transaction|db|conn|pool)\w*)\s*\)\.await").is_match(text)
     {
-        scan.add(number, "P-BATCH-QUERY", "Transactional Batching", Severity::High,
+        scan.add(number, BATCH_QUERY, "Transactional Batching", Severity::High,
             "Suspected N+1 query: database query inside loop body. Batch with Column::Id.is_in(ids).all().",
             "Collect IDs and perform one Entity::find().filter(Column::Id.is_in(ids)).all(txn) before loop.");
     }
@@ -1644,36 +1596,9 @@ fn check_rules(
         && !re!(r"^\s*(?:for\s+[^;{]+?\s+in\b|while\b)").is_match(text)
         && re!(r"\b(?:self\.)?(?:fetch|load|get|find|select)_\w+\s*\([^)]*&?(?:(?:\w+\.)?\w*(?:txn|tx|transaction|db|conn|pool)\w*)[^)]*\)\.await").is_match(text)
     {
-        scan.add(number, "P-LOOP-HELPER-AWAIT", "N+1 Query in Loop Helper", Severity::High,
+        scan.add(number, LOOP_HELPER_AWAIT, "N+1 Query in Loop Helper", Severity::High,
             "Suspected hidden N+1 query: calling database helper function inside loop body. Batch before the loop.",
             "Batch retrieve entities before the loop into a HashMap keyed by entity ID.");
-    }
-    if !test_context
-        && !scan.migration
-        && re!(r"^#!\s*\[\s*allow\s*\([^)]*\b(?:dead_code|unused|unused_variables)\b")
-            .is_match(text)
-    {
-        scan.add(
-            number,
-            "P-DEAD-TWIN",
-            "File-Level Slop Suppression",
-            Severity::Medium,
-            "Module-wide dead-code or unused lint suppression may hide unused implementations.",
-            "Verify reachability and remove dormant implementations.",
-        );
-    }
-    if !scan.vendored
-        && !scan.build_file
-        && re!(r"^#!\s*\[\s*allow\s*\([^)]*\bdeprecated\b").is_match(text)
-    {
-        scan.add(
-            number,
-            "P-STALE-ALLOW-LINT",
-            "File-Level Deprecated Lint Suppression",
-            Severity::Medium,
-            "Crate- or module-wide '#![allow(deprecated)]' masks transitional legacy bridges and unrelated future deprecations.",
-            "Complete the cutover off deprecated APIs, or scope suppression to the specific item with '#[expect(deprecated, reason = \"...\")]'.",
-        );
     }
     if has_unprepared_sql
         && !test_context
@@ -1692,7 +1617,7 @@ fn check_rules(
             .collect::<Vec<_>>()
             .join("\n");
         if sql::check(&code_window, &syntax_window, depth, sql_bindings) {
-            scan.add(number, "P-RAW-SQL-INTERP", "Unprepared SQL Interpolation", Severity::Critical,
+            scan.add(number, RAW_SQL_INTERP, "Unprepared SQL Interpolation", Severity::Critical,
                 "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
                 "Statement::from_sql_and_values(db.get_database_backend(), sql, values)");
         }
@@ -1705,14 +1630,14 @@ fn check_rules(
             r"^\s*let\s+(?:mut\s+)?tenant_id(?:\s*:\s*[^=;]+)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*[A-Za-z_]\w*(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:Uuid::nil|Uuid::default|Default::default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:Uuid::nil|Uuid::default|Default::default)\s*\(\s*\)\s*\))"
         );
         if tenant.is_match(text) || binding.is_match(text) {
-            scan.add(number, "P-TENANT-FALLBACK-LEAK", "Tenant Fallback Leakage", Severity::Critical,
+            scan.add(number, TENANT_FALLBACK_LEAK, "Tenant Fallback Leakage", Severity::Critical,
                 "Possible default tenant selector. Verify that missing tenant authority fails closed.",
                 "tenant_id.ok_or(DomainError::TenantNotFound)?");
         }
         if re!(r"\bif\s+[A-Za-z_]\w*\.tenant_id\s*!=\s*tenant_id\b").is_match(text)
             && !scan.has_invariant(index, text)
         {
-            scan.add(number, "P-TENANT-FALLBACK-LEAK", "Post-Hoc In-Memory Tenant Isolation", Severity::Critical,
+            scan.add(number, TENANT_FALLBACK_LEAK, "Post-Hoc In-Memory Tenant Isolation", Severity::Critical,
                 "Entity tenant checked in memory after query. Queries must filter by tenant_id at the database level to ensure fail-closed isolation.",
                 "Add .filter(Column::TenantId.eq(tenant_id)) directly to the database query.");
         }
@@ -1732,7 +1657,7 @@ fn check_rules(
         {
             scan.add(
                 number,
-                "P-NIL-IDENTITY-FALLBACK",
+                NIL_IDENTITY_FALLBACK,
                 "Critical Identity Fallback Leakage",
                 Severity::Critical,
                 "Defaulting critical identity to Nil/Default UUID. Missing entity authority must fail closed.",
@@ -1747,7 +1672,7 @@ fn check_rules(
         {
             scan.add(
                 number,
-                "P-NIL-UUID-COMPARE",
+                NIL_UUID_COMPARE,
                 "Nil UUID Direct Equality Comparison",
                 Severity::High,
                 "Comparing UUID directly with Uuid::nil() via == or !=. Use .is_nil() or !.is_nil().",
@@ -1763,7 +1688,7 @@ fn check_rules(
                 if !has_cancelled_in_arm {
                     scan.add(
                         number,
-                        "P-GRPC-DEADLINE-STATUS",
+                        GRPC_DEADLINE_STATUS,
                         "gRPC Deadline Status Missing Cancelled",
                         Severity::High,
                         "Match arm classifies Code::DeadlineExceeded without Code::Cancelled. Tonic converts expired caller deadlines to Cancelled.",
@@ -1785,7 +1710,7 @@ fn check_rules(
                 if raw_owner_field.is_match(&window) {
                     scan.add(
                         number,
-                        "P-BOUNDED-OWNER-FACTS",
+                        BOUNDED_OWNER_FACTS,
                         "Raw Owner Value Logged Alongside Bounded Facts",
                         Severity::High,
                         "Boundary tracing log emits raw owner field alongside bounded sibling facts (*_present, *_length, *_non_nil, *_kind).",
@@ -1805,7 +1730,7 @@ fn check_rules(
         {
             scan.add(
                 number,
-                "P-RELEASE-SECURITY-MODE-DRIFT",
+                RELEASE_SECURITY_MODE_DRIFT,
                 "Build-Mode Gate Outside Canonical Security Owner",
                 Severity::Critical,
                 "Security or runtime gate branches on cfg!(debug_assertions) outside common/settings.rs.",
@@ -1836,7 +1761,7 @@ fn check_rules(
                     if is_used {
                         scan.add(
                             number,
-                            "P-DEV-DEP-PROD-LEAK",
+                            DEV_DEP_PROD_LEAK,
                             "Production Code Uses Dev-Only Dependency",
                             Severity::High,
                             format!(
@@ -1855,7 +1780,7 @@ fn check_rules(
             .iter()
             .any(|offset| *offset >= line_start && *offset < line_end)
         {
-            scan.add(number, "P-OUTBOX-DETACHED", "Transactional Outbox Decoupling", Severity::High,
+            scan.add(number, OUTBOX_DETACHED, "Transactional Outbox Decoupling", Severity::High,
                 "Direct publication in a function with transaction evidence. Verify which mutation the event represents.",
                 "Write events for the mutation through the owner outbox in the same transaction.");
         }
@@ -1864,7 +1789,7 @@ fn check_rules(
         && re!(r"\b(?:let\s+(?:mut\s+)?\w+\s*=|if\s+let\s+Some\(\w+\)\s*=)\s*input\.\w+\.(?:clone\(\)|to_string\(\))").is_match(text)
         && scan.lines.iter().skip(index + 1).take(5).any(|next| next.syntax.contains("validate_") || next.syntax.contains("check_"))
     {
-        scan.add(number, "P-HOTPATH-ALLOC", "Premature Input Allocation", Severity::Medium,
+        scan.add(number, HOTPATH_ALLOC, "Premature Input Allocation", Severity::Medium,
             "Cloning input field immediately before a validation check. Validate borrowed reference first.",
             "Validate with &input.field or .as_deref() first, clone only after validation passes.");
     }

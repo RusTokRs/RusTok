@@ -4,7 +4,7 @@ use axum::response::Response;
 use axum::{
     Json,
     body::{Body, to_bytes},
-    extract::{ConnectInfo, FromRequest, Path, Query, Request, State},
+    extract::{ConnectInfo, FromRequest, FromRequestParts, Path, Query, Request, State},
     http::{
         StatusCode,
         header::{CACHE_CONTROL, CONTENT_TYPE, USER_AGENT},
@@ -733,7 +733,6 @@ async fn decode_invite_request(request: Request) -> Result<AcceptInviteParams> {
     (status = 415, description = "Missing, ambiguous or unsupported JSON media type")))]
 pub(crate) async fn accept_invite(
     State(ctx): State<ServerAuthRuntime>,
-    request_context: RequestContext,
     request: Request,
 ) -> Result<Response> {
     tracing::debug!("auth::accept_invite entry");
@@ -748,7 +747,13 @@ pub(crate) async fn accept_invite(
                 "Tenant context is required",
             )
         })?;
-    let params = decode_invite_request(request).await?;
+    let (mut parts, body) = request.into_parts();
+    let request_context = RequestContext::from_request_parts(&mut parts, &ctx)
+        .await
+        .map_err(|(status, message)| {
+            invite_request_error(status, "invalid_request_context", message)
+        })?;
+    let params = decode_invite_request(Request::from_parts(parts, body)).await?;
     let config = ctx
         .auth_config()
         .cloned()

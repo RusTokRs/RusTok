@@ -37,7 +37,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
                         w.write_str(value)?;
                     }
                 }
-                ast::PatternElement::Placeable { ref expression } => {
+                ast::PatternElement::Placeable { expression } => {
                     if !scope.consume_placeable() {
                         return Ok(());
                     }

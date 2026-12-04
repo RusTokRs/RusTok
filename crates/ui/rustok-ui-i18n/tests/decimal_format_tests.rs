@@ -265,6 +265,8 @@ fn ftl_numeric_literals_must_preserve_their_decimal_value() {
 
     for source in [
         "value = { 9007199254740993 }\n",
+        "value = { 18446744073709551616 }\n",
+        "value = { -18446744073709551616 }\n",
         "value = { 1000000000000000100 }\n",
         "value = { -1000000000000000100 }\n",
         "value = { NUMBER(1.0000000000000001) }\n",
@@ -501,11 +503,11 @@ fn vendored_fluent_plural_resolution_reports_invalid_operands_without_panicking(
     use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
     use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue};
 
-    const SOURCE: &str = "items = { $count ->\\n    [one] one\\n   *[other] other\\n}\\n";
+    const SOURCE: &str = "items = { $count ->\n    [one] one\n   *[other] other\n}\n";
     let resource = FluentResource::try_new(SOURCE.to_string()).expect("valid resource");
     let mut bundle: FluentBundle<FluentResource> =
         FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_resource(&resource).expect("resource registration");
+    bundle.add_resource(resource).expect("resource registration");
     let message = bundle.get_message("items").expect("message");
     let pattern = message.value().expect("message value");
 

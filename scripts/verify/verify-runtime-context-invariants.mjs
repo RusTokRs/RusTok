@@ -61,6 +61,7 @@ function assertChannelRequestFacts() {
   const relativePath = "apps/server/src/middleware/channel.rs";
   const source = readRepo(relativePath);
   const factsBody = functionBody(source, "build_request_facts");
+  const resolvedFactsBody = functionBody(source, "resolve_request_facts");
   const keyBody = functionBody(source, "channel_cache_key_from_facts");
 
   assertContains(
@@ -70,13 +71,23 @@ function assertChannelRequestFacts() {
   );
   assertContains(
     factsBody,
-    "get::<AuthContextExtension>()",
-    `${relativePath}: RequestFacts.oauth_app_id must be read from AuthContextExtension`,
+    "get::<crate::extractors::auth::HttpUserAdmission>()",
+    `${relativePath}: RequestFacts.oauth_app_id must use the admitted HTTP OAuth app`,
   );
   assertContains(
     factsBody,
-    /and_then\(\|auth\|\s*auth\.0\.client_id\)/,
-    `${relativePath}: RequestFacts.oauth_app_id must use auth client_id`,
+    /and_then\(\|user\|\s*user\.oauth_app_id\(\)\)/,
+    `${relativePath}: Channel resolution must use the internal OAuth app ID after admission`,
+  );
+  assertContains(
+    resolvedFactsBody,
+    "get::<AuthContextExtension>()",
+    `${relativePath}: Custom routers must resolve OAuth app identity from trusted auth context`,
+  );
+  assertContains(
+    resolvedFactsBody,
+    /find_active_security_by_client_id_scoped\(\s*ctx\.db\(\),\s*tenant_id,\s*client_id,?\s*\)/,
+    `${relativePath}: Custom routers must resolve a public client ID within the current tenant`,
   );
   assertContains(
     factsBody,

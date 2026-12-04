@@ -1,5 +1,6 @@
 use chrono::{Duration as ChronoDuration, Utc};
 use rustok_core::{ModuleRuntimeExtensions, RusToKModule};
+use rustok_events::messenger_message_source_id;
 use rustok_messenger::entities::{conversation, member, message};
 use rustok_messenger::module::MessengerModule;
 use rustok_messenger::notification_source::{
@@ -108,31 +109,48 @@ async fn test_describe_event_unencrypted_message() {
     .await
     .expect("message must insert");
 
+    for id in [conv_id, messenger_message_source_id(conv_id, 1001)] {
+        let event = NotificationSourceEventRef::new(
+            tenant_id,
+            id,
+            messenger_source_slug(),
+            message_dispatched_type(),
+            1001,
+        )
+        .unwrap();
+        let descriptor = provider
+            .describe_event(DescribeNotificationRequest { event })
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(descriptor.notification_type, message_dispatched_type());
+        assert_eq!(descriptor.target.id, conv_id);
+        assert_eq!(descriptor.target.owner.as_str(), "messenger");
+        assert_eq!(descriptor.target.kind.as_str(), "messenger.conversation");
+        assert_eq!(descriptor.actor_id, Some(sender_id));
+
+        let preview = descriptor.template_data.get("message_preview").unwrap();
+        assert_eq!(preview, "We deployed the latest patch to staging.");
+        let title = descriptor.template_data.get("conversation_title").unwrap();
+        assert_eq!(title, "Dev Team");
+    }
+    let wrong_conversation = Uuid::new_v4();
     let event = NotificationSourceEventRef::new(
         tenant_id,
-        conv_id,
+        messenger_message_source_id(wrong_conversation, 1001),
         messenger_source_slug(),
         message_dispatched_type(),
         1001,
     )
-    .expect("source event ref is valid");
-
-    let descriptor = provider
-        .describe_event(DescribeNotificationRequest { event })
-        .await
-        .expect("describe_event succeeds")
-        .expect("descriptor is Some");
-
-    assert_eq!(descriptor.notification_type, message_dispatched_type());
-    assert_eq!(descriptor.target.id, conv_id);
-    assert_eq!(descriptor.target.owner.as_str(), "messenger");
-    assert_eq!(descriptor.target.kind.as_str(), "messenger.conversation");
-    assert_eq!(descriptor.actor_id, Some(sender_id));
-
-    let preview = descriptor.template_data.get("message_preview").unwrap();
-    assert_eq!(preview, "We deployed the latest patch to staging.");
-    let title = descriptor.template_data.get("conversation_title").unwrap();
-    assert_eq!(title, "Dev Team");
+    .unwrap();
+    assert!(
+        provider
+            .describe_event(DescribeNotificationRequest { event })
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -357,7 +375,7 @@ async fn test_resolve_audience_excludes_sender_and_muted_members() {
 
     let event = NotificationSourceEventRef::new(
         tenant_id,
-        conv_id,
+        messenger_message_source_id(conv_id, 1001),
         messenger_source_slug(),
         message_dispatched_type(),
         1001,

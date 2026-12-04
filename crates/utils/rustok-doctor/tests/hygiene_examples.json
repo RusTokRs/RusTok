@@ -82,7 +82,18 @@
   {
     "path": "src/migrations/m20260101_init.rs",
     "source": "\r\n        #[allow(dead_code)]\r\n        enum Users { Id, Name }\r\n        ",
-    "findings": []
+    "findings": [
+      {
+        "pattern_id": "P-STALE-ALLOW-LINT",
+        "rule_name": "Dead-Code, Unused, or Deprecated Lint Suppression",
+        "severity": "P2-MEDIUM",
+        "confidence": "heuristic",
+        "line": 2,
+        "content": "#[allow(dead_code)]",
+        "message": "#[allow(dead_code)] has no nonempty lint reason.",
+        "suggested_fix": "Address the underlying lint. For a required exception, name the specific lint on the smallest affected item and explain the reason. Use #[expect(...)] when the lint is expected to fire."
+      }
+    ]
   },
   {
     "path": "src\\service.rs",
@@ -90,13 +101,23 @@
     "findings": [
       {
         "pattern_id": "P-DEAD-TWIN",
-        "rule_name": "File-Level Slop Suppression",
+        "rule_name": "Broad Dead-Code or Unused Lint Suppression",
         "severity": "P2-MEDIUM",
         "confidence": "heuristic",
         "line": 1,
         "content": "#![allow(unused_imports, dead_code)]",
-        "message": "Module-wide dead-code or unused lint suppression may hide unused implementations.",
-        "suggested_fix": "Verify reachability and remove dormant implementations."
+        "message": "#[allow(unused_imports, dead_code)] suppresses diagnostics across this file, module, impl, or trait.",
+        "suggested_fix": "Address the underlying lint. For a required exception, name the specific lint on the smallest affected item and explain the reason. Use #[expect(...)] when the lint is expected to fire."
+      },
+      {
+        "pattern_id": "P-STALE-ALLOW-LINT",
+        "rule_name": "Dead-Code, Unused, or Deprecated Lint Suppression",
+        "severity": "P2-MEDIUM",
+        "confidence": "heuristic",
+        "line": 2,
+        "content": "#[allow(dead_code)]",
+        "message": "#[allow(dead_code)] has no nonempty lint reason.",
+        "suggested_fix": "Address the underlying lint. For a required exception, name the specific lint on the smallest affected item and explain the reason. Use #[expect(...)] when the lint is expected to fire."
       }
     ]
   },

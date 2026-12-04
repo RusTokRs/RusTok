@@ -220,8 +220,13 @@ intake pre-filter is supplied by the decoder through
 a module event type and a producer extends its notification vocabulary without
 touching the Notifications owner.
 
+When a producer changes its source identity, both delivery paths accept
+`NotificationIntakeSource` with the previous ID for the exact source revision.
+The intake reuses an existing inbox or receipt only after matching tenant,
+source, type, and revision. New sources are stored under the current identity.
+
 ## Platform Capability Bindings
-- **Core Module Registration**: Exposes `NotificationsModule` implementing `RusToKModule` (slug `"notifications"`, kind `ModuleKind::Core`, dependencies `["outbox"]`) and `MigrationSource`.
+- **Module Registration**: Exposes `NotificationsModule` implementing `RusToKModule` (slug `"notifications"`, kind `ModuleKind::Optional`, no required module dependencies) and `MigrationSource`.
 - **Notification Services**:
   - `NotificationsService`: Runtime-assembled facade for source discovery and registration.
   - `NotificationInboxListService`, `NotificationInboxOpenService`, `NotificationInboxUnreadCountService`.

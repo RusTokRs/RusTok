@@ -1500,7 +1500,7 @@ async fn lock_issuance_oauth_app(
     app_id: Uuid,
     tenant_id: Uuid,
 ) -> Result<oauth_apps::Model, OAuthTokenProtocolError> {
-    let active = crate::services::auth_invite::lock_active_auth_tenant(tx, tenant_id)
+    let active = rustok_auth::lock_active_auth_tenant(tx, tenant_id)
         .await
         .map_err(|_| OAuthTokenProtocolError::server_error("Failed to lock OAuth tenant"))?;
     if !active {

@@ -62,6 +62,95 @@ fn write_cargo_capture(path: &Path, messages: &[Value], success: Option<bool>) {
 }
 
 #[test]
+fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let output = doctor(&root, &["coverage", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["patterns"]["P-LINT-SUPPRESSION"], "source");
+    assert_eq!(report["patterns"]["P-RUST-LOSSY-NUMERIC-CAST"], "compiler");
+    assert_eq!(report["patterns"]["P-RUST-POISON-RECOVERY"], "owner_review");
+    let total: u64 = ["source_rules", "compiler_rules", "owner_review"]
+        .iter()
+        .map(|&field| report[field].as_u64().unwrap())
+        .sum();
+    assert_eq!(
+        total as usize,
+        report["patterns"].as_object().unwrap().len()
+    );
+
+    let checkout = TempDir::new().unwrap();
+    let docs = checkout.path().join("docs/standards");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("logic-hygiene-patterns.md"), "# Empty catalog").unwrap();
+    let output = doctor(checkout.path(), &["coverage", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Missing from docs/standards/logic-hygiene-patterns.md"));
+    assert!(stderr.contains("P-LINT-SUPPRESSION"));
+}
+
+#[test]
+fn workspace_scan_includes_operational_tools() {
+    let dir = TempDir::new().unwrap();
+    let tools = dir.path().join("ops");
+    fs::create_dir(&tools).unwrap();
+    fs::write(
+        tools.join("operation.rs"),
+        "#![allow(clippy::print_stdout)]",
+    )
+    .unwrap();
+    let output = doctor(dir.path(), &["hygiene", "--all", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-LINT-SUPPRESSION");
+    assert_eq!(report["findings"][0]["file"], "ops/operation.rs");
+}
+
+#[test]
+fn numeric_cast_diagnostics_preserve_distinct_causes_and_deduplicate_replays() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("record.rs");
+    let line = "fn cast(value: i32) -> u8 { value as u8 }";
+    fs::write(root.join(file), line).unwrap();
+    let codes = [
+        "clippy::cast_possible_truncation",
+        "clippy::cast_possible_wrap",
+        "clippy::cast_precision_loss",
+        "clippy::cast_sign_loss",
+    ];
+    let messages: Vec<_> = codes
+        .iter()
+        .chain(codes.first())
+        .map(|code| compiler_message(code, file, 1, 28, line))
+        .collect();
+    write_cargo_capture(&root.join("cargo.jsonl"), &messages, Some(true));
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "record.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+            "--strict",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), codes.len());
+    for (finding, code) in findings.iter().zip(codes) {
+        assert_eq!(finding["pattern_id"], "P-RUST-LOSSY-NUMERIC-CAST");
+        assert_eq!(finding["confidence"], "heuristic");
+        assert_eq!(finding["evidence"]["code"], code);
+    }
+}
+
+#[test]
 fn cargo_diagnostics_join_selected_sources_and_existing_reports() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -481,6 +570,166 @@ fn changed_and_diff_select_complete_working_tree_files() {
 }
 
 #[test]
+fn only_new_filters_shifted_findings_and_reports_added_occurrences() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(root.join("tracked.rs"), "include!(\"existing.rs\");\n").unwrap();
+    git(root, &["add", "--", "tracked.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(
+        root.join("tracked.rs"),
+        "\n// Moved down\ninclude!(\"existing.rs\");\n",
+    )
+    .unwrap();
+    fs::write(root.join("new.rs"), "include!(\"untracked.rs\");\n").unwrap();
+
+    let diff = doctor(
+        root,
+        &[
+            "hygiene",
+            "--diff",
+            "HEAD",
+            "--only-new",
+            "--strict",
+            "--json",
+        ],
+    );
+    assert!(diff.status.success(), "{diff:?}");
+    let report: Value = serde_json::from_slice(&diff.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["baseline"]["existing_findings"], 1);
+    assert_eq!(report["total_findings"], 0);
+
+    fs::write(
+        root.join("tracked.rs"),
+        "\ninclude!(\"existing.rs\");\ninclude!(\"existing.rs\");\n",
+    )
+    .unwrap();
+    let changed = doctor(
+        root,
+        &[
+            "hygiene",
+            "--changed",
+            "--only-new",
+            "--strict",
+            "--json",
+            "--patch",
+            "doctor.patch",
+        ],
+    );
+    assert_eq!(changed.status.code(), Some(1), "{changed:?}");
+    let report: Value = serde_json::from_slice(&changed.stdout).unwrap();
+    assert_eq!(report["baseline"]["existing_findings"], 1);
+    assert_eq!(report["total_findings"], 2);
+    assert_eq!(report["findings"][0]["file"], "new.rs");
+    assert_eq!(report["findings"][1]["file"], "tracked.rs");
+    let patch = fs::read_to_string(root.join("doctor.patch")).unwrap();
+    assert_eq!(patch.matches("REMEDIATION (P-ZERO-INCLUDE").count(), 2);
+    git(root, &["apply", "--check", "doctor.patch"]);
+}
+
+#[test]
+fn only_new_follows_renames_and_uses_the_base_manifest() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("Cargo.toml"), "[dependencies]\nhelper = \"1\"\n").unwrap();
+    let source = "include!(\"existing.rs\");\nuse helper::Fixture;\n";
+    fs::write(root.join("src/old file.rs"), source).unwrap();
+    git(root, &["add", "--", "Cargo.toml", "src"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    git(root, &["mv", "src/old file.rs", "src/new file.rs"]);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline"]["existing_findings"], 1);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+    assert_eq!(report["findings"][0]["file"], "src/new file.rs");
+
+    git(root, &["mv", "src/new file.rs", "src/old file.rs"]);
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline"]["existing_findings"], 1);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+    assert_eq!(report["findings"][0]["file"], "src/old file.rs");
+}
+
+#[test]
+fn only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for (args, expected) in [
+        (
+            vec!["hygiene", "--only-new"],
+            "requires hygiene with --diff REF or --changed",
+        ),
+        (
+            vec!["hotspots", "--changed", "--only-new"],
+            "requires hygiene with --diff REF or --changed",
+        ),
+        (
+            vec![
+                "hygiene",
+                "--changed",
+                "--only-new",
+                "--cargo-diagnostics",
+                "capture.jsonl",
+            ],
+            "has no baseline capture",
+        ),
+        (
+            vec!["hygiene", "--diff", "bad-ref", "--only-new"],
+            "rev-parse",
+        ),
+    ] {
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn parallel_scan_keeps_findings_in_file_order() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -667,10 +916,18 @@ fn annotations_escape_file_properties() {
     .unwrap();
     let output = doctor(
         dir.path(),
-        &["--path", "source,part.rs", "--github-annotations"],
+        &[
+            "--path",
+            "source,part.rs",
+            "--github-annotations",
+            "--suggest-fixes",
+        ],
     );
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("file=source%2Cpart.rs,"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.lines().any(|line| {
+        line.contains("file=source%2Cpart.rs,") && line.contains("Suggested fix.")
+    }));
 }
 
 #[test]

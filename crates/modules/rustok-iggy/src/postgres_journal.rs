@@ -27,6 +27,8 @@ use crate::IggyTransport;
 const EVENT_PREFIX: &str = "rustok.events";
 const HEARTBEAT_PREFIX: &str = "rustok.events.heartbeat";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
+const SLOT_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
+const SLOT_RELEASE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 /// Writes an envelope into the same transaction as its owner mutation.
 #[derive(Debug, Clone)]
@@ -97,6 +99,7 @@ impl PostgresEventJournal {
                           AND slot.database = pg_catalog.current_database()
                           AND slot.slot_type = 'logical' AND slot.plugin = 'pgoutput'
                           AND NOT slot.temporary AND slot.wal_status IN ('reserved', 'extended')
+                          AND checkpoint.broker_route IS NOT NULL
                           AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn
                                                          AND checkpoint.admitted_lsn
                       )
@@ -135,7 +138,7 @@ impl PostgresEventJournal {
             .await?
             .ok_or_else(|| {
                 Error::External(format!(
-                    "PostgreSQL event journal could not reserve event {id}; verify synchronous commit and the checkpoint for WAL slot {}",
+                    "PostgreSQL event journal could not reserve event {id}; verify synchronous commit and the admitted broker route and checkpoint for WAL slot {}",
                     self.slot
                 ))
             })?;
@@ -577,11 +580,19 @@ impl PostgresJournalPublisher {
         checkpoint_after: Duration,
         mut stop: watch::Receiver<bool>,
     ) -> Result<()> {
-        while self
-            .forward_batch_until(max_transactions, checkpoint_after, Some(&mut stop))
-            .await?
-        {}
-        self.shutdown().await
+        let delivery = async {
+            while self
+                .forward_batch_until(max_transactions, checkpoint_after, Some(&mut stop))
+                .await?
+            {}
+            Ok(())
+        }
+        .await;
+        let closed = self.shutdown().await;
+        if let (Err(_), Err(error)) = (&delivery, &closed) {
+            tracing::error!(%error, "Could not close the failed PostgreSQL event journal reader");
+        }
+        delivery.and(closed)
     }
 
     async fn forward_batch_until(
@@ -786,7 +797,41 @@ impl PostgresJournalPublisher {
     }
 
     pub async fn shutdown(mut self) -> Result<()> {
-        self.client.shutdown().await.map_err(replication_error)
+        let closed = self.client.shutdown().await.map_err(replication_error);
+        // The socket can close before the PostgreSQL backend releases the slot.
+        // Drop the client even when its worker reported an error, then observe
+        // release of this publisher's PID. A successor might already hold it.
+        drop(self.client);
+        let released = tokio::time::timeout(SLOT_RELEASE_TIMEOUT, async {
+            loop {
+                let active = self
+                    .db
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT 1 FROM pg_catalog.pg_replication_slots
+                     WHERE slot_name::text = $1 AND active_pid = $2
+                       AND database = pg_catalog.current_database()",
+                        [self.slot.as_str().into(), self.slot_pid.into()],
+                    ))
+                    .await?;
+                if active.is_none() {
+                    return Ok::<(), Error>(());
+                }
+                tokio::time::sleep(SLOT_RELEASE_POLL_INTERVAL).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            Error::External(format!(
+                "PostgreSQL event journal reader did not release WAL slot {}",
+                self.slot
+            ))
+        })
+        .and_then(|result| result);
+        if let (Err(_), Err(error)) = (&closed, &released) {
+            tracing::error!(%error, "Failed to verify PostgreSQL event journal slot release");
+        }
+        closed.and(released)
     }
 }
 

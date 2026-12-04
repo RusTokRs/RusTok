@@ -4,6 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::HostRuntimeContext;
+use rustok_events::messenger_message_source_id;
 use rustok_notifications::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationAudienceCandidate,
     NotificationAudienceCursor, NotificationAudiencePage, NotificationOpenAuthorization,
@@ -64,12 +65,8 @@ impl MessengerNotificationSourceProvider {
 
         let message_id = i64::try_from(event.source_revision())
             .map_err(|_| NotificationProviderError::InvalidEvent)?;
-        let conversation_id = event.event_id();
-
-        let message = message::Entity::find()
+        let message = message::Entity::find_by_id(message_id)
             .filter(message::Column::TenantId.eq(event.tenant_id()))
-            .filter(message::Column::ConversationId.eq(conversation_id))
-            .filter(message::Column::Id.eq(message_id))
             .filter(message::Column::DeletedAt.is_null())
             .one(&self.db)
             .await
@@ -78,6 +75,10 @@ impl MessengerNotificationSourceProvider {
         let Some(msg) = message else {
             return Ok(None);
         };
+        let conversation_id = msg.conversation_id;
+        if !matches_message_source(event, conversation_id) {
+            return Ok(None);
+        }
 
         let conv = conversation::Entity::find_by_id(conversation_id)
             .filter(conversation::Column::TenantId.eq(event.tenant_id()))
@@ -100,7 +101,7 @@ impl MessengerNotificationSourceProvider {
         if descriptor.notification_type != message_dispatched_type()
             || descriptor.target.owner != messenger_source_slug()
             || descriptor.target.kind != messenger_conversation_target_kind()
-            || descriptor.target.id != event.event_id()
+            || !matches_message_source(event, descriptor.target.id)
         {
             return Err(NotificationProviderError::Rejected);
         }
@@ -333,6 +334,12 @@ impl NotificationSourceProvider for MessengerNotificationSourceProvider {
 
 fn retryable_database_error(_error: sea_orm::DbErr) -> NotificationProviderError {
     NotificationProviderError::Internal { retryable: true }
+}
+
+fn matches_message_source(event: &NotificationSourceEventRef, conversation_id: Uuid) -> bool {
+    // Historical inboxes persist the conversation ID for this message revision.
+    event.event_id() == conversation_id
+        || event.event_id() == messenger_message_source_id(conversation_id, event.source_revision())
 }
 
 pub fn messenger_source_slug() -> NotificationSourceSlug {

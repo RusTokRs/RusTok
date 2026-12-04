@@ -126,7 +126,7 @@ for (const marker of [
 }
 
 requireText(ownerLib, "ensure_notification_source_registry", `${ownerLibPath}: module does not initialize the neutral source registry`);
-requireText(ownerModule, "&[\"outbox\"]", `${ownerModulePath}: notifications owner must declare the outbox dependency`);
+reject(ownerModule, /"outbox"/, `${ownerModulePath}: notifications owner cannot require Outbox`);
 requireText(ownerService, "unwrap_or_else(|| Arc::new(NotificationSourceRegistry::default()))", `${ownerServicePath}: missing-source degraded mode must remain an empty registry`);
 requireText(manifest, 'slug = "notifications"', `${manifestPath}: notifications module slug is missing`);
 requireText(manifest, 'leptos_crate = "rustok-notifications-admin"', `${manifestPath}: admin package is not owner-declared`);

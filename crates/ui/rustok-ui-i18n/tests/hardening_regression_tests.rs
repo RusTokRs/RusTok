@@ -22,12 +22,24 @@ fn strip_bidi_isolates(value: &str) -> String {
 fn fallback_chain_preserves_script_region_and_variant_levels() {
     assert_eq!(
         locale_candidates(Some("zh-Hant-TW"), "en"),
-        vec!["zh-Hant-TW", "zh-Hant", "zh", "en"]
+        vec!["zh-Hant-TW", "zh-TW", "zh-Hant", "zh", "en"]
     );
 
     assert_eq!(
         locale_candidates(Some("de-DE-1901"), "en-GB"),
-        vec!["de-DE-1901", "de-DE", "de", "en-GB", "en-001", "en"]
+        vec![
+            "de-DE-1901",
+            "de-Latn-DE-1901",
+            "de-DE",
+            "de-Latn-DE",
+            "de-Latn",
+            "de",
+            "en-GB",
+            "en-Latn-GB",
+            "en-001",
+            "en-Latn",
+            "en",
+        ]
     );
 }
 
@@ -86,7 +98,7 @@ fn region_only_requests_gain_likely_script_fallback() {
     );
     assert_eq!(
         locale_candidates(Some("ru-RU"), "en"),
-        vec!["ru-RU", "ru", "en"]
+        vec!["ru-RU", "ru-Cyrl-RU", "ru-Cyrl", "ru", "en"]
     );
 }
 

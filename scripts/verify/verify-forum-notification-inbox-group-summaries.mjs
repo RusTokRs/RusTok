@@ -272,7 +272,7 @@ for (const marker of [
 
 for (const marker of [
   "NotificationInboxGroupSummaryService",
-  "seven ordered PostgreSQL/SQLite migrations",
+  "ordered PostgreSQL/SQLite migrations",
   "m20260726_000016_add_notification_group_summary_index",
   "tests/inbox_group_summary_sqlite.rs",
   "bounded exact-group state commands",

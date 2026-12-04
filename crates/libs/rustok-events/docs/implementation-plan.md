@@ -212,12 +212,15 @@ Contract tests cover public event-contract use cases.
    reads of Outbox state with owner data. Replace unconditional module
    dependencies on Outbox with the requirements of the selected profile. The
    publisher and consumer support a host stop signal, checkpointing admitted
-   work and closing their cursors. Register them in Events startup and readiness
+   work and closing their cursors. Host startup now checks Iggy consumer
+   admission independently of Outbox relay startup. Register the journal
+   publisher and standalone consumer in Events startup and readiness
    for the standalone profile before exposing that profile in the settings UI.
    The journal verifies the replication connection against the writer database
    and the slot position during startup. A durable checkpoint covers slot
    continuity across publisher stops and is written before WAL feedback. The
-   first publisher binds its admitted broker to the checkpoint. Transactional
+   first publisher binds its admitted broker to the checkpoint before writers
+   can accept new events. Transactional
    heartbeats advance WAL during idle periods. The Outbox preflight verifies
    that the old relay and consumer obligations can stop. After the preflight,
    [initialize the PostgreSQL checkpoint](../../../modules/rustok-iggy/docs/README.md#initialize-the-first-checkpoint)
@@ -260,9 +263,15 @@ Contract tests cover public event-contract use cases.
    intake that needs no Outbox source rows. The Iggy delivery decorator shares
    receipt identity with the current Outbox worker. Select the decorator with
    the standalone runtime after draining Outbox obligations.
-   Messenger currently keys intake by conversation while treating the message
-   ID as a revision. Preserve old receipts and give each message its own
-   source identity before switching Notifications to standalone Iggy.
+   Messenger intake uses a stable source identity per message. Both intake
+   paths reuse historical inboxes and receipts on an exact conversation and
+   message revision match. Old terminal rejections remain available for
+   quarantine review.
+   The Notifications PostgreSQL maintenance migration repairs the tenant guard
+   shared by notification and fan-out item writes. SQLite exercises both intake
+   paths with historical and new source IDs. PostgreSQL verifies the same
+   source transition without an Outbox table and checks the tenant guard on
+   notification and fan-out writes.
    Product Index refresh records the exact causal event and actor in Product,
    and its relay can publish through the selected writer. The standalone
    Product daemon still uses Outbox and can drain pre-migration rows.

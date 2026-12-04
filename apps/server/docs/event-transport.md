@@ -91,6 +91,13 @@ profiles the server writes the event to Outbox with the owner transaction.
   consumer awaits local effects and records its completion separately. A
   handler failure leaves the broker delivery pending for retry.
 
+On worker hosts, Events checks the Iggy consumer whenever the selected profile
+requires Iggy. Outbox relay startup follows the presence of a relay in the
+selected runtime. In `outbox_iggy`, the consumer opens its cursors before the
+relay starts. Repeated startup checks the Iggy worker even while the relay is
+running. During shutdown both workers drain before the dispatcher and broker
+close.
+
 Settings and runtime locations:
 
 - bootstrap settings: `apps/server/src/common/settings.rs`
@@ -123,6 +130,8 @@ the new journal. Preserve the old rows and receipts for retention. Run
 against the writer's primary while event writes are paused. The command
 prepares the PostgreSQL boundary. Host activation also requires the selected
 writer, publisher, and consumers to start together.
+The journal refuses new writes until the first publisher has verified and
+recorded the Iggy route.
 
 ## Module-owned listeners
 

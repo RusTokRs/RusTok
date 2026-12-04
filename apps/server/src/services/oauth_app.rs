@@ -882,7 +882,7 @@ impl OAuthAppService {
         clock()?;
         rustok_auth::application_clock::admit_now(db).await?;
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !rustok_auth::lock_active_auth_tenant(&tx, tenant_id).await? {
             return Err(Error::Unauthorized(
                 "OAuth tenant is inactive or unavailable".to_string(),
             ));

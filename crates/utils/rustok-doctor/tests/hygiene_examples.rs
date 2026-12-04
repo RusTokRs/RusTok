@@ -679,8 +679,9 @@ fn identifies_crate_and_bare_allow_deprecated() {
             .into_iter()
             .filter(|f| f.pattern_id == "P-STALE-ALLOW-LINT")
             .collect();
-    assert_eq!(test_findings.len(), 1);
+    assert_eq!(test_findings.len(), 2);
     assert_eq!(test_findings[0].line, 2);
+    assert_eq!(test_findings[1].line, 4);
 }
 
 #[test]
@@ -731,6 +732,8 @@ pub fn calculate() -> u32 {
     println!("debugging calculation");
     eprintln!("error calculation");
     dbg!(42);
+    println! { "block delimiter" }
+    eprintln!["bracket delimiter"];
     42
 }
 "#;
@@ -740,10 +743,38 @@ pub fn calculate() -> u32 {
         .filter(|f| f.pattern_id == "P-LOG-RAW-PRINT")
         .collect();
 
-    assert_eq!(print_findings.len(), 3);
-    assert_eq!(print_findings[0].line, 3);
-    assert_eq!(print_findings[1].line, 4);
-    assert_eq!(print_findings[2].line, 5);
+    let lines: Vec<_> = print_findings.iter().map(|finding| finding.line).collect();
+    assert_eq!(lines, [3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn detects_multiple_rust_includes_in_one_inherent_impl() {
+    let source = r#"
+mod ordinary { include!("complete_impl.rs"); }
+impl Owner {
+    include!("read.rs");
+    include!("write.rs",);
+}
+impl Single { include!("only.rs"); }
+impl Trait for Owner {
+    include!("trait_read.rs");
+    include!("trait_write.rs");
+}
+#[cfg(test)]
+mod tests {
+    impl Fixture {
+        include!("fixture_read.rs");
+        include!("fixture_write.rs");
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let split_impls: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-SPLIT-INHERENT-IMPL-HACK")
+        .map(|finding| (finding.line, finding.evidence.clone()))
+        .collect();
+    assert_eq!(split_impls, [(4, rustok_doctor::Evidence::Ast)]);
 }
 
 #[test]
@@ -1253,4 +1284,131 @@ impl Store {
     assert_eq!(lock_orders.len(), 1);
     assert!(lock_orders[0].message.contains("first_then_second"));
     assert!(lock_orders[0].message.contains("second_then_first"));
+}
+
+#[test]
+fn detects_lint_suppressions_by_scope_and_reason() {
+    let source = r##"
+#![allow(
+    clippy::print_stderr,
+    reason = "prints a test diagnostic",
+)]
+
+#[cfg_attr(test, cfg_attr(unix, allow(dead_code)))]
+mod helper {}
+
+#[allow(warnings, reason = "test output")]
+fn hides_whole_group() {}
+
+#[allow(clippy::print_stdout, reason = " ")]
+fn writes_stdout() {}
+
+#[expect(unfulfilled_lint_expectations, reason = "silence stale expectations")]
+fn hides_stale_expectations() {}
+
+#[allow(unreachable_code)]
+fn hides_unreachable() {}
+
+#[expect(clippy::print_stderr, reason = "stdout is reserved for an evidence record")]
+fn documented_exception() {}
+
+#[allow(clippy::too_many_arguments, reason = "fixed callback signature")]
+fn documented_allow() {}
+
+#[warn(clippy::print_stderr)]
+fn visible() {}
+// #[allow(clippy::print_stderr)]
+const TEXT: &str = "#[allow(clippy::print_stderr)]";
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("tests/postgres.rs"), source);
+    let suppressions: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-LINT-SUPPRESSION")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(suppressions, [2, 10, 13, 16, 19]);
+    let broad_dead_code = findings.iter().find(|f| f.pattern_id == "P-DEAD-TWIN");
+    assert_eq!(broad_dead_code.map(|f| f.line), Some(7));
+    assert!(
+        findings
+            .iter()
+            .filter(|f| f.pattern_id == "P-LINT-SUPPRESSION")
+            .all(|f| f.evidence == rustok_doctor::Evidence::Ast
+                && f.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+}
+
+#[test]
+fn reports_test_skips_that_exit_successfully() {
+    let source = r#"
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn database_scenario() -> TestResult<()> {
+        let Some(database) = set_up()? else {
+            eprintln!("database unavailable; skipping scenario");
+            return Ok(());
+        };
+        run(database).await
+    }
+
+    fn set_up() -> TestResult<Option<Database>> {
+        if let Some(url) = database_url() {
+            return connect(url).map(Some);
+        } else {
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("database URL missing; skipping setup");
+            }
+            return Ok(None);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires PostgreSQL"]
+    fn configured_test() -> TestResult<()> {
+        let Some(database) = open() else {
+            eprintln!("database unavailable");
+            return Err(DatabaseError);
+        };
+        run_scenario(database)
+    }
+
+    #[test]
+    fn checks_skipped_records() -> TestResult<()> {
+        assert_eq!(count("skipped"), 2);
+        Ok(())
+    }
+}
+
+fn production() -> Result<(), DatabaseError> {
+    if optional_feature_disabled() {
+        tracing::info!("skipping optional feature");
+        return Ok(());
+    }
+    run_optional_feature()
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let skips: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-TEST-SKIP-AS-PASS")
+        .collect();
+    assert_eq!(skips.iter().map(|f| f.line).collect::<Vec<_>>(), [8, 21]);
+    assert!(skips[0].message.contains("line 7"));
+    assert!(skips[0].message.contains("return Ok(())"));
+    assert!(skips[1].message.contains("line 19"));
+    assert!(skips[1].message.contains("return Ok(None)"));
+    assert!(
+        skips[1]
+            .suggested_fix
+            .as_deref()
+            .unwrap()
+            .contains("--show-output")
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.pattern_id == "P-LINT-SUPPRESSION" && f.line == 17)
+    );
 }

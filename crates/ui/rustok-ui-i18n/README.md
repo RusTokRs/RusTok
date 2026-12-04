@@ -57,7 +57,9 @@ scriptless regional equivalent only when CLDR assigns that same script to the re
 (`en-Latn-GB -> en-GB -> en-001 -> en-Latn -> en`); conflicting scripts are never
 discarded (`az-Latn-IR` does not fall back through `az-IR`). Same-language regional
 parents from compiled CLDR data precede generic parents
-(`es-MX -> es-Latn-MX -> es-419 -> es-Latn -> es`). Cross-language ICU data
+(`es-MX -> es-Latn-MX -> es-419 -> es-Latn -> es`). Script-specific parent keys
+take precedence (`zh-Hant-MO -> zh-Hant-HK`). A scriptless parent key applies
+only when the request uses the region's likely script. Cross-language ICU data
 inheritance is excluded from product message lookup; host defaults remain separate.
 Unknown `Zzzz` script and `ZZ` region markers retain exact catalog priority but are
 treated as absent for later fallback inference (`pa-Zzzz-PK -> pa-PK -> pa-Arab-PK`).

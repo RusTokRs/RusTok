@@ -7,7 +7,7 @@ use rustok_notifications::api::{
 use rustok_notifications::entities::source_inbox;
 use rustok_notifications::{
     MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, NotificationError, NotificationEventIntake,
-    NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
+    NotificationIntakeSource, NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
     NotificationOutboxIntakeOutcome, NotificationOutboxIntakeReceiptPort,
     NotificationOutboxIntakeWorker, NotificationResult, NotificationsModule,
 };
@@ -30,6 +30,7 @@ struct FakeEnvelopePayload {
     permanent_invalid: Option<bool>,
     retryable: Option<bool>,
     decoded_event_type: Option<String>,
+    previous_source_id: Option<Uuid>,
 }
 
 #[derive(Debug, Default)]
@@ -64,6 +65,18 @@ impl NotificationOutboxEnvelopeDecoder for FakeDecoder {
                 .ok_or(NotificationError::InvalidEvent)?,
         )
         .map_err(|_| NotificationError::InvalidEvent)
+    }
+
+    fn decode_source(
+        &self,
+        envelope: &NotificationOutboxEnvelopeRecord,
+    ) -> NotificationResult<NotificationIntakeSource> {
+        let source = NotificationIntakeSource::from(self.decode(envelope)?);
+        let payload: FakeEnvelopePayload = serde_json::from_value(envelope.payload.clone())?;
+        match payload.previous_source_id {
+            Some(id) => source.with_previous_id(id),
+            None => Ok(source),
+        }
     }
 }
 
@@ -333,6 +346,125 @@ async fn delivered_events_share_owner_receipts_without_an_outbox_table() {
         );
     }
     assert_eq!(source_inbox::Entity::find().count(&db).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn changed_source_key_reuses_exact_historical_receipts_and_accepts_new_revisions() {
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    insert_tenant(&db, tenant).await;
+    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8).unwrap();
+    let intake = NotificationEventIntake::new(db.clone());
+    let old_key = Uuid::new_v4();
+    let old_delivery = Uuid::new_v4();
+    let current_first_key = Uuid::new_v4();
+    let current_second_key = Uuid::new_v4();
+    let current_third_key = Uuid::new_v4();
+    let event_ref = |id, revision| {
+        NotificationSourceEventRef::new(
+            tenant,
+            id,
+            NotificationSourceSlug::new(SOURCE).unwrap(),
+            NotificationTypeKey::new(EVENT_TYPE).unwrap(),
+            revision,
+        )
+        .unwrap()
+    };
+    let source = |id, revision| {
+        NotificationIntakeSource::from(event_ref(id, revision)).with_previous_id(old_key)
+    };
+    let accepted = |outcome| match outcome {
+        NotificationOutboxIntakeOutcome::Accepted(receipt) => receipt,
+        other => panic!("expected intake acceptance, got {other:?}"),
+    };
+
+    let historical = accepted(
+        intake
+            .process_event(old_delivery, EVENT_TYPE, 1, Ok(event_ref(old_key, 41)))
+            .await
+            .unwrap(),
+    );
+    let outbox_delivery = Uuid::new_v4();
+    insert_outbox_event(
+        &db,
+        outbox_delivery,
+        1,
+        serde_json::json!({
+            "tenant_id": tenant, "source_event_id": current_first_key,
+            "source_revision": 41, "previous_source_id": old_key,
+        }),
+        1,
+    )
+    .await;
+    let outbox_receipt = accepted(worker.process_outbox_event(outbox_delivery).await.unwrap());
+    assert_eq!(outbox_receipt.source_inbox_id, historical.source_inbox_id);
+
+    let second_delivery = Uuid::new_v4();
+    insert_outbox_event(
+        &db,
+        second_delivery,
+        1,
+        serde_json::json!({
+            "tenant_id": tenant, "source_event_id": current_second_key,
+            "source_revision": 42, "previous_source_id": old_key,
+        }),
+        2,
+    )
+    .await;
+    let second = accepted(worker.process_outbox_event(second_delivery).await.unwrap());
+    assert_ne!(second.source_inbox_id, historical.source_inbox_id);
+
+    db.execute_unprepared("DROP TABLE sys_events")
+        .await
+        .unwrap();
+    for delivery in [old_delivery, outbox_delivery, Uuid::new_v4()] {
+        let receipt = accepted(
+            intake
+                .process_source_event(delivery, EVENT_TYPE, 1, source(current_first_key, 41))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(receipt.source_inbox_id, historical.source_inbox_id);
+    }
+
+    let second_replay = accepted(
+        intake
+            .process_source_event(
+                second_delivery,
+                EVENT_TYPE,
+                1,
+                source(current_second_key, 42),
+            )
+            .await
+            .unwrap(),
+    );
+    assert!(second_replay.replayed);
+    assert_eq!(second_replay.source_inbox_id, second.source_inbox_id);
+    let third = accepted(
+        intake
+            .process_source_event(Uuid::new_v4(), EVENT_TYPE, 1, source(current_third_key, 43))
+            .await
+            .unwrap(),
+    );
+    assert_ne!(third.source_inbox_id, second.source_inbox_id);
+    let error = intake
+        .process_source_event(old_delivery, EVENT_TYPE, 1, source(current_second_key, 42))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, NotificationError::SourceIdentityConflict));
+    for (receipt, expected) in [
+        (historical, old_key),
+        (second, current_second_key),
+        (third, current_third_key),
+    ] {
+        let inbox = source_inbox::Entity::find_by_id(receipt.source_inbox_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(inbox.source_event_id, expected);
+    }
+    assert_eq!(source_inbox::Entity::find().count(&db).await.unwrap(), 3);
 }
 
 #[tokio::test]

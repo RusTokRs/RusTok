@@ -1,3 +1,5 @@
+use crate::catalog::{Rule, rule::*};
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -60,7 +62,7 @@ struct Observation {
 
 #[derive(Clone, Copy)]
 struct Lint {
-    id: &'static str,
+    rule: Rule,
     name: &'static str,
     severity: Severity,
     confidence: Confidence,
@@ -71,7 +73,7 @@ struct Lint {
 fn lint(code: &str) -> Option<Lint> {
     Some(match code {
         "clippy::let_underscore_future" => Lint {
-            id: "P-RUST-LET-UNDERSCORE-FUTURE",
+            rule: RUST_LET_UNDERSCORE_FUTURE,
             name: "Future discarded through a wildcard",
             severity: Severity::High,
             confidence: Confidence::High,
@@ -79,7 +81,7 @@ fn lint(code: &str) -> Option<Lint> {
             fix: "Await the future or hand it to an owned task. Explicitly drop it when abandoning the work is intentional.",
         },
         "let_underscore_lock" => Lint {
-            id: "P-RUST-LET-UNDERSCORE-LOCK",
+            rule: RUST_LET_UNDERSCORE_LOCK,
             name: "Synchronization guard discarded through a wildcard",
             severity: Severity::High,
             confidence: Confidence::High,
@@ -87,7 +89,7 @@ fn lint(code: &str) -> Option<Lint> {
             fix: "Use a named binding whose lifetime covers the critical section. Explicitly drop the guard for intentional immediate release.",
         },
         "clippy::unused_io_amount" => Lint {
-            id: "P-RUST-UNUSED-IO-AMOUNT",
+            rule: RUST_UNUSED_IO_AMOUNT,
             name: "Partial I/O count discarded",
             severity: Severity::High,
             confidence: Confidence::High,
@@ -95,7 +97,7 @@ fn lint(code: &str) -> Option<Lint> {
             fix: "Account for the returned byte count or use an operation that implements the required complete-transfer semantics.",
         },
         "static_mut_refs" => Lint {
-            id: "P-RUST-STATIC-MUT-REFERENCE",
+            rule: RUST_STATIC_MUT_REFERENCE,
             name: "Reference to a mutable static",
             severity: Severity::Critical,
             confidence: Confidence::High,
@@ -103,7 +105,7 @@ fn lint(code: &str) -> Option<Lint> {
             fix: "Use an immutable static with a locally enforced ownership or synchronization invariant.",
         },
         "clippy::await_holding_refcell_ref" => Lint {
-            id: "P-RUST-AWAIT-HOLDING-REFCELL",
+            rule: RUST_AWAIT_HOLDING_REFCELL,
             name: "Dynamic borrow across an await",
             severity: Severity::High,
             confidence: Confidence::Heuristic,
@@ -111,12 +113,23 @@ fn lint(code: &str) -> Option<Lint> {
             fix: "End the borrow in an inner lexical scope before suspension. Check its actual lifetime when an explicit drop is present.",
         },
         "clippy::arc_with_non_send_sync" => Lint {
-            id: "P-RUST-ARC-NONSEND-SYNC",
+            rule: RUST_ARC_NONSEND_SYNC,
             name: "Arc with a non-Send or non-Sync inner type",
             severity: Severity::Medium,
             confidence: Confidence::Heuristic,
             message: "Clippy identified an Arc with an inner type that lacks Send or Sync. Check the owner's sharing requirements.",
             fix: "Use Rc for local ownership when the API permits it, or enforce the required Send and Sync guarantees on shared state.",
+        },
+        "clippy::cast_possible_truncation"
+        | "clippy::cast_possible_wrap"
+        | "clippy::cast_precision_loss"
+        | "clippy::cast_sign_loss" => Lint {
+            rule: RUST_LOSSY_NUMERIC_CAST,
+            name: "Potentially lossy numeric cast",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            message: "Clippy identified a cast that can truncate, wrap, lose its sign, or lose precision for some inputs. Review the admitted range.",
+            fix: "Use a checked conversion or keep the value in an exact representation. Where a preceding bound proves the cast safe, document and test that bound.",
         },
         _ => return None,
     })
@@ -227,9 +240,9 @@ impl CargoDiagnostics {
                 }
             };
             findings
-                .entry((span.line_start, span.column_start, lint.id))
+                .entry((span.line_start, span.column_start, code.as_str()))
                 .or_insert_with(|| Finding {
-                    pattern_id: lint.id,
+                    pattern_id: lint.rule.id(),
                     rule_name: lint.name,
                     severity: lint.severity,
                     confidence: lint.confidence,

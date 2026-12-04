@@ -262,6 +262,7 @@ mod tests {
                 name: None,
                 role: "admin".to_string(),
                 permissions: Vec::new(),
+                email_verification_required: false,
             }),
         };
         assert_eq!(snapshot.session.as_ref().unwrap().tenant, "demo");
