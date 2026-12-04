@@ -267,10 +267,9 @@ pub(super) async fn refresh_tag_usage_in_tx(
             tag_id: Set(tag_id),
             canonical_key: Set(canonical_key),
             use_count: Set(use_count),
-            created_at: Set(
-                term.map(|snapshot| snapshot.created_at.fixed_offset())
-                    .unwrap_or_else(|| Utc::now().fixed_offset()),
-            ),
+            created_at: Set(term
+                .map(|snapshot| snapshot.created_at.fixed_offset())
+                .unwrap_or_else(|| Utc::now().fixed_offset())),
         })
         .on_conflict(
             OnConflict::columns([

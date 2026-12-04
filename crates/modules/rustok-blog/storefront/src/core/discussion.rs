@@ -93,8 +93,7 @@ impl CommentSubmissionIdentity {
         }
 
         let command_id = rustok_api::new_command_id();
-        self.attempts
-            .push_back((fingerprint, command_id.clone()));
+        self.attempts.push_back((fingerprint, command_id.clone()));
         if self.attempts.len() > MAX_RETAINED_COMMENT_SUBMISSIONS {
             self.attempts.pop_front();
         }
