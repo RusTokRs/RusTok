@@ -4,6 +4,7 @@ import { getTranslations } from '@rustok/next-fluent/server';
 import { storefrontGraphql } from '@/shared/lib/graphql';
 import { fetchPublishedPost, fetchPublishedPosts } from "../api/posts";
 import { BlogCommentsSection } from './blog-comments-section';
+import { blogCommentsMessageKey } from "../utils/comments-availability";
 import { PostCard } from "./post-card";
 
 export async function BlogSection({ tenantId, tenantSlug, locale, selectedSlug }: {
@@ -27,23 +28,13 @@ export async function BlogSection({ tenantId, tenantSlug, locale, selectedSlug }
     ? await fetchPublishedPost(storefrontGraphql, tenantId, tenantSlug, selectedSlug, locale)
     : null;
   const t = await getTranslations('Blog');
-  const degradedCommentsMessage = selectedPost
-    ? selectedPost.publicComments.availability === 'UNAVAILABLE'
-      ? t(
-          selectedPost.publicComments.cachedSnapshot
-            ? 'comments.unavailableCached'
-            : 'comments.unavailable'
-        )
-      : selectedPost.publicComments.availability === 'TIMEOUT'
-        ? t(
-            selectedPost.publicComments.cachedSnapshot
-              ? 'comments.timeoutCached'
-              : 'comments.timeout'
-          )
-        : selectedPost.publicComments.availability === 'READ_ONLY'
-          ? t('comments.readOnly')
-          : null
+  const degradedMessageKey = selectedPost
+    ? blogCommentsMessageKey(
+        selectedPost.publicComments.availability,
+        selectedPost.publicComments.cachedSnapshot
+      )
     : null;
+  const degradedCommentsMessage = degradedMessageKey ? t(degradedMessageKey) : null;
 
   return (
     <div className="space-y-6">

@@ -25,9 +25,12 @@ test("only the available state enables comment writes", () => {
 
 test("degraded and unknown states use the fail-closed message", () => {
   assert.equal(blogCommentsMessageKey("UNAVAILABLE"), "comments.unavailable");
+  assert.equal(blogCommentsMessageKey("UNAVAILABLE", true), "comments.unavailableCached");
   assert.equal(blogCommentsMessageKey("TIMEOUT"), "comments.timeout");
+  assert.equal(blogCommentsMessageKey("TIMEOUT", true), "comments.timeoutCached");
   assert.equal(blogCommentsMessageKey("READ_ONLY"), "comments.readOnly");
   assert.equal(blogCommentsMessageKey(undefined), "comments.unavailable");
+  assert.equal(blogCommentsMessageKey(undefined, true), "comments.unavailableCached");
   assert.equal(blogCommentsMessageKey("AVAILABLE"), null);
   assert.equal(blogCommentsMessageKey("DISABLED"), null);
 });
