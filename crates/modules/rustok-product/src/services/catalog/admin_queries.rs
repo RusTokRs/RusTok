@@ -89,7 +89,7 @@ impl CatalogService {
                 query.filter(entities::product::Column::PrimaryCategoryId.is_in(subtree))
             };
         }
-        if let Some(search) = list_query.search.as_deref() {
+        if let Some(search) = types::effective_product_title_search(list_query.search.as_deref()) {
             query = query.filter(queries::product_title_search_condition(
                 self.db.get_database_backend(),
                 tenant_id,

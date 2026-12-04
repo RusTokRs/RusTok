@@ -332,8 +332,12 @@ pub struct ProductTagState {
     pub tags: Vec<String>,
 }
 
+pub(crate) fn effective_product_title_search(search: Option<&str>) -> Option<&str> {
+    search.map(str::trim).filter(|search| !search.is_empty())
+}
+
 pub(crate) fn validate_storefront_product_search(search: Option<&str>) -> CommerceResult<()> {
-    let Some(search) = search.map(str::trim).filter(|search| !search.is_empty()) else {
+    let Some(search) = effective_product_title_search(search) else {
         return Ok(());
     };
     if search.len() > MAX_STOREFRONT_PRODUCT_SEARCH_BYTES {
@@ -345,9 +349,9 @@ pub(crate) fn validate_storefront_product_search(search: Option<&str>) -> Commer
 }
 
 fn normalize_storefront_product_search(value: Option<String>) -> CommerceResult<Option<String>> {
-    let value = normalize_optional_text(value);
-    validate_storefront_product_search(value.as_deref())?;
-    Ok(value)
+    let search = effective_product_title_search(value.as_deref());
+    validate_storefront_product_search(search)?;
+    Ok(search.map(str::to_owned))
 }
 
 fn normalize_optional_text(value: Option<String>) -> Option<String> {

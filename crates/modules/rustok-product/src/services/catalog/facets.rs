@@ -720,11 +720,7 @@ fn facet_products_condition(
         condition =
             condition.add(Expr::col((Alias::new("products"), Alias::new("vendor"))).eq(vendor));
     }
-    if let Some(search) = filters
-        .search
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
+    if let Some(search) = super::types::effective_product_title_search(filters.search) {
         condition = condition.add(product_title_search_condition(backend, tenant_id, search));
     }
     for other in other_conditions {

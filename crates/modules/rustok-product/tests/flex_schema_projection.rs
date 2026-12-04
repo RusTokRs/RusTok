@@ -825,7 +825,7 @@ async fn verify_standalone_storefront_lists(
         public_channel_slug: Some("web".into()),
         vendor: Some("Catalog fixture".into()),
         product_type: Some("digital".into()),
-        search: Some("Published".into()),
+        search: Some("  pUbLiShEd  ".into()),
         page: 2,
         per_page: 1,
     };
@@ -842,7 +842,7 @@ async fn verify_standalone_storefront_lists(
     let remote = GrpcProductCatalogReadProvider::connect(endpoint.clone())
         .await?
         .with_bearer_token("catalog-fixture")?;
-    for (search, expected) in [("Published", 2), ("no-fixture-match-451e", 0)] {
+    for (search, expected) in [("  pUbLiShEd  ", 2), ("no-fixture-match-451e", 0)] {
         let page = remote
             .list_filtered_published_products(
                 context.clone(),

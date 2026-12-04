@@ -153,12 +153,7 @@ impl CatalogService {
                 query.filter(entities::product::Column::PrimaryCategoryId.is_in(subtree))
             };
         }
-        if let Some(search) = list_query
-            .search
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
+        if let Some(search) = types::effective_product_title_search(list_query.search.as_deref()) {
             query = query.filter(product_title_search_condition(
                 self.db.get_database_backend(),
                 tenant_id,
@@ -338,7 +333,7 @@ impl CatalogService {
         if let Some(product_type) = product_type {
             query = query.filter(entities::product::Column::ProductType.eq(product_type));
         }
-        if let Some(search) = search {
+        if let Some(search) = types::effective_product_title_search(search) {
             query = query.filter(product_title_search_condition(
                 self.db.get_database_backend(),
                 tenant_id,
@@ -545,7 +540,7 @@ impl CatalogService {
     }
 }
 
-pub(super) fn product_title_search_condition(
+pub(crate) fn product_title_search_condition(
     backend: sea_orm::DbBackend,
     tenant_id: Uuid,
     search: &str,

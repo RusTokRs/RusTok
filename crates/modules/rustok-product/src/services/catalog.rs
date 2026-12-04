@@ -11,6 +11,7 @@ mod image_translation_changes;
 mod image_translation_progress;
 mod projection;
 mod queries;
+pub(crate) use queries::product_title_search_condition;
 mod storefront_attributes;
 mod tags;
 mod translation;

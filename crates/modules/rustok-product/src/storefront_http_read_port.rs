@@ -7,6 +7,9 @@ use uuid::Uuid;
 use crate::entities::{product, product_translation};
 use crate::ports::{LegacyStorefrontProductList, LegacyStorefrontProductListItem};
 use crate::ports::{product_owner_error_facts, product_port_context_facts};
+use crate::services::catalog::{
+    product_title_search_condition, types::effective_product_title_search,
+};
 use crate::{CatalogService, CommerceError};
 
 const MAX_LEGACY_STOREFRONT_HTTP_PRODUCTS_PER_PAGE: u64 = 100;
@@ -123,7 +126,7 @@ fn legacy_storefront_http_products_query(
     if let Some(product_type) = product_type {
         query = query.filter(product::Column::ProductType.eq(product_type));
     }
-    if let Some(search) = search.map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(search) = effective_product_title_search(search) {
         query = query.filter(product_title_search_condition(backend, tenant_id, search));
     }
     query
@@ -275,30 +278,6 @@ fn normalize_shipping_profile_slug(value: &str) -> Option<String> {
     (!normalized.is_empty()).then_some(normalized)
 }
 
-fn product_title_search_condition(
-    backend: sea_orm::DbBackend,
-    tenant_id: Uuid,
-    search: &str,
-) -> sea_orm::Condition {
-    let pattern = crate::services::catalog::helpers::product_title_substring_like_pattern(search);
-    let exists_sql = match backend {
-        sea_orm::DbBackend::Sqlite => {
-            "EXISTS (\n                SELECT 1\n                FROM product_translations pt\n                WHERE pt.product_id = products.id\n                  AND pt.tenant_id = ?\n                  AND pt.title LIKE ? ESCAPE '!'\n            )"
-        }
-        _ => {
-            "EXISTS (\n                SELECT 1\n                FROM product_translations pt\n                WHERE pt.product_id = products.id\n                  AND pt.tenant_id = $1\n                  AND pt.title LIKE $2 ESCAPE '!'\n            )"
-        }
-    };
-
-    sea_orm::Condition::all().add(sea_orm::sea_query::Expr::cust_with_values(
-        exists_sql,
-        vec![
-            sea_orm::Value::from(tenant_id),
-            sea_orm::Value::from(pattern),
-        ],
-    ))
-}
-
 fn map_product_error(context: &PortContext, error: CommerceError) -> PortError {
     let context_facts = product_port_context_facts(context);
     let error_facts = product_owner_error_facts(&error);
@@ -444,7 +423,7 @@ mod diagnostic_policy_tests {
             Some("web"),
             Some("vendor"),
             None,
-            Some("desk"),
+            Some("  DeSk  "),
         )
         .order_by_desc(product::Column::PublishedAt)
         .order_by_desc(product::Column::CreatedAt)
@@ -461,6 +440,7 @@ mod diagnostic_policy_tests {
             sqlite.contains("product_translations"),
             "search must remain in SQL"
         );
+        assert!(sqlite.contains("LOWER(pt.title) LIKE LOWER("));
         assert!(
             sqlite.contains("LIMIT"),
             "page size must limit the database query"
@@ -470,23 +450,24 @@ mod diagnostic_policy_tests {
             "the database must apply page offset"
         );
 
-        let postgres = legacy_storefront_http_products_query(
+        let postgres_with_blank_search = legacy_storefront_http_products_query(
             Uuid::new_v4(),
             DbBackend::Postgres,
             Some("web"),
             None,
             None,
-            None,
+            Some(" \t "),
         )
         .offset(0)
         .limit(5)
         .build(DbBackend::Postgres)
         .sql;
         assert!(
-            postgres.contains("channel_visibility"),
+            postgres_with_blank_search.contains("channel_visibility"),
             "PostgreSQL must filter channels"
         );
-        assert!(postgres.contains("LIMIT"));
+        assert!(postgres_with_blank_search.contains("LIMIT"));
+        assert!(!postgres_with_blank_search.contains("product_translations"));
     }
 
     #[test]

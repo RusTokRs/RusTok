@@ -109,7 +109,7 @@ for (const [value, label] of [
   ['product::Column::PublishedAt.is_not_null()', 'published filter'],
   ['product::Column::Vendor.eq(vendor)', 'vendor filter'],
   ['product::Column::ProductType.eq(product_type)', 'product-type filter'],
-  ['product_title_search_condition(', 'raw title search'],
+  ['product_title_search_condition(', 'shared Product title search'],
   ['.order_by_desc(product::Column::PublishedAt)', 'published ordering'],
   ['.order_by_desc(product::Column::CreatedAt)', 'created ordering'],
   ['product_channel_visibility_condition(', 'owner SQL channel visibility'],
