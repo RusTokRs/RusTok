@@ -25,6 +25,10 @@ import { ReactionBar } from "./reaction-bar";
 import { ReadingProgressBar } from "./reading-progress-bar";
 import { calculateReadingTime, formatReadingTime } from "../utils/reading-time";
 import { buildArticleJsonLd, serializeJsonLd } from "../utils/seo-json-ld";
+import {
+  blogCommentsMessageKey,
+  canRenderBlogComments,
+} from "../utils/comments-availability";
 
 export interface BlogPostDetailViewProps {
   post: BlogPostDetail;
@@ -69,18 +73,8 @@ export async function BlogPostDetailView({
   });
 
   const comments = post.publicComments;
-  const degradedCommentsMessage =
-    comments.availability === "UNAVAILABLE"
-      ? comments.cachedSnapshot
-        ? t('comments.unavailableCached')
-        : t('comments.unavailable')
-      : comments.availability === "TIMEOUT"
-        ? comments.cachedSnapshot
-          ? t('comments.timeoutCached')
-          : t('comments.timeout')
-        : comments.availability === "READ_ONLY"
-          ? t('comments.readOnly')
-          : null;
+  const degradedMessageKey = blogCommentsMessageKey(comments.availability);
+  const degradedCommentsMessage = degradedMessageKey ? t(degradedMessageKey) : null;
 
   return (
     <main className="min-h-screen bg-background">
@@ -252,10 +246,7 @@ export async function BlogPostDetailView({
                   locale={locale}
                 />
 
-                {comments.availability !== "DISABLED" &&
-                  (comments.availability === "AVAILABLE" ||
-                    comments.availability === "READ_ONLY" ||
-                    comments.cachedSnapshot) &&
+                {canRenderBlogComments(comments.availability) &&
                   comments.total > 20 && (
                     <CommentsPagination
                       currentPage={commentsPage}

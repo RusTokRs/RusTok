@@ -7,6 +7,10 @@ import { MessageSquare } from 'lucide-react';
 import type { BlogPublicComment } from '../api/posts';
 import { BlogCommentComposer } from './blog-comment-composer';
 import { ThreadedCommentsList } from './threaded-comments';
+import {
+  canRenderBlogComments,
+  canReplyToBlogComments,
+} from '../utils/comments-availability';
 
 interface BlogCommentsSectionProps {
   tenantId: string;
@@ -15,7 +19,6 @@ interface BlogCommentsSectionProps {
   contentLocale: string;
   comments: {
     availability: 'AVAILABLE' | 'DISABLED' | 'READ_ONLY' | 'UNAVAILABLE' | 'TIMEOUT';
-    cachedSnapshot: boolean;
     total: number;
     items: BlogPublicComment[];
   };
@@ -36,9 +39,8 @@ export function BlogCommentsSection({
   const router = useRouter();
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const disabled = comments.availability === 'DISABLED';
-  const outageWithoutSnapshot =
-    (comments.availability === 'UNAVAILABLE' || comments.availability === 'TIMEOUT') &&
-    !comments.cachedSnapshot;
+  const canShowComments = canRenderBlogComments(comments.availability);
+  const canReply = canReplyToBlogComments(comments.availability);
 
   const handleReply = (commentId: string) => {
     setReplyToId(commentId);
@@ -79,7 +81,7 @@ export function BlogCommentsSection({
         </div>
       )}
 
-      {comments.availability === 'AVAILABLE' && (
+      {canReply && (
         <div
           id='comment-composer-box'
           className='rounded-2xl border border-border bg-card p-5 shadow-sm'
@@ -96,11 +98,11 @@ export function BlogCommentsSection({
         </div>
       )}
 
-      {!outageWithoutSnapshot && (
+      {canShowComments && (
         <ThreadedCommentsList
           items={comments.items}
           locale={locale}
-          onReply={comments.availability === 'AVAILABLE' ? handleReply : undefined}
+          onReply={canReply ? handleReply : undefined}
         />
       )}
     </section>
