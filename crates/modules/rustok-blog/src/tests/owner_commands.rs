@@ -750,18 +750,23 @@ async fn updating_a_tag_rederives_its_usage_projection_row() {
         .await
         .expect("the projection row should be updatable");
 
-    tags.update_tag(
-        tenant_id,
-        tag_id,
-        admin(),
-        UpdateTagInput {
-            locale: "en".to_string(),
-            name: Some("Aardvark".to_string()),
-            slug: None,
-        },
-    )
-    .await
-    .expect("the tag should be renamed");
+    let updated = tags
+        .update_tag(
+            tenant_id,
+            tag_id,
+            admin(),
+            UpdateTagInput {
+                locale: "en".to_string(),
+                name: Some("Aardvark".to_string()),
+                slug: None,
+            },
+        )
+        .await
+        .expect("the tag should be renamed");
+    assert_eq!(
+        updated.use_count, 1,
+        "the mutation acknowledgement includes the transactionally refreshed usage count"
+    );
 
     let projection = blog_tag_usage::Entity::find()
         .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
