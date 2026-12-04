@@ -10,7 +10,7 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, Set,
+    QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -287,25 +287,25 @@ impl BlogPostRouteOwner {
             return Ok(0);
         }
 
-        let rows = Self::target_route_rows_in_tx(txn, tenant_id, target_id).await?;
-        if rows.is_empty() {
-            return Ok(0);
-        }
-
-        let selected = rows
-            .into_iter()
-            .take(usize::try_from(max_routes).unwrap_or(usize::MAX))
-            .collect::<Vec<_>>();
+        let selected = Self::target_route_rows_in_tx(txn, tenant_id, target_id, max_routes).await?;
         let mut urls = Vec::with_capacity(selected.len());
         for row in &selected {
-            blog_post_route::Entity::delete_by_id((tenant_id, row.source_route.clone()))
+            // A route may have been reassigned after the selection. Delete
+            // only the binding we observed, never the replacement target.
+            let result = blog_post_route::Entity::delete_many()
+                .filter(blog_post_route::Column::TenantId.eq(tenant_id))
+                .filter(blog_post_route::Column::SourceRoute.eq(row.source_route.clone()))
+                .filter(blog_post_route::Column::TargetKind.eq(BLOG_POST_TARGET_TYPE))
+                .filter(blog_post_route::Column::TargetId.eq(target_id))
                 .exec(txn)
                 .await
                 .map_err(BlogError::from)?;
-            urls.push(row.source_route.clone());
+            if result.rows_affected == 1 {
+                urls.push(row.source_route.clone());
+            }
         }
 
-        let removed = selected.len() as u64;
+        let removed = urls.len() as u64;
         self.publish_purged(
             txn,
             tenant_id,
@@ -324,7 +324,7 @@ impl BlogPostRouteOwner {
         tenant_id: Uuid,
         target_id: Uuid,
     ) -> BlogResult<Vec<String>> {
-        Ok(Self::target_route_rows_in_tx(txn, tenant_id, target_id)
+        Ok(Self::target_route_rows_in_tx(txn, tenant_id, target_id, u64::MAX)
             .await?
             .into_iter()
             .map(|row| row.source_route)
@@ -337,13 +337,17 @@ impl BlogPostRouteOwner {
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         target_id: Uuid,
+        max_routes: u64,
     ) -> BlogResult<Vec<blog_post_route::Model>> {
-        blog_post_route::Entity::find()
+        let mut select = blog_post_route::Entity::find()
             .filter(blog_post_route::Column::TenantId.eq(tenant_id))
             .filter(blog_post_route::Column::TargetKind.eq(BLOG_POST_TARGET_TYPE))
             .filter(blog_post_route::Column::TargetId.eq(target_id))
-            .order_by_asc(blog_post_route::Column::SourceRoute)
-            .all(txn)
+            .order_by_asc(blog_post_route::Column::SourceRoute);
+        if max_routes <= i64::MAX as u64 {
+            select = select.limit(max_routes);
+        }
+        select.all(txn)
             .await
             .map_err(BlogError::from)
     }

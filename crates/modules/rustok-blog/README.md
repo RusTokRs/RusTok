@@ -250,7 +250,9 @@ copy must use the canonical Taxonomy owner contract.
   within multilingual posts, and reject mixed-revision builds so a failed
   refresh is not mistaken for an empty replacement. SEO public target loads
   use the same public Blog read authority as slug resolution; authoring
-  retains its separate system-authorized path.
+  retains its separate system-authorized path. Bounded route reconciliation
+  limits the SQL read itself and reports purge events only for bindings that
+  were actually removed, without deleting a concurrently reassigned target.
 - Public Blog reads honor channel module bindings and typed post visibility
   allowlists. **Authentication alone does not bypass** that gate: only a
   tenant-wide editor may read posts independently of storefront channels.
