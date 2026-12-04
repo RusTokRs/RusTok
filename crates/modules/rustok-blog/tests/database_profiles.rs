@@ -681,6 +681,16 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             ),
             (
                 "INSERT OR REPLACE INTO blog_posts (id, tenant_id, author_id, slug) \
+                 SELECT id, tenant_id, author_id, slug FROM blog_posts WHERE id = $1",
+                vec![first.into()],
+            ),
+            (
+                "INSERT OR REPLACE INTO blog_categories (id, tenant_id) \
+                 SELECT id, tenant_id FROM blog_categories WHERE id = $1",
+                vec![category.into()],
+            ),
+            (
+                "INSERT OR REPLACE INTO blog_posts (id, tenant_id, author_id, slug) \
                  SELECT $1, tenant_id, author_id, slug FROM blog_posts WHERE id = $2",
                 vec![Uuid::new_v4().into(), first.into()],
             ),
