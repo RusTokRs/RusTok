@@ -55,9 +55,7 @@ pub(crate) async fn check_storage_backend(
     let Some(storage) = ctx.shared_get::<StorageRuntime>() else {
         return Err("storage runtime is not configured".to_string());
     };
-    let result = probe_storage_backend(ctx, &storage).await;
-    rustok_telemetry::metrics::update_storage_health(storage.kind.as_str(), result.is_ok());
-    result
+    probe_storage_backend(ctx, &storage).await
 }
 
 /// Probe the configured object store with one stable, runtime-owned staging key.
@@ -70,8 +68,9 @@ async fn probe_storage_backend(
     let state = storage_health_probe_state(ctx);
     let probe = storage_health_probe_key(&state)?;
     let storage = storage.clone();
+    let driver = storage.kind.as_str();
     let stop = StopHandle::ensure(ctx);
-    run_owned_storage_probe(&state, &stop, async move {
+    let operation = async move {
         let data = bytes::Bytes::from_static(b"ok");
         let write = tokio::time::timeout(
             STORAGE_PROBE_IO_TIMEOUT,
@@ -99,6 +98,9 @@ async fn probe_storage_backend(
             return Err("storage health probe cleanup failed".to_string());
         }
         Ok(())
+    };
+    run_owned_storage_probe(&state, &stop, operation, move |healthy| {
+        rustok_telemetry::metrics::update_storage_health(driver, healthy);
     })
     .await
 }
@@ -107,6 +109,7 @@ async fn run_owned_storage_probe(
     state: &StorageHealthProbeState,
     stop: &StopHandle,
     operation: impl Future<Output = std::result::Result<(), String>> + Send + 'static,
+    record_backend_health: impl FnOnce(bool) + Send + 'static,
 ) -> std::result::Result<(), String> {
     let guard = tokio::time::timeout(
         STORAGE_PROBE_IO_TIMEOUT,
@@ -120,7 +123,11 @@ async fn run_owned_storage_probe(
     // gives the bounded task ownership until the write and cleanup finish.
     tokio::spawn(async move {
         let _guard = guard;
-        operation.await
+        let result = operation.await;
+        // Publish in probe order, before admitting another observation. A
+        // caller timeout, cancellation or admission failure is not an I/O sample.
+        record_backend_health(result.is_ok());
+        result
     })
     .await
     .map_err(|_| "storage health probe task failed".to_string())?
@@ -154,11 +161,19 @@ mod tests {
         let stop = StopHandle::ensure(&ctx);
         let (started, admitted) = tokio::sync::oneshot::channel::<()>();
         let (finish, cleanup) = tokio::sync::oneshot::channel::<()>();
-        let mut waiter = Box::pin(run_owned_storage_probe(&state, &stop, async move {
-            started.send(()).expect("probe task retains ownership");
-            cleanup.await.expect("finish staged cleanup");
-            Ok(())
-        }));
+        let (reported, mut observed) = tokio::sync::oneshot::channel::<bool>();
+        let mut waiter = Box::pin(run_owned_storage_probe(
+            &state,
+            &stop,
+            async move {
+                started.send(()).expect("probe task retains ownership");
+                cleanup.await.expect("finish staged cleanup");
+                Err("storage unavailable".to_string())
+            },
+            move |healthy| {
+                reported.send(healthy).expect("observer has not been dropped");
+            },
+        ));
         assert!(futures_util::poll!(&mut waiter).is_pending());
         admitted.await.expect("owner task started");
         drop(waiter);
@@ -169,10 +184,16 @@ mod tests {
         assert!(futures_util::poll!(&mut draining).is_pending());
         finish.send(()).expect("cleanup survived caller cancellation");
         assert!(draining.await);
+        assert!(
+            !observed.try_recv().expect("failed I/O was reported before drain")
+        );
 
-        let rejected = run_owned_storage_probe(&state, &stop, async {
-            panic!("no storage probe may begin after shutdown")
-        })
+        let rejected = run_owned_storage_probe(
+            &state,
+            &stop,
+            async { panic!("no storage probe may begin after shutdown") },
+            |_| panic!("a rejected probe must not change backend health"),
+        )
         .await;
         assert!(rejected.is_err());
     }

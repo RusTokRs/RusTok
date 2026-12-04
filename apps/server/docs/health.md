@@ -86,6 +86,12 @@ their selected surface.
 - `tenant_cache_invalidation` — non-critical check of the durable tenant-cache generation listener for cross-instance invalidation;
 - `event_transport` — critical check of event transport initialization;
 - `search_backend` — non-critical check of search connectivity;
+- `storage` — non-critical object-store check in Media-enabled runtimes.
+  HTTP readiness and GraphQL `systemHealth` share the same serialized probe.
+  The probe task publishes `rustok_media_storage_health` before releasing its
+  lock, even if the original request times out or is cancelled. Admission
+  delays and shutdown rejections can degrade a response without replacing the
+  last completed backend sample.
 - `email_backend` — non-critical configuration check of email transport: `smtp` must be enabled;
   `none` is explicitly reflected as degraded.
 - `outbox_pending_lag` — non-critical check of the age of the oldest pending event, enabled for
