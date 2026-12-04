@@ -476,8 +476,8 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be pinnable");
     let pinned = post_row(&db, post_id).await;
     assert!(pinned.is_pinned, "the pin flag is written");
-    let pinned_at = pinned.pinned_at;
-    let pinned_updated_at = pinned.updated_at;
+    let pinned_at = pinned.pinned_at.clone();
+    let pinned_updated_at = pinned.updated_at.clone();
     service
         .pin_post(tenant_id, post_id, admin())
         .await
@@ -512,7 +512,7 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be releasable");
     let released = post_row(&db, post_id).await;
     assert!(!released.is_pinned, "unpin clears the flag");
-    let released_updated_at = released.updated_at;
+    let released_updated_at = released.updated_at.clone();
     service
         .unpin_post(tenant_id, post_id, admin())
         .await
