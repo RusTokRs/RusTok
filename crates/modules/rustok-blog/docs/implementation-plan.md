@@ -81,6 +81,18 @@ The published event shape is unchanged: the canonical digest generator cannot
 run in the current GitHub connector environment. The consumer, retention and
 count reconciliation below remain pending.
 
+The live public Comments port now reads page membership, total and bodies
+at a single owner-local database snapshot; it does not depend on the
+Blog projection cursor for the correctness of its live result. Avoid
+creating additional events for local reads, internal counters, position
+allocation or body persistence. Existing lifecycle events remain necessary
+for the current persisted count, Search payload and degraded snapshot
+contract. Before adding another state event, evaluate replacing the
+existing projection with coalesced target invalidation and a bounded
+authoritative owner read; do not stack a second event stream merely to
+reproduce owner-local state. Such a replacement requires an explicit
+ADR cutover and contract evidence, including cache moderation safety.
+
 Required next cross-owner implementation:
 
 1. Establish a durable monotonic per-comment revision in Comments, allocated

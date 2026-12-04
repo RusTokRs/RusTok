@@ -2191,6 +2191,68 @@ mod richtext_validation_tests {
     }
 
     #[tokio::test]
+    async fn public_comment_pages_use_owner_state_without_event_delivery() {
+        use crate::dto::CommentStatus;
+
+        let service = setup_comments_service().await;
+        let tenant_id = Uuid::new_v4();
+        let target_id = Uuid::new_v4();
+        let moderator = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let mut approved_ids = Vec::new();
+        for (status, body) in [
+            (CommentStatus::Approved, "first"),
+            (CommentStatus::Pending, "private"),
+            (CommentStatus::Approved, "second"),
+            (CommentStatus::Spam, "spam"),
+        ] {
+            let item = service.create_comment(
+                tenant_id, moderator.clone(), CreateCommentInput {
+                    target_type: "blog_post".into(),
+                    target_id,
+                    locale: "en".into(),
+                    body: test_document(body),
+                    parent_comment_id: None,
+                    status,
+                },
+            ).await.expect("create fixture");
+            if status == CommentStatus::Approved {
+                approved_ids.push(item.id);
+            }
+        }
+
+        // No event bus or Blog projection is configured. The owner read still
+        // returns the exact approved-only page and total.
+        let read = |page, per_page| crate::public_read::list_public_comments_for_target(
+            &service.db, tenant_id, "blog_post", target_id,
+            ListCommentsFilter { locale: "en".into(), page, per_page }, None,
+        );
+        let (items, total) = read(1, 10).await.expect("short first page");
+        assert_eq!(total, 2);
+        assert_eq!(items.iter().map(|item| item.id).collect::<Vec<_>>(), approved_ids);
+        let (items, total) = read(1, 1).await.expect("full first page");
+        assert_eq!(total, 2);
+        assert_eq!(items[0].id, approved_ids[0]);
+        let (items, total) = read(2, 1).await.expect("second page");
+        assert_eq!(total, 2);
+        assert_eq!(items[0].id, approved_ids[1]);
+        let (items, total) = read(3, 1).await.expect("empty later page");
+        assert!(items.is_empty());
+        assert_eq!(total, 2);
+
+        service.set_comment_status(
+            tenant_id, moderator.clone(), approved_ids[0], CommentStatus::Trash, "en", None,
+        ).await.expect("hide first");
+        let (items, total) = read(1, 10).await.expect("current moderation state");
+        assert_eq!(total, 1);
+        assert_eq!(items[0].id, approved_ids[1]);
+        service.delete_comment(tenant_id, moderator, approved_ids[1])
+            .await.expect("delete second");
+        let (items, total) = read(1, 10).await.expect("empty first page");
+        assert!(items.is_empty());
+        assert_eq!(total, 0);
+    }
+
+    #[tokio::test]
     async fn rejects_empty_target_type() {
         let service = setup_comments_service().await;
         let tenant_id = Uuid::new_v4();

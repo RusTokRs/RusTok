@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
+    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -44,13 +45,31 @@ pub(crate) async fn list_public_comments_for_target(
     let requested_locale = normalize_locale(&filter.locale)?;
     let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
+    // A public page is an owner-local read, not an event projection. Read
+    // membership, count and bodies at one database snapshot. PostgreSQL's
+    // default READ COMMITTED would otherwise take a new snapshot per query;
+    // SQLite's ordinary read transaction already provides a stable snapshot.
+    let txn = match db.get_database_backend() {
+        DbBackend::Postgres => {
+            db.begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
+                .await?
+        }
+        DbBackend::Sqlite => db.begin().await?,
+        backend => {
+            return Err(CommentsError::Database(sea_orm::DbErr::Custom(format!(
+                "Unsupported public Comments snapshot backend: {backend:?}"
+            ))));
+        }
+    };
+
     let Some(thread) = comment_thread::Entity::find()
         .filter(comment_thread::Column::TenantId.eq(tenant_id))
         .filter(comment_thread::Column::TargetType.eq(target_type))
         .filter(comment_thread::Column::TargetId.eq(target_id))
-        .one(db)
+        .one(&txn)
         .await?
     else {
+        txn.commit().await?;
         return Ok((Vec::new(), 0));
     };
 
@@ -61,17 +80,25 @@ pub(crate) async fn list_public_comments_for_target(
         .filter(comment::Column::DeletedAt.is_null())
         .filter(comment::Column::Status.eq(CommentStatus::Approved))
         .order_by_asc(comment::Column::Position)
-        .paginate(db, per_page);
+        .paginate(&txn, per_page);
 
-    let total = paginator.num_items().await?;
-    let comments = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
+    let page_index = filter.page.saturating_sub(1);
+    let comments = paginator.fetch_page(page_index).await?;
+    // A short first page is already the complete result. Avoid a separate
+    // COUNT for small or empty discussions. An empty later page is not proof
+    // that the thread is empty.
+    let total = if page_index == 0 && (comments.len() as u64) < per_page {
+        comments.len() as u64
+    } else {
+        paginator.num_items().await?
+    };
     let comment_ids = comments.iter().map(|item| item.id).collect::<Vec<_>>();
 
     let mut bodies_by_comment: HashMap<Uuid, Vec<comment_body::Model>> = HashMap::new();
     if !comment_ids.is_empty() {
         for body in comment_body::Entity::find()
             .filter(comment_body::Column::CommentId.is_in(comment_ids))
-            .all(db)
+            .all(&txn)
             .await?
         {
             bodies_by_comment
@@ -80,6 +107,9 @@ pub(crate) async fn list_public_comments_for_target(
                 .push(body);
         }
     }
+
+    // Release the database snapshot before CPU-only rich-text projection.
+    txn.commit().await?;
 
     let items = comments
         .into_iter()

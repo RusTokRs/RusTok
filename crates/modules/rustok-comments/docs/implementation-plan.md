@@ -70,6 +70,23 @@ deletion. The first-thread conflict fallback also reacquires the thread lock.
 The authored regressions cover transactional publication and moderation rollback;
 source guards protect the native admin composition. Execution remains pending.
 
+### Owner-local reads and event scope
+
+The public page is a direct owner read, not a reconstruction from lifecycle
+events. The owner reads thread identity, approved membership, total and
+localized bodies in one database snapshot and releases it before rich-text
+projection. The short-first-page fast path avoids unnecessary counting.
+No event or additional durable ledger is introduced for these reads.
+The authored regression exercises this path without any event writer.
+
+Retain events only for actual downstream obligations. Local validation,
+position allocation, thread counters, body persistence, moderation and
+ordinary reads remain owner transactions or queries; do not model each
+internal step as an event. The existing public count and degraded-cache
+contracts currently require cross-owner delivery, so their published
+lifecycle facts are not removed in isolation. Any replacement must avoid
+double publication and preserve downstream compatibility.
+
 ### Events delivery profile boundary
 
 The [separate delivery profiles decision](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)

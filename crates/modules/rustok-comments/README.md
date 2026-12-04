@@ -36,6 +36,16 @@
 
 All write operations exposed through CommentsThreadPort use a durable owner-operation receipt. The receipt remains scoped to the tenant, Comments owner, operation and caller idempotency key, and its request identity additionally includes the authenticated PortContext.actor plus the exact request payload. A terminal replay therefore cannot cross users or service actors inside the same tenant, while retries from the same principal replay the original committed result. Only non-retryable domain failures become terminal error receipts. For retryable failures (including temporary unavailability and an uncertain commit), the Comments port uses Outbox's lease- and status-fenced `release_retryable` command: a command can be retried with the original key, and no already-completed receipt may be removed.
 
+## Public read consistency
+
+Public comment pages read the canonical Comments database directly through the
+owner port. Thread identity, approved membership, total and localized bodies
+share one read snapshot (PostgreSQL repeatable-read/read-only, SQLite read
+transaction). A short first page avoids a separate count query; a later
+empty page retains the actual total. Rich-text projection runs after the
+transaction ends. No event, delivery queue, or Blog projection is needed to
+serve the current owner page.
+
 ## Durable comment revision authority
 
 The [owner revision decision](../../../DECISIONS/2026-12-04-comment-revision-authority.md)

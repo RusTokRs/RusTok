@@ -302,9 +302,18 @@ for (const marker of [
   "comment::Column::DeletedAt.is_null()",
   "comment::Column::Status.eq(CommentStatus::Approved)",
   "filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE)",
+  "IsolationLevel::RepeatableRead",
+  "AccessMode::ReadOnly",
+  ".one(&txn)",
+  ".paginate(&txn, per_page)",
+  ".all(&txn)",
+  "txn.commit().await?",
   "project_comment_body(&resolved.body)?",
   "projection.plain_text.chars().take(200)",
 ]) requireMarker(publicRead, marker, publicReadPath);
+for (const marker of [".one(db)", ".paginate(db,", ".all(db)"]) {
+  requireNoMarker(publicRead, marker, `${publicReadPath}: public snapshot queries must share the owner read transaction`);
+}
 
 for (const marker of [
   "pub body: RichTextDocument",
