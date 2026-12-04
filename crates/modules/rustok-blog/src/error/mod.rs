@@ -159,7 +159,7 @@ impl From<BlogError> for RichError {
                 ErrorKind::ExternalService,
                 "The Blog Taxonomy provider is not configured",
             )
-            .with_user_message("Tag operations are temporarily unavailable")
+            .with_user_message("Category and Tag operations are temporarily unavailable")
             .with_error_code("TAXONOMY_PROVIDER_UNAVAILABLE"),
             BlogError::DuplicateSlug { slug } => {
                 RichError::new(ErrorKind::Conflict, format!("Slug '{slug}' already exists"))
