@@ -35,6 +35,9 @@ pub enum BlogError {
     #[error("Taxonomy term not found: {0}")]
     TaxonomyTermNotFound(Uuid),
 
+    #[error("Taxonomy capability is unavailable")]
+    TaxonomyUnavailable,
+
     #[error("Duplicate slug: {slug} already exists")]
     DuplicateSlug { slug: String },
 
@@ -152,6 +155,12 @@ impl From<BlogError> for RichError {
             .with_user_message("The requested taxonomy term does not exist")
             .with_field("term_id", id.to_string())
             .with_error_code("TAXONOMY_TERM_NOT_FOUND"),
+            BlogError::TaxonomyUnavailable => RichError::new(
+                ErrorKind::ExternalService,
+                "The Blog Taxonomy provider is not configured",
+            )
+            .with_user_message("Tag operations are temporarily unavailable")
+            .with_error_code("TAXONOMY_PROVIDER_UNAVAILABLE"),
             BlogError::DuplicateSlug { slug } => {
                 RichError::new(ErrorKind::Conflict, format!("Slug '{slug}' already exists"))
                     .with_user_message("A post with this URL slug already exists")
