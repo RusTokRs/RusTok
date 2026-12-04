@@ -18,6 +18,25 @@ invite/reset, email verification, profile/password, sessions, user list/detail, 
 authorize/consent, browser-session and revocation flows live in `rustok-auth::rest`; the server
 controller modules re-export or import those owner DTOs only for OpenAPI/route compatibility.
 
+## Public mobile OAuth and delegated credential retirement
+
+Manual mobile OAuth registration never allocates, hashes, or returns a client
+secret. Its GraphQL creation result has a nullable `clientSecret`; confidential
+manual clients still receive it once and rotation remains non-null. Both admin
+clients use a reverse-domain callback example for mobile. The Auth migration
+removes unused mobile hashes and prevents new ones. Stop old mobile registration
+writers before applying the migration; existing mobile PKCE credentials do not
+depend on those hashes.
+
+An effective account-status transition, including reactivation, revokes old
+direct sessions and delegated OAuth credentials. A user role replacement retires
+the user's delegated access/refresh tokens and pending authorization codes
+without signing out direct sessions. A static permission change through the
+role administration mutation retires the same credentials for members of the
+locked tenant role in the grant transaction, before generation settlement. A
+failed retirement aborts the owner change; exact role/grant replays do not
+retire credentials. Existing consent is not removed by these role changes.
+
 ## Identity email admission
 
 New or changed identity email addresses use `normalize_email`, which trims

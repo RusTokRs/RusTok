@@ -67,6 +67,17 @@ account revision under user/session locks; it does not reacquire an active
 tenant fence. Logout and refresh replay cleanup retain independent protective
 semantics.
 
+An administrative replacement of a role's static permission set additionally
+takes the conflicting PostgreSQL tenant row lock before any identity or role
+locks (SQLite uses its existing writer reservation). It is not a shared-lock
+upgrade. The role and tenant fences are held through the same transaction that
+changes grants, retires the role members' pending OAuth codes and live delegated
+access/refresh tokens, and settles the RBAC generation. OAuth issuance either
+publishes before that transaction and is covered by the retirement, or runs
+after the new grants commit. This does not revoke service-principal credentials,
+direct sessions, or consent records. Exact grant replay and role-copy-only
+updates do not retire credentials.
+
 ## Sources of truth and ownership
 
 - \`tenants.is_active\` is the canonical tenant-admission state.

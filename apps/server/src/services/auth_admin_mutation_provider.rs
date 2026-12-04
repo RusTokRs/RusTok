@@ -4,7 +4,7 @@ use rustok_api::{
 };
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, AuthorizedOAuthAppRecord,
-    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppMutationRecord, OAuthAppSecretResult,
+    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult,
     UpdateOAuthAppCommand, UserMutationRecord,
 };
 use rustok_cache::CacheService;
@@ -319,7 +319,16 @@ impl ServerAuthAdminMutationProvider {
         policy_required: bool,
     ) -> Result<sea_orm::DatabaseTransaction, AuthAdminMutationError> {
         self.prepare_admin_authority(policy_required).await?;
-        self.db.begin().await.map_err(internal_admin_error)
+        // Reads after waiting on owner fences must see credentials committed
+        // by the winner of the lock, not the snapshot at transaction start.
+        if self.db.get_database_backend() == sea_orm::DbBackend::Postgres {
+            self.db
+                .begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+                .await
+                .map_err(internal_admin_error)
+        } else {
+            self.db.begin().await.map_err(internal_admin_error)
+        }
     }
 
     /// One authority decision on the owner transaction, shared by all OAuth
@@ -576,6 +585,38 @@ impl rustok_rbac::graphql::RbacMutationAuthority for ServerAuthAdminMutationProv
         self.lock_rbac_control_plane(tx, tenant_id, actor_id, target_role_id, required)
             .await
             .map_err(map_rbac_authority_error)
+    }
+
+    async fn lock_role_grant_replacement_fence_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<(), rustok_rbac::graphql::RbacGraphqlRoleWriteError> {
+        use rustok_rbac::graphql::RbacGraphqlRoleWriteError;
+        let active = rustok_auth::tenant_admission::lock_active_auth_tenant_for_delegation_revocation(
+            tx, tenant_id,
+        )
+        .await
+        .map_err(internal_admin_error)
+        .map_err(map_rbac_authority_error)?;
+        if !active {
+            return Err(RbacGraphqlRoleWriteError::Forbidden(
+                "active tenant required".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn revoke_role_delegation_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        role_id: Uuid,
+    ) -> Result<(), sea_orm::DbErr> {
+        crate::services::oauth_token_service::revoke_role_delegated_credentials_in_tx(
+            tx, tenant_id, role_id,
+        )
+        .await
     }
 
     async fn ensure_deadline(
@@ -913,7 +954,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         &self,
         context: &AuthAdminMutationContext,
         command: CreateOAuthAppCommand,
-    ) -> Result<OAuthAppSecretResult, AuthAdminMutationError> {
+    ) -> Result<OAuthAppCreationResult, AuthAdminMutationError> {
         self.authorize(context).await?;
         self.authorize_delegated_permissions(context, &command.granted_permissions)
             .await?;
@@ -950,7 +991,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
-        Ok(OAuthAppSecretResult {
+        Ok(OAuthAppCreationResult {
             app,
             client_secret: result.client_secret,
         })

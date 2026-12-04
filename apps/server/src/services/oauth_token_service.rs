@@ -1264,6 +1264,14 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
     Ok(result.rows_affected)
 }
 
+// Both credential tables are tenant-scoped independently of member lookup.
+const ROLE_MEMBER_SCOPE: &str = "user_id IN (
+    SELECT ur.user_id FROM user_roles ur
+    JOIN roles r ON r.id = ur.role_id
+    JOIN users u ON u.id = ur.user_id AND u.tenant_id = r.tenant_id
+    WHERE r.tenant_id = $1 AND r.id = $2
+)";
+
 /// A broad revocation may intersect another owner (app-wide versus
 /// user-wide). Its caller already holds the corresponding owner mutation
 /// fence. Never acquire a new app after a user: prelock exact credential
@@ -1273,6 +1281,7 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
 pub(crate) enum BulkOAuthRevocationScope {
     Application(Uuid),
     User(Uuid),
+    RoleMembers(Uuid),
     Consent { app_id: Uuid, user_id: Uuid },
 }
 
@@ -1306,6 +1315,12 @@ pub(crate) async fn lock_bulk_oauth_credentials(
         }
         BulkOAuthRevocationScope::User(id) => (
             "user_id = $2",
+            vec![tenant_id.into(), id.into()],
+            " AND grant_type = 'authorization_code'",
+            false,
+        ),
+        BulkOAuthRevocationScope::RoleMembers(id) => (
+            ROLE_MEMBER_SCOPE,
             vec![tenant_id.into(), id.into()],
             " AND grant_type = 'authorization_code'",
             false,
@@ -1402,6 +1417,52 @@ pub(super) async fn verify_user_delegated_revocation_settlement(
     if live_token || unused_code {
         return Err(sea_orm::DbErr::Custom(
             "delegated credential revocation left an outstanding credential".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Called with exclusive tenant admission and the destination role lock held
+/// by the RBAC control-plane transaction. This tenant fence serializes OAuth
+/// code births and exchanges, and membership writers must fence the role.
+/// Do not wait on lower credential rows while holding those owner fences.
+pub(crate) async fn revoke_role_delegated_credentials_in_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    role_id: Uuid,
+) -> Result<(), sea_orm::DbErr> {
+    lock_bulk_oauth_credentials(tx, tenant_id, BulkOAuthRevocationScope::RoleMembers(role_id)).await?;
+    let now = rustok_auth::application_clock::verified_now(tx).await?;
+    let backend = tx.get_database_backend();
+    let statement = |sql: String, values: Vec<sea_orm::Value>| {
+        let sql = if backend == DbBackend::Sqlite {
+            sql.replace('$', "?")
+        } else {
+            sql
+        };
+        sea_orm::Statement::from_sql_and_values(backend, sql, values)
+    };
+    let token_scope = format!(
+        "tenant_id = $1 AND {ROLE_MEMBER_SCOPE} AND grant_type = 'authorization_code' AND revoked_at IS NULL"
+    );
+    let code_scope = format!("tenant_id = $1 AND {ROLE_MEMBER_SCOPE} AND used_at IS NULL");
+    let values: [sea_orm::Value; 3] = [tenant_id.into(), role_id.into(), now.into()];
+    tx.execute_raw(statement(
+        format!("UPDATE oauth_tokens SET revoked_at = $3, updated_at = $3 WHERE {token_scope}"),
+        values.to_vec(),
+    )).await?;
+    tx.execute_raw(statement(
+        format!("UPDATE oauth_authorization_codes SET used_at = $3 WHERE {code_scope}"),
+        values.to_vec(),
+    )).await?;
+
+    if tx.query_one_raw(statement(
+        format!("SELECT 1 FROM oauth_tokens WHERE {token_scope}
+                 UNION ALL SELECT 1 FROM oauth_authorization_codes WHERE {code_scope} LIMIT 1"),
+        vec![tenant_id.into(), role_id.into()],
+    )).await?.is_some() {
+        return Err(sea_orm::DbErr::Custom(
+            "role grant replacement left outstanding delegated credentials".into(),
         ));
     }
     Ok(())
@@ -4296,6 +4357,86 @@ mod tests {
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn role_grant_change_retires_only_member_delegation_and_fails_closed() {
+        use sea_orm::{DbBackend, Statement};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER, host_ms INTEGER, database_ms INTEGER);
+             INSERT INTO auth_application_clock VALUES (1, 0, 0);
+             CREATE TABLE roles (id BLOB, tenant_id BLOB);
+             CREATE TABLE users (id BLOB, tenant_id BLOB);
+             CREATE TABLE user_roles (role_id BLOB, user_id BLOB);
+             CREATE TABLE oauth_tokens (
+                id INTEGER, user_id BLOB, tenant_id BLOB, grant_type TEXT, revoked_at TEXT, updated_at TEXT
+             );
+             CREATE TABLE oauth_authorization_codes (
+                id INTEGER, user_id BLOB, tenant_id BLOB, used_at TEXT
+             );",
+        )
+        .await
+        .unwrap();
+        let tenant = Uuid::new_v4();
+        let role = Uuid::new_v4();
+        let member = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let outsider = Uuid::new_v4();
+        let exec = |sql: &str, values: Vec<sea_orm::Value>| {
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
+        };
+        exec("INSERT INTO roles VALUES (?1, ?2)", vec![role.into(), tenant.into()]).await.unwrap();
+        exec("INSERT INTO users VALUES (?1, ?2), (?3, ?4)",
+             vec![member.into(), tenant.into(), outsider.into(), other_tenant.into()]).await.unwrap();
+        // Include a malformed cross-tenant relation. The revoker must never
+        // use it as authority to modify the other tenant's credentials.
+        exec("INSERT INTO user_roles VALUES (?1, ?2), (?1, ?3)",
+             vec![role.into(), member.into(), outsider.into()]).await.unwrap();
+        exec(
+            "INSERT INTO oauth_tokens VALUES
+             (1, ?1, ?2, 'authorization_code', NULL, NULL),
+             (2, ?1, ?2, 'authorization_code', NULL, NULL),
+             (3, NULL, ?2, 'client_credentials', NULL, NULL),
+             (4, ?3, ?4, 'authorization_code', NULL, NULL)",
+            vec![member.into(), tenant.into(), outsider.into(), other_tenant.into()],
+        ).await.unwrap();
+        exec(
+            "INSERT INTO oauth_authorization_codes VALUES (1, ?1, ?2, NULL), (2, ?3, ?4, NULL)",
+            vec![member.into(), tenant.into(), outsider.into(), other_tenant.into()],
+        ).await.unwrap();
+
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_code_revocation
+             BEFORE UPDATE OF used_at ON oauth_authorization_codes
+             BEGIN SELECT RAISE(IGNORE); END;",
+        ).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        assert!(super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role).await.is_err());
+        tx.rollback().await.unwrap();
+        let remaining_ids = |sql: &'static str| {
+            let db = &db;
+            async move {
+                db.query_all_raw(Statement::from_string(DbBackend::Sqlite, sql.to_string()))
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|row| row.try_get::<i32>("", "id").unwrap())
+                    .collect::<Vec<_>>()
+            }
+        };
+        let live_tokens = "SELECT id FROM oauth_tokens WHERE revoked_at IS NULL ORDER BY id";
+        let live_codes = "SELECT id FROM oauth_authorization_codes WHERE used_at IS NULL ORDER BY id";
+        assert_eq!(remaining_ids(live_tokens).await, vec![1, 2, 3, 4]);
+        assert_eq!(remaining_ids(live_codes).await, vec![1, 2]);
+
+        db.execute_unprepared("DROP TRIGGER suppress_code_revocation").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(remaining_ids(live_tokens).await, vec![3, 4]);
+        assert_eq!(remaining_ids(live_codes).await, vec![2]);
     }
 
     #[tokio::test]

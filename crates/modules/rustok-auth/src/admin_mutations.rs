@@ -234,6 +234,22 @@ pub struct AuthorizedOAuthAppRecord {
 }
 
 #[derive(Clone, PartialEq)]
+pub struct OAuthAppCreationResult {
+    pub app: OAuthAppMutationRecord,
+    pub client_secret: Option<String>,
+}
+
+impl std::fmt::Debug for OAuthAppCreationResult {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OAuthAppCreationResult")
+            .field("app", &self.app)
+            .field("client_secret", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub struct OAuthAppSecretResult {
     pub app: OAuthAppMutationRecord,
     pub client_secret: String,
@@ -368,7 +384,7 @@ pub trait OAuthAdminPort: Send + Sync {
         &self,
         context: &AuthAdminMutationContext,
         command: CreateOAuthAppCommand,
-    ) -> Result<OAuthAppSecretResult, AuthAdminMutationError>;
+    ) -> Result<OAuthAppCreationResult, AuthAdminMutationError>;
 
     async fn update_oauth_app(
         &self,

@@ -38,6 +38,7 @@ mod m20261201_000002_guard_session_rotation_effect;
 mod m20261201_000003_own_session_history_birth;
 mod m20261201_000004_validate_session_history_witnesses;
 mod m20261203_000005_fence_auth_tenant_parent_cascade;
+mod m20261204_000001_enforce_public_mobile_oauth_clients;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -122,6 +123,9 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     migrations.push(Box::new(
         m20261203_000005_fence_auth_tenant_parent_cascade::Migration,
     ));
+    migrations.push(Box::new(
+        m20261204_000001_enforce_public_mobile_oauth_clients::Migration,
+    ));
     migrations
 }
 
@@ -136,6 +140,10 @@ pub(crate) fn jwt_fence_migrations() -> Vec<Box<dyn MigrationTrait>> {
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261204_000001_enforce_public_mobile_oauth_clients",
+            vec!["m20261203_000005_fence_auth_tenant_parent_cascade"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261203_000005_fence_auth_tenant_parent_cascade",
             vec![

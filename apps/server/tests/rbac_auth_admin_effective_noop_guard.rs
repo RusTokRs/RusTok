@@ -55,7 +55,7 @@ fn auth_admin_status_and_row_writes_follow_effective_change() {
         "repeated_normalized_user_update_does_not_write_or_emit_event",
         "let user = if user_row_update_requested",
         "RbacRoleMutationOutcome::Noop => None",
-        "let status_disables_user = status_changed",
+        "let revokes_sessions = password_changed || status_changed || email_changed;",
         "let invalidates_authorization = role_mutation_plan.is_some() || status_changed;",
         "status_effective_change_ignores_exact_replay",
     ] {

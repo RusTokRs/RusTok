@@ -743,10 +743,14 @@ pub fn OAuthAppsPage() -> impl IntoView {
                                         tenant=tenant_value
                                         on_success=move |result| {
                                             set_refresh_counter.update(|value| *value += 1);
-                                            set_modal_state.set(ModalState::SecretRevealed {
-                                                secret: result.client_secret,
-                                                app: result.app,
-                                            });
+                                            if let Some(secret) = result.client_secret {
+                                                set_modal_state.set(ModalState::SecretRevealed {
+                                                    secret,
+                                                    app: result.app,
+                                                });
+                                            } else {
+                                                close();
+                                            }
                                         }
                                         on_cancel=move || close()
                                     />

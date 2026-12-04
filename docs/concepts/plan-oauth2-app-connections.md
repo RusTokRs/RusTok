@@ -565,8 +565,8 @@ input CreateOAuthAppInput {
 
 type CreateOAuthAppResult {
   app: OAuthApp!
-  """client_secret is shown ONCE at creation"""
-  clientSecret: String!
+  """Confidential client secret, shown once. Null for public mobile clients."""
+  clientSecret: String
 }
 
 type RotateSecretResult {

@@ -55,7 +55,7 @@ pub use admin_mutations::{
     AuthAdminMutationContext, AuthAdminMutationError, AuthorizedOAuthAppRecord,
     CreateOAuthAppCommand, CreateUserCommand, CredentialAuthority, IssueUserInviteCommand,
     IssuedUserInviteResult, OAuthAdminCredentialEvidence, OAuthAdminPort, OAuthAdminRuntime,
-    OAuthAppMutationRecord, OAuthAppSecretResult, UpdateOAuthAppCommand, UpdateUserCommand,
+    OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult, UpdateOAuthAppCommand, UpdateUserCommand,
     UserAdminMutationPort, UserAdminMutationRuntime, UserInviteRecord, UserMutationRecord,
 };
 pub use backfill::AuthUserBackfillDbReader;

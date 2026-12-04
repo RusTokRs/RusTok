@@ -1383,7 +1383,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             );
             // Use one corroborated transition time for identity/security
             // changes and all credential invalidation in this transaction.
-            let transition_at = if password_changed || status_changed || email_changed {
+            let revokes_sessions = password_changed || status_changed || email_changed;
+            let role_changed = role_mutation_plan.is_some();
+            let transition_at = if revokes_sessions || role_changed {
                 rustok_auth::application_clock::verified_now(&tx)
                     .await
                     .map_err(super::internal_admin_error)?
@@ -1508,15 +1510,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 }
                 None => {}
             }
-            let status_disables_user = status_changed
-                && requested_status
-                    .as_ref()
-                    .is_some_and(|status| status != &UserStatus::Active);
-            // A stale refresh token must not become usable again after a new
-            // mailbox is verified. Revoke browser sessions and delegated OAuth
-            // credentials in the same transaction as the identity change.
-            let revokes_credentials = password_changed || status_disables_user || email_changed;
-            let revoked_sessions = if revokes_credentials {
+            // All identity transitions, including reactivation, retire old
+            // sessions and delegated credentials. Role-only changes retire
+            // delegation without signing the user out of first-party sessions.
+            let revoked_sessions = if revokes_sessions {
                 let receipt = revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
                 crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
                     &tx,
@@ -1527,6 +1524,13 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .map_err(super::internal_admin_error)?;
                 Some(receipt)
             } else {
+                if role_changed {
+                    crate::services::oauth_token_service::revoke_user_delegated_tokens_in_tx(
+                        &tx, context.tenant_id, user.id, transition_at,
+                    )
+                    .await
+                    .map_err(super::internal_admin_error)?;
+                }
                 None
             };
             if let (Some(locale), Some(values)) = (
@@ -1660,6 +1664,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             if let Some(receipt) = revoked_sessions.as_ref() {
                 verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, receipt).await?;
+            } else if role_changed {
+                crate::services::oauth_token_service::verify_user_delegated_revocation_settlement(
+                    &tx, context.tenant_id, user.id,
+                )
+                .await
+                .map_err(super::internal_admin_error)?;
             }
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
@@ -2575,6 +2585,17 @@ mod tests {
             "inactive users must not receive verification challenges"
         );
 
+        let stale_session = crate::models::sessions::ActiveModel::new(
+            tenant.id,
+            pending.id,
+            "stale-session-before-reactivation".to_string(),
+            Utc::now() + chrono::Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .expect("legacy session retained during inactivity");
         let activated = with_rbac_request_scope(Some(scope()), async {
             provider
                 .update_user(
@@ -2598,6 +2619,9 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        let revoked = crate::models::sessions::Entity::find_by_id(stale_session.id)
+            .one(&db).await.unwrap().unwrap();
+        assert!(revoked.revoked_at.is_some(), "reactivation must retire an old direct session");
         assert_eq!(activated_user.status, UserStatus::Active);
         assert!(activated_user.email_verified_at.is_none());
         assert!(

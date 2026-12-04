@@ -73,7 +73,7 @@ pub struct UpdateOAuthAppInput {
 /// Prepared credentials stay outside SQL transactions while Argon2 runs.
 pub(crate) struct PreparedOAuthApp {
     model: OAuthAppActiveModel,
-    client_secret: String,
+    client_secret: Option<String>,
 }
 
 pub(crate) struct PreparedOAuthSecret {
@@ -84,10 +84,10 @@ pub(crate) struct PreparedOAuthSecret {
     client_secret: String,
 }
 
-/// Result of creating an OAuth app — includes the plaintext secret shown once
+/// Result of creating an OAuth app. Confidential clients receive a secret once.
 pub struct CreateOAuthAppResult {
     pub app: oauth_apps::Model,
-    pub client_secret: String,
+    pub client_secret: Option<String>,
 }
 
 impl std::fmt::Debug for CreateOAuthAppResult {
@@ -391,8 +391,14 @@ impl OAuthAppService {
         )?;
         validate_app_display_fields(&input.name, Some(&input.slug), input.icon_url.as_deref())?;
         let client_id = Uuid::new_v4();
-        let client_secret_plain = generate_client_secret()?;
-        let client_secret_hash = auth::hash_password_async(client_secret_plain.clone()).await?;
+        // Mobile apps are public PKCE clients and cannot authenticate with a secret.
+        let (client_secret, client_secret_hash) = if input.app_type == "mobile" {
+            (None, None)
+        } else {
+            let secret = generate_client_secret()?;
+            let hash = auth::hash_password_async(secret.clone()).await?;
+            (Some(secret), Some(hash))
+        };
         let model = OAuthAppActiveModel {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant_id),
@@ -402,7 +408,7 @@ impl OAuthAppService {
             app_type: Set(input.app_type),
             icon_url: Set(input.icon_url),
             client_id: Set(client_id),
-            client_secret_hash: Set(Some(client_secret_hash)),
+            client_secret_hash: Set(client_secret_hash),
             redirect_uris: Set(serde_json::to_value(&input.redirect_uris).map_err(|error| {
                 Error::Message(format!("failed to serialize redirect_uris: {error}"))
             })?),
@@ -423,7 +429,7 @@ impl OAuthAppService {
         };
         Ok(PreparedOAuthApp {
             model,
-            client_secret: client_secret_plain,
+            client_secret,
         })
     }
 
@@ -4982,6 +4988,42 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn manual_mobile_app_has_no_secret_and_accepts_the_admin_default_redirect() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let redirect = "com.example.app:/oauth/callback".to_string();
+        let created = oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            OAuthAppService::create_app(
+                &db,
+                tenant.id,
+                CreateOAuthAppInput {
+                    name: "Mobile app".to_string(),
+                    slug: "mobile-app".to_string(),
+                    description: None,
+                    app_type: "mobile".to_string(),
+                    icon_url: None,
+                    redirect_uris: vec![redirect.clone()],
+                    scopes: vec!["openid".to_string()],
+                    grant_types: vec!["authorization_code".to_string(), "refresh_token".to_string()],
+                    granted_permissions: vec![],
+                },
+            ),
+        )
+        .await
+        .expect("register a public mobile client");
+        assert!(created.client_secret.is_none());
+        let stored = OAuthAppsEntity::find_by_id(created.app.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("persisted mobile app");
+        assert!(stored.client_secret_hash.is_none());
+        assert!(!stored.can_rotate_secret());
+        assert_eq!(stored.redirect_uris_list(), vec![redirect]);
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn manual_app_crud_and_token_revocation_round_trip() {
         let (db, tenant) = test_db_with_tenant().await;
 
@@ -5012,10 +5054,11 @@ mod tests {
         assert!(created.app.can_edit());
         assert!(created.app.can_rotate_secret());
         assert!(created.app.can_revoke());
-        assert!(created.client_secret.starts_with("sk_live_"));
+        let secret = created.client_secret.as_deref().expect("confidential secret");
+        assert!(secret.starts_with("sk_live_"));
         let created_debug = format!("{created:?}");
         assert!(created_debug.contains("<redacted>"));
-        assert!(!created_debug.contains(&created.client_secret));
+        assert!(!created_debug.contains(secret));
         let stale_secret_hash = created
             .app
             .client_secret_hash

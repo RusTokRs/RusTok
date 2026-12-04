@@ -785,10 +785,24 @@ impl RbacMutation {
             // Repeat host admission and live credential/grant checks; no
             // authority or transaction-local facts survive rollback.
             let authority_handle = prepare_role_authority(ctx).await?;
-            let tx = db
-                .begin()
-                .await
-                .map_err(|e| internal_db_error("rbac role mutation", e))?;
+            // The grant revoker must see credentials committed by issuance
+            // that won the tenant lock before this transaction.
+            let tx = if backend == sea_orm::DbBackend::Postgres && parsed_update_permissions.is_some() {
+                db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+                    .await
+            } else {
+                db.begin().await
+            }
+            .map_err(|e| internal_db_error("rbac role mutation", e))?;
+
+            if parsed_update_permissions.is_some()
+                && let Err(error) = authority_handle
+                    .0
+                    .lock_role_grant_replacement_fence_on(&tx, tenant.id)
+                    .await
+            {
+                return Err(abort_tx(tx, map_role_write_error(error)).await);
+            }
 
             let authority =
                 match lock_role_authority(&authority_handle, &tx, auth, tenant.id, Some(role_id))
@@ -974,6 +988,7 @@ impl RbacMutation {
                 // the credential deadline check and commit. Do not publish
                 // an intermediate generation or reserve a redundant marker.
                 let committed_generation = if permissions_updated {
+                    authority_handle.0.revoke_role_delegation_on(&tx, tenant.id, role_id).await?;
                     Some(crate::flush_static_relation_invalidation_generation(&tx).await?)
                 } else {
                     None

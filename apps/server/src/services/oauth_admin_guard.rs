@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use rustok_api::{Permission, has_effective_permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, AuthorizedOAuthAppRecord,
-    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppMutationRecord, OAuthAppSecretResult,
+    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult,
     UpdateOAuthAppCommand,
 };
 use sea_orm::DatabaseConnection;
@@ -142,7 +142,7 @@ impl OAuthAdminPort for GuardedOAuthAdminProvider {
         &self,
         context: &AuthAdminMutationContext,
         command: CreateOAuthAppCommand,
-    ) -> Result<OAuthAppSecretResult, AuthAdminMutationError> {
+    ) -> Result<OAuthAppCreationResult, AuthAdminMutationError> {
         let authority = self.require_settings_manage(context)?;
         validate_grant_dependencies(&command.grant_types)?;
         self.validate_permission_strings(&authority, &command.granted_permissions)?;
@@ -358,7 +358,7 @@ mod tests {
         )
         .await
         .expect("create OAuth app");
-        let original_secret = created.client_secret;
+        let original_secret = created.client_secret.expect("confidential secret");
         let app_id = created.app.id;
         let inner = Arc::new(ServerAuthAdminMutationProvider::new(
             &ServerRuntimeContext::new(db.clone(), Default::default()),

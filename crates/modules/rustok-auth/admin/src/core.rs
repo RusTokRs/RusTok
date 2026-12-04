@@ -444,7 +444,7 @@ pub fn classify_auth_transport_error(error: &str) -> AuthTransportErrorKind {
 pub fn oauth_app_type_defaults(app_type: &str) -> OAuthAppTypeDefaults {
     match app_type {
         "Mobile" => OAuthAppTypeDefaults {
-            redirect_uris: "myapp://auth/callback",
+            redirect_uris: "com.example.app:/oauth/callback",
             grant_types: "authorization_code\nrefresh_token",
         },
         "Service" => OAuthAppTypeDefaults {
@@ -962,7 +962,7 @@ mod tests {
         assert_eq!(
             oauth_app_type_defaults("Mobile"),
             OAuthAppTypeDefaults {
-                redirect_uris: "myapp://auth/callback",
+                redirect_uris: "com.example.app:/oauth/callback",
                 grant_types: "authorization_code\nrefresh_token",
             }
         );

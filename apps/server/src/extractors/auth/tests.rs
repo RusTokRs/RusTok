@@ -1195,7 +1195,7 @@ async fn oauth_admin_mutations_reject_revoked_direct_session() {
     assert!(persisted.is_active());
     assert!(
         crate::services::oauth_app::OAuthAppService::verify_client_secret(
-            &created.client_secret,
+            created.client_secret.as_deref().expect("confidential secret"),
             persisted.client_secret_hash.as_deref().unwrap(),
         )
         .unwrap()

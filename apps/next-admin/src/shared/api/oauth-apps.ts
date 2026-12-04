@@ -1,6 +1,7 @@
 import type {
   CreateOAuthAppInput,
   CreateOAuthAppResult,
+  RotateOAuthAppSecretResult,
   OAuthApp,
   UpdateOAuthAppInput
 } from '@/entities/oauth-app';
@@ -105,7 +106,7 @@ interface OAuthAppsResponse {
 interface CreateOAuthAppResponse {
   createOAuthApp: {
     app: OAuthAppGraphql;
-    clientSecret: string;
+    clientSecret: string | null;
   };
 }
 
@@ -276,7 +277,7 @@ export async function updateOAuthApp(
 export async function rotateOAuthAppSecret(
   session: OAuthAppSession,
   id: string
-): Promise<CreateOAuthAppResult> {
+): Promise<RotateOAuthAppSecretResult> {
   const data = await graphqlRequest<{ id: string }, RotateSecretResponse>(
     ROTATE_SECRET_MUTATION,
     { id },
