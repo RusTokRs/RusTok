@@ -80,6 +80,9 @@ pub enum BlogError {
     #[error("Blog comments policy is unavailable")]
     CommentsPolicyUnavailable,
 
+    #[error("Comments provider timed out")]
+    CommentsTimeout,
+
     #[error("Comments are disabled for this Blog")]
     CommentsDisabled,
 
@@ -214,6 +217,12 @@ impl From<BlogError> for RichError {
             )
             .with_user_message("Comments are temporarily unavailable")
             .with_error_code("COMMENTS_POLICY_UNAVAILABLE"),
+            BlogError::CommentsTimeout => RichError::new(
+                ErrorKind::Timeout,
+                "Comments provider call exceeded the Blog caller deadline",
+            )
+            .with_user_message("Comments are taking too long to respond")
+            .with_error_code("COMMENTS_PROVIDER_TIMEOUT"),
             BlogError::CommentsDisabled => RichError::new(
                 ErrorKind::BusinessLogic,
                 "Comments are disabled for this Blog",
