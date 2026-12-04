@@ -34,6 +34,8 @@ database or task-drain operations.
   their contents for each request. HTML nonce rewriting still uses a separate
   response buffer. Conditional GET and HEAD handle repeated If-None-Match
   fields and weak comparison of opaque entity tags without assuming UTF-8.
+  A HEAD request that supplies Accept-Encoding omits Content-Length rather
+  than reporting the uncompressed size of a potentially encoded GET.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points

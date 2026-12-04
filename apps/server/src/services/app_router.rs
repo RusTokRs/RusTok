@@ -35,7 +35,10 @@ pub(crate) mod routes_codegen {
 
 #[cfg(feature = "embed-admin-assets")]
 use axum::{
-    http::header::{ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
+    http::header::{
+        ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
+        VARY,
+    },
     response::Response as AxumResponse,
 };
 #[cfg(feature = "embed-admin-assets")]
@@ -97,29 +100,28 @@ pub fn build_admin_router() -> AxumRouter {
         }
 
         let is_head = request.method() == axum::http::Method::HEAD;
-        let if_none_match = admin_if_none_match(request.headers());
 
         let path = request.uri().path().trim_start_matches('/');
         let path = if path.is_empty() { "index.html" } else { path };
         let csp_nonce = request.extensions().get::<CspNonce>().cloned();
 
         match AdminAssets::get(path) {
-            Some(content) => admin_asset_response(
+            Some(content) => admin_asset_http_response(
                 path,
                 content.data,
                 csp_nonce.as_ref(),
-                if_none_match.as_deref(),
+                request.headers(),
                 is_head,
             ),
             None if is_admin_static_asset_path(path) => {
                 (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
             }
             None => match AdminAssets::get("index.html") {
-                Some(content) => admin_asset_response(
+                Some(content) => admin_asset_http_response(
                     "index.html",
                     content.data,
                     csp_nonce.as_ref(),
-                    if_none_match.as_deref(),
+                    request.headers(),
                     is_head,
                 ),
                 None => (axum::http::StatusCode::NOT_FOUND, "Admin UI not bundled").into_response(),
@@ -141,6 +143,33 @@ fn admin_if_none_match(headers: &axum::http::HeaderMap) -> Option<std::borrow::C
         combined.extend_from_slice(value.as_bytes());
     }
     Some(combined)
+}
+
+#[cfg(feature = "embed-admin")]
+fn admin_asset_http_response(
+    path: &str,
+    bytes: std::borrow::Cow<'static, [u8]>,
+    csp_nonce: Option<&CspNonce>,
+    request_headers: &axum::http::HeaderMap,
+    is_head: bool,
+) -> AxumResponse {
+    let condition = admin_if_none_match(request_headers);
+    let mut response = admin_asset_response(path, bytes, csp_nonce, condition.as_deref(), is_head);
+    if is_head && response.status() == axum::http::StatusCode::OK {
+        // The compression layer sees an empty HEAD body, so it cannot
+        // determine the same metadata it would for a dynamically encoded GET.
+        // Never send the identity length when encoding can be negotiated.
+        if request_headers.contains_key(ACCEPT_ENCODING) {
+            response.headers_mut().remove(CONTENT_LENGTH);
+        }
+        if !response.headers().contains_key(VARY) {
+            response.headers_mut().insert(
+                VARY,
+                axum::http::HeaderValue::from_static("Accept-Encoding"),
+            );
+        }
+    }
+    response
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -1580,6 +1609,55 @@ mod tests {
             .expect("asset data");
         assert_eq!(data.as_ref(), BUNDLE_BYTES);
         assert_eq!(data.as_ptr(), BUNDLE_BYTES.as_ptr());
+    }
+
+    #[cfg(feature = "embed-admin")]
+    #[tokio::test]
+    async fn embedded_admin_head_with_encoding_does_not_advertise_the_identity_length() {
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            extract::Request,
+            http::{
+                Method,
+                header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, ETAG, VARY},
+            },
+        };
+        use std::borrow::Cow;
+        use tower::ServiceExt;
+
+        static ASSET: [u8; 1024] = [b'a'; 1024];
+        let router = Router::new()
+            .route("/unused", axum::routing::get(|| async {}))
+            .fallback(|request: Request| async move {
+                super::admin_asset_http_response(
+                    "app.js",
+                    Cow::Borrowed(&ASSET),
+                    None,
+                    request.headers(),
+                    request.method() == Method::HEAD,
+                )
+            });
+        let router = crate::middleware::http_stack::apply_http_edge_stack(router, false, None, 10);
+        let request = |method, encoded| {
+            let mut builder = Request::builder().method(method).uri("/app.js");
+            if encoded {
+                builder = builder.header(ACCEPT_ENCODING, "gzip");
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+        let get = router.clone().oneshot(request(Method::GET, true)).await.unwrap();
+        let head = router.clone().oneshot(request(Method::HEAD, true)).await.unwrap();
+        let identity = router.oneshot(request(Method::HEAD, false)).await.unwrap();
+
+        assert_eq!(get.headers()[CONTENT_ENCODING], "gzip");
+        assert!(!head.headers().contains_key(CONTENT_LENGTH));
+        assert_eq!(head.headers()[ETAG], get.headers()[ETAG]);
+        assert!(head.headers().get_all(VARY).iter().any(|value| {
+            value.as_bytes().eq_ignore_ascii_case(b"accept-encoding")
+        }));
+        assert_eq!(identity.headers()[CONTENT_LENGTH], "1024");
+        assert!(to_bytes(head.into_body(), 32).await.unwrap().is_empty());
     }
 
     #[cfg(feature = "embed-admin-assets")]
