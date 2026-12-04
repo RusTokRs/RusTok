@@ -8,7 +8,13 @@ import {
 import { NextResponse } from 'next/server';
 export default auth((req) => {
   const { nextUrl, auth: session } = req;
-  const isAuthenticated = !!session;
+  const sessionUser = session?.user;
+  const hasSessionIdentity =
+    typeof sessionUser?.id === 'string' && sessionUser.id.length > 0;
+  const requiresEmailVerification =
+    hasSessionIdentity && sessionUser.emailVerificationRequired === true;
+  const isAuthenticated =
+    hasSessionIdentity && sessionUser.emailVerificationRequired === false;
   const requestHeaders = new Headers(req.headers);
   const locale = resolveEffectiveLocale({
     query: req.nextUrl.searchParams.get('locale'),
@@ -21,7 +27,13 @@ export default auth((req) => {
   requestHeaders.set('x-next-locale', locale);
 
   // Protected routes.
-  if (nextUrl.pathname.startsWith('/dashboard')) {
+  const isDashboardRoute =
+    nextUrl.pathname === '/dashboard' ||
+    nextUrl.pathname.startsWith('/dashboard/');
+  if (isDashboardRoute) {
+    if (requiresEmailVerification) {
+      return NextResponse.redirect(new URL('/verify-email', nextUrl.origin));
+    }
     if (!isAuthenticated) {
       const signInUrl = new URL('/auth/sign-in', nextUrl.origin);
       signInUrl.searchParams.set('callbackUrl', nextUrl.pathname);
@@ -31,9 +43,12 @@ export default auth((req) => {
 
   // Root redirect.
   if (nextUrl.pathname === '/') {
-    return NextResponse.redirect(
-      new URL(isAuthenticated ? '/dashboard' : '/auth/sign-in', nextUrl.origin)
-    );
+    const destination = requiresEmailVerification
+      ? '/verify-email'
+      : isAuthenticated
+        ? '/dashboard'
+        : '/auth/sign-in';
+    return NextResponse.redirect(new URL(destination, nextUrl.origin));
   }
 
   return NextResponse.next({
