@@ -127,7 +127,9 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
       session.user.id = String(token.id ?? '');
       session.user.role = String(token.role ?? '');
       session.user.status = String(token.status ?? '');
-      session.user.emailVerificationRequired = token.emailVerificationRequired === true;
+      // A legacy JWT without an explicit verification claim must not be
+      // promoted to a verified session. Require a fresh credential sign-in.
+      session.user.emailVerificationRequired = token.emailVerificationRequired !== false;
       session.user.tenantSlug =
         typeof token.tenantSlug === 'string' ? token.tenantSlug : null;
       session.user.tenantId =
