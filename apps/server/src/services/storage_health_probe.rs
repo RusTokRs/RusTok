@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{future::Future, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use object_store::ObjectStoreExt;
@@ -6,6 +6,10 @@ use rustok_storage::{ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
 use uuid::Uuid;
 
 use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+
+const STORAGE_PROBE_IO_TIMEOUT: Duration = Duration::from_secs(2);
+const STORAGE_PROBE_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 struct StorageHealthProbeState {
@@ -57,40 +61,83 @@ pub(crate) async fn check_storage_backend(
 }
 
 /// Probe the configured object store with one stable, runtime-owned staging key.
-///
-/// The lock is shared by cloned runtime contexts and by HTTP/GraphQL health
-/// surfaces. If a write reports an ambiguous failure after creating the object,
-/// cleanup is attempted here and the next probe reuses the same key.
-pub(crate) async fn probe_storage_backend(
+/// Dropping an HTTP/GraphQL waiter must not cancel the probe's cleanup or let
+/// another caller take the key before the admitted operation finishes.
+async fn probe_storage_backend(
     ctx: &ServerRuntimeContext,
     storage: &StorageRuntime,
 ) -> std::result::Result<(), String> {
     let state = storage_health_probe_state(ctx);
-    let _operation_guard = state.operation_lock.lock().await;
     let probe = storage_health_probe_key(&state)?;
-    let data = bytes::Bytes::from_static(b"ok");
-
-    if storage
-        .objects
-        .put_opts(&probe, data.into(), storage.put_options("text/plain"))
-        .await
-        .is_err()
-    {
-        if storage.objects.delete(&probe).await.is_err() {
-            tracing::warn!(
-                error_code = "storage_health_probe_ambiguous_write_cleanup_failed",
-                "Storage health probe cleanup after an ambiguous write failure did not complete"
-            );
+    let storage = storage.clone();
+    let stop = StopHandle::ensure(ctx);
+    run_owned_storage_probe(&state, &stop, async move {
+        let data = bytes::Bytes::from_static(b"ok");
+        let write = tokio::time::timeout(
+            STORAGE_PROBE_IO_TIMEOUT,
+            storage.objects.put_opts(
+                &probe,
+                data.into(),
+                storage.put_options("text/plain"),
+            ),
+        )
+        .await;
+        // Both a reported error and a timeout can leave an object behind.
+        // Reuse the key on the next probe even if this cleanup also fails.
+        let cleanup =
+            tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(&probe)).await;
+        if !matches!(write, Ok(Ok(_))) {
+            if !matches!(cleanup, Ok(Ok(()))) {
+                tracing::warn!(
+                    error_code = "storage_health_probe_ambiguous_write_cleanup_failed",
+                    "Storage health probe cleanup after an ambiguous write failure did not complete"
+                );
+            }
+            return Err("storage health probe write failed".to_string());
         }
-        return Err("storage health probe write failed".to_string());
-    }
+        if !matches!(cleanup, Ok(Ok(()))) {
+            return Err("storage health probe cleanup failed".to_string());
+        }
+        Ok(())
+    })
+    .await
+}
 
-    storage
-        .objects
-        .delete(&probe)
-        .await
-        .map_err(|_| "storage health probe cleanup failed".to_string())?;
-    Ok(())
+async fn run_owned_storage_probe(
+    state: &StorageHealthProbeState,
+    stop: &StopHandle,
+    operation: impl Future<Output = std::result::Result<(), String>> + Send + 'static,
+) -> std::result::Result<(), String> {
+    let guard = tokio::time::timeout(
+        STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()),
+    )
+    .await
+    .map_err(|_| "storage health probe admission timed out".to_string())?
+    .ok_or_else(|| "storage health probe unavailable during shutdown".to_string())?;
+
+    // A cancelled caller drops only its join handle. The retained guard
+    // gives the bounded task ownership until the write and cleanup finish.
+    tokio::spawn(async move {
+        let _guard = guard;
+        operation.await
+    })
+    .await
+    .map_err(|_| "storage health probe task failed".to_string())?
+}
+
+/// Called after closing runtime admission. The same lock covers any probe
+/// admitted before stop, including one whose HTTP/GraphQL waiter was dropped.
+pub(crate) async fn drain_storage_health_probe(ctx: &ServerRuntimeContext) -> bool {
+    let Some(state) = ctx.shared_get::<StorageHealthProbeState>() else {
+        return true;
+    };
+    tokio::time::timeout(
+        STORAGE_PROBE_DRAIN_TIMEOUT,
+        state.operation_lock.lock_owned(),
+    )
+    .await
+    .is_ok()
 }
 
 #[cfg(test)]
@@ -98,6 +145,37 @@ mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
     use sea_orm::DatabaseConnection;
+
+    #[tokio::test]
+    async fn cancelled_probe_waiter_leaves_ownership_until_cleanup_finishes() {
+        let ctx =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        let state = storage_health_probe_state(&ctx);
+        let stop = StopHandle::ensure(&ctx);
+        let (started, admitted) = tokio::sync::oneshot::channel::<()>();
+        let (finish, cleanup) = tokio::sync::oneshot::channel::<()>();
+        let mut waiter = Box::pin(run_owned_storage_probe(&state, &stop, async move {
+            started.send(()).expect("probe task retains ownership");
+            cleanup.await.expect("finish staged cleanup");
+            Ok(())
+        }));
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        admitted.await.expect("owner task started");
+        drop(waiter);
+        assert!(state.operation_lock.try_lock().is_err());
+
+        stop.stop().await;
+        let mut draining = Box::pin(drain_storage_health_probe(&ctx));
+        assert!(futures_util::poll!(&mut draining).is_pending());
+        finish.send(()).expect("cleanup survived caller cancellation");
+        assert!(draining.await);
+
+        let rejected = run_owned_storage_probe(&state, &stop, async {
+            panic!("no storage probe may begin after shutdown")
+        })
+        .await;
+        assert!(rejected.is_err());
+    }
 
     #[test]
     fn probe_identity_is_unique_per_runtime_and_shared_by_clones() {

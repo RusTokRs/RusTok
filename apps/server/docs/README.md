@@ -678,8 +678,13 @@ Local documentation for the main RusToK backend host application. This file capt
 - HTTP readiness and GraphQL `systemHealth` use one shared storage-probe service.
   Its non-nil object identity and operation lock are scoped to the
   `ServerRuntimeContext`, so concurrent probes cannot overwrite or delete
-  each other's staging object; ambiguous writes are cleaned up and retried
-  through the same stable key. Both health transports resolve storage from
+  each other's staging object. After admission, a bounded task keeps the lock
+  through the write and cleanup even if its HTTP/GraphQL waiter is cancelled.
+  Both I/O steps have a two-second deadline; a write error or timeout still
+  attempts cleanup, and later probes reuse the same key. Shutdown closes
+  admission and waits up to five seconds for an admitted probe. This does not
+  guarantee cleanup after process death or a delayed backend commit. Both health
+  transports resolve storage from
   the live runtime and use the same probe result and metric update. In the
   media-enabled profile, missing storage is degraded, never healthy; an
   unhealthy database still takes precedence in the GraphQL aggregate.
