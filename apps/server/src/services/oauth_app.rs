@@ -1739,20 +1739,31 @@ pub async fn sync_app_connections(
             )));
         }
 
-        // Also repair legacy inactive rows whose dependent credentials were
-        // not revoked by earlier manifest-sync implementations.
+        // An orphan cannot keep a reusable confidential credential. Also
+        // repair already-inactive legacy rows without moving the revocation
+        // timestamp merely because the stale hash needed cleanup.
         let lifecycle_changed = current_app.is_active();
         let mut expected = current_app.clone();
-        if current_app.is_active || current_app.revoked_at.is_none() {
+        if current_app.is_active
+            || current_app.revoked_at.is_none()
+            || current_app.client_secret_hash.is_some()
+        {
             let at = persisted_oauth_app_timestamp(&tx, now)?;
             expected.is_active = false;
-            expected.revoked_at = Some(at);
+            if current_app.is_active || expected.revoked_at.is_none() {
+                expected.revoked_at = Some(at);
+            }
+            expected.client_secret_hash = None;
             expected.updated_at = at;
             let result = oauth_apps::Entity::update_many()
                 .col_expr(oauth_apps::Column::IsActive, Expr::value(false))
                 .col_expr(
                     oauth_apps::Column::RevokedAt,
-                    Expr::value(Some(now.clone())),
+                    Expr::value(expected.revoked_at),
+                )
+                .col_expr(
+                    oauth_apps::Column::ClientSecretHash,
+                    Expr::value(Option::<String>::None),
                 )
                 .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now.clone()))
                 .filter(oauth_apps::Column::Id.eq(current_app.id))
@@ -2345,8 +2356,15 @@ async fn update_first_party_app_from_manifest(
     expected.metadata = build_manifest_managed_metadata(public_url);
     expected.is_active = true;
     expected.revoked_at = None;
+    // Reactivation cannot resurrect an SSR secret from a legacy inactive row.
+    // An ordinary resync of a continuously active app keeps its current secret.
+    let retire_secret = !app.is_active()
+        || !grant_types.iter().any(|grant| grant == CLIENT_CREDENTIALS_GRANT);
+    if retire_secret {
+        expected.client_secret_hash = None;
+    }
     expected.updated_at = persisted_oauth_app_timestamp(db, now)?;
-    let updated = oauth_apps::Entity::update_many()
+    let mut update = oauth_apps::Entity::update_many()
         .col_expr(oauth_apps::Column::IsActive, Expr::value(true))
         .col_expr(
             oauth_apps::Column::RevokedAt,
@@ -2382,7 +2400,14 @@ async fn update_first_party_app_from_manifest(
         .filter(oauth_apps::Column::TenantId.eq(tenant_id))
         .filter(oauth_apps::Column::AppType.eq("first_party"))
         .filter(oauth_apps::Column::AutoCreated.eq(true))
-        .filter(oauth_apps::Column::ManifestRef.eq(Some(slug.to_string())))
+        .filter(oauth_apps::Column::ManifestRef.eq(Some(slug.to_string())));
+    if retire_secret && app.client_secret_hash.is_some() {
+        update = update.col_expr(
+            oauth_apps::Column::ClientSecretHash,
+            Expr::value(Option::<String>::None),
+        );
+    }
+    let updated = update
         .exec(db)
         .await
         .map_err(|error| {
@@ -6481,6 +6506,7 @@ mod tests {
             .expect("orphan app still queryable");
         assert!(!orphan.is_active);
         assert!(orphan.revoked_at.is_some());
+        assert!(orphan.client_secret_hash.is_none());
 
         let other_manifest_auto_created =
             OAuthAppsEntity::find_by_id(auto_created_for_another_manifest_entry.id)
@@ -6563,8 +6589,12 @@ mod tests {
             "manifest sync must not overwrite runtime-owned usage timestamps"
         );
 
-        // Model an inconsistent disabled app with separate live dependent
-        // credentials. Never rewrite the recorded terminal history.
+        // Model an inactive row from the old implementation, which kept
+        // its SSR secret alongside other still-live credentials.
+        let mut legacy_app: OAuthAppActiveModel = orphan.clone().into();
+        legacy_app.client_secret_hash = Set(orphan_app.client_secret_hash.clone());
+        legacy_app.update(&db).await.expect("insert legacy secret fixture");
+        // Never rewrite the recorded terminal history during cleanup.
         let legacy_consent_id = Uuid::new_v4();
         let mut legacy_consent: oauth_consents::ActiveModel = revoked_orphan_consent.clone().into();
         legacy_consent.id = Set(legacy_consent_id);
@@ -6608,6 +6638,9 @@ mod tests {
             .expect("previously orphaned app remains present");
         assert!(reactivated_orphan.is_active);
         assert!(reactivated_orphan.revoked_at.is_none());
+        assert_eq!(reactivated_orphan.client_id, orphan_app.client_id);
+        assert!(reactivated_orphan.client_secret_hash.is_none());
+        assert!(reactivated_orphan.can_rotate_secret());
         assert_eq!(
             latest_journal_lifecycle(&db, &reactivated_orphan).await,
             "active"
