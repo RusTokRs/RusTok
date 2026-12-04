@@ -148,7 +148,7 @@ export default async function ProductDetailPage({
     <main className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
         <ProductRouteClient
-          key={`${tenantSlug}:${locale}:${product.id}:${originalSearch.toString()}`}
+          key={JSON.stringify([tenantSlug, buyerPath, product.id, originalSearch.toString()])}
           product={product}
           locale={locale}
           tenantSlug={tenantSlug}

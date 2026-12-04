@@ -32,6 +32,8 @@ const buyer = loadTypeScriptCore(
     "buyerAxisViews",
     "buyerQuantity",
     "buyerHref",
+    "buyerHistoryTarget",
+    "buyerLiveSearch",
     "assertBuyerQuote",
     "buildBuyerView",
     "createBuyerInput",
@@ -373,6 +375,65 @@ test("links retain unrelated query/context/raw invalid quantity without inventin
   assert.equal(params.get(`axis.${id(10)}`), id(11));
 });
 
+test("history uses live host query and fragment; only a resolved Cart reference is synchronized", () => {
+  const catalog = product();
+  const path = "/en/products/caf%C3%A9";
+  const expected = `cart_id=${id(70)}&campaign=ssr&departed=1`;
+  const location = {
+    pathname: "/en/products/caf%c3%a9",
+    search: `?cart_id=${id(70)}&campaign=live`,
+    hash: "#buyer",
+  };
+  const draft = {
+    selection: selection(catalog),
+    query: request,
+    quantityText: "2",
+    cartReference: undefined,
+  };
+  const target = buyer.buyerHistoryTarget(path, expected, location, catalog.id, draft);
+  const url = new URL(target.href, "https://shop.example");
+  assert.equal(url.pathname, location.pathname);
+  assert.equal(url.hash, "#buyer");
+  assert.equal(url.searchParams.get("campaign"), "live");
+  assert.equal(url.searchParams.has("departed"), false);
+  assert.equal(url.searchParams.get("cart_id"), id(70));
+  assert.equal(url.searchParams.get("product_id"), catalog.id);
+  assert.equal(url.searchParams.get("quantity"), "2");
+
+  for (const reference of [id(71), null]) {
+    const next = buyer.buyerHistoryTarget(
+      path, target.search, url, catalog.id, { ...draft, cartReference: reference },
+    );
+    assert.equal(new URLSearchParams(next.search).get("cart_id"), reference);
+  }
+});
+
+test("history and checkout refuse newer or ambiguous Product, Cart, pricing and path selectors", () => {
+  const path = "/en/products/boots";
+  const expected = `product_id=${id(1)}&cart_id=${id(70)}&quantity=2`;
+  const location = { pathname: path, search: `?${expected}`, hash: "" };
+  const catalog = product();
+  const draft = {
+    selection: selection(catalog), query: request, quantityText: "2", cartReference: id(70),
+  };
+  for (const changed of [
+    { pathname: "/en/products/jackets" },
+    { pathname: "/en/products%2Fboots" },
+    { search: `?${expected.replace(id(1), id(2))}` },
+    { search: `?${expected.replace(id(70), id(71))}` },
+    { search: `?${expected.replace(`&cart_id=${id(70)}`, "")}` },
+    { search: `?${expected.replace("quantity=2", "quantity=3")}` },
+    { search: `?${expected}&axis.${id(10)}=${id(11)}` },
+    { search: `?${expected}&locale=ru` },
+    { search: `?${expected}&campaign=a&campaign=b` },
+    { search: `?${expected}&cart_id=${id(70)}` },
+  ]) {
+    const current = { ...location, ...changed };
+    assert.equal(buyer.buyerLiveSearch(path, expected, current), null);
+    assert.equal(buyer.buyerHistoryTarget(path, expected, current, catalog.id, draft), null);
+  }
+});
+
 test("input revisions fence A→B→A; auth/executor quote changes do not erase input", () => {
   const catalog = product();
   const scope = {};
@@ -393,7 +454,7 @@ test("input revisions fence A→B→A; auth/executor quote changes do not erase 
     new URL("../components/product-buyer-panel.tsx", import.meta.url),
     "utf8",
   ).replace(/\s/g, "");
-  assert.ok(source.includes("({product,handle,locale,tenantSlug})"));
+  assert.ok(source.includes("({product,locale,tenantSlug})"));
   assert.ok(source.includes("input.revision"));
   assert.ok(source.includes("read.scope===quoteScope"));
 });

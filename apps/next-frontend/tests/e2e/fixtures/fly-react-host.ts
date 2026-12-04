@@ -4,6 +4,19 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
+import { useSyncExternalStore } from 'react';
+
+function subscribeToNavigation(listener: () => void) {
+  window.addEventListener('popstate', listener);
+  return () => window.removeEventListener('popstate', listener);
+}
+export function usePathname() {
+  return useSyncExternalStore(subscribeToNavigation, () => window.location.pathname);
+}
+export function useSearchParams() {
+  return new URLSearchParams(useSyncExternalStore(subscribeToNavigation, () => window.location.search));
+}
+
 // Only external host capabilities are faked; CartProvider and PageBuilderContent are real.
 const router = { push: (href: string) => window.flyHarness.navigation.push(href) };
 export function useRouter() { return router; }

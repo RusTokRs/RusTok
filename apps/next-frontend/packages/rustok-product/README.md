@@ -19,7 +19,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   and requires a separate buyer confirmation before calling `@rustok/cart-frontend`. The add
   control is unavailable while Cart is disabled, restoring, mutating or unconfirmed; a disabled
   Cart is explained rather than leaving an enabled, ineffective button. A capability change
-  creates a new quote scope.
+  creates a new quote scope. Selection edits merge into the live URL, preserving unrelated query
+  values and the fragment. A different path or changed Product, Pricing, or Cart selector blocks
+  stale writes and purchase confirmation until the route is loaded again. A disabled or unresolved
+  Cart leaves the current URL reference untouched.
 - SEO-ready metadata generation and responsive media gallery with aspect-ratio containment.
 - Catalog rows and optional search options load independently. A missing schema or facet provider leaves the published rows visible. The catalog page reports a failed product read as an unavailable catalog.
 

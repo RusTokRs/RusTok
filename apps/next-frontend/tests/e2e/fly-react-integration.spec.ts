@@ -630,9 +630,44 @@ test('the Product buyer honors Cart capability after a landing handoff and requi
     input: {
       variantId: '11111111-1111-4111-8111-111111111111', quantity: 2,
       expectedLocale: 'ru', expectedContext: { currencyCode: 'AED', quantity: 2 },
+      expectedProductId: '55555555-5555-4555-8555-555555555555',
     },
   });
   await expect(page.getByTestId('count')).toHaveText('2');
+});
+
+test('Product preserves live host URL state and refuses purchase from an outdated route', async ({ page }) => {
+  await mount(page);
+  await page.getByTestId('buy').click();
+  await page.getByTestId('show-buyer').click();
+  await page.getByTestId('capability').click();
+  const buyer = page.getByTestId('buyer');
+  const add = buyer.getByRole('button', { name: 'addToCart' });
+  await expect(add).toBeEnabled();
+  await page.evaluate(() => {
+    const url = new URL(location.href);
+    url.searchParams.set('campaign', 'live');
+    url.hash = '#current';
+    history.replaceState(null, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(buyer.getByRole('link', { name: 'buyerSelectionLink' }))
+    .toHaveAttribute('href', /campaign=live#current$/);
+
+  const newerHref = await add.evaluate((button) => {
+    const url = new URL(location.href);
+    url.searchParams.set('cart_id', '77777777-7777-4777-8777-777777777777');
+    history.replaceState(null, '', url);
+    // Confirm before the router can render the new location.
+    (button as HTMLButtonElement).click();
+    return url.href;
+  });
+  await expect(buyer.getByRole('alert')).toHaveText('buyerLinkError');
+  await expect(add).toBeDisabled();
+  await expect(page).toHaveURL(newerHref);
+  expect(await page.evaluate(() => window.flyHarness.requests.filter(
+    (query) => query.includes('CreateStorefrontCart') || query.includes('AddStorefrontCartLineItem'),
+  ))).toEqual([]);
 });
 
 test('Product does not continue an add after Cart is disabled during creation', async ({ page }) => {

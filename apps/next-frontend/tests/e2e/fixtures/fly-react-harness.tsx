@@ -170,7 +170,10 @@ function App() {
     <button data-testid="auth" onClick={() => setAuthAvailable((value) => !value)}>Auth availability</button>
     <button data-testid="replace-landing" onClick={() => setReplacement(true)}>Replace landing</button>
     <button data-testid="show-checkout" onClick={() => setCheckout(true)}>Show checkout</button>
-    <button data-testid="show-buyer" onClick={() => setBuyer(true)}>Show Product buyer</button>
+    <button data-testid="show-buyer" onClick={() => {
+      window.history.replaceState(null, '', buyerUrl.href);
+      setBuyer(true);
+    }}>Show Product buyer</button>
     <button data-testid="show-second-cart" onClick={() => setShowSecond(true)}>Show second Cart</button>
     <Probe />
     {showSecond && <CartProvider locale="ru" tenantSlug="acme" authReady={authAvailable}

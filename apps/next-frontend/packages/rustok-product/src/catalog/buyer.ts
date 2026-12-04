@@ -347,6 +347,57 @@ export function buyerCanPurchase(
   );
 }
 
+function singleValueBuyerSearch(search: string): URLSearchParams | null {
+  const query = search.startsWith("?") ? search.slice(1) : search;
+  if (query.length > 16 * 1024) return null;
+  // Pass the original string: URLSearchParams strips one leading "?" itself.
+  const params = new URLSearchParams(search);
+  if (params.size > 256 || new Set(params.keys()).size !== params.size)
+    return null;
+  return params;
+}
+
+const buyerLocationKeys = new Set([
+  "product_id",
+  "variant_id",
+  "quantity",
+  "currency",
+  "region_id",
+  "price_list_id",
+  "channel_id",
+  "channel_slug",
+  "cart_id",
+  "locale",
+]);
+
+/** The SSR query, then the last successful write, fences Product/Cart selectors.
+ * Unrelated query values may change without invalidating the mounted buyer.
+ */
+export function buyerLiveSearch(
+  path: string,
+  expectedSearch: string,
+  location: { pathname: string; search: string },
+): URLSearchParams | null {
+  try {
+    // Compare segments, not decoded full paths: %2F must not become a delimiter.
+    const segments = (value: string) =>
+      JSON.stringify(value.split("/").map(decodeURIComponent));
+    if (segments(location.pathname) !== segments(path)) return null;
+  } catch {
+    return null;
+  }
+  const live = singleValueBuyerSearch(location.search);
+  const expected = singleValueBuyerSearch(expectedSearch);
+  if (!live || !expected) return null;
+  for (const key of new Set([...live.keys(), ...expected.keys()])) {
+    if (
+      (buyerLocationKeys.has(key) || key.startsWith("axis.")) &&
+      live.get(key) !== expected.get(key)
+    ) return null;
+  }
+  return live;
+}
+
 /** Preserve unrelated host query state; only real tuples receive a canonical SKU UUID. */
 export function buyerHref(
   path: string,
@@ -377,6 +428,39 @@ export function buyerHref(
   params.set("quantity", quantityText);
   const suffix = params.toString();
   return suffix ? `${path}?${suffix}` : path;
+}
+
+/** Merge a Product edit with the live, matching route. An unresolved Cart
+ * reference (undefined) leaves URL state alone; null is the provider's confirmed reset.
+ */
+export function buyerHistoryTarget(
+  path: string,
+  expectedSearch: string,
+  location: { pathname: string; search: string; hash: string },
+  productId: string,
+  draft: {
+    selection: BuyerSelection;
+    query: StorefrontPricingQuery;
+    quantityText: string;
+    cartReference: string | null | undefined;
+  },
+): { href: string; search: string; hash: string } | null {
+  const live = buyerLiveSearch(path, expectedSearch, location);
+  if (!live) return null;
+  if (draft.cartReference === null) live.delete("cart_id");
+  else if (draft.cartReference !== undefined)
+    live.set("cart_id", draft.cartReference);
+  const target = buyerHref(
+    location.pathname,
+    live.toString(),
+    productId,
+    draft.selection,
+    draft.query,
+    draft.quantityText,
+  );
+  const search = target.slice(location.pathname.length);
+  if (!singleValueBuyerSearch(search)) return null;
+  return { href: target + location.hash, search, hash: location.hash };
 }
 
 export type BuyerReadStatus = "pending" | "ready" | "failed" | "idle";

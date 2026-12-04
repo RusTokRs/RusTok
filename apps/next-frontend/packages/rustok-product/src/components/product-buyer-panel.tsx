@@ -6,6 +6,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import {
   pricingContextQuery,
@@ -28,6 +29,8 @@ import {
   buyerAxisViews,
   buyerCurrencies,
   buyerHref,
+  buyerHistoryTarget,
+  buyerLiveSearch,
   buyerQuoteKey,
   buyerInputInScope,
   createBuyerInput,
@@ -93,6 +96,8 @@ function ProductBuyerInteraction({
   const messages = useTranslations("Product");
   const cartMessages = useTranslations("Cart");
   const cartState = useCart();
+  const pathname = usePathname();
+  const search = useSearchParams()?.toString();
   const cartCanStartPurchase =
     cartState.enabled &&
     !cartState.isLoading &&
@@ -186,28 +191,31 @@ function ProductBuyerInteraction({
     data,
     status,
   );
-  const cartSearch = new URLSearchParams(initialSearch);
-  if (!cartState.isLoading) {
-    if (cartState.reference) cartSearch.set("cart_id", cartState.reference);
-    else cartSearch.delete("cart_id");
-  }
-  const shareHref = buyerHref(
-    path,
-    cartSearch.toString(),
-    product.id,
-    selection,
-    query,
-    quantityText,
+  // Only synchronize Cart's reference once its provider has resolved it. Preserve
+  // the URL on disabled, pending or refused restore rather than repairing it here.
+  const cartReference =
+    cartState.enabled &&
+    !cartState.isLoading &&
+    cartState.actionError !== "auth" &&
+    cartState.actionError !== "restore" &&
+    cartState.actionError !== "unconfirmed"
+      ? cartState.reference
+      : undefined;
+  const linkDraft = useMemo(
+    () => ({ selection, query, quantityText, cartReference }),
+    [selection, query, quantityText, cartReference],
   );
+  const lastSearch = useRef(initialSearch);
   const [savedLink, setSavedLink] = useState<{
     scope: typeof scope;
-    href: string;
-    ok: boolean;
+    draft: typeof linkDraft;
+    location: { href: string; search: string; hash: string } | null;
   } | null>(null);
-  const linkReady =
-    savedLink?.scope === scope && savedLink.href === shareHref && savedLink.ok;
-  const linkFailed =
-    savedLink?.scope === scope && savedLink.href === shareHref && !savedLink.ok;
+  const currentLink = savedLink?.scope === scope && savedLink.draft === linkDraft
+    ? savedLink
+    : null;
+  const linkReady = currentLink?.location != null;
+  const linkFailed = currentLink?.location === null;
   const cartExpectation =
     cartState.cart && view.quantity !== null
       ? pricingExpectationFromCart(cartState.cart, view.quantity)
@@ -216,28 +224,43 @@ function ProductBuyerInteraction({
     ? buyerCartRecovery(cartExpectation.locale, locale, localePaths)
     : null;
   const recoveryHref =
-    cartExpectation && cartRecovery?.kind === "navigate"
+    cartExpectation && cartRecovery?.kind === "navigate" && currentLink?.location
       ? buyerHref(
           cartRecovery.path,
-          cartSearch.toString(),
+          currentLink.location.search,
           product.id,
           selection,
           pricingContextQuery(cartExpectation),
           quantityText,
-        )
+        ) + currentLink.location.hash
       : null;
   const currencies = buyerCurrencies(product);
 
   useEffect(() => {
-    // Native history is supported by the Next router. It avoids an unrelated server navigation
-    // while preserving a reloadable link; a partial tuple never becomes another SKU UUID.
-    try {
-      window.history.replaceState(null, "", shareHref + window.location.hash);
-      setSavedLink({ scope, href: shareHref, ok: true });
-    } catch {
-      setSavedLink({ scope, href: shareHref, ok: false });
+    function save() {
+      // The router hooks wake this effect on navigation; window.location is
+      // authoritative here because their values may lag native history writes.
+      const location = window.location;
+      const target = buyerHistoryTarget(
+        path,
+        lastSearch.current,
+        location,
+        product.id,
+        linkDraft,
+      );
+      try {
+        if (target && target.search !== location.search)
+          window.history.replaceState(null, "", target.href);
+        if (target) lastSearch.current = target.search;
+        setSavedLink({ scope, draft: linkDraft, location: target });
+      } catch {
+        setSavedLink({ scope, draft: linkDraft, location: null });
+      }
     }
-  }, [scope, shareHref]);
+    save();
+    window.addEventListener("hashchange", save);
+    return () => window.removeEventListener("hashchange", save);
+  }, [scope, path, product.id, linkDraft, pathname, search]);
 
   useEffect(() => {
     if (
@@ -334,7 +357,7 @@ function ProductBuyerInteraction({
 
   async function add() {
     if (
-      !linkReady ||
+      !currentLink?.location ||
       !cartCanStartPurchase ||
       !view.canPurchase ||
       !selection.variant ||
@@ -342,6 +365,10 @@ function ProductBuyerInteraction({
       !data?.resolutionContext
     )
       return;
+    if (!buyerLiveSearch(path, currentLink.location.search, window.location)) {
+      setSavedLink({ scope, draft: linkDraft, location: null });
+      return;
+    }
     const accepted = await cartState.addItem(
       selection.variant.id,
       view.quantity,
@@ -596,9 +623,11 @@ function ProductBuyerInteraction({
             {messages("buyerOrdinaryQuote")}
           </Button>
         )}
-        <Button asChild variant="outline">
-          <a href={shareHref}>{messages("buyerSelectionLink")}</a>
-        </Button>
+        {currentLink?.location && (
+          <Button asChild variant="outline">
+            <a href={currentLink.location.href}>{messages("buyerSelectionLink")}</a>
+          </Button>
+        )}
       </div>
     </section>
   );
