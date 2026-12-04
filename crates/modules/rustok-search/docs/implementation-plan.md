@@ -1,5 +1,28 @@
 # rustok-search implementation plan
 
+## 2026-12-04 — Search invalidation signals
+
+Search is a derived read model and an event consumer, not a second domain-event
+source. Domain events wake ingestion; the handler re-reads the current owner
+source and uses the Search-owned transactional driver to replace the affected
+documents. Event payloads are not treated as the indexed document authority.
+
+- [x] Ignore Blog draft-creation notifications: drafts are absent from the public
+      corpus, and a create-and-publish command already emits
+      BlogPostPublished in the same owner transaction. Consuming both events
+      caused two identical entity refreshes; consuming the creation event for a
+      draft caused a needless empty refresh.
+- [x] Align Search operation telemetry with the actual Blog transition:
+      publish/update are upserts; unpublish/archive/delete are deletions.
+- Event-free polling is not a safe drop-in replacement. It requires each owner
+  to expose a durable monotonic change feed, including tombstones and related
+  owner invalidations. A timestamp scan of Blog posts alone would miss
+  translation, taxonomy, channel, profile-privacy and hard-delete changes.
+- Blog comment-count changes currently request reindex because the count is
+  included in the public Blog Search payload. Removing that signal requires an
+  explicit decision to remove the payload field (and reconcile existing
+  documents); it must not be silently left stale.
+
 ## 2026-10-25 Phase 4 — Forum storefront legacy retirement
 
 The specialized Forum storefront pipeline is gone; the generic declared-corpus path is the

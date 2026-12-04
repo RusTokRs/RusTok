@@ -265,17 +265,19 @@ async fn blog_events_upsert_publish_archive_and_delete_search_document() -> Test
         ProfileSummaryVisibility::Public,
     );
     let handler = blog_handler(&test_db.db, Some(profiles));
-    handler
-        .handle(&envelope(
-            tenant_id,
-            Some(author_id),
-            DomainEvent::BlogPostCreated {
-                post_id,
-                author_id: Some(author_id),
-                locale: "en".to_string(),
-            },
-        )?)
-        .await?;
+    let created_event = envelope(
+        tenant_id,
+        Some(author_id),
+        DomainEvent::BlogPostCreated {
+            post_id,
+            author_id: Some(author_id),
+            locale: "en".to_string(),
+        },
+    )?;
+    assert!(
+        !handler.handles(&created_event.event),
+        "draft creation is not a public Search projection change"
+    );
 
     // A draft is not part of the public corpus the owner hands to Search, so the
     // neutral driver stores nothing for it. This is the deliberate difference from the

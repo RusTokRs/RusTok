@@ -410,7 +410,6 @@ impl EventHandler for SearchIngestionHandler {
             | DomainEvent::VariantDeleted { .. }
             | DomainEvent::InventoryUpdated { .. }
             | DomainEvent::PriceUpdated { .. }
-            | DomainEvent::BlogPostCreated { .. }
             | DomainEvent::BlogPostPublished { .. }
             | DomainEvent::BlogPostUnpublished { .. }
             | DomainEvent::BlogPostUpdated { .. }
@@ -601,8 +600,10 @@ impl EventHandler for SearchIngestionHandler {
                         .upsert_product(envelope.tenant_id, *product_id)
                         .await
                 }
-                DomainEvent::BlogPostCreated { post_id, .. }
-                | DomainEvent::BlogPostPublished { post_id, .. }
+                // Draft creation does not change the public corpus. A create-and-publish
+                // command emits BlogPostPublished in the same owner transaction, so
+                // consuming both events would refresh the same entity twice.
+                DomainEvent::BlogPostPublished { post_id, .. }
                 | DomainEvent::BlogPostUpdated { post_id, .. } => {
                     refresh_owner_entity(
                         self.blog_driver.as_ref(),
@@ -776,6 +777,35 @@ mod tests {
             category_id: Uuid::new_v4(),
         }));
     }
+
+    #[test]
+    fn blog_lifecycle_metrics_match_the_public_corpus_transition() {
+        let post_id = Uuid::new_v4();
+        assert_eq!(
+            projector_operation_for_event(&DomainEvent::BlogPostPublished {
+                post_id,
+                author_id: None,
+            }),
+            "upsert_blog_post"
+        );
+        assert_eq!(
+            projector_operation_for_event(&DomainEvent::BlogPostUpdated {
+                post_id,
+                locale: "en".to_string(),
+            }),
+            "upsert_blog_post"
+        );
+        for event in [
+            DomainEvent::BlogPostUnpublished { post_id },
+            DomainEvent::BlogPostArchived {
+                post_id,
+                reason: None,
+            },
+            DomainEvent::BlogPostDeleted { post_id },
+        ] {
+            assert_eq!(projector_operation_for_event(&event), "delete_blog_post");
+        }
+    }
 }
 
 fn classify_error(error: &Error) -> &'static str {
@@ -857,12 +887,12 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
         | DomainEvent::VariantDeleted { .. }
         | DomainEvent::InventoryUpdated { .. }
         | DomainEvent::PriceUpdated { .. } => "upsert_product",
-        DomainEvent::BlogPostDeleted { .. } => "delete_blog_post",
-        DomainEvent::BlogPostCreated { .. }
-        | DomainEvent::BlogPostPublished { .. }
-        | DomainEvent::BlogPostUnpublished { .. }
-        | DomainEvent::BlogPostUpdated { .. }
-        | DomainEvent::BlogPostArchived { .. } => "upsert_blog_post",
+        DomainEvent::BlogPostPublished { .. } | DomainEvent::BlogPostUpdated { .. } => {
+            "upsert_blog_post"
+        }
+        DomainEvent::BlogPostUnpublished { .. }
+        | DomainEvent::BlogPostArchived { .. }
+        | DomainEvent::BlogPostDeleted { .. } => "delete_blog_post",
         DomainEvent::LocaleEnabled { .. }
         | DomainEvent::LocaleDisabled { .. }
         | DomainEvent::TenantCreated { .. }

@@ -121,7 +121,6 @@ for (const marker of [
 
 // --- Search ingestion routes Blog through the driver -----------------------------
 for (const marker of [
-  "DomainEvent::BlogPostCreated",
   "DomainEvent::BlogPostPublished",
   "DomainEvent::BlogPostUnpublished",
   "DomainEvent::BlogPostUpdated",
@@ -141,6 +140,7 @@ for (const marker of [
   requireMarker(ingestion, marker, ingestionPath);
 }
 for (const marker of [
+  "DomainEvent::BlogPostCreated",
   "blog_projector",
   "BlogSearchProjector",
   "handle_blog_module_toggle",
@@ -151,6 +151,7 @@ for (const marker of [
 
 // --- Event routing contract ------------------------------------------------------
 for (const marker of [
+  "assert!(\n        !handler.handles(&created),",
   "DomainEvent::BlogPostCreated",
   "DomainEvent::BlogPostPublished",
   "DomainEvent::BlogPostUnpublished",
@@ -188,6 +189,7 @@ for (const marker of [
   "CREATE TABLE blog_post_tags",
   "blog_module_disable_cleans_scope_and_enable_rebuilds_it",
   "targeted_reindex_removes_stale_document_when_source_post_is_missing",
+  "assert!(\n        !handler.handles(&created_event.event),",
 ]) {
   requireMarker(postgresTest, marker, postgresTestPath);
 }

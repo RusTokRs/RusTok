@@ -28,6 +28,7 @@ or host-specific UI wiring.
 - must keep Leptos and Next UI surfaces on the same backend contract;
 - GraphQL query/mutation/types live in `rustok-search`; `apps/server` only composes roots and passes host runtime context, including the rate-limit adapter;
 - event-driven ingestion is published by the module via `SearchModule::register_event_listeners(...)` and connected by the server through `ModuleRegistry`, without a separate host-owned search dispatcher;
+- events are invalidation/wake-up signals, not indexed document payloads: Search re-reads the authoritative owner source before replacing its derived rows;
 - domain modules deliver changes through the ingestion path without knowing about the active engine.
 
 ## Deployment scope
@@ -46,6 +47,7 @@ removing query-time SQL access to those projections is an isolation prerequisite
   project a locale-qualified module route. Search validates the route against
   the owner slug and record UUID before exposing it as a result link.
 - Re-delivery of events must not corrupt the read model: the projector performs a scoped delete + rebuild/upsert in a transaction, and materialized rows are written via stable `document_key`.
+- Blog draft creation is not an index transition and is not consumed by Search. A create-and-publish command emits `BlogPostPublished` atomically, which is the single refresh signal; unpublish/archive/delete events remove the public document.
 - The direct Content and Commerce projectors identify their rows by canonical
   `node:<uuid>:<locale>` and `product:<uuid>:<locale>` keys. Registered sources
   can reuse `node` and `product` as entity types with their own document keys.

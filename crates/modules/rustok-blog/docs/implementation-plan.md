@@ -160,6 +160,50 @@ have been accounted for.
   keeps the Comments revision owner-local. Blog does not publish or consume a
   second state event for the count projection.
 
+#### Consumer inventory (2026-12-04)
+
+Step 1 is complete for the current code paths:
+
+- `blog_post.comment_count` is returned by the REST `PostResponse` and
+  `PostSummary` DTOs. The current GraphQL `GqlPost`/`GqlPostListItem`
+  contracts and in-repo Next admin/storefront GraphQL documents do not expose
+  or request it. Blog Search includes it in the generic public document payload;
+  the Next Blog Search adapter parses other payload fields but not
+  `comment_count`. The payload remains externally visible and third-party
+  consumers are not inventoried, so do not silently remove this field.
+- The public snapshot is a real storefront behavior, not an unused cache.
+  GraphQL `GqlPost.public_comments` calls
+  `list_public_comments_with_snapshot` and returns availability,
+  `cachedSnapshot`, items and total. Next storefront uses the cached flag for
+  outage/timeout messaging and pagination; Leptos uses it to show only a real
+  cached snapshot and never enables replies while Comments is unavailable.
+- The server snapshot adapter uses the canonical Cache capability with a
+  15-minute TTL and a 10,000-key bound. Snapshot identity includes tenant,
+  post, requested/fallback locale, channel, page size/page and the Blog
+  projection revision; the identity digest is schema v3.
+- `public_comments_projection_cursor` is consumed only by the snapshot
+  wrapper: before/after the live Comments read to avoid writing a mixed
+  snapshot, and during degraded fallback to select the matching cached
+  generation. Live comment pages themselves are read directly from the
+  Comments owner port.
+- `BlogCommentProjectionHandler` consumes the four Comments lifecycle facts
+  for Blog-post targets. It records delivery/idempotency state, maintains the
+  denormalized count and advances the snapshot revision. It publishes the
+  existing Search reindex request only when the count actually changes.
+- Search's durable inbox/checkpoint path is Forum-specific. There is no generic
+  Blog batching/coalescing capability to reuse; do not add a Blog queue or
+  another refresh ledger. Search events remain justified for actual public
+  document changes, while draft creation is excluded by the related
+  [Search ingestion change](https://github.com/RusTokRs/RusTok/pull/4849).
+
+The remaining product decision is whether the bounded stale snapshot during
+Comments unavailability is worth retaining. If it is retained, the cursor and
+causal invalidation contract remain real consumers. If it is removed, cut over
+the storefront/API behavior first and only then remove snapshot-specific
+generation/cache machinery. The REST count and generic Search payload also
+remain contracts until external consumers are ruled out or a deliberate
+versioned removal is approved.
+
 #### Required simplification sequence
 
 1. **Keep live reads direct.** Public and authenticated comment list/detail paths
