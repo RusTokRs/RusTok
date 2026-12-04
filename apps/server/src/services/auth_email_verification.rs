@@ -201,6 +201,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn verification_requires_an_active_tenant_at_confirmation() {
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "verification-paused-tenant")
+            .insert(&db)
+            .await
+            .unwrap();
+        let user = users::ActiveModel::new(tenant.id, "verify-paused@example.test", "hash")
+            .insert(&db)
+            .await
+            .unwrap();
+        let config = crate::auth::test_auth_config("verification-paused-test".to_string());
+        let token = crate::auth::encode_email_verification_token(&config, &user, 900).unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let mut inactive: tenants::ActiveModel = tenant.clone().into();
+        inactive.is_active = Set(false);
+        let inactive = inactive.update(&db).await.unwrap();
+
+        assert!(matches!(
+            AuthLifecycleService::confirm_email_verification_runtime(
+                &ctx, &config, tenant.id, &token,
+            )
+            .await,
+            Err(AuthLifecycleError::InvalidVerificationToken)
+        ));
+        assert!(
+            Users::find_by_id(user.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .email_verified_at
+                .is_none()
+        );
+
+        let mut active: tenants::ActiveModel = inactive.into();
+        active.is_active = Set(true);
+        active.update(&db).await.unwrap();
+        AuthLifecycleService::confirm_email_verification_runtime(&ctx, &config, tenant.id, &token)
+            .await
+            .expect("verify after tenant reactivation");
+    }
+
+    #[tokio::test]
     async fn verification_rolls_back_if_database_discards_verified_state() {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let tenant = tenants::ActiveModel::new("Tenant", "verification-settlement")

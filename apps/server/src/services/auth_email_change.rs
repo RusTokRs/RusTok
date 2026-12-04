@@ -1,5 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
-use rustok_auth::CredentialAuthority;
+use rustok_auth::{CredentialAuthority, lock_active_auth_tenant};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
@@ -173,6 +173,9 @@ impl AuthLifecycleService {
         reclaim_stale_mailbox_reservation(db, tenant_id, user_id, new_email).await?;
 
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
+            return Err(AuthLifecycleError::TenantInactive);
+        }
         require_email_change_visibility(&tx).await?;
         let locked_user = Self::lock_user_for_mutation(&tx, tenant_id, user_id)
             .await
@@ -300,8 +303,8 @@ impl AuthLifecycleService {
         }
 
         // Read only the owner identity before opening the transaction.
-        // Both issuance and confirmation lock user, optional proving session,
-        // then the exact challenge. Late bulk credential locks are NOWAIT.
+        // Both issuance and confirmation lock the tenant, user, optional
+        // proving session and then the challenge. Late credential locks are NOWAIT.
         let observed_request = AuthEmailChangeRequests::find()
             .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
             .filter(auth_email_change_requests::Column::TokenHash.eq(token_hash))
@@ -320,6 +323,9 @@ impl AuthLifecycleService {
         }
 
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
+            return Err(AuthLifecycleError::InvalidEmailChangeToken);
+        }
         require_email_change_visibility(&tx).await?;
         let user = Self::lock_user_for_mutation(&tx, tenant_id, observed_request.user_id)
             .await
@@ -487,7 +493,13 @@ impl AuthLifecycleService {
         if let Some((session, _)) = proving_session.as_ref() {
             revoked_sessions.ensure_preserved(session)?;
         }
-        revoked_sessions.verify(&tx).await?;
+        super::auth_lifecycle::verify_recovery_credential_retirement(
+            &tx,
+            tenant_id,
+            expected.id,
+            &revoked_sessions,
+        )
+        .await?;
 
         // The mailbox uniqueness check, revocations and outbox writes may
         // block. Roll back every side effect if admission expired meanwhile.
@@ -1151,6 +1163,71 @@ mod tests {
             .await,
             Err(AuthLifecycleError::InvalidEmailChangeToken)
         ));
+    }
+
+    #[tokio::test]
+    async fn inactive_tenant_preserves_existing_mailbox_challenge_without_replacing_it() {
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        ensure_email_change_table(&db).await;
+        let tenant = tenants::ActiveModel::new("Tenant", "paused-email-change")
+            .insert(&db)
+            .await
+            .unwrap();
+        let user = users::ActiveModel::new(tenant.id, "old@example.test", "hash")
+            .insert(&db)
+            .await
+            .unwrap();
+        let session = sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "paused-email-change-session".to_string(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
+        let old_hash = "a".repeat(64);
+        insert_pending_request(&db, tenant.id, &user, "new@example.test", &old_hash).await;
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+
+        let mut inactive: tenants::ActiveModel = tenant.clone().into();
+        inactive.is_active = Set(false);
+        let inactive = inactive.update(&db).await.unwrap();
+        assert!(matches!(
+            AuthLifecycleService::create_email_change_request_db(
+                &db,
+                tenant.id,
+                user.id,
+                direct_authority(&user, session.id),
+                &user,
+                "another@example.test",
+                &"b".repeat(64),
+            )
+            .await,
+            Err(AuthLifecycleError::TenantInactive)
+        ));
+        assert!(matches!(
+            AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &old_hash, None).await,
+            Err(AuthLifecycleError::InvalidEmailChangeToken)
+        ));
+        let retained = AuthEmailChangeRequests::find()
+            .filter(auth_email_change_requests::Column::UserId.eq(user.id))
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].token_hash, old_hash);
+        let stored = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.email, user.email);
+
+        let mut active: tenants::ActiveModel = inactive.into();
+        active.is_active = Set(true);
+        active.update(&db).await.unwrap();
+        AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &old_hash, None)
+            .await
+            .expect("confirm after tenant reactivation");
     }
 
     #[tokio::test]

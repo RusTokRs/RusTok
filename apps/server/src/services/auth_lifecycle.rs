@@ -328,6 +328,43 @@ pub(super) async fn verify_recovery_user_settlement(
     Ok(stored)
 }
 
+/// Build the password successor from the locked predecessor. Both reset and
+/// authenticated password change must retain exactly one recovery revision.
+pub(super) fn expected_password_replacement(
+    tx: &DatabaseTransaction,
+    mut user: users::Model,
+    new_hash: String,
+    now: chrono::DateTime<Utc>,
+) -> Result<users::Model, AuthLifecycleError> {
+    user.password_hash = new_hash;
+    user.password_changed_at = Some(recovery_persisted_timestamp(tx, now)?);
+    user.recovery_revision = user
+        .recovery_revision
+        .checked_add(1)
+        .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
+    user.failed_login_count = 0;
+    user.locked_until = None;
+    Ok(user)
+}
+
+/// Acknowledge a security transition only if its session, OAuth and mailbox
+/// cleanup still holds after the owner transaction's final writes.
+pub(super) async fn verify_recovery_credential_retirement(
+    tx: &DatabaseTransaction,
+    tenant_id: uuid::Uuid,
+    user_id: uuid::Uuid,
+    sessions: &BulkSessionRevocation,
+) -> Result<(), AuthLifecycleError> {
+    sessions.verify(tx).await?;
+    super::oauth_token_service::verify_user_delegated_revocation_settlement(
+        tx, tenant_id, user_id,
+    )
+    .await?;
+    super::auth_email_change::verify_email_change_cleanup_settlement(tx, tenant_id, user_id)
+        .await?;
+    Ok(())
+}
+
 /// The existing target/role fences must already be held. This read-only
 /// postcondition checks physical membership, never a fallback projection.
 pub(super) async fn verify_exact_role_settlement(
@@ -616,15 +653,18 @@ impl AuthLifecycleService {
         }
     }
 
-    /// Acquire the existing user mutation fence, then check the signed
-    /// recovery deadline. The returned timestamp is the admission instant,
-    /// not a timestamp captured before hashing or waiting for a row lock.
+    /// Acquire the active tenant before the user mutation fence, then check
+    /// the signed recovery deadline. The returned timestamp is the admission
+    /// instant, not a timestamp captured before hashing or waiting for a lock.
     pub(crate) async fn lock_user_for_recovery(
         tx: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         expires_at: chrono::DateTime<Utc>,
     ) -> Result<Option<(users::Model, chrono::DateTime<Utc>)>, sea_orm::DbErr> {
+        if !lock_active_auth_tenant(tx, tenant_id).await? {
+            return Ok(None);
+        }
         let user = Self::lock_user_for_mutation(tx, tenant_id, user_id).await?;
         let now = rustok_auth::application_clock::verified_now(tx).await?;
         Ok(user.filter(|_| now < expires_at).map(|user| (user, now)))
@@ -1380,17 +1420,22 @@ impl AuthLifecycleService {
         let user = Self::find_user_for_update_in_tx(&tx, tenant_id, observed_user.id).await?;
         let now = rustok_auth::application_clock::verified_now(&tx).await?;
         if let Some(user) = user.filter(|u| {
-            u.password_hash == observed_user.password_hash && !Self::is_login_locked_at(u, now)
+            u.is_active()
+                && u.email == observed_user.email
+                && u.recovery_revision == observed_user.recovery_revision
+                && u.password_hash == observed_user.password_hash
+                && !Self::is_login_locked_at(u, now)
         }) {
             let attempts = user.failed_login_count.saturating_add(1);
             let mut expected = user.clone();
             if attempts >= MAX_FAILED_LOGIN_ATTEMPTS {
                 expected.failed_login_count = 0;
-                expected.locked_until = Some(
-                    now.checked_add_signed(Duration::minutes(LOGIN_LOCKOUT_MINUTES))
-                        .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?
-                        .into(),
-                );
+                let deadline = now
+                    .checked_add_signed(Duration::minutes(LOGIN_LOCKOUT_MINUTES))
+                    .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
+                // PostgreSQL stores microseconds. The postcondition must
+                // compare against the same precision that the DB writes.
+                expected.locked_until = Some(recovery_persisted_timestamp(&tx, deadline)?);
             } else {
                 expected.failed_login_count = attempts;
                 if expected.locked_until.as_ref().is_some_and(|deadline| {
@@ -2302,8 +2347,9 @@ impl AuthLifecycleService {
             ProvingSessionUse::RevokeSessions,
         )
         .await?;
-        let mut user_active: users::ActiveModel = user.into();
-        user_active.set_replacement_password(new_password_hash, now);
+        let mut user_active: users::ActiveModel = user.clone().into();
+        user_active.set_replacement_password(new_password_hash.clone(), now);
+        let expected = expected_password_replacement(&txn, user, new_password_hash, now)?;
         user_active
             .update(&txn)
             .await
@@ -2335,8 +2381,10 @@ impl AuthLifecycleService {
             DomainEvent::UserPasswordChanged { user_id },
         )
         .await?;
+        verify_recovery_user_settlement(&txn, &expected).await?;
         revoked_sessions.ensure_preserved(&session)?;
-        revoked_sessions.verify(&txn).await?;
+        verify_recovery_credential_retirement(&txn, tenant_id, user_id, &revoked_sessions)
+            .await?;
         let final_now = rustok_auth::application_clock::verified_now(&txn).await?;
         // The password replacement itself advances recovery_revision; do not
         // reject our own write by comparing that successor to the old revision.
@@ -3881,6 +3929,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_attempt_observed_before_mailbox_change_does_not_charge_the_new_identity() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "failed-login-mailbox-change")
+            .insert(&db)
+            .await
+            .unwrap();
+        let original = users::ActiveModel::new(tenant.id, "prior@example.test", "hash")
+            .insert(&db)
+            .await
+            .unwrap();
+        let mut active: users::ActiveModel = original.clone().into();
+        active.email = Set("current@example.test".to_string());
+        active.update(&db).await.unwrap();
+
+        AuthLifecycleService::register_failed_login_attempt(&db, tenant.id, &original)
+            .await
+            .unwrap();
+        let current = users::Entity::find_by_id(original.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.password_hash, original.password_hash);
+        assert!(current.recovery_revision > original.recovery_revision);
+        assert_eq!(current.failed_login_count, 0);
+        AuthLifecycleService::register_failed_login_attempt(&db, tenant.id, &current)
+            .await
+            .unwrap();
+        assert_eq!(
+            users::Entity::find_by_id(current.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .failed_login_count,
+            1
+        );
+    }
+
+    #[tokio::test]
     async fn failed_login_attempt_rejects_rewritten_counter() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Tenant", "failed-login-rewritten-counter")
@@ -5104,6 +5192,60 @@ mod tests {
         .await;
 
         assert!(matches!(result, Err(AuthLifecycleError::SessionExpired)));
+    }
+
+    #[tokio::test]
+    async fn password_change_rolls_back_if_the_password_write_is_rewritten() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "change-password-settlement")
+            .insert(&db)
+            .await
+            .unwrap();
+        let old_hash = hash_password("OldPassword123!").unwrap();
+        let user = users::ActiveModel::new(tenant.id, "change-settlement@example.test", &old_hash)
+            .insert(&db)
+            .await
+            .unwrap();
+        let authority = profile_authority(&db, &user).await;
+        let other = sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "change-password-settlement-other-session".to_string(),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_password_change AFTER UPDATE OF password_hash ON users
+             WHEN NEW.password_hash <> 'unexpected-fixture-hash'
+             BEGIN UPDATE users SET password_hash = 'unexpected-fixture-hash' WHERE id = NEW.id; END;",
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            AuthLifecycleService::change_password_db(
+                &ctx, tenant.id, user.id, authority.clone(), "OldPassword123!", "NewPassword123!", 8,
+            )
+            .await,
+            Err(AuthLifecycleError::Internal(_))
+        ));
+        let stored = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.password_hash, user.password_hash);
+        assert_eq!(stored.recovery_revision, user.recovery_revision);
+        let other = sessions::Entity::find_by_id(other.id).one(&db).await.unwrap().unwrap();
+        assert!(other.revoked_at.is_none());
+
+        db.execute_unprepared("DROP TRIGGER rewrite_password_change").await.unwrap();
+        AuthLifecycleService::change_password_db(
+            &ctx, tenant.id, user.id, authority, "OldPassword123!", "NewPassword123!", 8,
+        )
+        .await
+        .expect("password replacement succeeds after rollback");
     }
 
     #[tokio::test]

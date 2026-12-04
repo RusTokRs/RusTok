@@ -51,6 +51,23 @@ locked tenant role in the grant transaction, before generation settlement. A
 failed retirement aborts the owner change; exact role/grant replays do not
 retire credentials. Existing consent is not removed by these role changes.
 
+## Failed-login settlement
+
+The failed-attempt writer accepts only the active identity with the same
+mailbox, recovery revision and password hash as the original lookup.
+PostgreSQL lockout deadlines are normalized to the persisted microsecond
+precision before the write and verification. An attempt against an obsolete
+identity does not update the current account's lockout counters.
+
+## Account recovery settlement
+
+Confirming password-reset or email-verification proofs and creating or
+confirming an email change require the active tenant row before any user lock.
+Losing admission does not consume the proof. Password replacement and mailbox
+confirmation recheck the persisted account, session, delegated OAuth, and
+pending email-change effects after their event write. A missing effect rolls
+back the whole change rather than publishing a partial recovery result.
+
 ## Identity email admission
 
 New or changed identity email addresses use `normalize_email`, which trims
