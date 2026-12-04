@@ -75,6 +75,10 @@ pub fn canonical_selected_post_slug_intent(
     canonical_slug: Option<&str>,
 ) -> Option<UiRouteQueryIntent> {
     let requested_slug = requested_slug.filter(|value| !value.trim().is_empty())?;
+    // "latest" is the virtual default route, not a retired post slug.
+    if requested_slug == DEFAULT_POST_SLUG {
+        return None;
+    }
     let canonical_slug = canonical_slug.filter(|value| !value.trim().is_empty())?;
     (requested_slug != canonical_slug).then(|| {
         UiRouteQueryIntent::replace(
@@ -171,6 +175,7 @@ mod canonical_slug_tests {
     #[test]
     fn only_a_resolved_retired_slug_produces_a_replace_intent() {
         assert!(canonical_selected_post_slug_intent(Some("retired"), Some("current")).is_some());
+        assert!(canonical_selected_post_slug_intent(Some("latest"), Some("current")).is_none());
         assert!(canonical_selected_post_slug_intent(Some("current"), Some("current")).is_none());
         assert!(canonical_selected_post_slug_intent(None, Some("current")).is_none());
         assert!(canonical_selected_post_slug_intent(Some("retired"), None).is_none());

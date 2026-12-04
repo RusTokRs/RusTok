@@ -67,7 +67,7 @@ export function BlogCommentsSection({
             {t('comments.title')}
           </h2>
         </div>
-        {comments.total > 0 && (
+        {canShowComments && comments.total > 0 && (
           <span className='text-xs text-muted-foreground font-medium'>
             {comments.total}{' '}
             {t('comments.totalSuffix')}
