@@ -95,7 +95,7 @@ allowed to work with a specific tenant's API.
 
 Each connection has:
 - `client_id` — public identifier (UUID)
-- `client_secret` — optional confidential-client secret (stored as a hash, shown once when created or rotated); public PKCE clients may have no secret
+- `client_secret` — optional confidential-client secret (stored as a hash, shown once when created or rotated); public PKCE clients may have no secret. Mobile clients are always public and cannot rotate a client secret.
 - `app_type` — application type (determines available OAuth2 flows)
 - `scopes` — allowed operations
 - `redirect_uris` — for Authorization Code flow
@@ -114,7 +114,7 @@ pub enum AppType {
     /// Flow: secretless Authorization Code + PKCE (for SPA), Client Credentials (for SSR, after secret rotation).
     FirstParty,
 
-    /// Mobile app: Authorization Code + PKCE.
+    /// Mobile app: public Authorization Code + PKCE client; no client secret.
     /// User context is required.
     Mobile,
 
