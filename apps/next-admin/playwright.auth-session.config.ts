@@ -4,7 +4,7 @@ import { defineConfig, devices } from '@playwright/test';
 import {
   AUTH_E2E_ADMIN_PORT as adminPort,
   AUTH_E2E_PROXY_PORT as proxyPort
-} from './tests/auth-session/refresh-fault-proxy';
+} from './tests/auth-session/session-fault-proxy';
 
 const proxyOrigin = 'http://127.0.0.1:' + proxyPort;
 const adminOrigin = 'http://127.0.0.1:' + adminPort;

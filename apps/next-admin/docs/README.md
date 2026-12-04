@@ -191,9 +191,14 @@ response, then checks both authenticated reads, the unchanged session identity,
 and confirmed logout through the UI. The proxy records only status codes and
 counters. Traces, screenshots, and videos are disabled for this suite.
 
-The test is authored but no run is recorded here. It uses one owner instance
-and does not cover cross-replica timing, a response arriving after logout, or
-failure during local cookie cleanup.
+A second scenario drops the owner's first successful logout response. The
+browser must show an unconfirmed outcome and keep its existing credentials
+until the operator explicitly retries logout. The retry receives the owner's
+idempotent confirmation, clears the local session, and returns to sign-in.
+
+The scenarios are authored but no run is recorded here. They use one owner
+instance and do not cover cross-replica timing, a refresh response arriving
+after logout, or failure during local cookie cleanup.
 
 ## Ownership contract for module UI
 

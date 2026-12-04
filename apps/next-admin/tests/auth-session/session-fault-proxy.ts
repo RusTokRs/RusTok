@@ -43,7 +43,7 @@ function unavailable(response: ServerResponse) {
 /** Loopback-only fault fixture for a real, disposable Rust API. It emits only
  * counters/statuses; credentials and response bodies are neither stored nor logged.
  */
-export async function startRefreshFaultProxy(backendOrigin: string) {
+export async function startSessionFaultProxy(backendOrigin: string) {
   let backend: URL;
   try {
     backend = new URL(backendOrigin);
@@ -62,7 +62,7 @@ export async function startRefreshFaultProxy(backendOrigin: string) {
     );
   }
 
-  let armed = false;
+  let fault: 'refresh' | 'logout' | undefined;
   let firstArrival: (() => void) | undefined;
   let paired = false;
   let refreshRequests = 0;
@@ -78,10 +78,14 @@ export async function startRefreshFaultProxy(backendOrigin: string) {
       return;
     }
     const refresh =
-      armed && incoming.method === 'POST' && target.pathname === REFRESH_PATH;
+      fault !== undefined &&
+      incoming.method === 'POST' &&
+      target.pathname === REFRESH_PATH;
     const logout =
-      armed && incoming.method === 'POST' && target.pathname === LOGOUT_PATH;
-    if (refresh && ++refreshRequests === 1) {
+      fault !== undefined &&
+      incoming.method === 'POST' &&
+      target.pathname === LOGOUT_PATH;
+    if (fault === 'refresh' && refresh && ++refreshRequests === 1) {
       // Neither browser request receives a new cookie until both old-cookie
       // requests have reached the real BFF-to-owner path.
       await new Promise<void>((resolve) => {
@@ -94,7 +98,12 @@ export async function startRefreshFaultProxy(backendOrigin: string) {
           resolve();
         };
       });
-    } else if (refresh && refreshRequests === 2 && firstArrival) {
+    } else if (
+      fault === 'refresh' &&
+      refresh &&
+      refreshRequests === 2 &&
+      firstArrival
+    ) {
       paired = true;
       firstArrival();
       firstArrival = undefined;
@@ -116,7 +125,10 @@ export async function startRefreshFaultProxy(backendOrigin: string) {
       if (logout) logoutStatuses.push(status);
       ownerResponse.on('error', () => unavailable(outgoing));
 
-      if (refresh && paired && !dropReserved && status === 200) {
+      const shouldDrop =
+        (fault === 'refresh' && refresh && paired) ||
+        (fault === 'logout' && logout);
+      if (shouldDrop && !dropReserved && status === 200) {
         // Withhold even the response headers. The real owner completed the
         // write; the BFF only observes a broken connection.
         dropReserved = true;
@@ -146,8 +158,8 @@ export async function startRefreshFaultProxy(backendOrigin: string) {
   });
 
   return {
-    arm() {
-      armed = true;
+    arm(operation: NonNullable<typeof fault>) {
+      fault = operation;
     },
     snapshot() {
       return {

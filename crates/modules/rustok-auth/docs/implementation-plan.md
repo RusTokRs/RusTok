@@ -505,7 +505,9 @@ cross-replica evidence, late cookie delivery and post-revocation cookie
 cleanup recovery remain pending. A [Next Admin browser regression](../../../../apps/next-admin/docs/README.md#two-tab-session-regression)
 now defines a local single-owner, two-tab check: lose one already-successful
 refresh response, recover both authenticated reads, then confirm logout.
-The suite is authored and unrun. OAuth refresh-family recovery is separate.
+A second check loses the owner's logout acknowledgment and verifies that only
+an explicit, confirmed retry clears the browser session. The suite is authored
+and unrun. OAuth refresh-family recovery is separate.
 Run scoped Auth and server compilation, retry-proof and lifecycle tests,
 mounted REST/GraphQL/CORS contracts, PostgreSQL contention and cross-replica
 lost-response injection, plus the remediation gate. None has been executed.
