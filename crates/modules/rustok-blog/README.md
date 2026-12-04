@@ -366,15 +366,13 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   safety net for a missed `TargetDeleted` delivery, so it complements the idempotent
   `blog_target_deletion_routes` handler rather than replacing it.
 - `blog_comment_projection_retention` compacts the Comments projection delivery ledger
-  (`blog_comment_projection_deliveries`): for each comment it deletes the deliveries that
-  are at least 30 days old **and** sit strictly below that comment's newest delivery, at
-  most 200 rows per tenant iteration. Discovery and batch selection both require a
-  newer delivery in the same tenant/post/comment scope before applying any limit.
-  Tenants with only retained frontiers are idle, and older frontiers cannot starve
-  later compactable rows. The newest delivery carries the ULID idempotency frontier
-  and counted state; a post's maximum `projection_revision` always lives on one of
-  those frontier rows. Compaction preserves all three, and deleting a whole post
-  still cascades its ledger rows away.
+  (`blog_comment_projection_deliveries`): for each tenant/post it deletes deliveries
+  that are at least 30 days old when a strictly newer per-post projection revision
+  exists, at most 200 rows per tenant iteration. Discovery and batch selection
+  preserve the highest revision for each post; they do not compare event IDs or
+  retain a permanent frontier for every comment. A post with no newer delivery
+  retains one generation row, and deleting a whole post still cascades its ledger
+  rows away.
 
 ## Preview tokens
 
@@ -493,14 +491,14 @@ extraction.
 
 The following limitations are tracked in the module backlog:
 
-- Comment projection causal ordering is not complete. Event IDs are ULIDs,
-  not durable Comments-owned revisions; events within the same millisecond or
-  across skewed clocks can be inverted. A body-only update can also advance
-  the replay frontier ahead of an undelivered moderation event, losing its
-  counted state. The [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
-  tracks the required cross-owner cutover and reconciliation of existing counts.
-  Retained delivery identities are scope-checked and invalid counter arithmetic
-  fails the transaction rather than acknowledging corrupted state.
+- Comment lifecycle events now invalidate the Blog count projection; the handler
+  reads the current approved/non-deleted total from CommentsThreadPort and writes
+  an absolute count. ULIDs are exact-delivery identities only, and retention
+  preserves the maximum per-post projection revision. Existing persisted counts
+  still require one-time reconciliation from authoritative Comments state.
+  PostgreSQL execution evidence for the new concurrency/replay/retention behavior
+  is also pending. The [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
+  tracks the remaining acceptance work.
 
 - No server-side text search or facets for the post list.
 - The rich-text body has no inline images, tables, or embeds.
