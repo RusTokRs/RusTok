@@ -8,8 +8,12 @@ function outboxBusFor(connection) {
   return String.raw`\blet (?<bus>[A-Za-z_]\w*)=TransactionalEventBus::new\(Arc::new\(OutboxTransport::new\(${connection}\)\)\);`;
 }
 
+function commentsPortArgument() {
+  return String.raw`(?:None|Some\([A-Za-z_]\w*(?:\.clone\(\))?\))`;
+}
+
 function restartHandlerWiring(connection, handler, prefix = '') {
-  const construction = String.raw`BlogCommentProjectionHandler::new\(${connection},\k<bus>(?:\.clone\(\))?,?\);`;
+  const construction = String.raw`BlogCommentProjectionHandler::new\(${connection},\k<bus>(?:\.clone\(\))?,${commentsPortArgument()},?\);`;
   return new RegExp(`${prefix}${outboxBusFor(connection)}\\s*let ${handler}=${construction}`);
 }
 
@@ -17,8 +21,8 @@ const moduleConnection = String.raw`ctx\.db\.clone\(\)`;
 const listenerRegistration = new RegExp([
   String.raw`\bfn register_event_listeners\([^)]*\)\s*\{[^{}]*?`,
   String.raw`let Some\((?<bus>[A-Za-z_]\w*)\)=ctx\.extensions\.get::<TransactionalEventBus>\(\)\.cloned\(\)else\s*\{[^{}]*\};\s*`,
-  String.raw`\bregistry\.register\(services::BlogCommentProjectionHandler::new\(`,
-  String.raw`${moduleConnection},\k<bus>\.clone\(\),?\),?\);`,
+  String.raw`let (?<comments>[A-Za-z_]\w*)=ctx\.extensions\.get::<std::sync::Arc<dyn rustok_comments::CommentsThreadPort>>\(\)\.cloned\(\);\s*`,
+  String.raw`\bregistry\.register\(services::BlogCommentProjectionHandler::new\(${moduleConnection},\k<bus>\.clone\(\),\k<comments>,?\),?\);`,
 ].join(''));
 const firstHandler = restartHandlerWiring(String.raw`test_db\.db\.clone\(\)`, 'first_handler');
 const restartedHandler = restartHandlerWiring(
@@ -28,7 +32,7 @@ const restartedHandler = restartHandlerWiring(
 );
 const replayHandler = new RegExp([
   outboxBusFor(String.raw`replay_db\.clone\(\)`),
-  String.raw`\s*BlogCommentProjectionHandler::new\(replay_db,\k<bus>,?\)\.handle\(&envelope\)`,
+  String.raw`\s*BlogCommentProjectionHandler::new\(replay_db,\k<bus>(?:\.clone\(\))?,${commentsPortArgument()},?\)\.handle\(&envelope\)`,
 ].join(''));
 
 export function hasBlogProjectionRegistration(source) {

@@ -279,7 +279,7 @@ for (const marker of [
 ]) requireMarker(migrationTable, marker, files.migrationTable);
 
 if (!hasBlogProjectionRegistration(moduleSource)) {
-  failures.push(files.module + ': Blog module must inject the host Events bus into its projection handler');
+  failures.push(files.module + ': Blog module must inject the host Events bus and optional CommentsThreadPort into its projection handler');
 }
 for (const marker of [
   'module_registers_comment_projection_handler_with_host_routing',

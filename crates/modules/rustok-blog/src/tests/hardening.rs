@@ -169,6 +169,21 @@ pub(crate) async fn allow_legacy_invalid_post_fixture(db: &DatabaseConnection) {
         .expect("test-only update trigger should be removable");
 }
 
+/// Clears publication time after the legacy-fixture trigger is disabled. This keeps
+/// integration adapters on the PostService boundary even in adversarial tests.
+pub(crate) async fn clear_post_published_at(db: &DatabaseConnection, post_id: Uuid) {
+    let post = crate::entities::blog_post::Entity::find_by_id(post_id)
+        .one(db)
+        .await
+        .expect("post read should not fail")
+        .expect("post should exist");
+    let mut active: crate::entities::blog_post::ActiveModel = post.into();
+    active.published_at = sea_orm::Set(None);
+    active
+        .update(db)
+        .await
+        .expect("publication timestamp should be cleared");
+}
 /// Writes the schedule a post would have, which is how a draft reaches a due state once
 /// the clock passes its `scheduled_at`. The owner commands refuse a schedule that is not in
 /// the future, so a test that needs a due draft writes the row directly.

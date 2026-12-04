@@ -195,7 +195,7 @@ requireAllSource("crates/modules/rustok-blog/src/services/comment.rs", commentSe
   "pub async fn get_comment(",
   "security: SecurityContext",
   "enforce_scope(&security, Resource::Comments, Action::Read)?;",
-  "tenant_id,\n                    &security,",
+  /comments_read_port_context\(\s*tenant_id,\s*&security,/,
 ]);
 requireOrdered(
   "crates/modules/rustok-blog/src/services/comment.rs",
@@ -224,7 +224,9 @@ requireAll("crates/modules/rustok-blog/src/services/category/owner.rs", [
   ".load_scoped_categories(",
   "enforce_scope(&security, Resource::BlogCategories, Action::Delete)?;",
   ".delete_module_category_with_cleanup(",
-  'BlogError::invariant(\n                "Blog Category delete requires host-composed Taxonomy capability cleanup"',
+  "if !self.taxonomy_port.is_available()",
+  "return Err(BlogError::TaxonomyUnavailable)",
+  "ok_or(BlogError::CategoryCleanupUnavailable)?",
   '"Blog Category Taxonomy projection coverage is incomplete"',
   '"Blog Category Taxonomy projection contains duplicate identities"',
   '"Blog Category Taxonomy projection contains Category without localized copy"',
@@ -460,17 +462,35 @@ requireAllSource("canonical Blog schema migration", read("crates/modules/rustok-
 ]);
 
 requireAll("crates/modules/rustok-blog/src/services/comment_projection.rs", [
-  "DomainEvent::ReindexRequested",
-  "Column::CommentCount.eq(post.comment_count)",
-  "fn next_comment_count(",
-  "let post_updated =",
+  "fn authoritative_comment_count(total: u64) -> Result<i32, Error>",
+  "const MAX_PROJECTION_ATTEMPTS: usize = 5",
+  "let Some(change) = comment_projection_change(&envelope.event) else",
+  "delivery.tenant_id != envelope.tenant_id",
+  "delivery.post_id != change.post_id",
+  "delivery.comment_id != change.comment_id",
+  ".list_public_comments_for_target(",
+  ".lock_exclusive()",
+  "current_revision != observed_revision",
+  "txn.rollback().await?;",
+  "post.comment_count < 0",
+  ".checked_sub(post.comment_count)",
+  "observed_revision.checked_add(1)",
+  "let post_updated = if applied_delta == 0",
+  "Column::CommentCount",
+  "projection_revision: Set(next_projection_revision)",
+  "blog_comment_projection_delivery::Entity::insert(",
   "if post_updated",
-  "lock_exclusive()",
-  "Column::CommentId.eq(change.comment_id)",
-  "order_by_desc(blog_comment_projection_delivery::Column::EventId)",
+  "DomainEvent::ReindexRequested",
+  ".publish_in_tx(",
+  "txn.commit().await?",
+]);
+forbid("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "delivery.event_id >= envelope.id",
-  "fn projection_applied_delta(",
+  "order_by_desc(blog_comment_projection_delivery::Column::EventId)",
+  "fn next_comment_count(",
+  "projection_applied_delta",
   "delta: Set(i32::from(counted))",
+]);
 ]);
 forbid("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "blog_post::Column::Version",
@@ -479,29 +499,22 @@ forbid("crates/modules/rustok-blog/src/services/comment_projection.rs", [
 ]);
 
 requireAll("scripts/verify/verify-blog-comments-event-projection.mjs", [
-  "crates/modules/rustok-blog/docs/implementation-plan.md",
-  "lock_exclusive()",
-  "projection_applied_delta(",
-  "order_by_desc(blog_comment_projection_delivery::Column::EventId)",
-  "delivery.event_id >= envelope.id",
-  "OnConflict::column(blog_comment_projection_delivery::Column::EventId)",
-  "projection_delta_tracks_comment_state_not_delivery_order()",
-]);
-requireAll("scripts/verify/verify-blog-comments-event-projection.mjs", [
-  "crates/modules/rustok-blog/docs/implementation-plan.md",
-  "lock_exclusive()",
-  "projection_applied_delta(",
-  "order_by_desc(blog_comment_projection_delivery::Column::EventId)",
-  "delivery.event_id >= envelope.id",
-  "OnConflict::column(blog_comment_projection_delivery::Column::EventId)",
+  "authoritative_comment_count",
+  "const MAX_PROJECTION_ATTEMPTS: usize = 5",
+  "current_revision != observed_revision",
+  "out_of_order_invalidation_convergence",
+  "stale_owner_read_retry",
+  "persisted_count_reconciliation",
 ]);
 
 requireAll("scripts/verify/verify-blog-comments-event-projection.test.mjs", [
-  "missingPostLock",
-  "missingDeliveryOrdering",
-  "missingStateDelta",
-  "rejects a projection without Blog-post row locking",
-  "rejects a projection without per-comment event ordering",
+  "rejects a projection that stops reading the Comments owner total",
+  "rejects removal of the post row lock and optimistic revision fence",
+  "rejects reintroduction of event-id causal ordering",
+  "rejects a projection that stops publishing the neutral reindex event",
+  "rejects removal of the persisted per-post projection revision",
+  "rejects a stale projection case matrix",
+]);
 ]);
 forbid("scripts/verify/verify-blog-comments-event-projection.test.mjs", [
   "missingRetryLimitCase",
@@ -554,7 +567,7 @@ requireAll("crates/modules/rustok-blog/src/module.rs", [
   "reaction_subject::BlogReactionSubjectProviderFactory,",
 ],);
 if (!hasBlogProjectionRegistration(read("crates/modules/rustok-blog/src/module.rs"))) {
-  fail("crates/modules/rustok-blog/src/module.rs: register_event_listeners must inject the host-selected Events bus into the Blog projection handler");
+  fail("crates/modules/rustok-blog/src/module.rs: register_event_listeners must inject the host-selected Events bus and optional CommentsThreadPort into the Blog projection handler");
 }
 requireAll("crates/modules/rustok-blog/src/module.rs", [
   "rustok_core::Error::Internal(format!(",
@@ -567,8 +580,8 @@ forbid("crates/modules/rustok-blog/src/module.rs", [
 ]);
 
 requireAll("crates/modules/rustok-blog/src/integrations/seo_targets.rs", [
-  "let service = PostService::new(runtime.db.clone(), runtime.event_bus.clone());",
-  /service\s*\.get_post_with_locale_fallback\(/,
+  /let mut service = PostService::new\(runtime\.db\.clone\(\), runtime\.event_bus\.clone\(\)\);/,
+  /service\s*\.get_post_with_locale_fallback_on_channel\(/,
   /service\s*\.get_post_by_slug_on_channel\(/,
   "fn optional_post(result: crate::BlogResult<PostResponse>) -> AnyResult<Option<PostResponse>>",
   "Err(BlogError::PostNotFound(_)) => Ok(None)",
@@ -646,12 +659,12 @@ requireOrdered(
 requireOrdered(
   "crates/modules/rustok-blog/src/services/comment/commands.rs",
   "enforce_scope(&security, Resource::Comments, Action::Update)?;",
-  "let existing = self",
+  "let existing = call_comments_port("
 );
 requireOrdered(
   "crates/modules/rustok-blog/src/services/comment/commands.rs",
   "enforce_scope(&security, Resource::Comments, Action::Delete)?;",
-  "let existing = self",
+  "let existing = call_comments_port("
 );
 
 const adminModelPath = "crates/modules/rustok-blog/admin/src/model.rs";
@@ -1129,8 +1142,8 @@ requireAll("crates/modules/rustok-blog/src/dto/post.rs", [
 
 requireAll("crates/modules/rustok-blog/docs/implementation-plan.md", [
   "comment_form_policy = source_verified_hide_on_provider_absence",
-  "active storefront writes only when Comments is available",
-  "the active storefront hides the comment write surface",
+  "the composer is available only when Comments is `AVAILABLE`",
+  "hiding the composer",
 ]);
 
 if (failures.length > 0) {
