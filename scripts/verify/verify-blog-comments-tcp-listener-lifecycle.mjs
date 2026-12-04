@@ -3,7 +3,7 @@ import { readComposedRustSource } from './lib/rust-facade-source.mjs';
 
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-listener-lifecycle.json';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-71.md';
+const contractPath = 'apps/server/docs/README.md';
 const runtimePath = 'apps/server/src/services/comments_provider_runtime.rs';
 const bootstrapPath = 'apps/server/src/services/server_bootstrap.rs';
 const digestPath = 'crates/libs/rustok-api/src/digest.rs';
@@ -26,7 +26,7 @@ function requireText(source, fragment, path) {
 }
 
 const evidence = JSON.parse(read(evidencePath));
-const plan = read(planPath);
+const contract = read(contractPath);
 const runtime = readComposedRustSource(read, runtimePath);
 const bootstrap = read(bootstrapPath);
 const digest = read(digestPath);
@@ -106,7 +106,10 @@ for (const fragment of [
   'channel_acceptor.as_ref()',
   'StopHandle::new()',
   'stop_handle.subscribe()',
-  'timeout(config.shutdown_grace',
+  'COMMENTS_TCP_ABORT_JOIN_GRACE: Duration = Duration::from_secs(2)',
+  'drain_comments_tcp_connections(&mut connections, config.shutdown_grace',
+  'shutdown_failures.record("Comments TCP connection drain")',
+  'wait_for_worker_retry_or_stop(retry_delay, &mut stop_rx)',
   'connections.abort_all()',
   'channel_protection = ?channel_protection',
   'code = %error.code',
@@ -153,7 +156,21 @@ for (const fragment of [
 ]) requireText(adapter, fragment, adapterPath);
 
 requireText(bootstrap, 'start_comments_tcp_listener_if_enabled(', bootstrapPath);
-requireText(plan, '## Slice 71 — host-owned Comments TCP listener lifecycle', planPath);
-requireText(plan, 'Status: `source_verified_no_compile`.', planPath);
+requireCondition(evidence.generated_from === contractPath, 'listener evidence must reference the host contract');
+requireText(contract, '## Comments TCP listener lifecycle', contractPath);
+requireText(contract, 'separate two-second join grace', contractPath);
+const drain = runtime
+  .split('async fn drain_comments_tcp_connections(')[1]
+  ?.split('async fn join_comments_tcp_connections(')[0];
+requireCondition(
+  drain !== undefined
+    && /connections\.abort_all\(\);[\s\S]*timeout\(\s*COMMENTS_TCP_ABORT_JOIN_GRACE,\s*join_comments_tcp_connections\(/.test(drain),
+  'the post-abort join must have its own timeout',
+);
+requireCondition(
+  evidence.lifecycle.abort_join_grace_ms === 2000
+    && evidence.lifecycle.forced_abort_counts_as_incomplete_shutdown === true,
+  'forced drain evidence drift',
+);
 
 console.log('Blog Comments TCP listener lifecycle source contract is retained.');

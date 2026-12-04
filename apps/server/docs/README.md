@@ -436,6 +436,19 @@ after their starters resolve the Fulfillment registry or Marketplace Financial
 runtime, respectively. Compiling the features alone does not make these workers
 mandatory. Once elected, their requirements survive removal of their handles.
 
+## Comments TCP listener lifecycle
+
+The host-owned Comments TCP listener is opt-in and binds only to an explicit
+loopback address. It uses the Comments owner port with bounded frame reads
+and connection concurrency. A serving host that enables the listener also
+tracks it as a required readiness worker.
+
+Shutdown stops admitting new connections before draining accepted ones. If the
+configured drain grace expires, the listener requests cancellation and gives
+connection tasks a separate two-second join grace. A forced cancellation is
+recorded as incomplete shutdown even when the join succeeds. These source-level
+checks do not establish TCP runtime or production verification.
+
 ## Concurrent runtime shutdown ownership
 
 The runtime owns the ordered shutdown task and its JoinHandle, independently

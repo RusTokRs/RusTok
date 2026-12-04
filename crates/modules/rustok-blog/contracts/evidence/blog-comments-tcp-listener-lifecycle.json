@@ -6,14 +6,14 @@
   "status": "source_verified_no_compile",
   "compile_policy": "not_run_by_request",
   "runtime_status": "not_run",
-  "generated_from": "crates/modules/rustok-blog/docs/implementation-plan-slice-71.md",
+  "generated_from": "apps/server/docs/README.md",
   "source_contract": {
     "host_runtime": "apps/server/src/services/comments_provider_runtime.rs",
     "bootstrap": "apps/server/src/services/server_bootstrap.rs",
     "server_adapter": "crates/modules/rustok-comments/src/tcp_server.rs",
     "provider_factory": "rustok_comments::in_process_comments_thread_port",
     "authority_trait": "rustok_comments::CommentsTcpAuthorityResolver",
-    "stop_handle": "apps/server/src/services/app_lifecycle.rs"
+    "stop_handle": "apps/server/src/services/stop_handle.rs"
   },
   "configuration": {
     "enabled_environment": "RUSTOK_COMMENTS_TCP_LISTENER_ENABLED",
@@ -68,7 +68,9 @@
     "shared_shutdown_signal": "StopHandle",
     "stop_accepting_before_drain": true,
     "bounded_drain": true,
-    "abort_after_grace": true
+    "abort_after_grace": true,
+    "abort_join_grace_ms": 2000,
+    "forced_abort_counts_as_incomplete_shutdown": true
   },
   "connection": {
     "one_request_per_connection": true,

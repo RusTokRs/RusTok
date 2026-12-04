@@ -30,11 +30,14 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::services::app_lifecycle::{DirectWorkerRegistrationLock, StopHandle};
+use crate::services::app_lifecycle::{
+    DirectWorkerRegistrationLock, RuntimeShutdownFailures, StopHandle,
+};
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::server_runtime_context::{
     ServerRuntimeContext, ServerRuntimeStartReservation,
 };
+use crate::services::stop_handle::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
 
 pub const COMMENTS_PROVIDER_MODE_ENV: &str = "RUSTOK_COMMENTS_PROVIDER_MODE";
 pub const COMMENTS_TCP_ENDPOINT_ENV: &str = "RUSTOK_COMMENTS_TCP_ENDPOINT";
@@ -61,6 +64,7 @@ const COMMENTS_TCP_ACCEPT_RETRY_MAX_DELAY: Duration = Duration::from_secs(5);
 const DEFAULT_COMMENTS_TCP_PRE_REQUEST_TIMEOUT_MS: u64 = 2_000;
 const DEFAULT_COMMENTS_TCP_SHUTDOWN_GRACE_MS: u64 = 5_000;
 const MAX_COMMENTS_TCP_SHUTDOWN_GRACE_MS: u64 = 60_000;
+const COMMENTS_TCP_ABORT_JOIN_GRACE: Duration = Duration::from_secs(2);
 const COMMENTS_TCP_SHUTDOWN_JOIN_MARGIN: Duration = Duration::from_secs(5);
 const DEFAULT_COMMENTS_TCP_MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const COMMENTS_TCP_SERVICE_ROLE: &str = "admin";
@@ -441,6 +445,7 @@ async fn start_comments_tcp_listener(
         config,
         stop_rx,
         instance_id,
+        RuntimeShutdownFailures::ensure(runtime_ctx),
     ));
     runtime_ctx.shared_insert(CommentsTcpListenerHandle {
         instance_id,
@@ -609,6 +614,7 @@ async fn run_comments_tcp_listener(
     config: CommentsTcpListenerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
     instance_id: u64,
+    shutdown_failures: RuntimeShutdownFailures,
 ) {
     // Validate the operator-supplied limit before constructing the semaphore;
     // Semaphore::new panics when the requested permit count exceeds Tokio's bound.
@@ -617,17 +623,24 @@ async fn run_comments_tcp_listener(
     let mut accept_error_attempts = 0_u32;
 
     loop {
-        if *stop_rx.borrow() {
+        if !may_admit_next_worker_operation(&stop_rx) {
             break;
         }
 
         tokio::select! {
+            biased;
             changed = stop_rx.changed() => {
                 if changed.is_err() || *stop_rx.borrow() {
                     break;
                 }
             }
+            Some(result) = connections.join_next(), if !connections.is_empty() => {
+                log_connection_join(instance_id, result);
+            }
             accepted = listener.accept() => {
+                if !may_admit_next_worker_operation(&stop_rx) {
+                    break;
+                }
                 let (stream, peer_addr) = match accepted {
                     Ok(value) => {
                         accept_error_attempts = 0;
@@ -642,7 +655,7 @@ async fn run_comments_tcp_listener(
                             retry_delay_ms = retry_delay.as_millis() as u64,
                             "Comments TCP accept failed; retrying with bounded backoff"
                         );
-                        if wait_for_accept_retry_or_shutdown(&mut stop_rx, retry_delay).await {
+                        if wait_for_worker_retry_or_stop(retry_delay, &mut stop_rx).await {
                             break;
                         }
                         continue;
@@ -685,9 +698,6 @@ async fn run_comments_tcp_listener(
                     }
                 });
             }
-            Some(result) = connections.join_next(), if !connections.is_empty() => {
-                log_connection_join(instance_id, result);
-            }
         }
     }
 
@@ -698,26 +708,49 @@ async fn run_comments_tcp_listener(
         "Comments TCP listener stopped accepting connections"
     );
 
-    let drain_result = timeout(config.shutdown_grace, async {
-        while let Some(result) = connections.join_next().await {
-            log_connection_join(instance_id, result);
-        }
-    })
-    .await;
+    if !drain_comments_tcp_connections(&mut connections, config.shutdown_grace, instance_id).await
+    {
+        shutdown_failures.record("Comments TCP connection drain");
+    }
+}
 
-    if drain_result.is_err() {
-        let aborted_connections = connections.len();
-        connections.abort_all();
-        while let Some(result) = connections.join_next().await {
-            log_connection_join(instance_id, result);
-        }
-        tracing::warn!(
-            instance_id,
-            aborted_connections,
-            "Comments TCP listener shutdown grace elapsed; remaining connections were aborted"
-        );
-    } else {
+/// A forced abort is an incomplete drain even if all cancelled tasks join.
+async fn drain_comments_tcp_connections(
+    connections: &mut JoinSet<()>,
+    shutdown_grace: Duration,
+    instance_id: u64,
+) -> bool {
+    if timeout(
+        shutdown_grace,
+        join_comments_tcp_connections(connections, instance_id),
+    )
+    .await
+    .is_ok()
+    {
         tracing::info!(instance_id, "Comments TCP listener drained all connections");
+        return true;
+    }
+
+    let aborted_connections = connections.len();
+    connections.abort_all();
+    let joined = timeout(
+        COMMENTS_TCP_ABORT_JOIN_GRACE,
+        join_comments_tcp_connections(connections, instance_id),
+    )
+    .await
+    .is_ok();
+    tracing::warn!(
+        instance_id,
+        aborted_connections,
+        joined,
+        "Comments TCP listener shutdown grace elapsed; cancellation requested"
+    );
+    false
+}
+
+async fn join_comments_tcp_connections(connections: &mut JoinSet<()>, instance_id: u64) {
+    while let Some(result) = connections.join_next().await {
+        log_connection_join(instance_id, result);
     }
 }
 
@@ -767,20 +800,6 @@ fn comments_tcp_accept_retry_delay(attempt: u32) -> Duration {
     COMMENTS_TCP_ACCEPT_RETRY_BASE_DELAY
         .saturating_mul(multiplier as u32)
         .min(COMMENTS_TCP_ACCEPT_RETRY_MAX_DELAY)
-}
-
-async fn wait_for_accept_retry_or_shutdown(
-    stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    delay: Duration,
-) -> bool {
-    if *stop_rx.borrow() {
-        return true;
-    }
-
-    tokio::select! {
-        _ = tokio::time::sleep(delay) => false,
-        changed = stop_rx.changed() => changed.is_err() || *stop_rx.borrow(),
-    }
 }
 
 fn log_connection_join(instance_id: u64, result: std::result::Result<(), JoinError>) {
@@ -1008,10 +1027,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn comments_tcp_drain_distinguishes_completion_from_forced_abort() {
+        let mut connections = JoinSet::new();
+        connections.spawn(async {});
+        assert!(
+            drain_comments_tcp_connections(&mut connections, Duration::from_secs(1), 0).await
+        );
+
+        connections.spawn(std::future::pending::<()>());
+        assert!(!drain_comments_tcp_connections(&mut connections, Duration::ZERO, 0).await);
+        assert!(connections.is_empty(), "cancelled connection must be reaped");
+    }
+
+    #[tokio::test]
     async fn comments_tcp_accept_retry_wait_is_interruptible_by_shutdown() {
         let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
         let wait = tokio::spawn(async move {
-            wait_for_accept_retry_or_shutdown(&mut stop_rx, Duration::from_secs(5)).await
+            wait_for_worker_retry_or_stop(Duration::from_secs(5), &mut stop_rx).await
         });
 
         tokio::task::yield_now().await;
