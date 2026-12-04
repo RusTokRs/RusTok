@@ -52,7 +52,7 @@ where
     ));
     let accepted_msg = StoredValue::new(t_local(
         "acceptInvite.acceptedNotice",
-        "Your account is ready. Sign in with the password you just chose.",
+        "Invitation accepted. If email verification is required, confirm your address before signing in.",
     ));
 
     let submit_navigate = navigate.clone();
