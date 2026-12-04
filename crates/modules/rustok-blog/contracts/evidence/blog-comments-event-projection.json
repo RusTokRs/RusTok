@@ -25,8 +25,8 @@
     "snapshot_cursor": {
       "field": "projection_revision",
       "scope": "tenant/post",
-      "allocation": "incremented under the tenant-scoped Blog post row lock inside the same projection transaction",
-      "event_id_role": "per-comment lifecycle ordering and idempotency only",
+      "allocation": "incremented under the tenant-scoped Blog post row lock in the same transaction as the absolute count and delivery receipt",
+      "event_id_role": "exact-delivery idempotency only; event IDs are never causal order",
       "out_of_order_cross_comment_safe": true
     }
   },
@@ -36,10 +36,13 @@
     "module": "services::comment_projection::tests",
     "command": "cargo test -p rustok-blog --lib services::comment_projection::tests",
     "cases": [
-      "shared_created_updated_status_deleted_classifier",
-      "non_blog_target_rejection",
-      "projection_delta_tracks_comment_state_not_delivery_order",
-      "counter_transition_is_non_negative_and_does_not_touch_business_revision"
+      "classifies_blog_comment_lifecycle_events_as_identity_only_invalidations",
+      "ignores_non_blog_targets_and_unrelated_events",
+      "authoritative_count_rejects_values_outside_blog_storage_range",
+      "out_of_order_events_converge_to_authoritative_owner_state",
+      "stale_owner_read_retries_after_a_newer_projection_commits",
+      "retained_event_identity_cannot_be_reused_for_another_post",
+      "invalid_owner_count_rolls_back_without_acknowledging_delivery"
     ]
   },
   "host_registration_harness": {
@@ -86,10 +89,13 @@
     "isolation": "unique_schema_one_connection_pool",
     "cases": [
       "duplicate_delivery_updates_counter_and_outbox_once",
+      "event_dispatcher_routes_registered_handler_and_commits_projection",
+      "concurrent_created_events_converge_without_lost_updates",
+      "stale_owner_read_retries_after_newer_projection_on_postgres",
+      "approval_counts_once_and_update_events_preserve_the_count",
       "delete_before_create_stays_non_negative_and_replays_in_order",
       "missing_post_delivery_is_terminal_without_cross_tenant_effects",
-      "outbox_failure_rolls_back_counter_and_delivery_before_retry",
-      "approval_counts_once_and_update_events_preserve_the_count"
+      "outbox_failure_rolls_back_counter_and_delivery_before_retry"
     ]
   },
   "restart_harness": {
@@ -101,7 +107,8 @@
     "isolation": "unique_schema_new_connection",
     "scope": "same_process_new_connection_and_handler",
     "cases": [
-      "restarted_handler_reuses_delivery_ledger_without_reapplying_counter"
+      "restarted_handler_reuses_delivery_ledger_without_reapplying_counter",
+      "restarted_process_reuses_delivery_ledger_without_reapplying_counter"
     ]
   },
   "process_restart_harness": {
@@ -121,105 +128,83 @@
   "cases": [
     {
       "name": "blog_post_target_filter",
-      "expected": "only Comments lifecycle events whose target_type is blog_post are projected"
+      "expected": "only Comments lifecycle events whose target_type is blog_post are accepted; event payload status is not treated as authoritative state"
     },
     {
-      "name": "envelope_idempotency",
-      "expected": "the event envelope id is the delivery-ledger primary key and an existing delivery is acknowledged without another counter update"
+      "name": "exact_delivery_identity",
+      "expected": "event_id is a tenant/post/comment-scoped exact-delivery receipt key and is never compared or sorted as causal order"
+    },
+    {
+      "name": "authoritative_owner_count",
+      "expected": "each accepted invalidation reads the current approved public total from Comments and projects that absolute total into Blog"
+    },
+    {
+      "name": "optimistic_projection_revision",
+      "expected": "the handler reads the per-post projection revision before the owner call and retries when another worker commits a newer revision before its transaction"
     },
     {
       "name": "atomic_counter_delivery_outbox",
-      "expected": "the row-locked derived counter update, delivery insert, and neutral Blog reindex request share one database transaction"
+      "expected": "the row-locked absolute counter update, delivery receipt, projection revision, and conditional neutral Blog reindex request share one database transaction"
     },
     {
       "name": "missing_post_terminal_acknowledgement",
-      "expected": "a missing tenant post acknowledges the terminal obsolete event without a delivery or outbox record; another tenant owning the same identity is unchanged"
+      "expected": "a missing tenant post is acknowledged as an obsolete event without a delivery or outbox record; another tenant owning the same identity remains unchanged"
     },
     {
-      "name": "non_negative_count",
-      "expected": "the state-based counter transition counts only approved comments, floors deletes at zero and saturates comment_count without changing the Blog business revision"
+      "name": "count_storage_range",
+      "expected": "owner totals above i32::MAX and negative persisted Blog counters fail closed instead of wrapping or saturating"
     },
     {
-      "name": "host_registration_routing_harness",
-      "expected": "the retained module test invokes BlogModule::register_event_listeners, pins the registered listeners by name, selects the blog_comment_projection handler by name, accepts Blog comment created/updated/status_changed/deleted events, and rejects a non-Blog target"
+      "name": "out_of_order_invalidation_convergence",
+      "expected": "create, update, status, and delete events may arrive in any order because every delivery re-reads the authoritative owner total"
     },
     {
-      "name": "postgres_event_dispatcher_delivery",
-      "expected": "the retained PostgreSQL dispatcher case registers the Blog handler through BlogModule, publishes one envelope through EventBus and EventDispatcher, then expects the counter, delivery ledger, and outbox row to commit"
+      "name": "stale_owner_read_retry",
+      "expected": "a worker whose owner read races with a committed newer projection rolls back and repeats the owner read"
     },
     {
       "name": "postgres_concurrent_unique_deliveries",
-      "expected": "four handler instances start behind one barrier on four independent PostgreSQL connections, deliver unique envelopes to one post, and require count four, unchanged business version one, four ledger rows, and four reindex outbox rows without claiming observed retry count"
+      "expected": "four independent PostgreSQL connections converge to the authoritative total without lost updates or changes to the Blog business version"
     },
     {
-      "name": "postgres_duplicate_delivery",
-      "expected": "the retained PostgreSQL target replays one envelope id and expects one counter transition, one delivery row, and one outbox row"
+      "name": "postgres_duplicate_delivery_race",
+      "expected": "two concurrent workers processing the same envelope commit one delivery receipt and at most one count transition"
     },
     {
-      "name": "postgres_out_of_order_delete_create",
-      "expected": "the retained PostgreSQL target delivers delete before create and expects a non-negative count (a replayed pending create is recorded but not counted) while the Blog business version remains unchanged"
-    },
-    {
-      "name": "postgres_missing_post_tenant_isolation",
-      "expected": "the retained PostgreSQL target acknowledges a missing target, then proves that the same event cannot mutate a post owned by a different tenant"
+      "name": "postgres_dispatcher_duplicate_delivery",
+      "expected": "the real event dispatcher may redeliver one envelope without applying the projection twice"
     },
     {
       "name": "postgres_outbox_rollback_recovery",
-      "expected": "the retained PostgreSQL target removes the outbox table, expects counter and delivery rollback, recreates the table, and replays the same envelope"
+      "expected": "a failed ReindexRequested outbox insert rolls back the count and receipt so the same envelope can be retried"
     },
     {
       "name": "postgres_restart_replay",
-      "expected": "the retained restart target opens a new database connection and handler over the same schema, replays the same envelope, and expects one durable application"
-    },
-    {
-      "name": "postgres_process_restart_replay",
-      "expected": "the retained process target launches the integration-test executable twice in sequence, reconstructs the same envelope id in each child process, and expects one counter transition, one delivery row, and one outbox row"
-    },
-    {
-      "name": "module_listener_registration",
-      "expected": "Blog registers BlogCommentProjectionHandler through the module event-listener registry"
-    },
-    {
-      "name": "comment_lifecycle_ordering",
-      "expected": "per-comment lifecycle state is ordered by EventEnvelope id so out-of-order create/delete delivery converges without depending on global event ordering"
-    },
-    {
-      "name": "tenant_scoped_row_lock",
-      "expected": "the projection locks the tenant-scoped Blog post before reading the per-comment delivery state, serializing competing events for one post without using Blog business version as the projection token"
-    },
-    {
-      "name": "updated_event_advances_projection_cursor",
-      "expected": "a processed comment.updated event advances the Blog lifecycle delivery cursor without changing comment_count"
-    },
-    {
-      "name": "status_changed_event_advances_projection_cursor",
-      "expected": "a processed comment.status_changed event advances the Blog lifecycle delivery cursor and changes count only when active/deleted state changes"
-    },
-    {
-      "name": "update_and_status_lifecycle_delivery",
-      "expected": "comment.updated and comment.status_changed deliveries advance the durable tenant/post cursor without changing comment_count for an already active comment"
+      "expected": "a new connection, handler, or process reuses the durable delivery receipt without applying the same envelope again"
     },
     {
       "name": "public_snapshot_cursor_invalidation",
-      "expected": "the monotonic tenant/post projection_revision is part of the snapshot identity and advances for every successfully committed lifecycle event without cache enumeration"
+      "expected": "projection_revision is part of the public snapshot identity and advances for every successfully committed lifecycle invalidation"
     },
     {
       "name": "public_snapshot_cache_race_guard",
-      "expected": "the live snapshot writer compares projection_revision before and after the live Comments read and skips cache storage when the revision changed during that read"
+      "expected": "the snapshot writer compares projection_revision before and after the live Comments read and skips cache storage when the revision changes"
+    },
+    {
+      "name": "persisted_count_reconciliation",
+      "expected": "one-time reconciliation of pre-existing Blog comment_count values from Comments remains a P0 prerequisite before declaring the projection fully complete"
     }
   ],
   "runtime_promotion_requirements": [
-    "execute cargo test -p rustok-blog --lib services::comment_projection::tests and retain classifier, state-based lifecycle ordering, counter, and unchanged-business-revision output",
+    "execute cargo test -p rustok-blog --lib services::comment_projection::tests and retain invalidation classification, authoritative owner totals, checked storage range, out-of-order convergence, stale-read retry, exact-delivery scope, and rollback output",
     "execute cargo test -p rustok-blog --lib module::tests::module_registers_comment_projection_handler_with_host_routing",
     "execute the env-gated PostgreSQL dispatcher case and retain EventBus/EventDispatcher delivery output",
-    "execute the env-gated PostgreSQL concurrency case and retain four-connection convergence output",
-    "execute the env-gated PostgreSQL comment_projection_postgres_test target and retain duplicate, out-of-order, missing-post, and rollback/retry output",
-    "execute the env-gated same-process restart case and retain its output",
-    "execute the env-gated process-restart case and retain both child-process exits plus final durable assertions",
-    "retain proof that duplicate and out-of-order comment.created/comment.deleted deliveries match the state-based projection contract",
-    "retain proof that the counter, delivery ledger, and neutral Blog reindex outbox row commit or roll back together",
-    "retain missing-post retry and later recovery evidence",
-    "retain that concurrent unique deliveries converge under the Blog post row lock without changing the business version",
+    "execute the env-gated PostgreSQL four-connection concurrency case and retain final authoritative count, receipt count, outbox count, and unchanged business version",
+    "execute the env-gated PostgreSQL target and retain duplicate, stale-read retry, approval, out-of-order invalidation, missing-post, and rollback/retry output",
+    "execute the concurrent duplicate-envelope PostgreSQL race harness and retain one committed receipt and one effective projection",
+    "execute the dispatcher duplicate-delivery PostgreSQL harness and retain one durable application",
+    "execute the same-process and process-restart cases and retain durable replay assertions",
+    "complete a bounded one-time persisted-count reconciliation from the Comments owner before promoting projection readiness",
     "retain full server-host restart recovery evidence separately from the test-process harness"
   ]
 }
