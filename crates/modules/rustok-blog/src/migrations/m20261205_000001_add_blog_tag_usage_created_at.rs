@@ -33,7 +33,10 @@ impl MigrationTrait for Migration {
                         ColumnDef::new(BlogTagUsage::CreatedAt)
                             .timestamp_with_time_zone()
                             .not_null()
-                            .default(Expr::current_timestamp()),
+                            // SQLite rejects non-constant defaults when adding a
+                            // column. Existing rows are immediately backfilled from
+                            // Taxonomy below; Blog writes always provide this value.
+                            .default(Expr::value("1970-01-01T00:00:00+00:00")),
                     )
                     .to_owned(),
             )
