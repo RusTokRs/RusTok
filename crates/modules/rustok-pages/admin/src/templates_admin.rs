@@ -61,10 +61,7 @@ impl SymbolUsageReport {
 }
 
 #[component]
-pub fn TemplatesAdmin(
-    default_locale: String,
-    #[prop(optional_no_strip)] on_open_page: Option<Callback<String>>,
-) -> impl IntoView {
+pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let active_tab = RwSignal::new(TemplatesTab::Templates);
@@ -117,10 +114,17 @@ pub fn TemplatesAdmin(
         "pages.symbolUsage.empty",
         "No saved page documents or assigned layouts use this symbol in this locale.",
     );
+    #[cfg(feature = "ssr")]
     let usage_help = t(
         ui_locale.as_deref(),
         "pages.symbolUsage.help",
-        "For an already published page, reload it, save and review the document, then publish it again when ready. Nothing is published automatically.",
+        "Open a saved working copy in this locale to review it. Nothing is saved or published from the preview.",
+    );
+    #[cfg(not(feature = "ssr"))]
+    let usage_help = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.noAutoPublish",
+        "Review the reported locale before publishing. Nothing is published automatically.",
     );
     let usage_retry = t(ui_locale.as_deref(), "pages.symbolUsage.retry", "Retry");
     let usage_close = t(ui_locale.as_deref(), "pages.symbolUsage.close", "Close");
@@ -829,6 +833,7 @@ pub fn TemplatesAdmin(
                                     let help = usage_help.clone();
                                     let retry = usage_retry.clone();
                                     let caption = format!("{title}: {} ({})", report.symbol_id, report.scope.locale);
+                                    let locale = report.scope.locale;
                                     let aria_label = caption.clone();
                                     let retry_id = report.symbol_id;
                                     view! {
@@ -862,20 +867,7 @@ pub fn TemplatesAdmin(
                                                     <p>{help}</p>
                                                     <ul class="max-h-64 list-disc space-y-1 overflow-auto pl-5">
                                                         {pages.into_iter().map(|page| {
-                                                            let label = page.title.unwrap_or_else(|| page.id.clone());
-                                                            if let Some(open) = on_open_page {
-                                                                view! {
-                                                                    <li>
-                                                                        <button
-                                                                            type="button"
-                                                                            class="text-left text-primary underline"
-                                                                            on:click=move |_| open.run(page.id.clone())
-                                                                        >{label}</button>
-                                                                    </li>
-                                                                }.into_any()
-                                                            } else {
-                                                                view! { <li>{label}</li> }.into_any()
-                                                            }
+                                                            view! { <SymbolUsagePageLink page locale=locale.clone() /> }
                                                         }).collect_view()}
                                                     </ul>
                                                 }.into_any(),
@@ -1234,6 +1226,27 @@ pub fn TemplatesAdmin(
     }
 }
 
+#[component]
+fn SymbolUsagePageLink(page: SiteSymbolUsagePage, locale: String) -> impl IntoView {
+    #[cfg(feature = "ssr")]
+    let href = core::symbol_usage_preview_href(&page.id, &locale);
+    #[cfg(not(feature = "ssr"))]
+    let href = {
+        drop(locale);
+        None::<String>
+    };
+    let label = page.title.unwrap_or(page.id);
+
+    view! {
+        <li>
+            {match href {
+                Some(href) => view! { <a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer">{label}</a> }.into_any(),
+                None => label.into_any(),
+            }}
+        </li>
+    }
+}
+
 /// Module-owned read-only report parameters, distinct from workspace page selection.
 #[cfg(feature = "ssr")]
 const SYMBOL_USAGE_QUERY_KEY: &str = "pages_symbol_usage_id";
@@ -1290,7 +1303,7 @@ pub(crate) fn SiteSymbolUsageLookup(default_locale: String) -> impl IntoView {
     let help = t(
         ui_locale.as_deref(),
         "pages.symbolUsage.help",
-        "For an already published page, reload it, save and review the document, then publish it again when ready. Nothing is published automatically.",
+        "Open a saved working copy in this locale to review it. Nothing is saved or published from the preview.",
     );
     let fallback_locale = default_locale.clone();
     let report = Resource::new(
@@ -1310,9 +1323,9 @@ pub(crate) fn SiteSymbolUsageLookup(default_locale: String) -> impl IntoView {
             let Some((token, tenant, id, locale)) = request else {
                 return Ok(None);
             };
-            transport::fetch_site_symbol_usage_pages(token, tenant, id, locale)
+            transport::fetch_site_symbol_usage_pages(token, tenant, id, locale.clone())
                 .await
-                .map(Some)
+                .map(|pages| Some((locale, pages)))
                 .map_err(|error| error.to_string())
         },
     );
@@ -1338,14 +1351,12 @@ pub(crate) fn SiteSymbolUsageLookup(default_locale: String) -> impl IntoView {
                     let help = help.clone();
                     report.get().map(|result| match result {
                         Err(error) => view! { <p role="alert">{format!("{failed}: {error}")}</p> }.into_any(),
-                        Ok(Some(pages)) if pages.is_empty() => view! { <p role="status">{empty}</p> }.into_any(),
-                        Ok(Some(pages)) => view! {
+                        Ok(Some((_, pages))) if pages.is_empty() => view! { <p role="status">{empty}</p> }.into_any(),
+                        Ok(Some((locale, pages))) => view! {
                             <p>{help}</p>
                             <ul class="max-h-64 list-disc space-y-1 overflow-auto pl-5">
                                 {pages.into_iter().map(|page| {
-                                    let href = format!("?{}={}", rustok_ui_core::AdminQueryKey::PageId.as_str(), page.id);
-                                    let label = page.title.unwrap_or(page.id);
-                                    view! { <li><a class="text-primary underline" href=href>{label}</a></li> }
+                                    view! { <SymbolUsagePageLink page locale=locale.clone() /> }
                                 }).collect_view()}
                             </ul>
                         }.into_any(),

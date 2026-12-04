@@ -175,11 +175,13 @@ async fn main() {
     /// The parameters of a preview address.
     struct PreviewQuery {
         draft: Option<String>,
+        locale: Option<String>,
         runtime_context: Value,
         runtime_scenario: Option<String>,
     }
 
-    /// Parses `?draft=…&runtime_context=…&runtime_scenario=…` without a serde extractor, because a
+    /// Parses either `?locale=…` for a saved working document or the editor's
+    /// `?draft=…&runtime_context=…&runtime_scenario=…` without a serde extractor, because a
     /// malformed runtime context is a 400 with a message rather than a rejection the browser cannot
     /// read.
     ///
@@ -188,6 +190,8 @@ async fn main() {
     /// than the editor is showing.
     fn preview_query(query: Option<&str>) -> Result<PreviewQuery, (StatusCode, Json<Value>)> {
         let mut draft = None;
+        let mut locale = None;
+        let mut has_editor_parameters = false;
         let mut runtime_scenario = None;
         let mut runtime_context = Value::Object(serde_json::Map::new());
         let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.unwrap_or_default())
@@ -198,7 +202,19 @@ async fn main() {
                 )
             })?;
         for (key, value) in pairs {
+            has_editor_parameters |= matches!(
+                key.as_str(),
+                "draft" | "runtime_scenario" | "runtime_context"
+            );
             match key.as_str() {
+                "locale" => {
+                    if value.trim().is_empty() || locale.replace(value).is_some() {
+                        return Err(auth_error(
+                            StatusCode::BAD_REQUEST,
+                            "The saved preview requires one nonempty document locale",
+                        ));
+                    }
+                }
                 "draft" if !value.is_empty() => draft = Some(value),
                 "runtime_scenario" if !value.is_empty() => runtime_scenario = Some(value),
                 "runtime_context" if !value.is_empty() => {
@@ -212,8 +228,15 @@ async fn main() {
                 _ => {}
             }
         }
+        if locale.is_some() && has_editor_parameters {
+            return Err(auth_error(
+                StatusCode::BAD_REQUEST,
+                "A saved locale preview cannot be combined with editor preview parameters",
+            ));
+        }
         Ok(PreviewQuery {
             draft,
+            locale,
             runtime_context,
             runtime_scenario,
         })
@@ -225,6 +248,10 @@ async fn main() {
         use rustok_pages_admin::PagesBrowserIntentError as Error;
         let (status, message) = match &error {
             Error::PageNotFound => (StatusCode::NOT_FOUND, "The page to preview was not found"),
+            Error::LocalizedDocumentNotFound => (
+                StatusCode::NOT_FOUND,
+                "No saved Page Builder document exists in the requested locale",
+            ),
             Error::DraftUnavailable => {
                 (StatusCode::CONFLICT, "The draft is unavailable or expired")
             }
@@ -298,29 +325,47 @@ async fn main() {
             })
             .unwrap_or_else(|| "en".to_string());
 
-        let preview = rustok_pages_admin::render_server_preview(
-            PagesBuilderSaveSnapshot {
-                token: Some(session.token.clone()),
-                tenant_slug: Some(session.tenant.clone()),
-                page_id,
-                default_locale,
-                // The owner is the caller this host verified. Without it the store would return a
-                // session to whoever holds its token.
-                owner: Some(DraftSessionOwner {
-                    tenant_id: session.tenant.clone(),
-                    user_id: verified_user.id,
-                }),
-            },
-            rustok_pages_admin::pages_server_preview_store(),
-            query.draft.as_deref(),
-            query.runtime_context,
-            query.runtime_scenario,
-        )
-        .await
+        let snapshot = PagesBuilderSaveSnapshot {
+            token: Some(session.token.clone()),
+            tenant_slug: Some(session.tenant.clone()),
+            page_id,
+            default_locale,
+            // The owner is the caller this host verified. Without it the store would return a
+            // session to whoever holds its token.
+            owner: Some(DraftSessionOwner {
+                tenant_id: session.tenant.clone(),
+                user_id: verified_user.id,
+            }),
+        };
+        let is_saved_review = query.locale.is_some();
+        let preview = match query.locale {
+            Some(locale) => {
+                rustok_pages_admin::render_saved_locale_preview(snapshot, &locale).await
+            }
+            None => {
+                rustok_pages_admin::render_server_preview(
+                    snapshot,
+                    rustok_pages_admin::pages_server_preview_store(),
+                    query.draft.as_deref(),
+                    query.runtime_context,
+                    query.runtime_scenario,
+                )
+                .await
+            }
+        }
         .map_err(page_builder_preview_error)?;
 
-        rustok_pages_admin::pages_server_preview_response(&preview.html)
-            .map_err(|error| auth_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+        let mut response = rustok_pages_admin::pages_server_preview_response(&preview.html)
+            .map_err(|error| auth_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        if is_saved_review {
+            // Keep the renderer's existing CSP and apply this additional policy
+            // so a form in a shared symbol cannot be submitted from the review.
+            response.headers_mut().append(
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static("form-action 'none'"),
+            );
+        }
+        Ok(response)
     }
 
     // INVARIANT: security profile must be valid on startup; failure indicates configuration corruption

@@ -90,6 +90,16 @@ pub async fn fetch_page(
     graphql_adapter::fetch_page(token, tenant_slug, id).await
 }
 
+#[cfg(feature = "ssr")]
+pub(crate) async fn fetch_page_at_locale(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    id: String,
+    locale: String,
+) -> Result<Option<PageDetail>, TransportError> {
+    graphql_adapter::fetch_page_at_locale(token, tenant_slug, id, Some(locale)).await
+}
+
 pub async fn fetch_page_builder_rollout_snapshot(
     token: Option<String>,
     tenant_slug: Option<String>,

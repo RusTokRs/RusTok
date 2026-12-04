@@ -103,6 +103,77 @@ pub async fn render_server_preview(
             )
         }
     };
+    render_preview_document(snapshot, controller, runtime_context, runtime_scenario_id).await
+}
+
+/// Render the persisted working document for an explicit locale. No editor
+/// session is consulted, and a GraphQL translation fallback is never displayed.
+#[cfg(feature = "ssr")]
+pub async fn render_saved_locale_preview(
+    mut snapshot: PagesBuilderSaveSnapshot,
+    locale: &str,
+) -> Result<PagesServerPreview, PagesBrowserIntentError> {
+    if snapshot.owner.is_none() {
+        return Err(rustok_page_builder_admin::SsrDraftSessionError::OwnerMismatch.into());
+    }
+    let locale = rustok_api::TenantLocale::new(locale)
+        .map_err(|_| PagesBrowserIntentError::Preview("Invalid document locale".to_string()))?
+        .into_inner();
+    let page = crate::transport::fetch_page_at_locale(
+        snapshot.token.clone(),
+        snapshot.tenant_slug.clone(),
+        snapshot.page_id.clone(),
+        locale.clone(),
+    )
+    .await?
+    .ok_or(PagesBrowserIntentError::PageNotFound)?;
+    ensure_preview_page_access(&page, &snapshot.page_id)?;
+    let body = exact_preview_body(&page, &locale)?;
+    // Even the default layout must use owner composition: this resolves shared
+    // symbols and sanitizes the projection before it reaches the read-only preview.
+    let document = crate::transport::preview_page_template_document(
+        snapshot.token.clone(),
+        snapshot.tenant_slug.clone(),
+        page.template.clone(),
+        locale.clone(),
+        body.content.clone(),
+    )
+    .await?;
+    let controller =
+        builder::controller_from_project(&page.id, &builder::page_revision(&page), &document)?;
+    let mut runtime_context = crate::browser_intent::generated_runtime_context(&page, &locale);
+    if let Some(context) = runtime_context.as_object_mut() {
+        context.insert(
+            fly::RUNTIME_LOCALE_FIELD.to_string(),
+            Value::String(locale.clone()),
+        );
+    }
+    snapshot.default_locale = locale;
+    render_preview_document(snapshot, controller, runtime_context, None).await
+}
+
+#[cfg(feature = "ssr")]
+fn exact_preview_body<'a>(
+    page: &'a PageDetail,
+    locale: &str,
+) -> Result<&'a crate::model::PageBody, PagesBrowserIntentError> {
+    page.body
+        .as_ref()
+        .filter(|body| {
+            body.locale == locale
+                && body.format == rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT
+        })
+        .ok_or(PagesBrowserIntentError::LocalizedDocumentNotFound)
+}
+
+#[cfg(feature = "ssr")]
+async fn render_preview_document(
+    snapshot: PagesBuilderSaveSnapshot,
+    controller: rustok_page_builder_admin::AdminCanvasController,
+    runtime_context: Value,
+    runtime_scenario_id: Option<String>,
+) -> Result<PagesServerPreview, PagesBrowserIntentError> {
+    let page_id = snapshot.page_id.clone();
     let project_hash = controller.editor().revision().project_hash.hex();
 
     let response = crate::builder::execute_preview_capability(
@@ -251,6 +322,28 @@ mod tests {
             Err(crate::browser_intent::PagesBrowserIntentError::PageMismatch { expected, actual })
                 if expected == "other" && actual == "home"
         ));
+    }
+
+    #[test]
+    fn saved_preview_never_substitutes_another_locale_or_a_starter() {
+        let mut localized = page(true);
+        assert!(matches!(
+            super::exact_preview_body(&localized, "fr"),
+            Err(crate::browser_intent::PagesBrowserIntentError::LocalizedDocumentNotFound)
+        ));
+        localized.body = Some(crate::model::PageBody {
+            locale: "en".to_string(),
+            content: "{}".to_string(),
+            format: rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string(),
+            content_json: None,
+            updated_at: localized.updated_at.clone(),
+            state: "draft".to_string(),
+        });
+        assert!(super::exact_preview_body(&localized, "en").is_ok());
+        assert!(super::exact_preview_body(&localized, "en-GB").is_err());
+        assert!(super::exact_preview_body(&localized, "fr").is_err());
+        localized.body.as_mut().unwrap().format = "html".to_string();
+        assert!(super::exact_preview_body(&localized, "en").is_err());
     }
 
     #[tokio::test]

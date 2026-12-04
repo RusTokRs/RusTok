@@ -109,7 +109,7 @@ for (const key of [
 
 for (const marker of [
   'inline-edit-launch = ["dep:url", "dep:uuid"]',
-  'url = { version = "2.5", optional = true }',
+  'url = { workspace = true, optional = true }',
   'uuid = { workspace = true, optional = true }',
 ]) need(pagesAdminCargo, marker, "Pages admin feature contract");
 forbid(

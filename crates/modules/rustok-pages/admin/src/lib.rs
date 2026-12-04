@@ -81,7 +81,7 @@ pub use fly_browser::{
 #[cfg(feature = "ssr")]
 pub use preview::{
     PREVIEW_FRAME_ANCESTORS, PreviewError, pages_server_preview_policy,
-    pages_server_preview_response, render_server_preview,
+    pages_server_preview_response, render_saved_locale_preview, render_server_preview,
 };
 pub use preview::{PagesServerPreview, pages_server_preview_store};
 pub use rustok_page_builder_admin::{DraftSessionOwner, SsrDraftSessionStore};

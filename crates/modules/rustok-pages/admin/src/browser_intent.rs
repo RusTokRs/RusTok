@@ -740,7 +740,10 @@ pub(crate) fn controller_from_page(
         .map_err(PagesBrowserIntentError::from)
 }
 
-fn generated_runtime_context(page: &crate::model::PageDetail, default_locale: &str) -> Value {
+pub(crate) fn generated_runtime_context(
+    page: &crate::model::PageDetail,
+    default_locale: &str,
+) -> Value {
     let seed = core::edit_form_seed_from_page(page, default_locale);
     let project_data = serde_json::from_str::<Value>(&seed.project_data_text)
         .unwrap_or_else(|_| Value::Object(Map::new()));
@@ -1270,6 +1273,8 @@ fn request_effects(result: &BrowserIntentDispatchResult) -> Vec<ConsumerRequest>
 pub enum PagesBrowserIntentError {
     #[error("Pages document was not found")]
     PageNotFound,
+    #[error("No saved Page Builder document exists in the requested locale")]
+    LocalizedDocumentNotFound,
     #[error(
         "Draft session is unavailable or expired; open the saved page in a private window using an address without fly_draft"
     )]

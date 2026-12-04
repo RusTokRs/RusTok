@@ -68,9 +68,12 @@ The interactive symbol catalog shows affected saved pages after a successful sav
 and can refresh the list on demand. It fences delayed responses by request and
 tenant/session/locale. The standalone SSR workbench exposes the same report via a
 read-only GET form, without relying on hydration. Page titles come from the exact
-document locale; links use the existing Pages workspace selection. All publishing
-remains manual. The report covers saved bodies, working copies and current layout
-assignments, not historical published artifacts.
+document locale. On the standalone admin host the links open that exact locale's
+saved working copy in a separate read-only preview. It uses the existing permission
+checks for document source and layout composition (`pages:manage`), current layout
+and shared symbols. It does not recover an editor session, show another translation,
+submit forms or publish. The report covers saved bodies, working copies and current
+layout assignments, not historical published artifacts.
 
 ## Site symbol deletion
 

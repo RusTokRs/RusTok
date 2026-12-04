@@ -14,6 +14,18 @@ pub fn page_selection_query_update(page_id: Option<String>) -> Vec<(String, Opti
     ]
 }
 
+/// Points to the saved-document preview, never an editor session or a fallback locale.
+#[cfg(feature = "ssr")]
+pub(crate) fn symbol_usage_preview_href(page_id: &str, locale: &str) -> Option<String> {
+    let page_id = uuid::Uuid::parse_str(page_id)
+        .ok()
+        .filter(|id| !id.is_nil())?;
+    let locale = rustok_ui_i18n::normalize_locale_tag(locale)?;
+    let key = AdminQueryKey::Locale.as_str();
+    let query = rustok_ui_core::encode_ui_query_pairs(&[(key, &locale)]);
+    Some(format!("/api/admin/pages/{page_id}/preview?{query}"))
+}
+
 pub fn slugify(value: &str) -> String {
     value
         .chars()

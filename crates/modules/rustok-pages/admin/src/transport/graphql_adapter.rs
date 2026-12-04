@@ -583,7 +583,7 @@ pub async fn fetch_page(
     fetch_page_at_locale(token, tenant_slug, id, None).await
 }
 
-async fn fetch_page_at_locale(
+pub(super) async fn fetch_page_at_locale(
     token: Option<String>,
     tenant_slug: Option<String>,
     id: String,

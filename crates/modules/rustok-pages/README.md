@@ -227,7 +227,9 @@ These are gaps in what the runtime actually does, not accepted design:
   layouts, including nested symbol dependencies. `siteSymbolUsagePages` adds
   exact-locale titles from the same report. The Leptos catalog shows the report after
   saving or on demand; the unhydrated SSR workspace also offers a native GET lookup.
-  The report does not inspect immutable historical artifacts or publish anything.
+  Standalone Leptos admin links open an authorized read-only preview of the exact
+  document locale, including the current layout and symbol catalog. The report does
+  not inspect immutable historical artifacts or publish anything.
   Catalog coverage is in `tests/site_symbol_catalog_sqlite.rs`; layout usage coverage
   is in `tests/reviewed_publish_layout_sqlite.rs`. Per-instance overrides and bulk
   re-publish remain open.
