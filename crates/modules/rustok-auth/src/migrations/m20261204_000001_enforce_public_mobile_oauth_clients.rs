@@ -4,8 +4,7 @@ use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseBackend};
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-const CLEAR_UNUSED_HASHES: &str =
-    "UPDATE oauth_apps SET client_secret_hash = NULL
+const CLEAR_UNUSED_HASHES: &str = "UPDATE oauth_apps SET client_secret_hash = NULL
      WHERE app_type = 'mobile' AND client_secret_hash IS NOT NULL";
 
 #[async_trait::async_trait]
@@ -90,9 +89,17 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_eq!(rows[0].try_get::<Option<String>>("", "client_secret_hash").unwrap(), None);
         assert_eq!(
-            rows[1].try_get::<Option<String>>("", "client_secret_hash").unwrap().as_deref(),
+            rows[0]
+                .try_get::<Option<String>>("", "client_secret_hash")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            rows[1]
+                .try_get::<Option<String>>("", "client_secret_hash")
+                .unwrap()
+                .as_deref(),
             Some("retained")
         );
         for sql in [

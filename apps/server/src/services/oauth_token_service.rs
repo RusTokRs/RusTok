@@ -1431,7 +1431,12 @@ pub(crate) async fn revoke_role_delegated_credentials_in_tx(
     tenant_id: Uuid,
     role_id: Uuid,
 ) -> Result<(), sea_orm::DbErr> {
-    lock_bulk_oauth_credentials(tx, tenant_id, BulkOAuthRevocationScope::RoleMembers(role_id)).await?;
+    lock_bulk_oauth_credentials(
+        tx,
+        tenant_id,
+        BulkOAuthRevocationScope::RoleMembers(role_id),
+    )
+    .await?;
     let now = rustok_auth::application_clock::verified_now(tx).await?;
     let backend = tx.get_database_backend();
     let statement = |sql: String, values: Vec<sea_orm::Value>| {
@@ -1450,17 +1455,25 @@ pub(crate) async fn revoke_role_delegated_credentials_in_tx(
     tx.execute_raw(statement(
         format!("UPDATE oauth_tokens SET revoked_at = $3, updated_at = $3 WHERE {token_scope}"),
         values.to_vec(),
-    )).await?;
+    ))
+    .await?;
     tx.execute_raw(statement(
         format!("UPDATE oauth_authorization_codes SET used_at = $3 WHERE {code_scope}"),
         values.to_vec(),
-    )).await?;
+    ))
+    .await?;
 
-    if tx.query_one_raw(statement(
-        format!("SELECT 1 FROM oauth_tokens WHERE {token_scope}
-                 UNION ALL SELECT 1 FROM oauth_authorization_codes WHERE {code_scope} LIMIT 1"),
-        vec![tenant_id.into(), role_id.into()],
-    )).await?.is_some() {
+    if tx
+        .query_one_raw(statement(
+            format!(
+                "SELECT 1 FROM oauth_tokens WHERE {token_scope}
+                 UNION ALL SELECT 1 FROM oauth_authorization_codes WHERE {code_scope} LIMIT 1"
+            ),
+            vec![tenant_id.into(), role_id.into()],
+        ))
+        .await?
+        .is_some()
+    {
         return Err(sea_orm::DbErr::Custom(
             "role grant replacement left outstanding delegated credentials".into(),
         ));
@@ -4385,35 +4398,77 @@ mod tests {
         let other_tenant = Uuid::new_v4();
         let outsider = Uuid::new_v4();
         let exec = |sql: &str, values: Vec<sea_orm::Value>| {
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
         };
-        exec("INSERT INTO roles VALUES (?1, ?2)", vec![role.into(), tenant.into()]).await.unwrap();
-        exec("INSERT INTO users VALUES (?1, ?2), (?3, ?4)",
-             vec![member.into(), tenant.into(), outsider.into(), other_tenant.into()]).await.unwrap();
+        exec(
+            "INSERT INTO roles VALUES (?1, ?2)",
+            vec![role.into(), tenant.into()],
+        )
+        .await
+        .unwrap();
+        exec(
+            "INSERT INTO users VALUES (?1, ?2), (?3, ?4)",
+            vec![
+                member.into(),
+                tenant.into(),
+                outsider.into(),
+                other_tenant.into(),
+            ],
+        )
+        .await
+        .unwrap();
         // Include a malformed cross-tenant relation. The revoker must never
         // use it as authority to modify the other tenant's credentials.
-        exec("INSERT INTO user_roles VALUES (?1, ?2), (?1, ?3)",
-             vec![role.into(), member.into(), outsider.into()]).await.unwrap();
+        exec(
+            "INSERT INTO user_roles VALUES (?1, ?2), (?1, ?3)",
+            vec![role.into(), member.into(), outsider.into()],
+        )
+        .await
+        .unwrap();
         exec(
             "INSERT INTO oauth_tokens VALUES
              (1, ?1, ?2, 'authorization_code', NULL, NULL),
              (2, ?1, ?2, 'authorization_code', NULL, NULL),
              (3, NULL, ?2, 'client_credentials', NULL, NULL),
              (4, ?3, ?4, 'authorization_code', NULL, NULL)",
-            vec![member.into(), tenant.into(), outsider.into(), other_tenant.into()],
-        ).await.unwrap();
+            vec![
+                member.into(),
+                tenant.into(),
+                outsider.into(),
+                other_tenant.into(),
+            ],
+        )
+        .await
+        .unwrap();
         exec(
             "INSERT INTO oauth_authorization_codes VALUES (1, ?1, ?2, NULL), (2, ?3, ?4, NULL)",
-            vec![member.into(), tenant.into(), outsider.into(), other_tenant.into()],
-        ).await.unwrap();
+            vec![
+                member.into(),
+                tenant.into(),
+                outsider.into(),
+                other_tenant.into(),
+            ],
+        )
+        .await
+        .unwrap();
 
         db.execute_unprepared(
             "CREATE TRIGGER suppress_code_revocation
              BEFORE UPDATE OF used_at ON oauth_authorization_codes
              BEGIN SELECT RAISE(IGNORE); END;",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
-        assert!(super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role).await.is_err());
+        assert!(
+            super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role)
+                .await
+                .is_err()
+        );
         tx.rollback().await.unwrap();
         let remaining_ids = |sql: &'static str| {
             let db = &db;
@@ -4427,13 +4482,18 @@ mod tests {
             }
         };
         let live_tokens = "SELECT id FROM oauth_tokens WHERE revoked_at IS NULL ORDER BY id";
-        let live_codes = "SELECT id FROM oauth_authorization_codes WHERE used_at IS NULL ORDER BY id";
+        let live_codes =
+            "SELECT id FROM oauth_authorization_codes WHERE used_at IS NULL ORDER BY id";
         assert_eq!(remaining_ids(live_tokens).await, vec![1, 2, 3, 4]);
         assert_eq!(remaining_ids(live_codes).await, vec![1, 2]);
 
-        db.execute_unprepared("DROP TRIGGER suppress_code_revocation").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER suppress_code_revocation")
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role).await.unwrap();
+        super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(remaining_ids(live_tokens).await, vec![3, 4]);
         assert_eq!(remaining_ids(live_codes).await, vec![2]);

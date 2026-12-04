@@ -4,8 +4,8 @@ use rustok_api::{
 };
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, AuthorizedOAuthAppRecord,
-    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult,
-    UpdateOAuthAppCommand, UserMutationRecord,
+    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppCreationResult, OAuthAppMutationRecord,
+    OAuthAppSecretResult, UpdateOAuthAppCommand, UserMutationRecord,
 };
 use rustok_cache::CacheService;
 use rustok_core::UserRole;
@@ -593,12 +593,13 @@ impl rustok_rbac::graphql::RbacMutationAuthority for ServerAuthAdminMutationProv
         tenant_id: Uuid,
     ) -> Result<(), rustok_rbac::graphql::RbacGraphqlRoleWriteError> {
         use rustok_rbac::graphql::RbacGraphqlRoleWriteError;
-        let active = rustok_auth::tenant_admission::lock_active_auth_tenant_for_delegation_revocation(
-            tx, tenant_id,
-        )
-        .await
-        .map_err(internal_admin_error)
-        .map_err(map_rbac_authority_error)?;
+        let active =
+            rustok_auth::tenant_admission::lock_active_auth_tenant_for_delegation_revocation(
+                tx, tenant_id,
+            )
+            .await
+            .map_err(internal_admin_error)
+            .map_err(map_rbac_authority_error)?;
         if !active {
             return Err(RbacGraphqlRoleWriteError::Forbidden(
                 "active tenant required".into(),

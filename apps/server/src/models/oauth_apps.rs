@@ -985,7 +985,10 @@ mod tests {
 
         let hydrated = hydrate_with_translations_for_locale(
             candidate.clone(),
-            &[translation("en", "Mobile EN"), translation("ru", "Мобильное")],
+            &[
+                translation("en", "Mobile EN"),
+                translation("ru", "Мобильное"),
+            ],
             Some("ru"),
             Some("en"),
         );
@@ -993,7 +996,10 @@ mod tests {
 
         let fallback_to_tenant_default = hydrate_with_translations_for_locale(
             candidate.clone(),
-            &[translation("en", "Mobile EN"), translation("fr", "Mobile FR")],
+            &[
+                translation("en", "Mobile EN"),
+                translation("fr", "Mobile FR"),
+            ],
             Some("de"),
             Some("fr"),
         );

@@ -5004,7 +5004,10 @@ mod tests {
                     icon_url: None,
                     redirect_uris: vec![redirect.clone()],
                     scopes: vec!["openid".to_string()],
-                    grant_types: vec!["authorization_code".to_string(), "refresh_token".to_string()],
+                    grant_types: vec![
+                        "authorization_code".to_string(),
+                        "refresh_token".to_string(),
+                    ],
                     granted_permissions: vec![],
                 },
             ),
@@ -5054,7 +5057,10 @@ mod tests {
         assert!(created.app.can_edit());
         assert!(created.app.can_rotate_secret());
         assert!(created.app.can_revoke());
-        let secret = created.client_secret.as_deref().expect("confidential secret");
+        let secret = created
+            .client_secret
+            .as_deref()
+            .expect("confidential secret");
         assert!(secret.starts_with("sk_live_"));
         let created_debug = format!("{created:?}");
         assert!(created_debug.contains("<redacted>"));

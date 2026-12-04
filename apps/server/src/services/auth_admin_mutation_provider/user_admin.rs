@@ -1526,7 +1526,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             } else {
                 if role_changed {
                     crate::services::oauth_token_service::revoke_user_delegated_tokens_in_tx(
-                        &tx, context.tenant_id, user.id, transition_at,
+                        &tx,
+                        context.tenant_id,
+                        user.id,
+                        transition_at,
                     )
                     .await
                     .map_err(super::internal_admin_error)?;
@@ -1659,14 +1662,22 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             };
             if let Some(slug) = expected_role.as_deref() {
                 crate::services::auth_lifecycle::verify_exact_role_settlement(
-                    &tx, context.tenant_id, user.id, slug,
-                ).await.map_err(map_lifecycle_error)?;
+                    &tx,
+                    context.tenant_id,
+                    user.id,
+                    slug,
+                )
+                .await
+                .map_err(map_lifecycle_error)?;
             }
             if let Some(receipt) = revoked_sessions.as_ref() {
-                verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, receipt).await?;
+                verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, receipt)
+                    .await?;
             } else if role_changed {
                 crate::services::oauth_token_service::verify_user_delegated_revocation_settlement(
-                    &tx, context.tenant_id, user.id,
+                    &tx,
+                    context.tenant_id,
+                    user.id,
                 )
                 .await
                 .map_err(super::internal_admin_error)?;
@@ -2620,8 +2631,14 @@ mod tests {
             .unwrap()
             .unwrap();
         let revoked = crate::models::sessions::Entity::find_by_id(stale_session.id)
-            .one(&db).await.unwrap().unwrap();
-        assert!(revoked.revoked_at.is_some(), "reactivation must retire an old direct session");
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            revoked.revoked_at.is_some(),
+            "reactivation must retire an old direct session"
+        );
         assert_eq!(activated_user.status, UserStatus::Active);
         assert!(activated_user.email_verified_at.is_none());
         assert!(

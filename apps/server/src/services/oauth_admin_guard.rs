@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use rustok_api::{Permission, has_effective_permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, AuthorizedOAuthAppRecord,
-    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult,
-    UpdateOAuthAppCommand,
+    CreateOAuthAppCommand, OAuthAdminPort, OAuthAppCreationResult, OAuthAppMutationRecord,
+    OAuthAppSecretResult, UpdateOAuthAppCommand,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;

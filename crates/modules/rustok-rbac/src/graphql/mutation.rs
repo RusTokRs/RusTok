@@ -787,13 +787,14 @@ impl RbacMutation {
             let authority_handle = prepare_role_authority(ctx).await?;
             // The grant revoker must see credentials committed by issuance
             // that won the tenant lock before this transaction.
-            let tx = if backend == sea_orm::DbBackend::Postgres && parsed_update_permissions.is_some() {
-                db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
-                    .await
-            } else {
-                db.begin().await
-            }
-            .map_err(|e| internal_db_error("rbac role mutation", e))?;
+            let tx =
+                if backend == sea_orm::DbBackend::Postgres && parsed_update_permissions.is_some() {
+                    db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+                        .await
+                } else {
+                    db.begin().await
+                }
+                .map_err(|e| internal_db_error("rbac role mutation", e))?;
 
             if parsed_update_permissions.is_some()
                 && let Err(error) = authority_handle

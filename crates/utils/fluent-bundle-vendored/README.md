@@ -5,6 +5,10 @@ A minimal local patch of the crates.io release **0.16.0**, pinned to upstream
 (the release's .cargo_vcs_info.json). The source is distributed under its original
 MIT OR Apache-2.0 licenses, retained alongside this file.
 
+The local Rust 2024 port relies on implicit reference bindings when matching
+borrowed AST nodes. This preserves the upstream borrow and lookup behavior
+without the redundant explicit binding modifiers rejected by this edition.
+
 The local functional corrections are:
 
 - `src/types/mod.rs`: exact numeric select variant matching compares numerical
