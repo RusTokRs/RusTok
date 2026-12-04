@@ -236,7 +236,12 @@ single-use replay fence.
 Issuance locks and reloads the active issuer, reads persisted grants and
 hierarchy, and requires both the authenticated request ceiling and current
 persisted authority to allow the same target role before signing. Acceptance
-shares the delegation validator. The issuance ledger binds the issuer's
+shares the delegation validator and computes hierarchy from the same
+module-filtered grant view. The invitation feature flag gates both issuance
+and acceptance, but not revocation. When email verification is required, the
+locked issuer must be verified at issuance and acceptance. Administrative
+issuance and revocation re-read the exact ledger row after writing the
+transactional event, before reporting success. The issuance ledger binds the issuer's
 account recovery revision; acceptance rejects missing or changed revisions
 even after status, mailbox or password ABA. Stop old binaries before applying
 the Auth migration: it revokes unconsumed legacy invitations without backfill,
