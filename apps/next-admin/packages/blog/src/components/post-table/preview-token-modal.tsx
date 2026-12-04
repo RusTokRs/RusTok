@@ -83,6 +83,7 @@ export function PreviewTokenModal({
   const [token, setToken] = useState<BlogPreviewToken | null>(null);
   const requestGeneration = useRef(0);
   const activeRequestGeneration = useRef<number | null>(null);
+  const previousPostId = useRef(postId);
 
   const clearPendingPreview = () => {
     requestGeneration.current += 1;
@@ -98,16 +99,19 @@ export function PreviewTokenModal({
   };
 
   useEffect(() => {
-    if (!isOpen) {
+    const postChanged = previousPostId.current !== postId;
+    previousPostId.current = postId;
+    if (!isOpen || postChanged) {
       // Invalidate an in-flight mint as well as clearing an already-issued
-      // secret. A late response must never repopulate a closed dialog.
+      // secret. A late response must never repopulate a closed dialog or a
+      // dialog that has been rebound to another post.
       requestGeneration.current += 1;
       activeRequestGeneration.current = null;
       setToken(null);
       setTtlHours('168');
       setLoading(false);
     }
-  }, [isOpen]);
+  }, [isOpen, postId]);
 
   useEffect(() => () => {
     requestGeneration.current += 1;
