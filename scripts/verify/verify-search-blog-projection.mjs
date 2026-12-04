@@ -188,6 +188,7 @@ for (const marker of [
   "CREATE TABLE blog_post_tags",
   "blog_module_disable_cleans_scope_and_enable_rebuilds_it",
   "targeted_reindex_removes_stale_document_when_source_post_is_missing",
+  "assert!(\n        !handler.handles(&created_event.event),",
 ]) {
   requireMarker(postgresTest, marker, postgresTestPath);
 }

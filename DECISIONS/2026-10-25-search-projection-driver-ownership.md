@@ -175,6 +175,19 @@ Search's direct Content and Commerce projectors use the same stored identity for
 deletion, bootstrap, diagnostics, and channel repair. Registered sources,
 including Blog, replace scopes through the module-scoped driver.
 
+Events are projection invalidation signals, not Search document payloads: Search
+re-reads the current owner source and replaces the affected scope. An event-free
+poller would need a durable, monotonic owner change feed with tombstones and
+related-owner invalidations; ordinary updated_at polling cannot reliably detect
+hard deletes, translation changes, taxonomy changes or author-privacy changes.
+Until each source publishes that contract, transactional events are the simpler
+and safer freshness signal.
+
+Blog draft creation is deliberately not a Search trigger. Creating a draft adds
+nothing to the public corpus, while creating a published post emits
+BlogPostPublished in the same transaction. Search consumes that publication
+event once instead of refreshing the same post for both creation and publication.
+
 ## Failure semantics
 
 Everything fails closed:
