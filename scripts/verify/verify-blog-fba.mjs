@@ -304,7 +304,7 @@ hasAll(projectionSource, [
   'post.comment_count < 0',
   'checked_sub(post.comment_count)',
   'observed_revision.checked_add(1)',
-  'ProjectionRevision: Set(next_projection_revision)',
+  'projection_revision: Set(next_projection_revision)',
   'blog_comment_projection_delivery::Entity::insert(',
   'DomainEvent::ReindexRequested',
   'if post_updated',
