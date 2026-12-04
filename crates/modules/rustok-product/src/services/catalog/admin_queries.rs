@@ -48,12 +48,7 @@ impl CatalogService {
             ));
         }
         types::validate_storefront_product_search(list_query.search.as_deref())?;
-        let offset = page
-            .checked_sub(1)
-            .and_then(|page| page.checked_mul(per_page))
-            .ok_or_else(|| {
-                CommerceError::Validation("page and per_page are too large".to_owned())
-            })?;
+        let offset = queries::catalog_page_offset(page, per_page)?;
 
         let mut query = entities::product::Entity::find()
             .filter(entities::product::Column::TenantId.eq(tenant_id));

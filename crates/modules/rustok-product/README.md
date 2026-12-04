@@ -384,7 +384,8 @@ tenant/locale data before retrying a refused migration.
   filtering the entire tenant catalog in application memory.
 - `StorefrontProductListQuery` owns storefront filters, sorting, and validated
   page/per-page input as one Product query contract across native and GraphQL
-  transports.
+  transports. All SQL-backed catalog lists reject offsets outside the signed
+  64-bit database range before querying; deep representable pages are not clamped.
 
 ## Interactions
 

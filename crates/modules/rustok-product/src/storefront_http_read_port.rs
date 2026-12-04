@@ -8,7 +8,7 @@ use crate::entities::{product, product_translation};
 use crate::ports::{LegacyStorefrontProductList, LegacyStorefrontProductListItem};
 use crate::ports::{product_owner_error_facts, product_port_context_facts};
 use crate::services::catalog::{
-    product_title_search_condition, types::effective_product_title_search,
+    catalog_page_offset, product_title_search_condition, types::effective_product_title_search,
 };
 use crate::{CatalogService, CommerceError};
 
@@ -147,10 +147,7 @@ async fn list_legacy_storefront_http_products(
     context: &PortContext,
 ) -> Result<LegacyStorefrontProductList, CommerceError> {
     let fallback_locale = fallback_locale.unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
-    let offset = page
-        .checked_sub(1)
-        .and_then(|page| page.checked_mul(per_page))
-        .ok_or_else(|| CommerceError::Validation("page and per_page are too large".to_owned()))?;
+    let offset = catalog_page_offset(page, per_page)?;
     let db = service.database();
 
     let query = legacy_storefront_http_products_query(

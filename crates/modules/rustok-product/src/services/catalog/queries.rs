@@ -2,6 +2,15 @@ use super::*;
 
 const MAX_PUBLISHED_PRODUCT_SCAN_LIMIT: u64 = 500;
 
+// SeaQuery accepts u64, but SQLite and PostgreSQL bind OFFSET as a signed
+// 64-bit integer. Reject unrepresentable offsets before any storage call.
+pub(crate) fn catalog_page_offset(page: u64, per_page: u64) -> CommerceResult<u64> {
+    page.checked_sub(1)
+        .and_then(|page| page.checked_mul(per_page))
+        .filter(|offset| i64::try_from(*offset).is_ok())
+        .ok_or_else(|| CommerceError::Validation("page and per_page are too large".to_owned()))
+}
+
 fn validate_published_product_scan_limit(limit: u64) -> CommerceResult<u64> {
     if !(1..=MAX_PUBLISHED_PRODUCT_SCAN_LIMIT).contains(&limit) {
         return Err(CommerceError::Validation(
@@ -120,12 +129,7 @@ impl CatalogService {
             ));
         }
         types::validate_storefront_product_search(list_query.search.as_deref())?;
-        let offset = page
-            .checked_sub(1)
-            .and_then(|page| page.checked_mul(per_page))
-            .ok_or_else(|| {
-                CommerceError::Validation("page and per_page are too large".to_owned())
-            })?;
+        let offset = catalog_page_offset(page, per_page)?;
 
         let mut query = entities::product::Entity::find()
             .filter(entities::product::Column::TenantId.eq(tenant_id))
@@ -312,12 +316,7 @@ impl CatalogService {
             ));
         }
         types::validate_storefront_product_search(search)?;
-        let offset = page
-            .checked_sub(1)
-            .and_then(|page| page.checked_mul(per_page))
-            .ok_or_else(|| {
-                CommerceError::Validation("page and per_page are too large".to_owned())
-            })?;
+        let offset = catalog_page_offset(page, per_page)?;
 
         let mut query = entities::product::Entity::find()
             .filter(entities::product::Column::TenantId.eq(tenant_id))
@@ -688,6 +687,26 @@ mod product_title_search_tenant_tests {
             assert!(statement.sql.contains("ESCAPE '!'"));
             assert!(statement.sql.contains("LOWER(pt.title) LIKE LOWER("));
             assert_eq!(statement.values.as_ref().map(|v| v.0.len()), Some(2));
+        }
+    }
+}
+
+#[cfg(test)]
+mod catalog_page_offset_tests {
+    use super::*;
+
+    #[test]
+    fn page_offset_must_fit_the_database_signed_integer() {
+        let max_offset = i64::MAX as u64;
+        assert_eq!(catalog_page_offset(1, 48).unwrap(), 0);
+        assert_eq!(catalog_page_offset(210, 48).unwrap(), 10_032);
+        assert_eq!(catalog_page_offset(max_offset + 1, 1).unwrap(), max_offset);
+
+        for (page, per_page) in [(0, 1), (max_offset + 2, 1), (u64::MAX, 100)] {
+            assert!(matches!(
+                catalog_page_offset(page, per_page),
+                Err(CommerceError::Validation(_))
+            ));
         }
     }
 }
