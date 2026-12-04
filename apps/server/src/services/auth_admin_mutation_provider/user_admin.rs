@@ -1646,11 +1646,13 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
 
             // Only re-read the already locked target; do not acquire a new
             // earlier-ranked identity after the durable generation reservation.
-            if let Some(expected) = expected_authority.as_ref() {
+            let user = if let Some(expected) = expected_authority.as_ref() {
                 crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, expected)
                     .await
-                    .map_err(map_lifecycle_error)?;
-            }
+                    .map_err(map_lifecycle_error)?
+            } else {
+                user
+            };
             if let Some(slug) = expected_role.as_deref() {
                 crate::services::auth_lifecycle::verify_exact_role_settlement(
                     &tx, context.tenant_id, user.id, slug,
@@ -1680,32 +1682,35 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 )
                 .await;
             }
-            if email_changed {
-                if self.runtime_ctx.settings().features.email_verification {
-                    spawn_email_verification(
-                        &self.runtime_ctx,
-                        &self.auth_config,
-                        &user,
-                        locale,
-                    );
-                }
-                if previous_email_was_verified {
-                    match email_service_from_ctx(&self.runtime_ctx, locale) {
-                        Ok(email_service) => {
-                            let _task = spawn_email_change_notification_send(
-                                &self.runtime_ctx,
-                                email_service,
-                                previous_email,
-                                user.email.clone(),
-                            );
-                        }
-                        Err(_) => tracing::warn!(
-                            tenant_id = %context.tenant_id,
-                            user_id = %user.id,
-                            error_code = "admin_email_change_notification_sender_unavailable",
-                            "Could not prepare the previous-mailbox notification after an admin email change"
-                        ),
+            if should_dispatch_verification_after_admin_update(
+                &user,
+                self.runtime_ctx.settings().features.email_verification,
+                email_changed,
+                status_changed,
+            ) {
+                spawn_email_verification(
+                    &self.runtime_ctx,
+                    &self.auth_config,
+                    &user,
+                    locale,
+                );
+            }
+            if email_changed && previous_email_was_verified {
+                match email_service_from_ctx(&self.runtime_ctx, locale) {
+                    Ok(email_service) => {
+                        let _task = spawn_email_change_notification_send(
+                            &self.runtime_ctx,
+                            email_service,
+                            previous_email,
+                            user.email.clone(),
+                        );
                     }
+                    Err(_) => tracing::warn!(
+                        tenant_id = %context.tenant_id,
+                        user_id = %user.id,
+                        error_code = "admin_email_change_notification_sender_unavailable",
+                        "Could not prepare the previous-mailbox notification after an admin email change"
+                    ),
                 }
             }
             return Ok(ServerAuthAdminMutationProvider::user_record(
@@ -2251,12 +2256,25 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
     }
 }
 
+fn should_dispatch_verification_after_admin_update(
+    user: &users::Model,
+    email_verification_enabled: bool,
+    email_changed: bool,
+    status_changed: bool,
+) -> bool {
+    email_verification_enabled
+        && user.is_active()
+        && !user.is_email_verified()
+        && (email_changed || status_changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         INVITE_TOKEN_TTL_SECS, email_identity_changed, ensure_custom_field_snapshot_is_current,
         invite_expiration_from_token, map_role_mutation_policy_error, parse_user_role,
-        parse_user_status, status_change_requested,
+        parse_user_status, should_dispatch_verification_after_admin_update,
+        status_change_requested,
     };
     use rustok_auth::AuthAdminMutationError;
     use rustok_core::{UserRole, UserStatus};
@@ -2543,6 +2561,56 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        // An inactive account must wait until activation before receiving a challenge.
+        let mut inactive_command = command();
+        inactive_command.email = "pending-activation@example.test".to_string();
+        inactive_command.status = Some("inactive".to_string());
+        let pending = with_rbac_request_scope(Some(scope()), async {
+            provider.create_user(&context, inactive_command).await
+        })
+        .await
+        .expect("inactive admin-created account");
+        let pending_user = users::Entity::find_by_id(pending.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !should_dispatch_verification_after_admin_update(&pending_user, true, false, false),
+            "inactive users must not receive verification challenges"
+        );
+
+        let activated = with_rbac_request_scope(Some(scope()), async {
+            provider
+                .update_user(
+                    &context,
+                    UpdateUserCommand {
+                        id: pending.id,
+                        email: None,
+                        password: None,
+                        name: None,
+                        role: None,
+                        status: Some("active".to_string()),
+                        custom_fields: None,
+                    },
+                )
+                .await
+        })
+        .await
+        .expect("activate unverified account");
+        let activated_user = users::Entity::find_by_id(activated.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(activated_user.status, UserStatus::Active);
+        assert!(activated_user.email_verified_at.is_none());
+        assert!(
+            should_dispatch_verification_after_admin_update(&activated_user, true, false, true),
+            "activation must dispatch verification for an unverified account"
+        );
+        crate::services::email::drain_auth_email_tasks(&runtime).await;
+
         assert!(persisted_email_change.email_verified_at.is_none());
 
         users::ActiveModel {
