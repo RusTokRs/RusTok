@@ -106,6 +106,10 @@ impl CategoryService {
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> ForumResult<CategoryResponse> {
+        // The command returns a selected-category representation after commit.
+        // Require that read before the mutation so a caller without read access
+        // cannot receive a failed response after a successful category insert.
+        enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
         let locale = input.locale.clone();
         let category_id = self
             .inner
@@ -285,6 +289,10 @@ impl CategoryService {
                 "Category position must be changed through move/reorder commands".to_string(),
             ));
         }
+        // The update response is read after the write transaction. Check the
+        // response permission first to prevent a committed update being reported
+        // as a failed request to update-only callers.
+        enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
         let locale = input.locale.clone();
         self.inner
             .update(tenant_id, category_id, security.clone(), input)
