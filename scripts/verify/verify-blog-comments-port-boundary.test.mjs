@@ -174,7 +174,7 @@ test('rejects reintroduction of cached-outage copy that promises stale comments'
   const result = rejects((root) => mutate(root, files.storefrontEnglish, (source) =>
     source + '\nblog-comments-unavailableCached = Showing a recent cached snapshot.'));
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /forbidden unavailableCached/);
+  assert.match(result.stderr, /forbidden stale marker unavailableCached/);
 });
 
 test('rejects a degraded cache hit that leaks stale comment items', () => {
