@@ -73,7 +73,19 @@ saved working copy in a separate read-only preview. It uses the existing permiss
 checks for document source and layout composition (`pages:manage`), current layout
 and shared symbols. It does not recover an editor session, show another translation,
 submit forms or publish. The report covers saved bodies, working copies and current
-layout assignments, not historical published artifacts.
+layout assignments, not historical published artifacts. “Open in Pages” uses
+the reported document locale without carrying a draft from another translation.
+
+## Editing translations
+
+“Document translations” opens an existing translation in the same workspace.
+The standalone SSR editor binds the route, browser caches, pending operations,
+peer-write notices, server draft, preview, conditional document save and save
+receipt to that exact document locale. Changing the interface language or Fly
+preview-language controls does not change what receives the save. A missing
+translation does not open a fallback document. An owner can copy JSON from a
+legacy draft or a draft linked to the wrong translation; it cannot be applied
+automatically. The source revision and review-before-publish rules still apply.
 
 ## Site symbol deletion
 

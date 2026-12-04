@@ -178,18 +178,25 @@ fn selected_layout_must_be_in_the_exact_catalog_snapshot() {
 
 #[test]
 fn changing_page_clears_only_the_route_draft_in_the_same_update() {
-    use crate::core::{FLY_DRAFT_QUERY_KEY, page_selection_query_update};
+    use crate::core::{
+        DOCUMENT_LOCALE_QUERY_KEY, FLY_DRAFT_QUERY_KEY, page_selection_query_update,
+    };
     let page_key = rustok_ui_core::AdminQueryKey::PageId.as_str().to_string();
     assert_eq!(
         page_selection_query_update(Some("new-page".to_string())),
         vec![
             (page_key.clone(), Some("new-page".to_string())),
+            (DOCUMENT_LOCALE_QUERY_KEY.to_string(), None),
             (FLY_DRAFT_QUERY_KEY.to_string(), None)
         ]
     );
     assert_eq!(
         page_selection_query_update(None),
-        vec![(page_key, None), (FLY_DRAFT_QUERY_KEY.to_string(), None)]
+        vec![
+            (page_key, None),
+            (DOCUMENT_LOCALE_QUERY_KEY.to_string(), None),
+            (FLY_DRAFT_QUERY_KEY.to_string(), None)
+        ]
     );
 }
 
@@ -204,4 +211,12 @@ fn symbol_report_link_names_the_document_locale_and_no_editor_session() {
     );
     assert!(symbol_usage_preview_href("../preview", "pt-BR").is_none());
     assert!(symbol_usage_preview_href(page, "en&draft=some-token").is_none());
+}
+
+#[test]
+fn translation_link_sets_document_scope_without_another_translations_draft() {
+    assert_eq!(
+        crate::core::page_document_href("home", "fr-CA"),
+        "?page_id=home&pages_document_locale=fr-CA"
+    );
 }

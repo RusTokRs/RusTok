@@ -49,6 +49,7 @@ fn browser_canvas_binds_the_rendered_draft_generation() {
     let html = owner.with(|| {
         provide_context(crate::SsrDraftRenderBinding {
             session: Some(("draft-1".to_string(), 42)),
+            document_locale_query_key: None,
         });
         provide_context(
             PageBuilderAdminHostContext::new(controller())

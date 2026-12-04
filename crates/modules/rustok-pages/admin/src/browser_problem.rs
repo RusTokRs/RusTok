@@ -135,9 +135,10 @@ fn status_for_error(error: &PagesBrowserIntentAccessError) -> u16 {
         PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::DocumentUnavailable) => {
             HTTP_FORBIDDEN
         }
-        PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::DraftUnavailable) => {
-            HTTP_CONFLICT
-        }
+        PagesBrowserIntentAccessError::Pages(
+            PagesBrowserIntentError::DraftUnavailable
+            | PagesBrowserIntentError::DraftLocaleMismatch,
+        ) => HTTP_CONFLICT,
         PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::PageMismatch { .. })
         | PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::OperationFingerprint(_)) => {
             HTTP_BAD_REQUEST
@@ -147,6 +148,7 @@ fn status_for_error(error: &PagesBrowserIntentAccessError) -> u16 {
         }
         PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::Draft(
             SsrDraftSessionError::GenerationConflict { .. }
+            | SsrDraftSessionError::DocumentLocaleMismatch
             | SsrDraftSessionError::PageMismatch { .. }
             | SsrDraftSessionError::OperationReceiptConflict
             | SsrDraftSessionError::OperationReceiptPending
@@ -226,6 +228,10 @@ fn stable_code_for_error(error: &PagesBrowserIntentAccessError) -> Option<&str> 
         PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::DraftUnavailable) => {
             Some(BROWSER_DRAFT_UNAVAILABLE_CODE)
         }
+        PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::DraftLocaleMismatch)
+        | PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::Draft(
+            SsrDraftSessionError::DocumentLocaleMismatch,
+        )) => Some("DRAFT_DOCUMENT_LOCALE_MISMATCH"),
         PagesBrowserIntentAccessError::Pages(PagesBrowserIntentError::OperationFingerprint(_)) => {
             Some(BROWSER_OPERATION_FINGERPRINT_FAILED_CODE)
         }

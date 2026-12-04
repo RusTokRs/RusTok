@@ -74,6 +74,7 @@ pub use contributions::{
     pages_admin_contribution_policy, pages_contribution_manifest,
     pages_landing_blocks_contribution, pages_metadata_contribution, pages_metadata_property_schema,
 };
+pub use core::DOCUMENT_LOCALE_QUERY_KEY;
 pub use fly_browser::{
     BrowserIntentEnvelope, FLY_CSRF_HEADER_NAME, csrf_secret_from_access_token, derive_csrf_token,
     verify_csrf_token,
@@ -95,6 +96,7 @@ pub fn PagesAdmin() -> impl IntoView {
     let tenant = use_tenant();
     let refresh_generation = RwSignal::new(0_u64);
 
+    let document_locale = use_route_query_value(DOCUMENT_LOCALE_QUERY_KEY);
     let metadata_page = selected_page;
     let metadata_token = token;
     let metadata_tenant = tenant;
@@ -105,6 +107,7 @@ pub fn PagesAdmin() -> impl IntoView {
             token: metadata_token.get_untracked(),
             tenant_slug: metadata_tenant.get_untracked(),
             page_id: metadata_page.get_untracked().unwrap_or_default(),
+            document_locale: document_locale.get_untracked(),
             default_locale: metadata_default_locale.clone(),
             owner: None,
         },

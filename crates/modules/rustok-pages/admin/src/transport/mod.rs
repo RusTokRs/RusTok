@@ -90,7 +90,6 @@ pub async fn fetch_page(
     graphql_adapter::fetch_page(token, tenant_slug, id).await
 }
 
-#[cfg(feature = "ssr")]
 pub(crate) async fn fetch_page_at_locale(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -98,6 +97,29 @@ pub(crate) async fn fetch_page_at_locale(
     locale: String,
 ) -> Result<Option<PageDetail>, TransportError> {
     graphql_adapter::fetch_page_at_locale(token, tenant_slug, id, Some(locale)).await
+}
+
+pub(crate) async fn fetch_page_for_document(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    id: String,
+    locale: Option<&str>,
+) -> Result<Option<PageDetail>, TransportError> {
+    let Some(locale) = locale else {
+        return fetch_page(token, tenant_slug, id).await;
+    };
+    let locale = rustok_ui_i18n::normalize_locale_tag(locale)
+        .ok_or_else(|| TransportError::Graphql("Invalid page document locale".to_string()))?;
+    let page = fetch_page_at_locale(token, tenant_slug, id, locale.clone()).await?;
+    if let Some(page) = page.as_ref()
+        && (crate::core::document_locale(page) != Some(locale.as_str())
+            || page.body.as_ref().is_some_and(|body| body.locale != locale))
+    {
+        return Err(TransportError::Graphql(format!(
+            "Page translation is not available in {locale}"
+        )));
+    }
+    Ok(page)
 }
 
 pub async fn fetch_page_builder_rollout_snapshot(

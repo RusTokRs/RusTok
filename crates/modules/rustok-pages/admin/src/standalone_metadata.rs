@@ -30,6 +30,7 @@ fn published_metadata_surface_admission(
 #[component]
 pub(crate) fn PagesPublishedMetadataSurface(refresh_generation: RwSignal<u64>) -> impl IntoView {
     let selected_page_query = use_route_query_value(AdminQueryKey::PageId.as_str());
+    let document_locale = use_route_query_value(crate::core::DOCUMENT_LOCALE_QUERY_KEY);
     let token = use_token();
     let tenant = use_tenant();
     let runtime = use_context::<Arc<ConsumerPropertyEditorRuntime>>();
@@ -47,16 +48,18 @@ pub(crate) fn PagesPublishedMetadataSurface(refresh_generation: RwSignal<u64>) -
             let _generation = refresh_generation.get();
             (
                 selected_page_query.get(),
+                document_locale.get(),
                 page_token.get(),
                 page_tenant.get(),
                 refresh_generation.get(),
             )
         },
-        move |(page_id, token, tenant, _generation)| async move {
+        move |(page_id, document_locale, token, tenant, _generation)| async move {
             let Some(page_id) = page_id.filter(|value| !value.trim().is_empty()) else {
                 return Ok::<_, transport::TransportError>(None);
             };
-            transport::fetch_page(token, tenant, page_id).await
+            transport::fetch_page_for_document(token, tenant, page_id, document_locale.as_deref())
+                .await
         },
     );
 

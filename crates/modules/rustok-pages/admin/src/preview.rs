@@ -71,10 +71,11 @@ pub async fn render_server_preview(
     // A draft token is not an authorization grant. Re-read the page on every
     // preview, even when a session is supplied, so permission revocation,
     // ownership changes, or page deletion take effect immediately.
-    let page = crate::transport::fetch_page(
+    let page = crate::transport::fetch_page_for_document(
         snapshot.token.clone(),
         snapshot.tenant_slug.clone(),
         page_id.clone(),
+        snapshot.document_locale.as_deref(),
     )
     .await?
     .ok_or(PagesBrowserIntentError::PageNotFound)?;
@@ -90,7 +91,13 @@ pub async fn render_server_preview(
     };
 
     let (controller, runtime_context) = match loaded_session {
-        Some(session) => (session.controller, session.runtime_context),
+        Some(session) => {
+            crate::browser_intent::ensure_draft_locale(
+                &session,
+                snapshot.document_locale.as_deref(),
+            )?;
+            (session.controller, session.runtime_context)
+        }
         None => {
             let revision_id = builder::page_revision(&page);
             (
@@ -148,7 +155,8 @@ pub async fn render_saved_locale_preview(
             Value::String(locale.clone()),
         );
     }
-    snapshot.default_locale = locale;
+    snapshot.default_locale = locale.clone();
+    snapshot.document_locale = Some(locale);
     render_preview_document(snapshot, controller, runtime_context, None).await
 }
 
@@ -353,6 +361,7 @@ mod tests {
             token: None,
             tenant_slug: None,
             page_id: "home".to_string(),
+            document_locale: None,
             default_locale: "en".to_string(),
             owner: None,
         };
@@ -379,6 +388,7 @@ mod tests {
             token: None,
             tenant_slug: None,
             page_id: "home".to_string(),
+            document_locale: None,
             default_locale: "en".to_string(),
             owner: Some(rustok_page_builder_admin::DraftSessionOwner {
                 tenant_id: "tenant".to_string(),

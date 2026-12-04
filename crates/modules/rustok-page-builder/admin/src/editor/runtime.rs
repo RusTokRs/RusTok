@@ -32,7 +32,10 @@ fn make_peer_write_channel(
 ) -> Option<BrowserPeerWriteChannel> {
     let (page_id, revision_id, project_hash) = controller.with_untracked(|controller| {
         (
-            controller.page_id().to_string(),
+            match controller.document_locale() {
+                Some(locale) => serde_json::json!([controller.page_id(), locale]).to_string(),
+                None => controller.page_id().to_string(),
+            },
             controller.revision_id().to_string(),
             controller.editor().revision().project_hash.hex(),
         )

@@ -39,6 +39,8 @@ pub(crate) fn authoring_href(page_id: &str, locale: &str) -> Option<String> {
 
 #[component]
 pub(crate) fn PagesInlineEditLaunch(selected_page: Signal<Option<String>>) -> impl IntoView {
+    let document_locale =
+        leptos_ui_routing::use_route_query_value(crate::core::DOCUMENT_LOCALE_QUERY_KEY);
     let current_user = use_current_user();
     let token = use_token();
     let tenant = use_tenant();
@@ -48,12 +50,13 @@ pub(crate) fn PagesInlineEditLaunch(selected_page: Signal<Option<String>>) -> im
         move || {
             (
                 selected_page.get(),
+                document_locale.get(),
                 current_user.get(),
                 token.get(),
                 tenant.get(),
             )
         },
-        move |(selected_page, user, token, tenant)| async move {
+        move |(selected_page, document_locale, user, token, tenant)| async move {
             if !same_origin_launch_enabled(SAME_ORIGIN_BUILD_FLAG) {
                 return Ok::<Option<String>, transport::TransportError>(None);
             }
@@ -79,7 +82,14 @@ pub(crate) fn PagesInlineEditLaunch(selected_page: Signal<Option<String>>) -> im
             else {
                 return Ok(None);
             };
-            let Some(page) = transport::fetch_page(token, tenant, page_id).await? else {
+            let Some(page) = transport::fetch_page_for_document(
+                token,
+                tenant,
+                page_id,
+                document_locale.as_deref(),
+            )
+            .await?
+            else {
                 return Ok(None);
             };
             if page.status.eq_ignore_ascii_case("published") {

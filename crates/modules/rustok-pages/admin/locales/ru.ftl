@@ -143,3 +143,9 @@ pages-symbolUsage-retry = Повторить
 pages-symbolUsage-close = Закрыть
 pages-symbolUsage-symbol = ID символа
 pages-symbolUsage-locale = Локаль документа
+
+pages-builder-documentTranslations = Переводы страницы
+pages-builder-noDocumentLocale = Выберите существующий перевод, чтобы открыть редактор.
+pages-builder-wrongDraftLocale = Не удалось подтвердить, что черновик относится к этому переводу. Редактирование остановлено. Скопируйте JSON черновика, затем откройте сохранённый перевод.
+pages-builder-openSavedTranslation = Открыть сохранённый перевод
+pages-symbolUsage-openTranslation = Открыть в Pages

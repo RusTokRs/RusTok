@@ -739,7 +739,7 @@ function reportSaveFailure(adapter, failure, request) {
     if (expectedRevision && currentRevision && expectedRevision !== currentRevision) {
       // A reload has already rendered the newer server revision. Retire the
       // parked conflict instead of trapping the freshly loaded editor read-only.
-      clearSaveFailure(adapter.pageId);
+      clearSaveFailure(adapter.documentScope);
       delete adapter.root.dataset.flySaveFailed;
       clearBrowserProblem(adapter);
       return;
@@ -782,7 +782,7 @@ function settleSaveFailure(adapter, result, request) {
   if (!isObject(result)) {
     // A successful plain-text/empty response does not establish that the draft
     // was saved. Keep a previously parked failure until an explicit clean state.
-    const standing = readSaveFailure(adapter.pageId);
+    const standing = readSaveFailure(adapter.documentScope);
     if (standing) {
       if (adapter.root.dataset.flySaveFailed !== "true") {
         reportSaveFailure(adapter, standing, request);
@@ -801,7 +801,7 @@ function settleSaveFailure(adapter, result, request) {
     ) {
       failure.expected_revision = nonEmptyString(adapter.root.dataset.flyRevision);
     }
-    writeSaveFailure(adapter.pageId, failure);
+    writeSaveFailure(adapter.documentScope, failure);
     reportSaveFailure(adapter, failure, request);
     return;
   }
@@ -809,9 +809,9 @@ function settleSaveFailure(adapter, result, request) {
   // Missing "dirty" is not proof that a draft was saved. Only an explicit
   // clean working-copy observation can retire a parked lost-save warning.
   const standing =
-    state.dirty === false ? null : readSaveFailure(adapter.pageId);
+    state.dirty === false ? null : readSaveFailure(adapter.documentScope);
   if (!standing) {
-    clearSaveFailure(adapter.pageId);
+    clearSaveFailure(adapter.documentScope);
     clearBrowserProblem(adapter);
     return;
   }
@@ -1011,6 +1011,10 @@ export class FlyBrowserAdapter {
     }
     this.instanceId = instanceIdFor(this.iframe);
     this.pageId = root.dataset.flyPageId || null;
+    this.documentLocale = root.dataset.flyDocumentLocale || null;
+    this.documentScope = this.documentLocale
+      ? JSON.stringify([this.pageId, this.documentLocale])
+      : this.pageId;
     // Resolved here, enforced by `start()`: there is no default. An unset origin used to fall
     // back to the opaque-origin literal `"null"`, so a host that forgot to configure one still
     // accepted messages from the sandboxed canvas instead of refusing to mount. The dataset
@@ -1031,18 +1035,14 @@ export class FlyBrowserAdapter {
     // `credentials: "same-origin"` on the intent request, so a token copy in script-readable
     // storage would only widen the XSS surface without authenticating anything new.
     this.requiresOperationReceipts = root.dataset.flyDraftContract === "rendered";
-    this.draftSession = readDraftSession(this.pageId, {
+    this.draftSession = readDraftSession(this.documentScope, {
       authoritative: root.dataset.flyDraftBinding === "rendered",
       required: this.requiresOperationReceipts,
       token: root.dataset.flyRenderedDraftToken,
       generation: root.dataset.flyRenderedDraftGeneration,
     });
-    if (this.requiresOperationReceipts &&
-        Number.isSafeInteger(this.draftSession?.generation)) {
-      writeDraftSession(this.pageId, this.draftSession.token, this.draftSession.generation);
-    }
     this.pendingOperation = this.requiresOperationReceipts
-      ? readPendingOperation(this.pageId)
+      ? readPendingOperation(this.documentScope)
       : null;
     this.pendingOperationUnresolved = Boolean(this.pendingOperation);
     this.pendingResolutionInFlight = false;
@@ -1112,7 +1112,7 @@ export class FlyBrowserAdapter {
     }
     // A save that failed right before the reload that produced this page: say so, because the
     // canvas now shows the server's state of the draft and nothing else explains why.
-    const pendingSaveFailure = readSaveFailure(this.pageId);
+    const pendingSaveFailure = readSaveFailure(this.documentScope);
     if (pendingSaveFailure) reportSaveFailure(this, pendingSaveFailure, null);
     if (this.rejectedIntentEndpoint) {
       // Surfaced rather than silently ignored: an operator who misconfigured the endpoint needs
@@ -1176,7 +1176,7 @@ export class FlyBrowserAdapter {
             const parked = { ...failure,
               expected_revision: nonEmptyString(event.detail?.request?.revision) ||
                 nonEmptyString(this.root.dataset.flyRevision) };
-            writeSaveFailure(this.pageId, parked);
+            writeSaveFailure(this.documentScope, parked);
             reportSaveFailure(this, parked, event.detail.request);
           } else {
             reportBrowserProblem(this, event.detail, null);
@@ -1839,7 +1839,7 @@ export class FlyBrowserAdapter {
     // intent from an idle root over another unresolved operation.
     if (!this.pendingOperation && !this.authoritativeInFlight &&
         !this.pendingResolutionInFlight) {
-      const pending = readPendingOperation(this.pageId);
+      const pending = readPendingOperation(this.documentScope);
       if (pending) {
         this.pendingOperation = pending;
         this.pendingOperationUnresolved = true;
@@ -1849,7 +1849,7 @@ export class FlyBrowserAdapter {
   }
 
   clearPendingOperation() {
-    clearPendingOperationStorage(this.pageId, this.pendingOperation?.request);
+    clearPendingOperationStorage(this.documentScope, this.pendingOperation?.request);
     this.pendingOperation = null;
     this.pendingOperationUnresolved = false;
     clearPendingOperationNotice(this);
@@ -1894,7 +1894,7 @@ export class FlyBrowserAdapter {
         !nonEmptyString(pendingRequest.page_id) ||
         pendingRequest.page_id !== this.pageId ||
         pendingRequest.draft_token !== this.draftSession?.token ||
-        !samePendingRequest(readPendingOperation(this.pageId)?.request, pendingRequest)) {
+        !samePendingRequest(readPendingOperation(this.documentScope)?.request, pendingRequest)) {
       showPendingOperationNotice(this, "unavailable");
       return null;
     }
@@ -1927,7 +1927,7 @@ export class FlyBrowserAdapter {
       showPendingOperationNotice(this, "unavailable");
       return null;
     }
-    if (!samePendingRequest(readPendingOperation(this.pageId)?.request, request)) {
+    if (!samePendingRequest(readPendingOperation(this.documentScope)?.request, request)) {
       showPendingOperationNotice(this, "unavailable");
       return null;
     }
@@ -1965,7 +1965,7 @@ export class FlyBrowserAdapter {
       !this.pageId ||
       this.peerWriteConflict ||
       !validPeerWriteMessage(message) ||
-      message.pageId !== this.pageId
+      message.pageId !== this.documentScope
     ) return;
 
     const { revision, hash, senderId } = message;
@@ -2123,7 +2123,7 @@ export class FlyBrowserAdapter {
       request.operation_id !== this.pendingOperation.request.operation_id ||
       request.page_id !== this.pendingOperation.request.page_id ||
       request.draft_token !== this.pendingOperation.request.draft_token ||
-      !samePendingRequest(readPendingOperation(this.pageId)?.request, this.pendingOperation.request) ||
+      !samePendingRequest(readPendingOperation(this.documentScope)?.request, this.pendingOperation.request) ||
       this.pendingResolutionInFlight || this.authoritativeInFlight
     )) return null;
 
@@ -2194,7 +2194,7 @@ export class FlyBrowserAdapter {
         }, "PENDING_OPERATION_IDENTITY_UNAVAILABLE");
         return null;
       }
-      if (!writePendingOperation(this.pageId, request, retryPending)) {
+      if (!writePendingOperation(this.documentScope, request, retryPending)) {
         // A competing root may have reserved the slot during a synchronous
         // DOM listener. Never replace that envelope with the outgoing one.
         if (this.refreshPendingOperationFence()) {
@@ -2316,7 +2316,7 @@ export class FlyBrowserAdapter {
       // shared slot fences *all* response side effects, not just removal.
       // Keep this stale mount read-only until a fresh server-bound reload.
       if (this.requiresOperationReceipts && (authoritative || resolvesOperation) &&
-          !samePendingRequest(readPendingOperation(this.pageId)?.request, this.pendingOperation?.request)) {
+          !samePendingRequest(readPendingOperation(this.documentScope)?.request, this.pendingOperation?.request)) {
         this.pendingOperationUnresolved = true;
         showPendingOperationNotice(this, "unavailable");
         if (this.lifecycleState !== ADAPTER_LIFECYCLE.STOPPED) {
@@ -2475,7 +2475,7 @@ export class FlyBrowserAdapter {
           try {
             const message = {
               kind: "confirmed-write",
-              pageId: this.pageId,
+              pageId: this.documentScope,
               revision: state.revision_id,
               hash: state.project_hash,
               senderId: this.peerWriteSenderId,
@@ -2495,7 +2495,7 @@ export class FlyBrowserAdapter {
               : null,
           };
           writeDraftSession(
-            this.pageId,
+            this.documentScope,
             this.draftSession.token,
             this.draftSession.generation,
           );

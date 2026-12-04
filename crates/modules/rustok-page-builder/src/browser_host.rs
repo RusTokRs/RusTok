@@ -71,21 +71,23 @@ const __flyDraftFromRoute = () => {
     return null;
   }
 };
-const __flyDraftUrl = (token) => {
+const __flyDraftUrl = (adapter, token) => {
   try {
     const url = new URL(globalThis.location.href);
     if (typeof token === "string" && token) url.searchParams.set(__flyDraftQueryKey, token);
+    const localeKey = adapter.root.dataset.flyDocumentLocaleQueryKey;
+    if (localeKey && adapter.documentLocale) url.searchParams.set(localeKey, adapter.documentLocale);
     return url;
   } catch (_) {
     return null;
   }
 };
-const __flyWriteDraftRoute = (token) => {
+const __flyWriteDraftRoute = (adapter, token) => {
   if (typeof token !== "string" || !token) return false;
   try {
-    const url = __flyDraftUrl(token);
+    const url = __flyDraftUrl(adapter, token);
     if (!url) return false;
-    if (__flyDraftFromRoute() !== token) {
+    if (url.href !== globalThis.location.href) {
       globalThis.history.replaceState(globalThis.history.state, "", url);
     }
     return __flyDraftFromRoute() === token;
@@ -101,7 +103,7 @@ const __flyRememberDraft = (adapter, token, generation) => {
   adapter.draftSession = { token, generation: nextGeneration };
   try {
     globalThis.sessionStorage?.setItem(
-      `fly:ssr-draft:${adapter.pageId || "unbound"}`,
+      `fly:ssr-draft:${adapter.documentScope || adapter.pageId || "unbound"}`,
       JSON.stringify({ token, generation: nextGeneration }),
     );
   } catch (_) {
@@ -127,10 +129,11 @@ const __flyStopForDraftRecovery = (adapter, token, showNotice = true) => {
   message.textContent = root.dataset.flyDraftRecoveryMessage ||
     "The editor does not match its draft session. Editing is stopped. Restore the draft before continuing; it may expire.";
   notice.append(message);
-  const url = __flyDraftUrl(token);
+  const url = __flyDraftUrl(adapter, token);
   if (url) {
     const link = document.createElement("a");
     link.href = url.toString();
+    link.rel = "external";
     link.textContent = root.dataset.flyDraftRecoveryLink || "Restore draft or reload this address";
     link.setAttribute("class", "mt-2 inline-block font-medium underline");
     notice.append(link);
@@ -173,7 +176,7 @@ const __flyBindSsrAdapter = (adapter) => {
     const cachedDraftToken = (() => {
       try {
         const raw = globalThis.sessionStorage?.getItem(
-          `fly:ssr-draft:${adapter.pageId || "unbound"}`,
+          `fly:ssr-draft:${adapter.documentScope || adapter.pageId || "unbound"}`,
         );
         const cached = raw ? JSON.parse(raw) : null;
         return __flyObject(cached) &&
@@ -197,7 +200,7 @@ const __flyBindSsrAdapter = (adapter) => {
       // The route token may have been removed after an uncertain write. Restore
       // the exact owner-bound session from the persisted request before probing;
       // querying the newly-created empty session would falsely report "unknown".
-      if (!__flyWriteDraftRoute(pendingToken)) {
+      if (!__flyWriteDraftRoute(adapter, pendingToken)) {
         __flyStopForDraftRecovery(adapter, pendingToken);
         return adapter;
       }
@@ -205,6 +208,12 @@ const __flyBindSsrAdapter = (adapter) => {
       return adapter;
     }
     if (rendered) {
+      if (routeDraft === null && cachedDraftToken && cachedDraftToken !== rendered) {
+        // Returning to this document scope must not overwrite its cached draft
+        // just because SSR created a new empty session before seeing tab storage.
+        __flyStopForDraftRecovery(adapter, cachedDraftToken);
+        return adapter;
+      }
       if (!Number.isSafeInteger(generation)) {
         __flyStopForDraftRecovery(adapter, rendered);
         return adapter;
@@ -212,18 +221,19 @@ const __flyBindSsrAdapter = (adapter) => {
       // The first editable SSR render already owns a durable draft session.
       // Bind it into the route before checking ownership so a lost first
       // mutation response can still be reconciled after a reload.
-      if (routeDraft === null) {
-        if (!__flyWriteDraftRoute(rendered)) {
+      if (routeDraft === null || routeDraft === rendered) {
+        if (!__flyWriteDraftRoute(adapter, rendered)) {
           __flyStopForDraftRecovery(adapter, rendered);
           return adapter;
         }
         boundDraft = rendered;
-      } else if (routeDraft !== rendered) {
+        boundUrl = __flyDraftUrl(adapter, rendered);
+      } else {
         __flyStopForDraftRecovery(adapter, rendered);
         return adapter;
       }
       // The generation belongs to the SSR snapshot, not to independently cached state.
-      adapter.draftSession = { token: rendered, generation };
+      __flyRememberDraft(adapter, rendered, generation);
     } else if (routeDraft !== null || rawGeneration !== undefined) {
       __flyStopForDraftRecovery(adapter, routeDraft || recoveryToken);
       return adapter;
@@ -241,9 +251,11 @@ const __flyBindSsrAdapter = (adapter) => {
   const __flyRouteOwnership = () => {
     let currentUrl;
     try { currentUrl = new URL(globalThis.location.href); } catch (_) { currentUrl = null; }
+    const localeKey = adapter.root.dataset.flyDocumentLocaleQueryKey;
     const samePage = !!(boundUrl && currentUrl &&
       boundUrl.origin === currentUrl.origin && boundUrl.pathname === currentUrl.pathname &&
-      boundUrl.searchParams.get("page_id") === currentUrl.searchParams.get("page_id"));
+      boundUrl.searchParams.get("page_id") === currentUrl.searchParams.get("page_id") &&
+      (!localeKey || boundUrl.searchParams.get(localeKey) === currentUrl.searchParams.get(localeKey)));
     const connected = adapter.root.isConnected !== false;
     return { samePage, connected, valid: samePage && connected && __flyDraftFromRoute() === boundDraft };
   };
@@ -348,7 +360,7 @@ const __flyBindSsrAdapter = (adapter) => {
         return;
       }
     }
-    if (typeof token === "string" && token && !__flyWriteDraftRoute(token)) {
+    if (typeof token === "string" && token && !__flyWriteDraftRoute(adapter, token)) {
       // The adapter would otherwise reload a URL that cannot restore this
       // response's session. Keep the response and expose a recovery link.
       __flyRememberDraft(adapter, token, detail.result.draft_generation);
@@ -480,11 +492,15 @@ mod tests {
     #[test]
     fn initial_ssr_draft_token_is_bound_to_route_before_pending_operation_recovery() {
         let source = PAGE_BUILDER_BROWSER_HOST_BOOTSTRAP_JS;
-        assert!(source.contains("if (routeDraft === null)"));
-        assert!(source.contains("__flyWriteDraftRoute(rendered)"));
+        assert!(source.contains("if (routeDraft === null || routeDraft === rendered)"));
+        assert!(source.contains("__flyWriteDraftRoute(adapter, rendered)"));
         assert!(source.contains("boundDraft = rendered"));
+        assert!(source.contains("url.searchParams.set(localeKey, adapter.documentLocale)"));
+        assert!(source.contains(
+            "boundUrl.searchParams.get(localeKey) === currentUrl.searchParams.get(localeKey)"
+        ));
         assert!(source.contains("adapter.pendingOperation?.request?.page_id === adapter.pageId"));
-        assert!(source.contains("__flyWriteDraftRoute(pendingToken)"));
+        assert!(source.contains("__flyWriteDraftRoute(adapter, pendingToken)"));
         assert!(source.contains("if (adapter.pendingOperation)"));
         assert!(source.contains("adapter.resolvePendingOperation()"));
     }

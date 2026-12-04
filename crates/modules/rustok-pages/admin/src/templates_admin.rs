@@ -1231,18 +1231,23 @@ fn SymbolUsagePageLink(page: SiteSymbolUsagePage, locale: String) -> impl IntoVi
     #[cfg(feature = "ssr")]
     let href = core::symbol_usage_preview_href(&page.id, &locale);
     #[cfg(not(feature = "ssr"))]
-    let href = {
-        drop(locale);
-        None::<String>
-    };
+    let href = None::<String>;
+    let editor_href = core::page_document_href(&page.id, &locale);
     let label = page.title.unwrap_or(page.id);
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let open = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.openTranslation",
+        "Open in Pages",
+    );
 
     view! {
-        <li>
+        <li class="space-x-2">
             {match href {
                 Some(href) => view! { <a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer">{label}</a> }.into_any(),
                 None => label.into_any(),
             }}
+            <a class="text-xs text-primary underline" href=editor_href rel="external">{open}</a>
         </li>
     }
 }

@@ -22,6 +22,8 @@ pub struct SaveAttempt {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AdminCanvasController {
     page_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document_locale: Option<String>,
     revision_id: String,
     editor: FlyEditor,
     ui: FlyUiStateMachine,
@@ -69,6 +71,7 @@ impl AdminCanvasController {
         }
         let mut controller = Self {
             page_id,
+            document_locale: None,
             revision_id,
             editor,
             ui,
@@ -83,6 +86,19 @@ impl AdminCanvasController {
 
     pub fn page_id(&self) -> &str {
         &self.page_id
+    }
+
+    /// The owner-selected translation of this controller, independent of preview runtime locale.
+    pub fn document_locale(&self) -> Option<&str> {
+        self.document_locale.as_deref()
+    }
+
+    /// Bind a fresh controller. Never use caller input to relabel a restored draft.
+    pub fn with_document_locale(mut self, locale: String) -> Self {
+        if self.document_locale.is_none() {
+            self.document_locale = Some(locale);
+        }
+        self
     }
 
     pub fn revision_id(&self) -> &str {

@@ -50,14 +50,16 @@ pub struct SsrDraftSessionSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SsrDraftRenderBinding {
     pub session: Option<(String, u64)>,
+    pub document_locale_query_key: Option<&'static str>,
 }
 
 /// Current on-disk shape of a persisted draft session record.
 ///
 /// A record written by an older build is upgraded in place on read (its missing `format` is
 /// `0`) and rewritten with this value on the next commit. Format 2 introduces prepared
-/// save receipts; old binaries must refuse them rather than replay them as committed.
-pub const DRAFT_SESSION_RECORD_FORMAT: u32 = 2;
+/// save receipts; format 3 binds Pages drafts to a document locale. Old binaries must refuse
+/// these records rather than interpret them without their scope.
+pub const DRAFT_SESSION_RECORD_FORMAT: u32 = 3;
 
 /// A bounded, session-owned acknowledgement of one browser intent. The response is a compact
 /// transport projection; the canonical controller remains the session's source of truth.
@@ -156,6 +158,14 @@ impl PersistentDraftSessionRecord {
         if self.format == 0 && !self.operation_receipts.is_empty() {
             return Err(SsrDraftSessionError::Serialization(
                 "legacy draft format cannot contain operation receipts".to_string(),
+            ));
+        }
+        if let Some(locale) = self.controller.document_locale()
+            && (self.format < 3 || fly::normalize_locale_tag(locale).as_deref() != Some(locale))
+        {
+            return Err(SsrDraftSessionError::Serialization(
+                "draft document locale is not canonical or has an unsupported record format"
+                    .to_string(),
             ));
         }
         self.validate_receipt_ledger()?;
@@ -757,12 +767,7 @@ impl InMemorySsrDraftSessionStore {
         if let Some(token) = trimmed_token {
             let entry = entries.get_mut(token);
             if let Some(entry) = entry {
-                if entry.controller.page_id() != controller.page_id() {
-                    return Err(SsrDraftSessionError::PageMismatch {
-                        expected: entry.controller.page_id().to_string(),
-                        actual: controller.page_id().to_string(),
-                    });
-                }
+                ensure_same_draft_document(&entry.controller, &controller)?;
                 ensure_session_owner(entry.owner.as_ref(), owner)?;
                 ensure_no_prepared_save(&entry.operation_receipts)?;
                 if expected_generation.is_some_and(|generation| generation != entry.generation) {
@@ -937,12 +942,7 @@ impl SsrDraftSessionStore for InMemorySsrDraftSessionStore {
         let entry = entries
             .get_mut(token)
             .ok_or(SsrDraftSessionError::DraftUnavailable)?;
-        if entry.controller.page_id() != controller.page_id() {
-            return Err(SsrDraftSessionError::PageMismatch {
-                expected: entry.controller.page_id().to_string(),
-                actual: controller.page_id().to_string(),
-            });
-        }
+        ensure_same_draft_document(&entry.controller, &controller)?;
         ensure_session_owner(entry.owner.as_ref(), owner)?;
         let completion = receipt_completion_index(
             &entry.operation_receipts,
@@ -1864,12 +1864,7 @@ impl FileSsrDraftSessionStore {
             let Some((_, mut record)) = self.read_located(token, owner, TokenLock::Held)? else {
                 return Ok(TokenLockCommit::Missing(controller, runtime_context));
             };
-            if record.controller.page_id() != controller.page_id() {
-                return Err(SsrDraftSessionError::PageMismatch {
-                    expected: record.controller.page_id().to_string(),
-                    actual: controller.page_id().to_string(),
-                });
-            }
+            ensure_same_draft_document(&record.controller, &controller)?;
             ensure_session_owner(record.owner.as_ref(), owner)?;
             ensure_no_prepared_save(&record.operation_receipts)?;
             if expected_generation.is_some_and(|expected| expected != record.generation) {
@@ -2117,6 +2112,8 @@ impl PersistentDraftSessionBackend for FileSsrDraftSessionStore {
                     expected.token == current.token
                         && expected.generation == current.generation
                         && expected.controller.page_id() == current.controller.page_id()
+                        && expected.controller.document_locale()
+                            == current.controller.document_locale()
                         && expected.owner == current.owner
                 }
                 _ => false,
@@ -2229,12 +2226,7 @@ impl SsrDraftSessionStore for FileSsrDraftSessionStore {
             let Some((_, mut record)) = self.read_located(token, owner, TokenLock::Held)? else {
                 return Err(SsrDraftSessionError::DraftUnavailable);
             };
-            if record.controller.page_id() != controller.page_id() {
-                return Err(SsrDraftSessionError::PageMismatch {
-                    expected: record.controller.page_id().to_string(),
-                    actual: controller.page_id().to_string(),
-                });
-            }
+            ensure_same_draft_document(&record.controller, &controller)?;
             ensure_session_owner(record.owner.as_ref(), owner)?;
             let completion = receipt_completion_index(
                 &record.operation_receipts,
@@ -3075,12 +3067,7 @@ impl DurableSsrDraftSessionStore {
         if let (Some(tok), Some(persistent_record)) = (token, persistent_record.as_ref()) {
             persistent_record.validate()?;
             persistent_record.validate_storage_key(tok)?;
-            if persistent_record.controller.page_id() != controller.page_id() {
-                return Err(SsrDraftSessionError::PageMismatch {
-                    expected: persistent_record.controller.page_id().to_string(),
-                    actual: controller.page_id().to_string(),
-                });
-            }
+            ensure_same_draft_document(&persistent_record.controller, &controller)?;
             ensure_session_owner(persistent_record.owner.as_ref(), owner)?;
             ensure_no_prepared_save(&persistent_record.operation_receipts)?;
             if expected_generation.is_some_and(|expected| expected != persistent_record.generation)
@@ -3294,12 +3281,7 @@ impl SsrDraftSessionStore for DurableSsrDraftSessionStore {
         };
         expected_record.validate()?;
         expected_record.validate_storage_key(token)?;
-        if expected_record.controller.page_id() != controller.page_id() {
-            return Err(SsrDraftSessionError::PageMismatch {
-                expected: expected_record.controller.page_id().to_string(),
-                actual: controller.page_id().to_string(),
-            });
-        }
+        ensure_same_draft_document(&expected_record.controller, &controller)?;
         ensure_session_owner(expected_record.owner.as_ref(), owner)?;
         let completion = receipt_completion_index(
             &expected_record.operation_receipts,
@@ -3332,6 +3314,7 @@ impl SsrDraftSessionStore for DurableSsrDraftSessionStore {
             });
         }
         let controller_page_id = controller.page_id().to_string();
+        let controller_locale = controller.document_locale().map(str::to_owned);
         let generation = expected_record
             .generation
             .checked_add(1)
@@ -3387,6 +3370,9 @@ impl SsrDraftSessionStore for DurableSsrDraftSessionStore {
                     });
                 }
                 ensure_session_owner(current.owner.as_ref(), owner)?;
+                if current.controller.document_locale() != controller_locale.as_deref() {
+                    return Err(SsrDraftSessionError::DocumentLocaleMismatch);
+                }
                 let current_snapshot = SsrDraftSessionSnapshot {
                     token: current.token.clone(),
                     generation: current.generation,
@@ -3510,6 +3496,22 @@ fn current_unix_secs() -> u64 {
 /// Attributed records require an exact caller match. An unattributed record
 /// may only be used by an unattributed internal caller; an authenticated
 /// caller cannot safely infer or claim the legacy record's original owner.
+fn ensure_same_draft_document(
+    previous: &AdminCanvasController,
+    next: &AdminCanvasController,
+) -> Result<(), SsrDraftSessionError> {
+    if previous.page_id() != next.page_id() {
+        return Err(SsrDraftSessionError::PageMismatch {
+            expected: previous.page_id().to_string(),
+            actual: next.page_id().to_string(),
+        });
+    }
+    if previous.document_locale() != next.document_locale() {
+        return Err(SsrDraftSessionError::DocumentLocaleMismatch);
+    }
+    Ok(())
+}
+
 fn ensure_session_owner(
     record_owner: Option<&DraftSessionOwner>,
     caller: Option<&DraftSessionOwner>,
@@ -4142,6 +4144,8 @@ fn sync_parent_dir(_target: &Path) -> std::io::Result<()> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SsrDraftSessionError {
+    #[error("The draft belongs to a different document locale")]
+    DocumentLocaleMismatch,
     #[error("SSR draft session storage lock is poisoned")]
     Poisoned,
     #[error("SSR draft session belongs to page `{expected}`, not `{actual}`")]
@@ -4206,6 +4210,37 @@ mod tests {
     use super::*;
     use fly_ui::UiIntent;
     use serde_json::json;
+
+    #[test]
+    fn saved_draft_cannot_be_relabelled_or_overwritten_by_another_locale() {
+        let store = InMemorySsrDraftSessionStore::editor_default();
+        let created = store
+            .commit(
+                None,
+                None,
+                controller("home").with_document_locale("fr".into()),
+                None,
+            )
+            .unwrap();
+        let token = &created.token;
+        let generation = Some(created.generation);
+        assert!(matches!(
+            store.commit(
+                Some(token),
+                generation,
+                controller("home").with_document_locale("en".into()),
+                None
+            ),
+            Err(SsrDraftSessionError::DocumentLocaleMismatch)
+        ));
+        assert!(matches!(
+            store.commit(Some(token), generation, controller("home"), None),
+            Err(SsrDraftSessionError::DocumentLocaleMismatch)
+        ));
+        let stored = store.load(token, "home", None).unwrap().unwrap();
+        assert_eq!(stored.generation, created.generation);
+        assert_eq!(stored.controller.document_locale(), Some("fr"));
+    }
 
     fn controller(page_id: &str) -> AdminCanvasController {
         AdminCanvasController::new(

@@ -54,6 +54,8 @@ pub struct PagesBuilderSaveSnapshot {
     pub token: Option<String>,
     pub tenant_slug: Option<String>,
     pub page_id: String,
+    /// Exact document translation. The default locale is presentation only.
+    pub document_locale: Option<String>,
     pub default_locale: String,
     /// Owner binding for the browser-intent draft session (audit §2.5).
     /// `None` keeps the legacy unattributed behavior (internal paths,
@@ -172,6 +174,7 @@ async fn pages_page_builder_capability(
     tenant_slug: Option<String>,
     page_id: String,
     default_locale: String,
+    document_locale: Option<String>,
     request: PageBuilderCapabilityRequest,
 ) -> Result<PageBuilderCapabilityResponse, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -181,6 +184,7 @@ async fn pages_page_builder_capability(
                 token,
                 tenant_slug,
                 page_id,
+                document_locale,
                 default_locale,
                 owner: None,
             },
@@ -192,7 +196,14 @@ async fn pages_page_builder_capability(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant_slug, page_id, default_locale, request);
+        let _ = (
+            token,
+            tenant_slug,
+            page_id,
+            default_locale,
+            document_locale,
+            request,
+        );
         Err(ServerFnError::new(
             "pages/page-builder-capability requires the `ssr` feature",
         ))
@@ -341,6 +352,7 @@ async fn dispatch_pages_page_builder_capability(
         tenant_slug: tenant_slug.clone(),
         actor_id: actor_id.clone(),
         page_id: snapshot.page_id.clone(),
+        document_locale: snapshot.document_locale.clone(),
     };
     let store = PagesPageBuilderProjectStore {
         token,
@@ -348,6 +360,7 @@ async fn dispatch_pages_page_builder_capability(
         actor_id,
         page_id: snapshot.page_id,
         default_locale: snapshot.default_locale,
+        document_locale: snapshot.document_locale,
         on_saved,
     };
     let expected_capability = request.capability();
@@ -411,6 +424,7 @@ async fn dispatch_pages_page_builder_capability(
         tenant_slug.clone(),
         snapshot.page_id.clone(),
         snapshot.default_locale,
+        snapshot.document_locale.clone(),
         request,
     )
     .await
@@ -437,12 +451,17 @@ async fn dispatch_pages_page_builder_capability(
                 "Pages save response has an invalid page or revision identity",
             ));
         }
-        let saved_page = transport::fetch_page(token, tenant_slug, requested_page_id.clone())
-            .await
-            .map_err(post_commit_facade_error)?
-            .ok_or_else(|| {
-                post_commit_facade_error("Pages document was not found after Page Builder publish")
-            })?;
+        let saved_page = transport::fetch_page_for_document(
+            token,
+            tenant_slug,
+            requested_page_id.clone(),
+            snapshot.document_locale.as_deref(),
+        )
+        .await
+        .map_err(post_commit_facade_error)?
+        .ok_or_else(|| {
+            post_commit_facade_error("Pages document was not found after Page Builder publish")
+        })?;
         let current_revision = persisted_revision(&saved_page, &requested_page_id)
             .map_err(post_commit_facade_error)?;
         ensure_publish_receipt_is_current(&result.revision_id, &current_revision)?;
@@ -573,6 +592,7 @@ struct PagesPageBuilderProjectStore {
     actor_id: String,
     page_id: String,
     default_locale: String,
+    document_locale: Option<String>,
     on_saved: SavedHandler,
 }
 
@@ -604,10 +624,11 @@ impl PageBuilderProjectStore for PagesPageBuilderProjectStore {
     ) -> PageBuilderServiceResult<Option<Value>> {
         self.ensure_context(context)?;
         self.ensure_page_id(page_id)?;
-        let page = transport::fetch_page(
+        let page = transport::fetch_page_for_document(
             Some(self.token.clone()),
             Some(self.tenant_slug.clone()),
             page_id.to_string(),
+            self.document_locale.as_deref(),
         )
         .await
         .map_err(|error| PageBuilderServiceError::Runtime(error.to_string()))?;
@@ -663,10 +684,14 @@ impl PageBuilderProjectStore for PagesPageBuilderProjectStore {
     ) -> PageBuilderServiceResult<PageBuilderProjectSaveResult> {
         self.ensure_context(context)?;
         self.ensure_page_id(page_id)?;
-        let current_page = transport::fetch_page(
+        let document_locale = self.document_locale.as_deref().ok_or_else(|| {
+            PageBuilderServiceError::Validation("Saving requires an exact document locale".into())
+        })?;
+        let current_page = transport::fetch_page_for_document(
             Some(self.token.clone()),
             Some(self.tenant_slug.clone()),
             page_id.to_string(),
+            self.document_locale.as_deref(),
         )
         .await
         .map_err(|error| PageBuilderServiceError::Runtime(error.to_string()))?
@@ -684,7 +709,7 @@ impl PageBuilderProjectStore for PagesPageBuilderProjectStore {
         // every genuinely new request inside its own write transaction.
         let project_data = canonicalize_builder_project(project_data)
             .map_err(|error| PageBuilderServiceError::Validation(error.to_string()))?;
-        let locale = page_locale(&current_page, self.default_locale.clone());
+        let locale = document_locale.to_string();
         let request_id = document_save_attempt_key(
             &self.tenant_slug,
             &self.actor_id,
@@ -735,6 +760,16 @@ impl PageBuilderProjectStore for PagesPageBuilderProjectStore {
                 return Err(PageBuilderServiceError::Runtime(error.to_string()));
             }
         };
+        if crate::core::document_locale(&saved_page) != Some(document_locale)
+            || saved_page
+                .body
+                .as_ref()
+                .is_none_or(|body| body.locale != document_locale)
+        {
+            return Err(post_commit_observation_error(
+                "Save receipt belongs to a different document locale",
+            ));
+        }
         let saved_revision =
             persisted_revision(&saved_page, page_id).map_err(post_commit_observation_error)?;
 
@@ -742,10 +777,11 @@ impl PageBuilderProjectStore for PagesPageBuilderProjectStore {
         // prove that a replayed receipt is still current: another session may commit after
         // that read and before this save/receipt lookup completes. Re-read after resolving the
         // receipt so a delayed retry cannot publish an older acknowledgement as current.
-        let current_page = transport::fetch_page(
+        let current_page = transport::fetch_page_for_document(
             Some(self.token.clone()),
             Some(self.tenant_slug.clone()),
             page_id.to_string(),
+            self.document_locale.as_deref(),
         )
         .await
         .map_err(post_commit_observation_error)?
@@ -774,6 +810,7 @@ struct PagesPageBuilderRenderer {
     tenant_slug: String,
     actor_id: String,
     page_id: String,
+    document_locale: Option<String>,
 }
 
 #[cfg(feature = "ssr")]
@@ -791,16 +828,18 @@ impl PageBuilderPreviewRenderingPort for PagesPageBuilderRenderer {
                 input.page_id, self.page_id
             )));
         }
-        transport::fetch_page(
+        let page = transport::fetch_page_for_document(
             Some(self.token.clone()),
             Some(self.tenant_slug.clone()),
             self.page_id.clone(),
+            self.document_locale.as_deref(),
         )
         .await
         .map_err(|error| PageBuilderServiceError::Runtime(error.to_string()))?
         .ok_or_else(|| {
             PageBuilderServiceError::Runtime("Pages document no longer exists".into())
         })?;
+        ensure_document_readable(&page)?;
         // The preview is rendered with the publish compiler's own policy, so it never
         // shows a resource (for example an `http://` image) that the static publication
         // of this page would then reject (audit §6.2).

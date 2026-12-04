@@ -5,11 +5,23 @@ use serde_json::{Value, json};
 
 /// Draft sessions belong to a page. A page change must clear the previous
 /// page's route token in the same query update without deleting its session.
+/// Pages document locale, separate from the host UI language and from Fly runtime locale.
+pub const DOCUMENT_LOCALE_QUERY_KEY: &str = "pages_document_locale";
+
 pub const FLY_DRAFT_QUERY_KEY: &str = "fly_draft";
 
 pub fn page_selection_query_update(page_id: Option<String>) -> Vec<(String, Option<String>)> {
+    page_document_selection_query_update(page_id, None)
+}
+
+pub(crate) fn page_document_selection_query_update(
+    page_id: Option<String>,
+    locale: Option<String>,
+) -> Vec<(String, Option<String>)> {
+    let locale = page_id.as_ref().and(locale);
     vec![
         (AdminQueryKey::PageId.as_str().to_string(), page_id),
+        (DOCUMENT_LOCALE_QUERY_KEY.to_string(), locale),
         (FLY_DRAFT_QUERY_KEY.to_string(), None),
     ]
 }
@@ -24,6 +36,25 @@ pub(crate) fn symbol_usage_preview_href(page_id: &str, locale: &str) -> Option<S
     let key = AdminQueryKey::Locale.as_str();
     let query = rustok_ui_core::encode_ui_query_pairs(&[(key, &locale)]);
     Some(format!("/api/admin/pages/{page_id}/preview?{query}"))
+}
+
+pub(crate) fn document_locale(page: &PageDetail) -> Option<&str> {
+    page.translation
+        .as_ref()
+        .map(|translation| translation.locale.as_str())
+}
+
+pub(crate) fn page_selection_href(page_id: &str) -> String {
+    let query = rustok_ui_core::encode_ui_query_pairs(&[(AdminQueryKey::PageId.as_str(), page_id)]);
+    format!("?{query}")
+}
+
+pub(crate) fn page_document_href(page_id: &str, locale: &str) -> String {
+    let query = rustok_ui_core::encode_ui_query_pairs(&[
+        (AdminQueryKey::PageId.as_str(), page_id),
+        (DOCUMENT_LOCALE_QUERY_KEY, locale),
+    ]);
+    format!("?{query}")
 }
 
 pub fn slugify(value: &str) -> String {

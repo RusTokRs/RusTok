@@ -35,7 +35,7 @@ async fn main() {
     use rustok_auth_ui::model::AuthError;
     use rustok_auth_ui::ui::leptos::{ServerAuthSnapshot, provide_server_auth_snapshot};
     use rustok_pages_admin::{
-        BrowserIntentEnvelope, DraftSessionOwner, FLY_CSRF_HEADER_NAME,
+        BrowserIntentEnvelope, DOCUMENT_LOCALE_QUERY_KEY, DraftSessionOwner, FLY_CSRF_HEADER_NAME,
         PagesBrowserIntentAccessError, PagesBrowserIntentProblem, PagesBrowserIntentResponse,
         PagesBuilderSaveSnapshot, csrf_secret_from_access_token,
         dispatch_pages_browser_intent_with_capabilities, fetch_pages_builder_rollout_snapshot,
@@ -51,6 +51,7 @@ async fn main() {
         // and propagates rotation on the response.
         Extension(auth): Extension<ServerAuthSnapshot>,
         headers: HeaderMap,
+        axum::extract::RawQuery(query): axum::extract::RawQuery,
         Json(envelope): Json<BrowserIntentEnvelope>,
     ) -> Result<Json<PagesBrowserIntentResponse>, (StatusCode, Json<Value>)> {
         // One authority per request. A Bearer API request must provide its own tenant header;
@@ -132,10 +133,32 @@ async fn main() {
                 rustok_ui_i18n::preferred_catalog_locale_from_accept_language(Some(header.as_str()))
             })
             .unwrap_or_else(|| "en".to_string());
+        let query: Vec<(String, String)> =
+            serde_urlencoded::from_str(query.as_deref().unwrap_or_default()).map_err(|_| {
+                auth_error(
+                    StatusCode::BAD_REQUEST,
+                    "The editor address could not be read",
+                )
+            })?;
+        let mut locales = query
+            .iter()
+            .filter(|(key, _)| key == DOCUMENT_LOCALE_QUERY_KEY);
+        let document_locale = locales.next().map(|(_, value)| value.clone());
+        if locales.next().is_some()
+            || document_locale
+                .as_ref()
+                .is_none_or(|value| value.trim().is_empty())
+        {
+            return Err(auth_error(
+                StatusCode::BAD_REQUEST,
+                "The editor address requires one document locale; reload the page",
+            ));
+        }
         let snapshot = PagesBuilderSaveSnapshot {
             token: Some(token),
             tenant_slug: Some(tenant_slug.clone()),
             page_id,
+            document_locale,
             default_locale,
             // Bind the draft session to the verified caller (audit §2.5):
             // other users — including cross-tenant ones — cannot load or
@@ -176,6 +199,7 @@ async fn main() {
     struct PreviewQuery {
         draft: Option<String>,
         locale: Option<String>,
+        document_locale: Option<String>,
         runtime_context: Value,
         runtime_scenario: Option<String>,
     }
@@ -191,6 +215,7 @@ async fn main() {
     fn preview_query(query: Option<&str>) -> Result<PreviewQuery, (StatusCode, Json<Value>)> {
         let mut draft = None;
         let mut locale = None;
+        let mut document_locale = None;
         let mut has_editor_parameters = false;
         let mut runtime_scenario = None;
         let mut runtime_context = Value::Object(serde_json::Map::new());
@@ -204,7 +229,7 @@ async fn main() {
         for (key, value) in pairs {
             has_editor_parameters |= matches!(
                 key.as_str(),
-                "draft" | "runtime_scenario" | "runtime_context"
+                "draft" | "runtime_scenario" | "runtime_context" | DOCUMENT_LOCALE_QUERY_KEY
             );
             match key.as_str() {
                 "locale" => {
@@ -212,6 +237,14 @@ async fn main() {
                         return Err(auth_error(
                             StatusCode::BAD_REQUEST,
                             "The saved preview requires one nonempty document locale",
+                        ));
+                    }
+                }
+                DOCUMENT_LOCALE_QUERY_KEY => {
+                    if value.trim().is_empty() || document_locale.replace(value).is_some() {
+                        return Err(auth_error(
+                            StatusCode::BAD_REQUEST,
+                            "The editor preview requires one document locale",
                         ));
                     }
                 }
@@ -237,6 +270,7 @@ async fn main() {
         Ok(PreviewQuery {
             draft,
             locale,
+            document_locale,
             runtime_context,
             runtime_scenario,
         })
@@ -251,6 +285,10 @@ async fn main() {
             Error::LocalizedDocumentNotFound => (
                 StatusCode::NOT_FOUND,
                 "No saved Page Builder document exists in the requested locale",
+            ),
+            Error::DraftLocaleMismatch => (
+                StatusCode::CONFLICT,
+                "The draft does not belong to the requested page translation",
             ),
             Error::DraftUnavailable => {
                 (StatusCode::CONFLICT, "The draft is unavailable or expired")
@@ -329,6 +367,7 @@ async fn main() {
             token: Some(session.token.clone()),
             tenant_slug: Some(session.tenant.clone()),
             page_id,
+            document_locale: query.document_locale,
             default_locale,
             // The owner is the caller this host verified. Without it the store would return a
             // session to whoever holds its token.
