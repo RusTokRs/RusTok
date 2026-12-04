@@ -464,21 +464,45 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     let factory = include_str!("../src/services/event_transport_factory.rs");
     let bootstrap = include_str!("../src/services/app_runtime.rs");
 
-    let shared_runtime = factory
+    let (build, publication) = factory
+        .split_once("\nfn publish_event_runtime(")
+        .expect("event runtime factory must have a fenced publication path");
+    let publish_call = build
+        .rfind("if !publish_event_runtime(")
+        .expect("factory must publish before reporting success");
+    let factory_return = build.rfind("Ok(runtime)").expect("successful factory return");
+    assert!(publish_call < factory_return);
+
+    let (publication, _) = publication
+        .split_once("\nasync fn shutdown_unpublished_iggy(")
+        .expect("event runtime publication path");
+    let gate = publication
+        .find("DirectWorkerRegistrationLock::ensure(ctx)")
+        .expect("publication must use the shutdown registration gate");
+    let stop = publication.find("if stop.is_stopping()").expect("stop check");
+    let connector = publication
+        .find("ctx.shared_insert(Arc::clone(transport))")
+        .expect("connector must be registered before publishing the runtime");
+    let graph = publication
         .find("ctx.shared_insert(Arc::new(runtime.clone()))")
-        .expect("event runtime factory must publish the configured runtime before returning");
-    let factory_return = factory
-        .find("Ok(runtime)")
-        .expect("event runtime factory must return the published runtime");
-    assert!(shared_runtime < factory_return);
+        .expect("event runtime must be registered");
+    assert!(gate < stop && stop < connector && connector < graph);
+
+    let shutdown = include_str!("../src/services/app_lifecycle.rs");
+    assert!(shutdown.contains(
+        "take_direct_worker_for_shutdown::<std::sync::Arc<rustok_iggy::IggyTransport>>(runtime_ctx)"
+    ));
 
     let build = bootstrap
-        .find("let event_runtime = build_event_runtime(&runtime_ctx).await?")
+        .find("build_event_runtime(&runtime_ctx).await?")
         .expect("bootstrap must build the event runtime before listener startup");
     let dispatcher = bootstrap
         .find("spawn_module_event_dispatcher(&runtime_ctx")
         .expect("bootstrap must start the module dispatcher");
-    assert!(build < dispatcher);
+    let extensions = bootstrap
+        .find("let runtime_extensions = build_shared_runtime_extensions_with_host_providers(")
+        .expect("bootstrap must capture host providers");
+    assert!(build < extensions && extensions < dispatcher);
 }
 
 #[test]

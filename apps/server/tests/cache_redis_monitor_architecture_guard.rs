@@ -20,21 +20,27 @@ fn monitor_probes_immediately_and_refreshes_on_a_bounded_interval() {
     assert!(
         monitor.contains("const CACHE_REDIS_STATUS_INTERVAL: Duration = Duration::from_secs(10)")
     );
-    assert!(monitor.contains("let initial = cache.redis_status().await"));
+    assert!(monitor.contains("await_worker_startup_or_stop(&stop, cache.redis_status()).await"));
     assert!(monitor.contains("tokio::time::interval(CACHE_REDIS_STATUS_INTERVAL)"));
     assert!(monitor.contains("let current = cache.redis_status().await"));
 }
 
 #[test]
-fn monitor_is_started_before_cache_event_runtime() {
+fn monitor_starts_after_required_cache_listeners_before_events_publication() {
     let factory = source("apps/server/src/services/event_transport_factory.rs");
+    let tenant = factory
+        .find("start_tenant_cache_generation_listener(ctx, cache.clone())")
+        .expect("tenant generation listener must start");
+    let rbac = factory
+        .find("start_rbac_cache_invalidation_listener(ctx, cache.clone())")
+        .expect("RBAC cache invalidation listener must start");
     let monitor = factory
-        .find("start_cache_redis_status_monitor(ctx, cache.clone()).await")
+        .find("start_cache_redis_status_monitor(")
         .expect("Redis status monitor must start during cache runtime bootstrap");
-    let tenant_listener = factory
-        .find("start_tenant_cache_generation_listener(ctx, cache.clone()).await?")
-        .expect("tenant generation listener must still start");
-    assert!(monitor < tenant_listener);
+    let publish = factory
+        .find("if !publish_event_runtime(")
+        .expect("Events runtime must be published");
+    assert!(tenant < rbac && rbac < monitor && monitor < publish);
 }
 
 #[test]
@@ -52,16 +58,16 @@ fn monitor_is_owned_supervised_and_restartable() {
     let monitor = source("apps/server/src/services/cache_redis_status_monitor.rs");
     for required in [
         "CacheRedisStatusMonitorRuntime",
-        "task: Option<JoinHandle<()>>",
+        "task: std::sync::Mutex<Option<JoinHandle<()>>>",
         "task.abort();",
         "CacheRedisStatusMonitorStartLock",
         "shared_insert_if_absent(CacheRedisStatusMonitorStartLock::default())",
-        "let _start_guard = start_lock.0.lock().await;",
+        "await_worker_startup_or_stop(&stop, start_lock.0.lock()).await",
         "existing.is_running()",
         "existing.abort();",
         "supervise_cache_redis_status_worker",
         "std::panic::catch_unwind(AssertUnwindSafe(&mut worker_factory))",
-        "AssertUnwindSafe(worker).catch_unwind().await",
+        "AssertUnwindSafe(worker).catch_unwind()",
         "factory_panicked",
         "worker_panicked",
         "worker_exited",

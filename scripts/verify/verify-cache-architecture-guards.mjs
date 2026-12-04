@@ -436,12 +436,10 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
 {
   const factory = source('apps/server/src/services/event_transport_factory.rs');
   assert(factory.includes('transport: outbox_transport'), 'outbox must keep transactional transport');
-  assert(
-    factory.includes('TenantCacheGenerationTransport::new(gated, cache.clone())') ||
-    factory.includes('tenant_generation_transport(ctx, &cache, relay_target)'),
-    'must rotate relay target'
-  );
-  assert(factory.includes('start_tenant_cache_generation_listener(ctx, cache.clone()).await?'), 'must start tenant generation listener');
+  assert(factory.includes('TenantCacheGenerationTransport::new(gated, cache.clone())'), 'must rotate relay target');
+  const listener = factory.indexOf('start_tenant_cache_generation_listener(ctx, cache.clone())');
+  const publish = factory.indexOf('if !publish_event_runtime(');
+  assert(listener !== -1 && publish !== -1 && listener < publish, 'must initialize the tenant generation listener before publishing Events');
 }
 
 // Tenant Guard 11: tenant_generation_closes_subscribe_gap_and_rotates_before_delivery
