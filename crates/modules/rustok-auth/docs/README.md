@@ -67,6 +67,11 @@ Losing admission does not consume the proof. Password replacement and mailbox
 confirmation recheck the persisted account, session, delegated OAuth, and
 pending email-change effects after their event write. A missing effect rolls
 back the whole change rather than publishing a partial recovery result.
+Email-change challenge issuance also re-reads the exact stored proof before
+committing; a failed replacement preserves the earlier challenge. The
+best-effort mail dispatcher observes tenant activation along with the proof's
+account state before handing recovery mail to a provider. It does not hold
+locks across delivery; confirmation remains the final authority.
 
 ## Identity email admission
 

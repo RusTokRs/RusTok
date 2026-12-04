@@ -12,6 +12,7 @@ use crate::auth::{
 };
 use crate::models::{
     auth_email_change_requests::{self, Entity as AuthEmailChangeRequests},
+    tenants,
     users::{self, Entity as Users},
 };
 use crate::services::email::{
@@ -237,20 +238,32 @@ impl AuthLifecycleService {
             .ok_or(AuthLifecycleError::Internal(
                 crate::error::Error::InternalServerError,
             ))?;
+        let expected = auth_email_change_requests::Model {
+            id: Uuid::new_v4(),
+            tenant_id,
+            user_id,
+            current_email: locked_user.email.clone(),
+            new_email: new_email.to_string(),
+            password_changed_at: locked_user.password_changed_at,
+            recovery_revision: Some(locked_user.recovery_revision),
+            token_hash: token_hash.to_string(),
+            expires_at: super::auth_lifecycle::recovery_persisted_timestamp(&tx, expires_at)?,
+            created_at: super::auth_lifecycle::recovery_persisted_timestamp(&tx, now)?,
+        };
         let request = auth_email_change_requests::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            user_id: Set(user_id),
-            current_email: Set(locked_user.email),
-            new_email: Set(new_email.to_string()),
-            password_changed_at: Set(locked_user.password_changed_at),
-            recovery_revision: Set(Some(locked_user.recovery_revision)),
-            token_hash: Set(token_hash.to_string()),
-            expires_at: Set(expires_at.clone().into()),
-            created_at: Set(now.into()),
+            id: Set(expected.id),
+            tenant_id: Set(expected.tenant_id),
+            user_id: Set(expected.user_id),
+            current_email: Set(expected.current_email.clone()),
+            new_email: Set(expected.new_email.clone()),
+            password_changed_at: Set(expected.password_changed_at),
+            recovery_revision: Set(expected.recovery_revision),
+            token_hash: Set(expected.token_hash.clone()),
+            expires_at: Set(expected.expires_at),
+            created_at: Set(expected.created_at),
         };
 
-        let stored = request.insert(&tx).await.map_err(|error| {
+        request.insert(&tx).await.map_err(|error| {
             if matches!(
                 error.sql_err(),
                 Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
@@ -261,7 +274,21 @@ impl AuthLifecycleService {
             }
         })?;
 
-        let expires_at = expires_at.min(stored.expires_at.with_timezone(&Utc));
+        // INSERT RETURNING can precede SQLite AFTER triggers. Do not send
+        // a confirmation link or delete the previous challenge on success
+        // unless the exact new proof survived the write.
+        let stored = AuthEmailChangeRequests::find_by_id(expected.id)
+            .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
+            .filter(auth_email_change_requests::Column::UserId.eq(user_id))
+            .one(&tx)
+            .await?;
+        if stored.as_ref() != Some(&expected) {
+            return Err(AuthLifecycleError::Internal(crate::error::Error::Message(
+                "Email change challenge did not persist its expected proof".into(),
+            )));
+        }
+        super::auth_lifecycle::verify_recovery_user_settlement(&tx, &locked_user).await?;
+        let expires_at = expected.expires_at.with_timezone(&Utc);
         // A competing mailbox claim may also delay the insert itself. Do
         // not commit a challenge that is already unusable or was issued by
         // a session that expired during the wait. Rollback preserves any
@@ -561,6 +588,8 @@ pub(super) async fn pending_email_change_window(
     token_hash: &str,
 ) -> Result<Option<(chrono::DateTime<Utc>, chrono::DateTime<Utc>)>, sea_orm::DbErr> {
     let record = AuthEmailChangeRequests::find()
+        .inner_join(tenants::Entity)
+        .filter(tenants::Column::IsActive.eq(true))
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(user_id))
         .filter(auth_email_change_requests::Column::NewEmail.eq(recipient))
@@ -1212,6 +1241,13 @@ mod tests {
             AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &old_hash, None).await,
             Err(AuthLifecycleError::InvalidEmailChangeToken)
         ));
+        assert!(
+            pending_email_change_window(&db, tenant.id, user.id, "new@example.test", &old_hash)
+                .await
+                .unwrap()
+                .is_none(),
+            "delivery observes the same active-tenant boundary as confirmation"
+        );
         let retained = AuthEmailChangeRequests::find()
             .filter(auth_email_change_requests::Column::UserId.eq(user.id))
             .all(&db)
@@ -1256,6 +1292,35 @@ mod tests {
         let old_hash = "a".repeat(64);
         let new_hash = "b".repeat(64);
         insert_pending_request(&db, tenant.id, &user, "previous@example.com", &old_hash).await;
+
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_email_challenge AFTER INSERT ON auth_email_change_requests
+             BEGIN UPDATE auth_email_change_requests SET token_hash = 'unexpected-fixture-hash'
+                   WHERE id = NEW.id; END;",
+        )
+        .await
+        .unwrap();
+        let rejected = AuthLifecycleService::create_email_change_request_db(
+            &db,
+            tenant.id,
+            user.id,
+            direct_authority(&user, session.id),
+            &user,
+            "new@example.com",
+            &new_hash,
+        )
+        .await;
+        assert!(matches!(rejected, Err(AuthLifecycleError::Internal(_))));
+        assert!(
+            pending_email_change_window(&db, tenant.id, user.id, "previous@example.com", &old_hash)
+                .await
+                .unwrap()
+                .is_some(),
+            "failure to issue the exact replacement leaves the former challenge intact"
+        );
+        db.execute_unprepared("DROP TRIGGER rewrite_email_challenge")
+            .await
+            .unwrap();
 
         let before = Utc::now();
         let dispatch_deadline = AuthLifecycleService::create_email_change_request_db(

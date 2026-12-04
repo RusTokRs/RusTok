@@ -14,7 +14,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct SharedSmtpEmailService(pub Arc<rustok_email::SmtpEmailSender>);
 
-use crate::models::users;
+use crate::models::{tenants, users};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_email::{EmailError, RenderedEmail};
@@ -700,6 +700,8 @@ async fn recovery_email_admitted(
                 return false;
             };
             let Ok(Some(user)) = users::Entity::find_by_id(claims.user_id)
+                .inner_join(tenants::Entity)
+                .filter(tenants::Column::IsActive.eq(true))
                 .filter(users::Column::TenantId.eq(claims.tenant_id))
                 .one(db)
                 .await
@@ -733,6 +735,8 @@ async fn recovery_email_admitted(
                 return false;
             };
             let Ok(Some(user)) = users::Entity::find_by_id(claims.user_id)
+                .inner_join(tenants::Entity)
+                .filter(tenants::Column::IsActive.eq(true))
                 .filter(users::Column::TenantId.eq(claims.tenant_id))
                 .one(db)
                 .await
