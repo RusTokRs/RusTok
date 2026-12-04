@@ -114,7 +114,7 @@ pub enum AppType {
     /// Flow: secretless Authorization Code + PKCE (for SPA), Client Credentials (for SSR, after secret rotation).
     FirstParty,
 
-    /// Mobile app: public Authorization Code + PKCE client; no client secret.
+    /// Mobile app: public Authorization Code + PKCE client; client secrets are not used.
     /// User context is required.
     Mobile,
 
