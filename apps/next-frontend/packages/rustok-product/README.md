@@ -22,7 +22,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   creates a new quote scope. Selection edits merge into the live URL, preserving unrelated query
   values and the fragment. A different path or changed Product, Pricing, or Cart selector blocks
   stale writes and purchase confirmation until the route is loaded again. A disabled or unresolved
-  Cart leaves the current URL reference untouched.
+  Cart leaves the current URL reference untouched. Before sending a line add, Cart rechecks the
+  confirmed Product selection and route, including after creating a new cart. Navigation can
+  stop that unsent line add, not a request that was already transmitted.
 - SEO-ready metadata generation and responsive media gallery with aspect-ratio containment.
 - Catalog rows and optional search options load independently. A missing schema or facet provider leaves the published rows visible. The catalog page reports a failed product read as an unavailable catalog.
 

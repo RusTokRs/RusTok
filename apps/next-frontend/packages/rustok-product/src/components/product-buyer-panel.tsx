@@ -5,7 +5,13 @@
  */
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import {
@@ -136,6 +142,20 @@ function ProductBuyerInteraction({
     buyerQuoteKey(product.id, selection.variant?.id ?? null, query),
     input.revision,
   ]);
+  const confirmationScope = useMemo(
+    () => ({ scope, path, readKey, retry }),
+    [scope, path, readKey, retry],
+  );
+  const liveConfirmation = useRef<typeof confirmationScope | null>(null);
+  // Track committed Product input, not speculative renders. Cart enablement and
+  // actor changes have their own fence in CartProvider.
+  useInsertionEffect(() => {
+    liveConfirmation.current = confirmationScope;
+    return () => {
+      if (liveConfirmation.current === confirmationScope)
+        liveConfirmation.current = null;
+    };
+  }, [confirmationScope]);
   // Cart capability, restore, projection or refusal changes create a new quote scope without
   // erasing the user's selected tuple or quantity. Only product/route scope resets the input.
   const quoteScope = useMemo(
@@ -365,16 +385,27 @@ function ProductBuyerInteraction({
       !data?.resolutionContext
     )
       return;
-    if (!buyerLiveSearch(path, currentLink.location.search, window.location)) {
-      setSavedLink({ scope, draft: linkDraft, location: null });
-      return;
-    }
+    const approvedSearch = currentLink.location.search;
+    let routeRefused = false;
+    const isSelectionCurrent = () => {
+      if (liveConfirmation.current !== confirmationScope) return false;
+      routeRefused = !buyerLiveSearch(path, approvedSearch, window.location);
+      return !routeRefused;
+    };
     const accepted = await cartState.addItem(
       selection.variant.id,
       view.quantity,
       { ...data.resolutionContext, locale },
       product.id,
+      isSelectionCurrent,
     );
+    if (liveConfirmation.current !== confirmationScope) return;
+    if (routeRefused) {
+      setSavedLink((previous) =>
+        previous === currentLink ? { ...currentLink, location: null } : previous,
+      );
+      return;
+    }
     if (accepted) {
       setAdded({ scope: quoteScope, key: readKey });
       cartState.openCart();

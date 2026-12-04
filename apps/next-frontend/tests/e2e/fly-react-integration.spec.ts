@@ -623,7 +623,12 @@ test('the Product buyer honors Cart capability after a landing handoff and requi
   await add.click();
   await expect.poll(() => page.evaluate(() => !!window.flyHarness.resolveCreate)).toBe(true);
   expect(await page.evaluate(() => window.flyHarness.addVariables)).toBeNull();
-  await page.evaluate(() => window.flyHarness.resolveCreate?.());
+  await page.evaluate(() => {
+    const url = new URL(location.href);
+    url.searchParams.set('campaign', 'live-during-create');
+    history.replaceState(null, '', url);
+    window.flyHarness.resolveCreate?.();
+  });
   await expect.poll(() => page.evaluate(() => window.flyHarness.addVariables)).not.toBeNull();
   expect(await page.evaluate(() => window.flyHarness.addVariables)).toMatchObject({
     cartId: '22222222-2222-4222-8222-222222222222',
@@ -668,6 +673,41 @@ test('Product preserves live host URL state and refuses purchase from an outdate
   expect(await page.evaluate(() => window.flyHarness.requests.filter(
     (query) => query.includes('CreateStorefrontCart') || query.includes('AddStorefrontCartLineItem'),
   ))).toEqual([]);
+});
+
+test('Product navigation during Cart creation stops the line add without leaving a pending marker', async ({ page }) => {
+  await mount(page);
+  await page.getByTestId('show-buyer').click();
+  await page.getByTestId('capability').click();
+  const probe = page.getByTestId('probe');
+  const buyer = page.getByTestId('buyer');
+  const add = buyer.getByRole('button', { name: 'addToCart' });
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect.poll(() => page.evaluate(() => !!window.flyHarness.resolveCreate)).toBe(true);
+
+  const newerHref = await page.evaluate(() => {
+    const newer = new URL(location.href);
+    newer.searchParams.set('product_id', '77777777-7777-4777-8777-777777777777');
+    history.replaceState(null, '', newer);
+    // The owner response can arrive before React commits a new Product route.
+    window.flyHarness.resolveCreate?.();
+    return newer.href;
+  });
+  await expect(probe).toHaveAttribute('data-updating', 'false');
+  await expect(probe).toHaveAttribute('data-open', 'false');
+  await expect(buyer.getByRole('alert')).toHaveText('buyerLinkError');
+  await expect(add).toBeDisabled();
+  await expect(page).toHaveURL(newerHref);
+  expect(await page.evaluate(() => ({
+    addSent: window.flyHarness.requests.some((query) => query.includes('AddStorefrontCartLineItem')),
+    stored: localStorage.getItem('rustok_storefront_cart_id:acme:guest'),
+    pending: localStorage.getItem('rustok_storefront_cart_id:acme:guest:mutation'),
+  }))).toEqual({
+    addSent: false,
+    stored: '22222222-2222-4222-8222-222222222222',
+    pending: null,
+  });
 });
 
 test('Product does not continue an add after Cart is disabled during creation', async ({ page }) => {
