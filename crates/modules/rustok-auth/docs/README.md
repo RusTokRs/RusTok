@@ -1862,8 +1862,10 @@ requesting a reset email and confirming a token with a new password.
 Registration responses expose `email_verification_required` as an
 account-specific admission requirement. Next Admin carries this value in its
 Auth.js session, redirects unverified accounts away from protected dashboard
-routes, and provides a resend/confirm screen. After verification, the pending
-session is revoked and the user signs in again with the now-verified account.
+routes, and provides a resend/confirm screen. Missing verification claims in
+legacy Auth.js sessions fail closed and require a fresh credential sign-in.
+After verification, the pending session is revoked and the user signs in again
+with the now-verified account.
 
 The browser lifecycle proxy accepts only the four public operations required
 for reset and verification. It enforces same-origin requests, bounded JSON
