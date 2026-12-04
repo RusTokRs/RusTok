@@ -24,7 +24,7 @@ import {
   IconPinnedOff
 } from '@tabler/icons-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { PostSummary, GqlOpts } from '../../api/posts';
 import {
@@ -49,25 +49,37 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const actionInFlight = useRef(false);
+
+  const beginAction = () => {
+    if (actionInFlight.current) return false;
+    actionInFlight.current = true;
+    setLoading(true);
+    return true;
+  };
+
+  const finishAction = () => {
+    actionInFlight.current = false;
+    setLoading(false);
+  };
   const router = useRouter();
 
   const onDelete = async () => {
+    if (!beginAction()) return;
     try {
-      setLoading(true);
       await deletePost(data.id, gqlOpts);
       toast.success(t('table.deleted'));
       onChanged();
     } catch {
       toast.error(t('table.deleteError'));
     } finally {
-      setLoading(false);
+      finishAction();
       setOpen(false);
     }
   };
 
   const onTogglePublish = async () => {
-    if (loading) return;
-    setLoading(true);
+    if (!beginAction()) return;
     try {
       if (data.status === 'ARCHIVED') {
         await restorePost(data.id, gqlOpts);
@@ -83,13 +95,12 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged
     } catch {
       toast.error(t('table.statusError'));
     } finally {
-      setLoading(false);
+      finishAction();
     }
   };
 
   const onArchive = async () => {
-    if (loading) return;
-    setLoading(true);
+    if (!beginAction()) return;
     try {
       await archivePost(data.id, gqlOpts);
       toast.success(t('table.archived'));
@@ -97,13 +108,12 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged
     } catch {
       toast.error(t('table.archiveError'));
     } finally {
-      setLoading(false);
+      finishAction();
     }
   };
 
   const onTogglePin = async () => {
-    if (loading) return;
-    setLoading(true);
+    if (!beginAction()) return;
     try {
       if (data.isPinned) {
         await unpinPost(data.id, gqlOpts);
@@ -116,7 +126,7 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged
     } catch {
       toast.error(t('table.pinError'));
     } finally {
-      setLoading(false);
+      finishAction();
     }
   };
 
