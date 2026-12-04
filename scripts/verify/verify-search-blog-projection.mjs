@@ -121,7 +121,6 @@ for (const marker of [
 
 // --- Search ingestion routes Blog through the driver -----------------------------
 for (const marker of [
-  "DomainEvent::BlogPostCreated",
   "DomainEvent::BlogPostPublished",
   "DomainEvent::BlogPostUnpublished",
   "DomainEvent::BlogPostUpdated",
@@ -141,6 +140,7 @@ for (const marker of [
   requireMarker(ingestion, marker, ingestionPath);
 }
 for (const marker of [
+  "DomainEvent::BlogPostCreated",
   "blog_projector",
   "BlogSearchProjector",
   "handle_blog_module_toggle",
@@ -151,6 +151,7 @@ for (const marker of [
 
 // --- Event routing contract ------------------------------------------------------
 for (const marker of [
+  "assert!(\n        !handler.handles(&created),",
   "DomainEvent::BlogPostCreated",
   "DomainEvent::BlogPostPublished",
   "DomainEvent::BlogPostUnpublished",
