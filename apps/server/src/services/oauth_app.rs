@@ -2298,7 +2298,6 @@ async fn replace_oauth_secret_if_current(
         .filter(oauth_apps::Column::AppType.is_in([
             "first_party",
             "third_party",
-            "mobile",
             "service",
         ]))
         .filter(oauth_apps::Column::RevokedAt.is_null())
