@@ -38,6 +38,8 @@ pub enum PlatformBuildSurfaceValidationError {
     MissingStorefrontId,
     #[error("Duplicate storefront id '{0}'")]
     DuplicateStorefrontId(String),
+    #[error("Storefront id '{0}' is reserved for platform-managed OAuth apps")]
+    ReservedStorefrontId(String),
     #[error("Standalone storefront '{id}' requires public_url")]
     MissingStorefrontPublicUrl { id: String },
     #[error("Standalone storefront '{id}' requires at least one redirect_uri")]
@@ -74,6 +76,15 @@ pub fn validate_platform_build_surface_contract(
         }
         if !storefront_ids.insert(&storefront.id) {
             return Err(PlatformBuildSurfaceValidationError::DuplicateStorefrontId(
+                storefront.id.clone(),
+            ));
+        }
+
+        // Storefront IDs become OAuth app slugs. Reserve the generated names
+        // even when those surfaces are disabled so a later deployment cannot
+        // reuse a storefront's client identity for an admin or embedded app.
+        if storefront.id.ends_with("-admin") || storefront.id == "leptos-storefront" {
+            return Err(PlatformBuildSurfaceValidationError::ReservedStorefrontId(
                 storefront.id.clone(),
             ));
         }
@@ -144,6 +155,32 @@ mod tests {
                 public_url: "https://store.example.test".to_string(),
                 redirect_uris: vec!["https://store.example.test/auth/callback".to_string()],
             }],
+        }
+    }
+
+    #[test]
+    fn generated_oauth_app_slugs_are_reserved_across_deployment_modes() {
+        for embed_admin in [false, true] {
+            for embed_storefront in [false, true] {
+                for id in [
+                    "next-admin",
+                    "leptos-admin",
+                    "custom-admin",
+                    "leptos-storefront",
+                ] {
+                    let mut config = contract();
+                    config.embed_admin = embed_admin;
+                    config.embed_storefront = embed_storefront;
+                    config.storefronts[0].stack = "leptos".to_string();
+                    config.storefronts[0].id = id.to_string();
+                    assert_eq!(
+                        validate_platform_build_surface_contract(&config),
+                        Err(PlatformBuildSurfaceValidationError::ReservedStorefrontId(
+                            id.to_string(),
+                        ))
+                    );
+                }
+            }
         }
     }
 

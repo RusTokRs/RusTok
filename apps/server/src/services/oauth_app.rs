@@ -1618,6 +1618,9 @@ pub async fn sync_app_connections(
     tenant_id: Uuid,
     manifest: &crate::modules::ModulesManifest,
 ) -> Result<()> {
+    crate::modules::manifest::validate_build_surfaces(manifest)
+        .map_err(|error| Error::BadRequest(error.to_string()))?;
+
     // Serialize the entire manifest reconciliation for this tenant. Every app
     // upsert, translation write, orphan deactivation, token/consent revocation,
     // and authorization-code invalidation must commit or roll back together.
@@ -2356,9 +2359,14 @@ async fn update_first_party_app_from_manifest(
     expected.metadata = build_manifest_managed_metadata(public_url);
     expected.is_active = true;
     expected.revoked_at = None;
+    // Never inherit a secret from a legacy storefront that occupied an admin
+    // slug. The old policy and its delegated credentials are retired together.
+    let enters_admin_surface = matches!(scopes, [scope] if scope == "admin:*")
+        && !oauth_policy_matches(&app.scopes, scopes);
     // Reactivation cannot resurrect an SSR secret from a legacy inactive row.
     // An ordinary resync of a continuously active app keeps its current secret.
     let retire_secret = !app.is_active()
+        || enters_admin_surface
         || !grant_types.iter().any(|grant| grant == CLIENT_CREDENTIALS_GRANT);
     if retire_secret {
         expected.client_secret_hash = None;
@@ -6224,6 +6232,31 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn manifest_sync_rejects_reserved_storefront_identity_before_writing_apps() {
+        let (db, tenant) = test_db_with_manifest_tenant().await;
+        let mut manifest = crate::modules::ModulesManifest::default();
+        manifest.build.server.embed_admin = true;
+        manifest.build.storefront = vec![crate::modules::manifest::StorefrontBuildConfig {
+            id: "next-admin".to_string(),
+            stack: "next".to_string(),
+            public_url: "https://shop.example.com".to_string(),
+            redirect_uris: vec!["https://shop.example.com/auth/callback".to_string()],
+        }];
+
+        assert!(matches!(
+            sync_app_connections(&db, tenant.id, &manifest).await,
+            Err(Error::BadRequest(message)) if message.contains("next-admin")
+        ));
+        assert!(
+            OAuthAppsEntity::find_by_tenant(&db, tenant.id)
+                .await
+                .expect("read tenant apps after invalid manifest")
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn manifest_sync_refuses_to_take_over_a_manual_app_with_a_matching_slug() {
         let (db, tenant) = test_db_with_manifest_tenant().await;
         let manual_secret_hash = auth::hash_password("manual-secret").expect("hash manual secret");
@@ -6588,6 +6621,29 @@ mod tests {
             resynced.last_used_at, last_used_before_resync,
             "manifest sync must not overwrite runtime-owned usage timestamps"
         );
+
+        // An older deployment could have persisted storefront policy at a
+        // generated admin slug. Repairing that row must require a new secret.
+        oauth_apps::Entity::update_many()
+            .col_expr(
+                oauth_apps::Column::Scopes,
+                Expr::value(serde_json::json!(["storefront:*"])),
+            )
+            .filter(oauth_apps::Column::Id.eq(next_admin.id))
+            .exec(&db)
+            .await
+            .expect("seed legacy storefront policy at the admin slug");
+        sync_app_connections(&db, tenant.id, &manifest)
+            .await
+            .expect("reconcile legacy policy to the admin surface");
+        let repaired = OAuthAppsEntity::find_by_id(next_admin.id)
+            .one(&db)
+            .await
+            .expect("load reconciled admin app")
+            .expect("admin app keeps its identity");
+        assert_eq!(repaired.client_id, next_admin.client_id);
+        assert_eq!(repaired.scopes, serde_json::json!(["admin:*"]));
+        assert!(repaired.client_secret_hash.is_none());
 
         // Model an inactive row from the old implementation, which kept
         // its SSR secret alongside other still-live credentials.

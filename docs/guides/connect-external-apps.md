@@ -34,6 +34,11 @@ Rules:
 
 - `embedded` apps are created automatically when the surface is embedded into the server.
 - standalone `first_party` admin/storefront apps are created automatically with `authorization_code` and `client_credentials`.
+- Storefront IDs become OAuth app slugs. Use distinct IDs and avoid
+  `leptos-storefront` and names ending in `-admin`, which are reserved even
+  when those surfaces are disabled. If an admin slug was previously shared
+  with a storefront, rename the storefront entry and rotate the admin secret
+  before using the admin connection.
 - manual edits and revocation are blocked for manifest-managed apps in both admin UIs.
 - client secret rotation is allowed for standalone `first_party` apps. It
   revokes their service tokens but keeps public browser PKCE tokens.
