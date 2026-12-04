@@ -84,6 +84,7 @@ async fn lock_invite_for_acceptance(
     tx: &sea_orm::DatabaseTransaction,
     tenant_id: uuid::Uuid,
     observed: &auth_invites::Model,
+    require_verified_issuer: bool,
 ) -> Result<Option<auth_invites::Model>, sea_orm::DbErr> {
     if !lock_active_auth_tenant(tx, tenant_id).await? {
         return Ok(None);
@@ -96,6 +97,9 @@ async fn lock_invite_for_acceptance(
     else {
         return Ok(None);
     };
+    if require_verified_issuer && !issuer.is_email_verified() {
+        return Ok(None);
+    }
     let current = lock_invite_for_mutation(tx, tenant_id, InviteLookup::Id(observed.id)).await?;
     Ok(current.filter(|invite| {
         invite.token_hash == observed.token_hash
@@ -334,10 +338,15 @@ impl AuthLifecycleService {
 
             // Tenant -> issuer -> invite -> module policy -> ordered role grants.
             // Revocation still uses the same invite-row fence.
-            let issued = lock_invite_for_acceptance(&tx, tenant_id, &observed)
-                .await
-                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
-                .ok_or(InviteAcceptanceError::InvalidToken)?;
+            let issued = lock_invite_for_acceptance(
+                &tx,
+                tenant_id,
+                &observed,
+                ctx.settings().features.email_verification,
+            )
+            .await
+            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+            .ok_or(InviteAcceptanceError::InvalidToken)?;
             // Argon2 preparation and lock acquisition may take time. Recheck
             // expiration after the invite row is locked; it is checked once more
             // immediately before the unique consumption reservation below.
@@ -434,9 +443,14 @@ impl AuthLifecycleService {
             if let Some(availability) = availability {
                 issuer_permissions = availability.active_permissions(&issuer_permissions);
             }
-            let issuer_role = RbacService::get_user_role_authoritative(&tx, &tenant_id, &issuer_id)
-                .await
-                .map_err(InviteAcceptanceError::Internal)?;
+            let issuer_role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                &tx,
+                tenant_id,
+                issuer_id,
+                &issuer_permissions,
+            )
+            .await
+            .map_err(map_invite_role_authority_error)?;
             let may_issue_invite =
                 issuer_may_issue_invite(&issuer_permissions, &role, custom_role_slug.is_some());
             if !may_issue_invite {
@@ -1040,7 +1054,33 @@ mod tests {
 
         let tx = db.begin().await.unwrap();
         assert!(
-            lock_invite_for_acceptance(&tx, tenant.id, &observed)
+            lock_invite_for_acceptance(&tx, tenant.id, &observed, false)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        tx.rollback().await.unwrap();
+
+        let tx = db.begin().await.unwrap();
+        assert!(
+            lock_invite_for_acceptance(&tx, tenant.id, &observed, true)
+                .await
+                .unwrap()
+                .is_none(),
+            "verification policy applies to the locked issuer, not only the invitee"
+        );
+        tx.rollback().await.unwrap();
+        users::ActiveModel {
+            id: Set(issuer.id),
+            email_verified_at: Set(Some(now.into())),
+            ..Default::default()
+        }
+        .update(&db)
+        .await
+        .unwrap();
+        let tx = db.begin().await.unwrap();
+        assert!(
+            lock_invite_for_acceptance(&tx, tenant.id, &observed, true)
                 .await
                 .unwrap()
                 .is_some()
@@ -1058,7 +1098,7 @@ mod tests {
         .unwrap();
         let tx = db.begin().await.unwrap();
         assert!(
-            lock_invite_for_acceptance(&tx, tenant.id, &observed)
+            lock_invite_for_acceptance(&tx, tenant.id, &observed, false)
                 .await
                 .unwrap()
                 .is_none()
@@ -1089,7 +1129,7 @@ mod tests {
         stale_locator.issued_by = Some(other.id);
         let tx = db.begin().await.unwrap();
         assert!(
-            lock_invite_for_acceptance(&tx, tenant.id, &stale_locator)
+            lock_invite_for_acceptance(&tx, tenant.id, &stale_locator, false)
                 .await
                 .unwrap()
                 .is_none()
@@ -1107,7 +1147,7 @@ mod tests {
         .unwrap();
         let tx = db.begin().await.unwrap();
         assert!(
-            lock_invite_for_acceptance(&tx, tenant.id, &observed)
+            lock_invite_for_acceptance(&tx, tenant.id, &observed, false)
                 .await
                 .unwrap()
                 .is_none()

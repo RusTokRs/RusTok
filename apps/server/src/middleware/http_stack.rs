@@ -1,3 +1,4 @@
+use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -325,12 +326,21 @@ async fn scoped_adaptive_timeout(
 
 async fn enforce_request_timeout(
     timeout: Duration,
-    response: impl std::future::Future<Output = Response>,
+    response: impl Future<Output = Response>,
 ) -> Response {
-    match tokio::time::timeout(timeout, response).await {
-        Ok(response) => response,
-        Err(_) => timeout_response(),
-    }
+    let deadline = tokio::time::Instant::now() + timeout;
+    let timer = tokio::time::sleep_until(deadline);
+    tokio::pin!(timer, response);
+    poll_fn(|cx| {
+        // Do not resume admission or a handler after the deadline just
+        // because its wake reached us before the timer wake.
+        if tokio::time::Instant::now() >= deadline || timer.as_mut().poll(cx).is_ready() {
+            Poll::Ready(timeout_response())
+        } else {
+            response.as_mut().poll(cx)
+        }
+    })
+    .await
 }
 
 /// Acquire inside the adaptive timeout and retain the permit until the
@@ -714,6 +724,15 @@ mod tests {
         let body = std::str::from_utf8(&body).unwrap();
         assert!(body.contains("invalid_request_authority"));
         assert!(!body.contains("other.test"));
+    }
+
+    #[tokio::test]
+    async fn expired_request_budget_wins_before_polling_the_handler() {
+        let response = enforce_request_timeout(Duration::ZERO, async {
+            panic!("a handler must not be polled once the request budget expires")
+        })
+        .await;
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
     }
 
     #[tokio::test]

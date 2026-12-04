@@ -115,6 +115,23 @@ async fn retry_invite_statement(
     }
 }
 
+// RETURNING cannot establish the final row after SQLite/PostgreSQL triggers
+// or subsequent transactional event writes have run.
+async fn verify_admin_invite_settlement(
+    tx: &sea_orm::DatabaseTransaction,
+    expected: &auth_invites::Model,
+) -> Result<(), AuthAdminMutationError> {
+    let stored = auth_invites::Entity::find_by_id(expected.id)
+        .filter(auth_invites::Column::TenantId.eq(expected.tenant_id))
+        .one(tx)
+        .await
+        .map_err(super::internal_admin_error)?;
+    if stored.as_ref() != Some(expected) {
+        return Err(super::internal_admin_error("Invite ledger did not settle"));
+    }
+    Ok(())
+}
+
 fn invite_record(invite: auth_invites::Model) -> UserInviteRecord {
     UserInviteRecord {
         id: invite.id,
@@ -1899,6 +1916,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         command: IssueUserInviteCommand,
     ) -> Result<IssuedUserInviteResult, AuthAdminMutationError> {
+        if !self.runtime_ctx.settings().features.invites_enabled {
+            return Err(AuthAdminMutationError::Forbidden(
+                "User invitations are disabled".to_string(),
+            ));
+        }
+
         // Preserve the authenticated request's ceiling even if persisted
         // authority has expanded since this request was admitted.
         let mut attempt = 1;
@@ -1928,10 +1951,15 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             )
             .await
             .map_err(super::internal_admin_error)?
-            .filter(|user| user.is_active() && user.recovery_revision >= 0)
+            .filter(|user| {
+                user.is_active()
+                    && user.recovery_revision >= 0
+                    && (!self.runtime_ctx.settings().features.email_verification
+                        || user.is_email_verified())
+            })
             .ok_or_else(|| {
                 AuthAdminMutationError::Forbidden(
-                    "active invitation issuer is required".to_string(),
+                    "eligible invitation issuer is required".to_string(),
                 )
             })?;
             let credential_deadline = self
@@ -2039,41 +2067,39 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .map_err(super::internal_admin_error)?;
             let expires_at = invite_expiration_from_token(&self.auth_config, &token)?;
 
-            let inserted = auth_invites::ActiveModel {
-                id: Set(Uuid::new_v4()),
-                tenant_id: Set(context.tenant_id),
-                token_hash: Set(invite_token_hash(&token)),
-                email: Set(email.clone()),
-                role: Set(ledger_role),
-                issued_by: Set(Some(context.actor_id)),
-                issuer_recovery_revision: Set(Some(issuer.recovery_revision)),
-                issuer_membership_revision: Set(Some(membership_revision)),
-                role_grant_binding: Set(Some(role_binding)),
-                module_policy_binding: Set(Some(module_policy_binding)),
-                expires_at: Set(expires_at.into()),
-                revoked_at: Set(None),
-                created_at: Set(now.into()),
-            }
-            .insert(&tx)
-            .await;
-            let invite = match inserted {
-                Ok(invite) => invite,
-                Err(error) => {
-                    retry_invite_statement(tx, error, attempt).await?;
-                    attempt += 1;
-                    continue;
-                }
+            let expected = auth_invites::Model {
+                id: Uuid::new_v4(),
+                tenant_id: context.tenant_id,
+                token_hash: invite_token_hash(&token),
+                email: email.clone(),
+                role: ledger_role,
+                issued_by: Some(context.actor_id),
+                issuer_recovery_revision: Some(issuer.recovery_revision),
+                issuer_membership_revision: Some(membership_revision),
+                role_grant_binding: Some(role_binding),
+                module_policy_binding: Some(module_policy_binding),
+                expires_at: expires_at.into(),
+                revoked_at: None,
+                created_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, now)
+                    .map_err(map_lifecycle_error)?,
             };
+            let active: auth_invites::ActiveModel = expected.clone().into();
+            if let Err(error) = active.insert(&tx).await {
+                retry_invite_statement(tx, error, attempt).await?;
+                attempt += 1;
+                continue;
+            }
 
             self.publish_admin_event_in_tx(
                 &tx,
                 context,
                 DomainEvent::UserInviteIssued {
-                    invite_id: invite.id,
+                    invite_id: expected.id,
                     issued_by: Some(context.actor_id),
                 },
             )
             .await?;
+            verify_admin_invite_settlement(&tx, &expected).await?;
             let final_now = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(super::internal_admin_error)?;
@@ -2093,7 +2119,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .map_err(super::internal_admin_error)?;
 
             return Ok(IssuedUserInviteResult {
-                invite: invite_record(invite),
+                invite: invite_record(expected),
                 token,
             });
         }
@@ -2253,36 +2279,38 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 ));
             }
 
-            let mut active: auth_invites::ActiveModel = invite.into();
+            let mut expected = invite;
             let now = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(super::internal_admin_error)?;
-            active.revoked_at = Set(Some(now.into()));
-            let updated = match active.update(&tx).await {
-                Ok(updated) => updated,
-                Err(error) => {
-                    retry_invite_statement(tx, error, attempt).await?;
-                    attempt += 1;
-                    continue;
-                }
-            };
+            let revoked_at = crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, now)
+                .map_err(map_lifecycle_error)?;
+            let mut active: auth_invites::ActiveModel = expected.clone().into();
+            active.revoked_at = Set(Some(revoked_at));
+            expected.revoked_at = Some(revoked_at);
+            if let Err(error) = active.update(&tx).await {
+                retry_invite_statement(tx, error, attempt).await?;
+                attempt += 1;
+                continue;
+            }
 
             self.publish_admin_event_in_tx(
                 &tx,
                 context,
                 DomainEvent::UserInviteRevoked {
-                    invite_id: updated.id,
+                    invite_id: expected.id,
                     revoked_by: Some(context.actor_id),
                 },
             )
             .await?;
+            verify_admin_invite_settlement(&tx, &expected).await?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite")
                 .await
                 .map_err(super::internal_admin_error)?;
 
-            return Ok(invite_record(updated));
+            return Ok(invite_record(expected));
         }
     }
 }
@@ -3009,6 +3037,100 @@ mod tests {
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
+    }
+
+    #[tokio::test]
+    async fn disabled_invites_cannot_be_issued() {
+        use rustok_api::AuthPrincipalKind;
+        use rustok_auth::{AuthAdminMutationContext, IssueUserInviteCommand, UserAdminMutationPort};
+        use uuid::Uuid;
+
+        let mut settings = crate::common::RustokSettings::default();
+        settings.features.invites_enabled = false;
+        let runtime = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            settings,
+        );
+        let provider = super::ServerAuthAdminMutationProvider::new(
+            &runtime,
+            crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
+        );
+        let context = AuthAdminMutationContext {
+            actor_id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            request_id: None,
+            locale: None,
+            principal_kind: Some(AuthPrincipalKind::DirectUser),
+            credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
+        };
+        let result = provider
+            .issue_user_invite(
+                &context,
+                IssueUserInviteCommand {
+                    email: "invitee@example.test".to_string(),
+                    role: Some("customer".to_string()),
+                },
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(AuthAdminMutationError::Forbidden(message))
+                if message == "User invitations are disabled"
+        ));
+    }
+
+    #[tokio::test]
+    async fn invite_issuance_settlement_rejects_unexpected_revocation() {
+        use super::verify_admin_invite_settlement;
+        use crate::models::{auth_invites, tenants};
+        use chrono::Utc;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait};
+        use uuid::Uuid;
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Invite settlement", "invite-settlement")
+            .insert(&db)
+            .await
+            .unwrap();
+        let now = Utc::now();
+        let expected = auth_invites::Model {
+            id: Uuid::new_v4(),
+            tenant_id: tenant.id,
+            token_hash: "e".repeat(64),
+            email: "invitee@example.test".to_string(),
+            role: "customer".to_string(),
+            issued_by: None,
+            issuer_recovery_revision: None,
+            issuer_membership_revision: None,
+            role_grant_binding: None,
+            module_policy_binding: None,
+            expires_at: (now + chrono::Duration::hours(1)).into(),
+            revoked_at: None,
+            created_at: now.into(),
+        };
+        let tx = db.begin().await.unwrap();
+        let active: auth_invites::ActiveModel = expected.clone().into();
+        active.insert(&tx).await.unwrap();
+        verify_admin_invite_settlement(&tx, &expected).await.unwrap();
+        auth_invites::ActiveModel {
+            id: Set(expected.id),
+            revoked_at: Set(Some(now.into())),
+            ..Default::default()
+        }
+        .update(&tx)
+        .await
+        .unwrap();
+        assert!(verify_admin_invite_settlement(&tx, &expected).await.is_err());
+        tx.rollback().await.unwrap();
+        assert!(
+            auth_invites::Entity::find_by_id(expected.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]

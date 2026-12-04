@@ -38,7 +38,7 @@ use rustok_translation_targets::{
     },
     validate_translation_apply_context, validate_translation_read_context,
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use crate::modules::manifest::ManifestManager;
@@ -263,6 +263,28 @@ impl StaticSettingsTranslationTargetProvider {
         })
     }
 
+    async fn complete_receipt(
+        &self,
+        lease: idempotency::Lease,
+        receipt: &TranslationApplicationReceipt,
+    ) -> Result<(), PortError> {
+        let unavailable = || {
+            PortError::unavailable(
+                "settings.translation_receipt_unconfirmed",
+                "The Settings translation receipt could not be confirmed",
+            )
+        };
+        // Field writes have already committed in their respective owner
+        // transactions. Settle the provider receipt separately and wait
+        // for its outer commit before returning success.
+        let transaction = self.db.begin().await.map_err(|_| unavailable())?;
+        if let Err(error) = idempotency::complete(&transaction, lease, receipt).await {
+            transaction.rollback().await.map_err(|_| unavailable())?;
+            return Err(error);
+        }
+        transaction.commit().await.map_err(|_| unavailable())
+    }
+
     async fn fail_receipt(&self, lease: idempotency::Lease, error: &PortError) {
         if let Err(_receipt_error) = idempotency::fail(&self.db, lease, error).await {
             tracing::error!(
@@ -483,19 +505,21 @@ impl TranslationTargetProvider for StaticSettingsTranslationTargetProvider {
                     .map(|field| field.key.clone())
                     .collect(),
             };
-            idempotency::complete(&self.db, lease, &receipt).await?;
+            self.complete_receipt(lease, &receipt).await?;
             Ok(receipt)
         }
         .await;
 
-        if let Err(error) = &result {
-            // Owner field writes are individually durable and replay-safe. If a
-            // multi-field provider operation is interrupted after a committed
-            // prefix, the reclaimed provider receipt fails closed here instead
-            // of re-planning against stale neutral preconditions. The caller
-            // must re-read current owner state and submit a fresh proposal.
+        if let Err(error) = &result
+            && !error.retryable
+        {
             self.fail_receipt(lease, error).await;
         }
+        // A retryable error (including an unknown receipt commit) is not
+        // a terminal replay result. Keep the processing lease: owner field
+        // writes may have committed, so do not advertise a safe release.
+        // After reclamation the existing revision checks fail closed if a
+        // committed prefix left the original proposal stale.
         result
     }
 
@@ -1059,6 +1083,55 @@ mod tests {
         let tail = change_cursor(42, 42).expect("tail cursor");
         assert_eq!(parse_change_cursor(&tail).unwrap(), (42, 42));
         assert!(parse_change_cursor(&OpaqueCursor::new("42").unwrap()).is_err());
+    }
+
+    #[tokio::test]
+    async fn provider_completion_commits_exact_replay_receipt() {
+        use crate::models::tenants;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::ActiveModelTrait;
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Settings receipts", "settings-receipts")
+            .insert(&db)
+            .await
+            .unwrap();
+        let provider = StaticSettingsTranslationTargetProvider::new(db.clone());
+        let request = serde_json::json!({ "module": "storefront", "locale": "de" });
+        let admit = || {
+            idempotency::admit(
+                &db,
+                idempotency::OwnerOperationScope::Tenant(tenant.id),
+                PROVIDER_RECEIPT_OWNER,
+                "provider-apply",
+                OPERATION_APPLY_PATCH,
+                &request,
+            )
+        };
+        let Admission::Run(lease) = admit().await.unwrap() else {
+            panic!("new translation request must acquire a receipt lease");
+        };
+        let receipt = TranslationApplicationReceipt {
+            provider_receipt_id: format!("settings:{}", lease.operation_id),
+            resource_revision: resource_revision_from_owner(9).unwrap(),
+            target_revision: OpaqueRevision::new("test-target").unwrap(),
+            applied_field_keys: vec![FieldKey::new("storefront.title").unwrap()],
+        };
+        provider.complete_receipt(lease, &receipt).await.unwrap();
+        let mut other_receipt = receipt.clone();
+        other_receipt.target_revision = OpaqueRevision::new("other-target").unwrap();
+        assert!(
+            provider
+                .complete_receipt(lease, &other_receipt)
+                .await
+                .is_err()
+        );
+
+        let Admission::Replay(stored) = admit().await.unwrap() else {
+            panic!("committed receipt must replay, not acquire another lease");
+        };
+        assert_eq!(decode_application_receipt(stored).unwrap(), receipt);
     }
 
     #[test]
