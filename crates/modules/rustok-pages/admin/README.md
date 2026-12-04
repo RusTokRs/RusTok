@@ -62,6 +62,16 @@ verified against a running server.
 
 - `PagesAdmin`
 
+## Shared symbol review list
+
+The interactive symbol catalog shows affected saved pages after a successful save
+and can refresh the list on demand. It fences delayed responses by request and
+tenant/session/locale. The standalone SSR workbench exposes the same report via a
+read-only GET form, without relying on hydration. Page titles come from the exact
+document locale; links use the existing Pages workspace selection. All publishing
+remains manual. The report covers saved bodies, working copies and current layout
+assignments, not historical published artifacts.
+
 ## Site symbol deletion
 
 The Leptos catalog checks both page and template references for the captured

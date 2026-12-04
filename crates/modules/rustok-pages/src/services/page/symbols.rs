@@ -11,16 +11,22 @@ use std::collections::{BTreeMap, HashMap};
 use fly::{FLY_SYMBOLS_FIELD, GrapesJsCodec, SymbolDescriptor, resolve_symbol_instances};
 use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder, Set,
-    Statement,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, Statement,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::helpers::body_revision_timestamp;
-use crate::entities::{page, page_body, page_body_draft, page_template, site_symbol};
+use crate::dto::page::SiteSymbolUsagePage;
+use crate::entities::{
+    page, page_body, page_body_draft, page_template, page_translation, site_symbol,
+};
 use crate::error::{PagesError, PagesResult};
+use crate::services::PageTemplateRecord;
+
+const SYMBOL_USAGE_BATCH_SIZE: usize = 128;
 
 const FLY_SYMBOLS_REVISION_FIELD: &str = "flySymbolsRevision";
 
@@ -603,8 +609,8 @@ fn parse_project_value(content: &str) -> PagesResult<Value> {
 }
 
 impl super::PageService {
-    /// Page ids whose current/draft bodies depend on `symbol_id`, directly or
-    /// through a nested symbol definition. Results are tenant/locale scoped.
+    /// Page ids whose current or draft Fly bodies or assigned layouts depend on
+    /// `symbol_id`, directly or through a nested definition, in one exact locale.
     /// They name unpublished pages too, so the reader must hold a page
     /// authoring permission (create, update, delete or publish) besides
     /// `pages:read`: the rule under which unpublished page records are read.
@@ -654,16 +660,18 @@ impl super::PageService {
             }
         }
         let mut pages = std::collections::BTreeSet::new();
+        let mut fly_pages = std::collections::BTreeSet::new();
         for body in page_body::Entity::find()
             .filter(page_body::Column::TenantId.eq(tenant_id))
             .filter(page_body::Column::Locale.eq(&locale))
             .all(&self.db)
             .await?
         {
-            if body.format == PAGE_BUILDER_DOCUMENT_FORMAT
-                && content_references_any_symbol(&body.content, &dependencies)?
-            {
-                pages.insert(body.page_id);
+            if body.format == PAGE_BUILDER_DOCUMENT_FORMAT {
+                fly_pages.insert(body.page_id);
+                if content_references_any_symbol(&body.content, &dependencies)? {
+                    pages.insert(body.page_id);
+                }
             }
         }
         for draft in page_body_draft::Entity::find()
@@ -672,13 +680,88 @@ impl super::PageService {
             .all(&self.db)
             .await?
         {
-            if draft.format == PAGE_BUILDER_DOCUMENT_FORMAT
-                && content_references_any_symbol(&draft.content, &dependencies)?
+            if draft.format == PAGE_BUILDER_DOCUMENT_FORMAT {
+                fly_pages.insert(draft.page_id);
+                if content_references_any_symbol(&draft.content, &dependencies)? {
+                    pages.insert(draft.page_id);
+                }
+            }
+        }
+        if !fly_pages.is_empty() {
+            let mut keys = Vec::new();
+            for row in page_template::Entity::find()
+                .filter(page_template::Column::TenantId.eq(tenant_id))
+                .filter(page_template::Column::Locale.eq(&locale))
+                .all(&self.db)
+                .await?
             {
-                pages.insert(draft.page_id);
+                let template = PageTemplateRecord::try_from(row)?;
+                if template.key != "default"
+                    && template
+                        .header_symbol_ids
+                        .iter()
+                        .chain(&template.footer_symbol_ids)
+                        .any(|id| dependencies.contains(id))
+                {
+                    keys.push(template.key);
+                }
+            }
+            for batch in keys.chunks(SYMBOL_USAGE_BATCH_SIZE) {
+                let assigned = page::Entity::find()
+                    .select_only()
+                    .column(page::Column::Id)
+                    .filter(page::Column::TenantId.eq(tenant_id))
+                    .filter(page::Column::Template.is_in(batch.iter().cloned()))
+                    .into_tuple::<Uuid>()
+                    .all(&self.db)
+                    .await?;
+                pages.extend(assigned.into_iter().filter(|id| fly_pages.contains(id)));
             }
         }
         Ok(pages.into_iter().collect())
+    }
+
+    /// Enrich the same authorized dependency report with exact-locale titles in batches.
+    pub async fn site_symbol_usage_pages(
+        &self,
+        tenant_id: Uuid,
+        security: rustok_core::SecurityContext,
+        locale: &str,
+        symbol_id: &str,
+    ) -> PagesResult<Vec<SiteSymbolUsagePage>> {
+        let locale = super::helpers::normalize_locale(locale)?;
+        let ids = self
+            .site_symbol_usage(tenant_id, security, &locale, symbol_id)
+            .await?;
+        let mut titles = HashMap::new();
+        for batch in ids.chunks(SYMBOL_USAGE_BATCH_SIZE) {
+            let rows = page_translation::Entity::find()
+                .select_only()
+                .column(page_translation::Column::PageId)
+                .column(page_translation::Column::Title)
+                .filter(page_translation::Column::TenantId.eq(tenant_id))
+                .filter(page_translation::Column::Locale.eq(&locale))
+                .filter(page_translation::Column::PageId.is_in(batch.iter().copied()))
+                .into_tuple::<(Uuid, String)>()
+                .all(&self.db)
+                .await?;
+            titles.extend(rows);
+        }
+        let mut pages: Vec<_> = ids
+            .into_iter()
+            .map(|id| SiteSymbolUsagePage {
+                id,
+                title: titles.remove(&id),
+            })
+            .collect();
+        pages.sort_by(|left, right| {
+            left.title
+                .is_none()
+                .cmp(&right.title.is_none())
+                .then_with(|| left.title.cmp(&right.title))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        Ok(pages)
     }
 }
 

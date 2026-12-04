@@ -172,6 +172,22 @@ pub fn PagesAdmin() -> impl IntoView {
     let shows_documents = section.shows_documents();
     let shows_workspace = section.shows_workspace();
     let section_name = section.as_str();
+    let open_usage_page = shows_workspace.then(|| {
+        let writer = query_writer.clone();
+        Callback::new(move |page_id: String| {
+            if selected_page_query.get_untracked().as_deref() != Some(page_id.as_str()) {
+                writer.update(core::page_selection_query_update(Some(page_id)), true);
+            }
+            main_tab.set("pages");
+        })
+    });
+
+    #[cfg(feature = "ssr")]
+    let usage_lookup = shows_workspace.then(|| {
+        view! { <crate::templates_admin::SiteSymbolUsageLookup default_locale=default_locale.clone() /> }
+    });
+    #[cfg(not(feature = "ssr"))]
+    let usage_lookup = ();
 
     view! {
         <div class="space-y-6" data-pages-section=section_name>
@@ -225,6 +241,8 @@ pub fn PagesAdmin() -> impl IntoView {
                     </div>
                 </div>
             </header>
+
+            {usage_lookup}
 
             <div class=move || {
                 if main_tab.get() != "pages" {
@@ -333,7 +351,7 @@ pub fn PagesAdmin() -> impl IntoView {
             </div>
 
             <div class=move || if main_tab.get() == "templates" { "block" } else { "hidden" }>
-                <crate::templates_admin::TemplatesAdmin default_locale=templates_locale />
+                <crate::templates_admin::TemplatesAdmin default_locale=templates_locale on_open_page=open_usage_page />
             </div>
         </div>
     }

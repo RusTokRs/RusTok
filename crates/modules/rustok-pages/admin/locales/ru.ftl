@@ -131,3 +131,14 @@ pages-layout-permissionsHint = Для работы билдера с неста�
 
 pages-builder-staleDraft = Сохранённая страница изменилась в другом сеансе. Черновик сохранён, но его нельзя записать поверх новой версии. Скопируйте JSON проекта сейчас: срок хранения черновика ограничен. Откройте сохранённую страницу в приватном окне по адресу без fly_draft и вручную перенесите изменения.
 pages-builder-recoveryProject = JSON черновика для копирования
+
+pages-symbolUsage-title = Страницы для проверки
+pages-symbolUsage-view = Показать затронутые страницы
+pages-symbolUsage-loading = Проверяем ссылки на символ…
+pages-symbolUsage-failed = Не удалось проверить, какие страницы используют символ
+pages-symbolUsage-empty = В этой локали символ не используется в сохранённых документах и назначенных макетах страниц.
+pages-symbolUsage-help = Если страница уже опубликована, откройте её заново, сохраните и проверьте документ, затем опубликуйте вручную. Автоматической перепубликации нет.
+pages-symbolUsage-retry = Повторить
+pages-symbolUsage-close = Закрыть
+pages-symbolUsage-symbol = ID символа
+pages-symbolUsage-locale = Локаль документа

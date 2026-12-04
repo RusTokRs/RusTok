@@ -8,6 +8,13 @@ use rustok_page_builder::{
     PageBuilderPublishRuntimeReviewError, PageBuilderReviewedPublishRuntime,
 };
 
+/// A page to review after a shared-symbol change in the requested locale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteSymbolUsagePage {
+    pub id: Uuid,
+    pub title: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreatePageInput {
     pub translations: Vec<PageTranslationInput>,

@@ -223,11 +223,14 @@ These are gaps in what the runtime actually does, not accepted design:
   newer than the saved page body. Editors must reload, save and re-review a page
   after a shared symbol changes; scheduled publishes also fail closed on drift.
   Already published artifacts update only when their page is re-published.
-  `siteSymbolUsage` (GraphQL)
-  lists pages to re-issue, including nested symbol dependencies. The Leptos catalog
-  checks page and template references before offering deletion. Catalog integration
-  coverage lives in `tests/site_symbol_catalog_sqlite.rs`. A standalone usage view,
-  per-instance overrides and bulk re-publish remain open.
+  `siteSymbolUsage` (GraphQL) reports page IDs for saved Fly bodies and assigned
+  layouts, including nested symbol dependencies. `siteSymbolUsagePages` adds
+  exact-locale titles from the same report. The Leptos catalog shows the report after
+  saving or on demand; the unhydrated SSR workspace also offers a native GET lookup.
+  The report does not inspect immutable historical artifacts or publish anything.
+  Catalog coverage is in `tests/site_symbol_catalog_sqlite.rs`; layout usage coverage
+  is in `tests/reviewed_publish_layout_sqlite.rs`. Per-instance overrides and bulk
+  re-publish remain open.
 - **SEO content values come from the published landing only.** The fallback description
   (used when the translation has no `meta_description`) is the visible text of the landing,
   and the primary image is its first `<img>`. An image that exists only as a CSS background

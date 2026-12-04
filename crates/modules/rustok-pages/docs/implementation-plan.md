@@ -57,6 +57,15 @@ Fly remains the only visual document and command authority. Pages owns page iden
 
 ## Current state
 
+### Shared symbol review list
+
+The exact-locale dependency lookup covers saved Fly documents, working copies and
+assigned layouts, including nested symbol references. The interactive editor looks
+up affected pages after a successful save; the standalone SSR admin also supports
+a native GET lookup. Both paths use the same owner and leave publication manual.
+Layout and stale-request regression sources are authored; mounted behavior remains
+to be verified.
+
 ### Scheduled publish claim and completion
 
 Due discovery is advisory; schedule, cancel, claim, failure and reaping share the

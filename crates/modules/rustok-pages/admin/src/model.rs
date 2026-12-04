@@ -34,6 +34,12 @@ pub struct SavedStarterSnapshot {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SiteSymbolUsagePage {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PageList {
     pub items: Vec<PageListItem>,
     pub total: u64,

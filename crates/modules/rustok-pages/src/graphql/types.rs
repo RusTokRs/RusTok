@@ -4,6 +4,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, SimpleObject)]
+pub struct GqlSiteSymbolUsagePage {
+    pub id: Uuid,
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
 #[graphql(complex)]
 pub struct GqlPage {
     pub id: Uuid,

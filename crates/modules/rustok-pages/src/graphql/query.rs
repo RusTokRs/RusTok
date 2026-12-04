@@ -261,7 +261,7 @@ impl PagesQuery {
             .map_err(|err| async_graphql::Error::new(err.to_string()))
     }
 
-    /// Pages whose working or current bodies depend on a shared site symbol.
+    /// Pages whose saved Fly documents or assigned layouts depend on a shared symbol.
     /// Includes transitive dependencies through other symbol definitions.
     async fn site_symbol_usage(
         &self,
@@ -284,6 +284,39 @@ impl PagesQuery {
             .site_symbol_usage(tenant_id, security, &locale, &symbol_id)
             .await
             .map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+
+    /// The same authoring dependency report with exact-locale page titles.
+    async fn site_symbol_usage_pages(
+        &self,
+        ctx: &Context<'_>,
+        symbol_id: String,
+        locale: String,
+        tenant_id: Option<Uuid>,
+    ) -> Result<Vec<GqlSiteSymbolUsagePage>> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let security = request_security_context(ctx);
+        let tenant = ctx.data::<TenantContext>()?;
+        let tenant_id = query_tenant_id(
+            tenant,
+            ctx.data_opt::<AuthContext>().map(|auth| auth.tenant_id),
+            tenant_id,
+        )?;
+        PageService::new(db.clone(), event_bus.clone())
+            .site_symbol_usage_pages(tenant_id, security, &locale, &symbol_id)
+            .await
+            .map(|pages| {
+                pages
+                    .into_iter()
+                    .map(|page| GqlSiteSymbolUsagePage {
+                        id: page.id,
+                        title: page.title,
+                    })
+                    .collect()
+            })
+            .map_err(map_pages_error)
     }
 
     /// Most recent scheduled publication job of one page, whatever its state.

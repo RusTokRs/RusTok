@@ -135,3 +135,14 @@ pages-layout-permissionsHint = Non-default layouts require pages:manage for buil
 
 pages-builder-staleDraft = The saved page changed in another session. This draft is preserved but cannot be saved over the newer page. Copy the project JSON now; it can expire. Open the saved page in a private window using an address without fly_draft and merge your changes manually.
 pages-builder-recoveryProject = Draft project JSON to copy
+
+pages-symbolUsage-title = Pages to review
+pages-symbolUsage-view = View affected pages
+pages-symbolUsage-loading = Checking page references…
+pages-symbolUsage-failed = Could not check affected pages
+pages-symbolUsage-empty = No saved page documents or assigned layouts use this symbol in this locale.
+pages-symbolUsage-help = For an already published page, reload it, save and review the document, then publish it again when ready. Nothing is published automatically.
+pages-symbolUsage-retry = Retry
+pages-symbolUsage-close = Close
+pages-symbolUsage-symbol = Symbol ID
+pages-symbolUsage-locale = Document locale
