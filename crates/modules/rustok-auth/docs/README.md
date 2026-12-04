@@ -1207,8 +1207,14 @@ tenant-scoped target role. Administrative account creation shares the
 account/role settlement check. Admin-created accounts and accepted invitations
 now dispatch verification after commit when email verification is enabled;
 administrative email changes dispatch a new challenge and notify the previous
-mailbox only when that mailbox was verified. Administrative password/email/status
-replacement verifies the expected credential authority after outbox writes,
+mailbox only when that mailbox was verified. Activating an existing inactive, unverified
+account also dispatches a fresh challenge. Administrative verification dispatch
+uses the post-trigger settled user row, so the token carries the current recovery
+revision rather than a stale UPDATE RETURNING snapshot. Server settings reject
+email verification when SMTP delivery is disabled. Runtime SuperAdmin bootstrap
+uses the live AuthConfig password-length policy; installer bootstrap retains
+the platform floor. Administrative password/email/status replacement verifies
+the expected credential authority after outbox writes,
 using the locked predecessor and one revision advance per compound write.
 The final check re-reads only the already locked target after any durable
 generation reservation. Lost-membership rollback and missing/changed receipt

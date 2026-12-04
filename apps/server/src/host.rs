@@ -317,8 +317,13 @@ pub async fn run() -> Result<()> {
     let result = with_runtime_shutdown(&runtime_ctx, async {
         let mut supervisor = Box::pin(supervisor.run(production));
         let startup = async {
-            initialize_server_context(&runtime_ctx, &config.auth.jwt.mac_root, &database_uri)
-                .await?;
+            initialize_server_context(
+                &runtime_ctx,
+                &auth_config,
+                &config.auth.jwt.mac_root,
+                &database_uri,
+            )
+            .await?;
 
             let router = application_router(
                 runtime_ctx.settings().runtime.host_mode,

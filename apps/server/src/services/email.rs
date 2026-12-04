@@ -946,6 +946,9 @@ pub fn spawn_email_verification(
     user: &crate::models::users::Model,
     locale: &str,
 ) {
+    if !user.is_active() || user.is_email_verified() {
+        return;
+    }
     let token = match crate::auth::encode_email_verification_token(
         config,
         user,
@@ -1377,6 +1380,79 @@ mod tests {
             .await
             .unwrap();
         dispatch(fresh_credential(), false).await;
+    }
+
+    #[tokio::test]
+    async fn verification_dispatch_rejects_stale_identity_and_accepts_current_identity() {
+        use crate::common::settings::RustokSettings;
+        use crate::models::tenants;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Email tenant", "verification-revision")
+            .insert(&db)
+            .await
+            .unwrap();
+        let user = users::ActiveModel::new(tenant.id, "before@example.com", "hash")
+            .insert(&db)
+            .await
+            .unwrap();
+        let config =
+            crate::auth::test_auth_config("verification-revision-dispatch-secret".to_string());
+        let stale_token =
+            crate::auth::encode_email_verification_token(&config, &user, 900).unwrap();
+
+        users::ActiveModel {
+            id: Set(user.id),
+            email: Set("after@example.com".to_string()),
+            email_verified_at: Set(None),
+            ..Default::default()
+        }
+        .update(&db)
+        .await
+        .unwrap();
+        let current_user = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(current_user.recovery_revision > user.recovery_revision);
+        let current_token =
+            crate::auth::encode_email_verification_token(&config, &current_user, 900).unwrap();
+
+        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+        let dispatch = |token: String, recipient: String| {
+            let ctx = ctx.clone();
+            let config = config.clone();
+            async move {
+                let (called_tx, mut called_rx) = tokio::sync::mpsc::channel(1);
+                let handle = spawn_email_task(
+                    &ctx,
+                    "test_verification_revision",
+                    Some(RecoveryEmailCredential::Verification {
+                        config,
+                        token,
+                        recipient,
+                    }),
+                    move || async move {
+                        called_tx.send(()).await.unwrap();
+                        Ok(())
+                    },
+                );
+                handle.await.unwrap();
+                called_rx.try_recv().is_ok()
+            }
+        };
+        assert!(
+            !dispatch(stale_token, user.email.clone()).await,
+            "a token bound to the old mailbox/recovery revision must not be dispatched"
+        );
+        assert!(
+            dispatch(current_token, current_user.email.clone()).await,
+            "a token bound to the settled account state must be dispatched"
+        );
     }
 
     #[tokio::test]
