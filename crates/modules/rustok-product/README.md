@@ -393,8 +393,10 @@ tenant/locale data before retrying a refused migration.
 Catalog navigation keeps Product identity independent of localization. Next.js catalog
 links and locale recovery carry `product_id`; Leptos catalog links and automatic first-row
 preview use the listed Product UUID. Direct handle-only links still resolve normally.
-Buyer links and price observations are pinned to the loaded Product UUID; the Product owner
-still enforces tenant, publication and public-channel visibility. On an identity-pinned
+Buyer links, price observations and adds to Cart are pinned to the loaded Product UUID.
+Commerce re-resolves the SKU and refuses a different Product before writing a Cart line.
+The Product owner still enforces tenant, publication and public-channel visibility; the
+Buyer precondition is not a reservation or a promise of cross-owner atomicity. On an identity-pinned
 Next.js URL, a slug that resolves to a different Product cannot supply canonical metadata.
 
 ## Interactions

@@ -17,7 +17,7 @@ async fn storefront_cart_admission_requires_both_owners_without_hiding_product_c
     for operation in [
         storefront_cart_query(tenant_id, Uuid::new_v4()),
         storefront_cart_flow_mutation(tenant_id),
-        storefront_cart_add_line_item_mutation(tenant_id, Uuid::new_v4(), Uuid::new_v4()),
+        storefront_cart_add_line_item_mutation(tenant_id, Uuid::new_v4(), Uuid::new_v4(), None),
     ] {
         let result = schema.execute(Request::new(operation)).await;
         assert_eq!(result.errors.len(), 1, "{:#?}", result.errors);
@@ -255,11 +255,32 @@ async fn storefront_graphql_cart_flow_creates_reads_updates_and_removes_line_ite
             Value::from("EUR")
         );
 
+        // The buyer may still hold the Product that previously owned this SKU.
+        // A stale Product precondition must reject before writing any line item.
+        let refused = schema
+            .execute(Request::new(storefront_cart_add_line_item_mutation(
+                tenant_id,
+                cart_id,
+                published_variant.id,
+                Some(Uuid::new_v4()),
+            )))
+            .await;
+        assert_eq!(refused.errors.len(), 1);
+        let unchanged = schema
+            .execute(Request::new(storefront_cart_query(tenant_id, cart_id)))
+            .await;
+        assert!(unchanged.errors.is_empty(), "{:?}", unchanged.errors);
+        assert_eq!(
+            unchanged.data.into_json().unwrap()["storefrontCart"]["lineItems"],
+            serde_json::json!([])
+        );
+
         let added = schema
             .execute(Request::new(storefront_cart_add_line_item_mutation(
                 tenant_id,
                 cart_id,
                 published_variant.id,
+                Some(published.id),
             )))
             .await;
         assert!(

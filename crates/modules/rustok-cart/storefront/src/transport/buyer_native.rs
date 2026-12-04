@@ -252,6 +252,7 @@ async fn storefront_cart_add_variant_native(
                 StorefrontCartAddCommand {
                     cart_id: parse(&request.cart_id)?,
                     variant_id: parse(&request.variant_id)?,
+                    expected_product_id: Some(parse(&request.expected_product_id)?),
                     quantity: request.quantity,
                     expected_context: Some(context),
                     expected_locale: request.locale,

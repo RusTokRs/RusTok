@@ -64,6 +64,7 @@ export interface CartContextValue {
     variantId: string,
     quantity: number,
     context: CartPricingExpectation,
+    expectedProductId?: string,
   ) => Promise<boolean>;
   updateQuantity: (lineItemId: string, quantity: number) => Promise<boolean>;
   removeItem: (lineItemId: string) => Promise<boolean>;
@@ -401,6 +402,7 @@ export function CartProvider({
       variantId: string,
       quantity: number,
       expectation: CartPricingExpectation,
+      expectedProductId?: string,
     ): Promise<boolean> => {
       if (
         !enabled ||
@@ -411,7 +413,7 @@ export function CartProvider({
         current.loading
       )
         return false;
-      if (!validCartBuyerSelection(variantId, expectation, quantity)) {
+      if (!validCartBuyerSelection(variantId, expectation, quantity, expectedProductId)) {
         setError({ scope, code: "invalid" });
         return false;
       }
@@ -500,6 +502,7 @@ export function CartProvider({
           scope.tenant,
           expectation,
           scope.token,
+          expectedProductId,
         );
         if (!updated) {
           if (scopeCurrent()) setError({ scope, code: "unconfirmed" });

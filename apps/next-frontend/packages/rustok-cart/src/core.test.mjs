@@ -61,6 +61,9 @@ test("only a successful owner missing response may clear a valid reference; inac
 
 test("SKU, positive-i32 quantity, locale and ordinary normalized context are admitted before creating a Cart", () => {
   assert.equal(cartCore.validCartBuyerSelection(id(3), context, 2), true);
+  assert.equal(cartCore.validCartBuyerSelection(id(3), context, 2, id(4)), true);
+  assert.equal(cartCore.validCartBuyerSelection(id(3), context, 2, "00000000-0000-0000-0000-000000000000"), false);
+  assert.equal(cartCore.validCartBuyerSelection(id(3), context, 2, ""), false);
   for (const sku of ["", "sku", "00000000-0000-0000-0000-000000000000"])
     assert.equal(cartCore.validCartBuyerSelection(sku, context, 2), false);
   for (const quantity of [0, -1, 1.5, 2147483648, NaN])

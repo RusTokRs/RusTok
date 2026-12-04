@@ -346,6 +346,7 @@ function ProductBuyerInteraction({
       selection.variant.id,
       view.quantity,
       { ...data.resolutionContext, locale },
+      product.id,
     );
     if (accepted) {
       setAdded({ scope: quoteScope, key: readKey });

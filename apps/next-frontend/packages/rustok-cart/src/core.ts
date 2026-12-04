@@ -73,9 +73,11 @@ export function validCartBuyerSelection(
   variantId: string,
   context: CartPricingExpectation,
   quantity: number,
+  expectedProductId?: string,
 ): boolean {
   try {
     parsePricingUuid(variantId);
+    if (expectedProductId !== undefined) parsePricingUuid(expectedProductId);
     return validCartPricingExpectation(context, quantity);
   } catch {
     return false;

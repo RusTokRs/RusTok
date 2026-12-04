@@ -145,6 +145,7 @@ impl CommerceCartMutation {
                 crate::storefront_cart_runtime::StorefrontCartAddCommand {
                     cart_id,
                     variant_id: input.variant_id,
+                    expected_product_id: input.expected_product_id,
                     quantity: input.quantity,
                     expected_context: input.expected_context.map(Into::into),
                     expected_locale: input.expected_locale,

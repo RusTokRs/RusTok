@@ -844,6 +844,8 @@ pub struct StoreCompleteCartInput {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct StoreAddCartLineItemInput {
     pub variant_id: Uuid,
+    /// Refuse if the SKU no longer belongs to the Product the buyer selected.
+    pub expected_product_id: Option<Uuid>,
     pub quantity: i32,
     pub expected_context: Option<StoreCartPricingContext>,
     pub expected_locale: Option<String>,

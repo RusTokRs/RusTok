@@ -1909,6 +1909,8 @@ pub struct CreateStorefrontCartInput {
 #[derive(InputObject)]
 pub struct AddStorefrontCartLineItemInput {
     pub variant_id: Uuid,
+    /// Refuse if the SKU no longer belongs to the Product the buyer selected.
+    pub expected_product_id: Option<Uuid>,
     pub quantity: i32,
     pub metadata: Option<String>,
     /// An observation/precondition, never an amount or customer price-list eligibility.
