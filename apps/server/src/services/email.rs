@@ -1399,9 +1399,8 @@ mod tests {
             .insert(&db)
             .await
             .unwrap();
-        let config = crate::auth::test_auth_config(
-            "verification-revision-dispatch-secret".to_string(),
-        );
+        let config =
+            crate::auth::test_auth_config("verification-revision-dispatch-secret".to_string());
         let stale_token =
             crate::auth::encode_email_verification_token(&config, &user, 900).unwrap();
 
