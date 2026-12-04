@@ -129,15 +129,56 @@ pub fn build_admin_router() -> AxumRouter {
 }
 
 #[cfg(feature = "embed-admin")]
-fn admin_if_none_match(headers: &axum::http::HeaderMap) -> Option<String> {
-    // If-None-Match is a list-valued field: repeated field lines form one list.
-    let values = headers
-        .get_all(IF_NONE_MATCH)
-        .iter()
-        .map(|value| value.to_str())
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .ok()?;
-    (!values.is_empty()).then(|| values.join(","))
+fn admin_if_none_match(headers: &axum::http::HeaderMap) -> Option<std::borrow::Cow<'_, [u8]>> {
+    // Repeated field lines form one list. Entity tags are opaque bytes, not
+    // text: a valid tag can contain obs-text alongside a matching ASCII tag.
+    let values = headers.get_all(IF_NONE_MATCH);
+    let mut values = values.iter();
+    let mut combined = std::borrow::Cow::Borrowed(values.next()?.as_bytes());
+    for value in values {
+        let combined = combined.to_mut();
+        combined.push(b',');
+        combined.extend_from_slice(value.as_bytes());
+    }
+    Some(combined)
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn admin_if_none_match_matches(value: &[u8], opaque_tag: &[u8]) -> bool {
+    let mut remaining = value.trim_ascii();
+    if remaining == b"*" {
+        return true;
+    }
+
+    let mut matched = false;
+    while !remaining.is_empty() {
+        if let Some(rest) = remaining.strip_prefix(b",") {
+            // Ignore empty list entries as required by HTTP list parsing.
+            remaining = rest.trim_ascii_start();
+            continue;
+        }
+
+        let quoted = remaining.strip_prefix(b"W/").unwrap_or(remaining);
+        let Some(content) = quoted.strip_prefix(b"\"") else {
+            return false;
+        };
+        let Some(closing) = content.iter().position(|byte| *byte == b'"') else {
+            return false;
+        };
+        if !content[..closing]
+            .iter()
+            .all(|byte| matches!(*byte, 0x21 | 0x23..=0x7e | 0x80..=0xff))
+        {
+            return false;
+        }
+        matched |= &quoted[..closing + 2] == opaque_tag;
+
+        remaining = content[closing + 1..].trim_ascii_start();
+        if !remaining.is_empty() && !remaining.starts_with(b",") {
+            return false;
+        }
+    }
+    matched
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -168,7 +209,7 @@ fn admin_asset_response(
     path: &str,
     bytes: std::borrow::Cow<'static, [u8]>,
     csp_nonce: Option<&CspNonce>,
-    if_none_match: Option<&str>,
+    if_none_match: Option<&[u8]>,
     is_head: bool,
 ) -> AxumResponse {
     let is_document = path.ends_with("index.html");
@@ -215,26 +256,22 @@ fn admin_asset_response(
         // validator identifies the decoded content, not the wire bytes.
         let etag = format!("W/{opaque_tag}");
 
-        if let Some(inm) = if_none_match {
-            let matches = inm.trim() == "*"
-                || inm.split(',').map(str::trim).any(|candidate| {
-                    candidate.strip_prefix("W/").unwrap_or(candidate) == opaque_tag.as_str()
-                });
-            if matches {
-                let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
-                let headers = response.headers_mut();
-                headers.insert(
-                    CONTENT_TYPE,
-                    header_value(mime.as_ref(), "application/octet-stream"),
-                );
-                headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
-                headers.insert(ETAG, header_value(&etag, "W/\"0\""));
-                headers.insert(
-                    VARY,
-                    axum::http::HeaderValue::from_static("Accept-Encoding"),
-                );
-                return response;
-            }
+        if if_none_match
+            .is_some_and(|value| admin_if_none_match_matches(value, opaque_tag.as_bytes()))
+        {
+            let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                CONTENT_TYPE,
+                header_value(mime.as_ref(), "application/octet-stream"),
+            );
+            headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
+            headers.insert(ETAG, header_value(&etag, "W/\"0\""));
+            headers.insert(
+                VARY,
+                axum::http::HeaderValue::from_static("Accept-Encoding"),
+            );
+            return response;
         }
 
         let mut response = admin_asset_body(response_bytes, is_head).into_response();
@@ -1363,7 +1400,7 @@ mod tests {
             "pkg/app-0123456789abcdef.js",
             std::borrow::Cow::Borrowed(content),
             None,
-            Some(etag),
+            Some(etag.as_bytes()),
             false,
         );
         assert_eq!(not_modified_res.status(), StatusCode::NOT_MODIFIED);
@@ -1393,8 +1430,43 @@ mod tests {
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"current\""));
         assert_eq!(
             super::admin_if_none_match(&headers).as_deref(),
-            Some("\"old\",W/\"current\"")
+            Some(b"\"old\",W/\"current\"".as_slice())
         );
+    }
+
+    #[cfg(feature = "embed-admin")]
+    #[test]
+    fn admin_asset_revalidates_mixed_opaque_byte_tags_across_field_lines() {
+        use axum::http::{
+            HeaderMap, HeaderValue,
+            header::{ETAG, IF_NONE_MATCH},
+        };
+
+        let content = std::borrow::Cow::Borrowed(b"cached asset".as_slice());
+        let current = super::admin_asset_response("asset.js", content.clone(), None, None, false);
+        let mut headers = HeaderMap::new();
+        headers.append(
+            IF_NONE_MATCH,
+            HeaderValue::from_bytes(b"\"\xff,other\"").unwrap(),
+        );
+        headers.append(IF_NONE_MATCH, current.headers()[ETAG].clone());
+        let condition = super::admin_if_none_match(&headers);
+
+        let response =
+            super::admin_asset_response("asset.js", content, None, condition.as_deref(), false);
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[test]
+    fn admin_asset_condition_respects_opaque_tag_boundaries() {
+        use super::admin_if_none_match_matches as matches;
+
+        assert!(matches(b" \t* \t", b"\"current\""));
+        assert!(matches(b", \"other,tag\", W/\"current\",", b"\"current\""));
+        assert!(!matches(b"\"other,current\"", b"\"current\""));
+        assert!(!matches(b"\"current\", *", b"\"current\""));
+        assert!(!matches(b"\"current\" \"bad\"", b"\"current\""));
     }
 
     #[cfg(feature = "embed-admin-assets")]
@@ -1408,7 +1480,7 @@ mod tests {
                 "output.css",
                 std::borrow::Cow::Borrowed(b"body { color: red; }"),
                 None,
-                condition,
+                condition.map(str::as_bytes),
                 is_head,
             )
         };
@@ -1433,7 +1505,7 @@ mod tests {
             "output.css",
             std::borrow::Cow::Borrowed(b"body { color: blue; }"),
             None,
-            Some(tag),
+            Some(tag.as_bytes()),
             false,
         );
         assert_eq!(updated.status(), StatusCode::OK);
@@ -1470,7 +1542,7 @@ mod tests {
                 path,
                 std::borrow::Cow::Borrowed(content),
                 None,
-                Some(etag),
+                Some(etag.as_bytes()),
                 false,
             );
             assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED, "{path}");

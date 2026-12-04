@@ -32,7 +32,8 @@ database or task-drain operations.
 - Expose GraphQL, HTTP, and Leptos server-function surfaces.
 - Serve embedded admin release assets directly from the bundle without copying
   their contents for each request. HTML nonce rewriting still uses a separate
-  response buffer; HEAD, ETag and cache policies stay the same.
+  response buffer. Conditional GET and HEAD handle repeated If-None-Match
+  fields and weak comparison of opaque entity tags without assuming UTF-8.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points
