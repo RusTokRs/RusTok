@@ -7,6 +7,7 @@ fn test_auth_user_roundtrip() {
         email: "alice@example.com".to_string(),
         name: Some("Alice Smith".to_string()),
         role: "admin".to_string(),
+        email_verification_required: false,
         permissions: vec!["pages:update".to_string(), "pages:publish".to_string()],
     };
 
@@ -26,6 +27,7 @@ fn test_auth_user_without_permissions_deserializes_to_empty_snapshot() {
     }"#;
     let user: AuthUser = serde_json::from_str(legacy_payload).expect("deserialize legacy user");
     assert!(user.permissions.is_empty());
+    assert!(!user.email_verification_required);
 }
 
 #[test]
