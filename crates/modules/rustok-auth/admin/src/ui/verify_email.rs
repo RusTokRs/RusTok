@@ -61,11 +61,8 @@ where
         set_success_message.set(None);
 
         spawn_local(async move {
-            match rustok_auth_ui::transport::request_email_verification(
-                email_value,
-                tenant_value,
-            )
-            .await
+            match rustok_auth_ui::transport::request_email_verification(email_value, tenant_value)
+                .await
             {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
@@ -94,11 +91,8 @@ where
         set_success_message.set(None);
 
         spawn_local(async move {
-            match rustok_auth_ui::transport::confirm_email_verification(
-                token_value,
-                tenant_value,
-            )
-            .await
+            match rustok_auth_ui::transport::confirm_email_verification(token_value, tenant_value)
+                .await
             {
                 Ok(()) => {
                     // A registration flow may already have a refresh cookie. Once the
