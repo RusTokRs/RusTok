@@ -106,14 +106,15 @@ receipt storage available independently of Outbox delivery, including the
 normal Comments port path. Do not remove the receipt or silently bypass
 idempotency; coordinate extraction with the platform receipt owner.
 
-The next slice must define the new owner state event without mutating a
-published event schema, regenerate the canonical event contract digests
-using the repository Rust generator, and integrate the producer and consumer.
-The current connector environment cannot perform that generation. Blog
-frontier migration, cache invalidation, retention and reconciliation of
-existing counts are tracked in the
+The accepted cutover does not add a second owner-state event or change the
+published lifecycle schema. Existing lifecycle events are invalidation hints;
+Blog re-reads the authoritative approved/non-deleted total through the
+CommentsThreadPort and protects concurrent absolute-count writes with its
+per-post projection revision. The remaining Blog work is persisted-count
+reconciliation, PostgreSQL replay/concurrency/retention/rollback acceptance,
+and the degraded-snapshot freshness decision tracked in the
 [Blog plan](../../rustok-blog/docs/implementation-plan.md#comment-projection-causal-ordering).
-No wire contract or remote readiness promotion is made by the storage slice.
+The Comments owner revision remains internal metadata and is not consumed by Blog.
 
 ## Accepted consumer-capability cutover
 

@@ -71,12 +71,16 @@ receipt lifecycle cutover.
 
 ## Known Limitations / Pending Implementation
 
-The revision is persisted by Comments, but the currently published lifecycle
-event payloads do not carry it or a complete authoritative visibility state.
-Blog still uses the old event-ID frontier. The new event contract, digest
-admission, consumer/retention cutover and authoritative count reconciliation
-remain required; the [implementation plan](docs/implementation-plan.md#comment-revision-authority)
-tracks them. This is not end-to-end causal-ordering evidence.
+The revision remains owner-local metadata; Blog does not consume it as a
+cross-module causal frontier. The four existing lifecycle events are
+invalidation signals only. Blog re-reads the authoritative approved,
+non-deleted count through `CommentsThreadPort` and uses its own per-post
+projection revision to fence concurrent reads. No second state event or
+wire-schema/digest change is required. Remaining acceptance is the one-time
+reconciliation of persisted Blog counts, PostgreSQL replay/concurrency/
+retention/rollback evidence, and an explicit degraded-snapshot freshness
+policy. The [Blog implementation plan](../rustok-blog/docs/implementation-plan.md#comment-projection-causal-ordering)
+tracks the consumer work.
 
 ## Thread write invariants
 

@@ -52,12 +52,11 @@ fn authoritative_comment_count(total: u64) -> Result<i32, Error> {
 
 /// Projects Comments lifecycle invalidations into Blog-owned reply-count state.
 ///
-/// The Comments owner remains authoritative. While holding the tenant-scoped
-/// Blog post lock, the handler reads the current public total through the
-/// Comments port and writes that absolute value. Event IDs are used only for
-/// exact-delivery identity, never as a causal ordering mechanism. The bounded
-/// owner read and Blog update share the projection transaction; Comments writes
-/// do not synchronously depend on Blog.
+/// The Comments owner remains authoritative. The handler captures the current
+/// per-post projection revision, reads the public total through Comments outside
+/// a Blog transaction, then opens a short transaction and locks the tenant-scoped
+/// post. A changed revision forces a fresh owner read before the absolute count
+/// can be committed. Event IDs are exact-delivery identities, never causal order.
 pub struct BlogCommentProjectionHandler {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,

@@ -30,8 +30,12 @@
 - `comments.revision` persists the positive owner mutation revision. Create,
   changed body/status and soft deletion update it transactionally; the
   [revision authority decision](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
-  tracks the pending authoritative event and Blog projection cutover;
-- `rustok-blog` has already been migrated to `rustok-comments` for the comment read/write path;
+  keeps this revision owner-local; Blog consumes lifecycle events only as
+  invalidation hints and does not use this field as a causal frontier;
+- `rustok-blog` uses `CommentsThreadPort` for live public reads and writes. Its
+  projection consumes lifecycle events as invalidation hints and re-reads
+  the authoritative public count; persisted-count reconciliation and
+  PostgreSQL acceptance remain pending;
 - the in-process `CommentsThreadPort` source profile is retained as
   `source_verified_no_compile` by
   `scripts/verify/verify-comments-port-boundary.mjs`; all seven operations, shared
@@ -40,11 +44,11 @@
 - shared rich-text/body-format and locale fallback contract are aligned with `rustok-content`;
 - thread status contract is no longer decorative: `closed` actually blocks new
   create-path, and terminal comment statuses (`spam`, `trash`) require moderation scope;
-- runtime-composed public-port lifecycle writes publish `comment.created`, `comment.updated`,
-  `comment.status_changed`, and `comment.deleted` through the owner transaction
-  outbox; update events are emitted only for real body mutations and status-change
-  events only for actual status transitions. Blog projection and live delivery
-  evidence remain pending;
+- runtime-composed public-port lifecycle writes publish `comment.created`,
+  `comment.updated`, `comment.status_changed`, and `comment.deleted` through
+  the owner transaction and host-selected Events writer; Blog treats these facts
+  as invalidations and re-reads the current public total. End-to-end PostgreSQL
+  acceptance and persisted-count reconciliation remain pending;
 - the module now publishes `rustok-comments-admin` as a module-owned Leptos moderation UI;
 - for operator-facing read/write path, service-level methods `list_threads`,
   `get_thread_detail`, `set_thread_status` and `set_comment_status` have been added;
