@@ -218,7 +218,13 @@ where
                             }}
                         </Button>
                     </div>
-                    <Show when=move || confirmed.get() || auth_for_continue.is_authenticated()>
+                    <Show when=move || {
+                        confirmed.get()
+                            || auth_for_continue
+                                .user()
+                                .get()
+                                .is_some_and(|user| !user.email_verification_required)
+                    }>
                         <Button on_click=on_continue class="w-full">
                             {t_local("verifyEmail.continue", "Continue")}
                         </Button>
