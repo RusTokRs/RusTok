@@ -115,7 +115,7 @@ function removeMarker(file, marker) {
   });
 }
 
-test('accepts the canonical Blog Comments consumer and cached snapshot boundary', () => {
+test('accepts the canonical Blog Comments consumer and fail-closed snapshot boundary', () => {
   const root = fixture();
   try {
     const result = run(root);
@@ -170,27 +170,19 @@ test('rejects removal of the native snapshot store lookup', () => {
   assert.notEqual(result.status, 0);
 });
 
-test('rejects removal of cached outage disclosure from the actual Fluent catalog', () => {
-  const result = rejects(
-    removeMarker(files.storefrontEnglish,
-      'blog-comments-unavailableCached = Comments are temporarily unavailable. Showing a recent cached snapshot.'),
-  );
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /en\.ftl: missing nonempty Blog comments unavailableCached disclosure/);
-});
-
-test('rejects the removal of an outage catalog entry in the second locale', () => {
-  const result = rejects((root) => mutate(root, files.storefrontRussian, (source) =>
-    source.replace(/^blog-comments-timeoutCached = .+$/m, '')));
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /ru\.ftl: missing nonempty Blog comments timeoutCached disclosure/);
-});
-
-test('rejects a whitespace-only cached outage catalog disclosure', () => {
+test('rejects reintroduction of cached-outage copy that promises stale comments', () => {
   const result = rejects((root) => mutate(root, files.storefrontEnglish, (source) =>
-    source.replace(/^blog-comments-timeoutCached = .+$/m, 'blog-comments-timeoutCached =   ')));
+    source + '\nblog-comments-unavailableCached = Showing a recent cached snapshot.'));
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /en\.ftl: missing nonempty Blog comments timeoutCached disclosure/);
+  assert.match(result.stderr, /forbidden unavailableCached/);
+});
+
+test('rejects a degraded cache hit that leaks stale comment items', () => {
+  const result = rejects((root) => mutateJson(root, files.fallback, (evidence) => {
+    evidence.storefront_read_degradation.degraded_payload.cache_hit.items = [{ id: 'stale' }];
+  }));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /cache-hit degraded payload drift/);
 });
 
 test('rejects a pure availability policy that enables replies during an outage', () => {
@@ -203,10 +195,10 @@ test('rejects a pure availability policy that enables replies during an outage',
   assert.match(result.stderr, /core\/discussion\.rs: missing can_reply/);
 });
 
-test('rejects policy drift that drops the cached-outage snapshot gate', () => {
-  const result = rejects(removeMarker(files.storefrontPolicy, '|| comments.cached_snapshot'));
+test('rejects a policy that renders cached comments during an outage', () => {
+  const result = rejects((root) => mutate(root, files.storefrontPolicy, (source) => source.replace('show_comments: matches!(comments.availability, Available | ReadOnly)', 'show_comments: true')));
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /core\/discussion\.rs: missing show_snapshot/);
+  assert.match(result.stderr, /core\/discussion\.rs: missing show_comments/);
 });
 
 test('rejects removal of the disabled discussion section policy', () => {
@@ -222,7 +214,7 @@ test('rejects detaching the pure discussion policy from the actual core module',
   assert.match(result.stderr, /core\/mod\.rs: missing pub mod discussion/);
 });
 
-test('rejects a comments renderer that exposes replies for cached read-only data', () => {
+test('rejects a comments renderer that drops the exact reply-permission gate', () => {
   const result = rejects(removeMarker(files.storefrontCommentsList,
     'on_reply.filter(|_| state.can_reply)'));
   assert.notEqual(result.status, 0);
@@ -239,7 +231,7 @@ test('rejects a comments renderer that stops localizing policy disclosures', () 
 test('rejects a composer that uses snapshot readability as write availability', () => {
   const result = rejects((root) => mutate(root, files.storefrontDiscussion, (source) => {
     assert.ok(source.includes(').can_reply'));
-    return source.replace(').can_reply', ').show_snapshot');
+    return source.replace(').can_reply', ').show_comments');
   }));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /ui\/comment\.rs: missing crate::core::discussion::comments_view/);
@@ -265,7 +257,7 @@ test('rejects removal of host runtime snapshot registration', () => {
 test('rejects fallback evidence that demotes cached snapshot to planned', () => {
   const result = rejects((root) =>
     mutateJson(root, files.fallback, (evidence) => {
-      evidence.storefront_read_degradation.cached_thread_snapshot = 'planned';
+      evidence.storefront_read_degradation.cached_thread_snapshot = 'served_on_outage';
     }),
   );
   assert.notEqual(result.status, 0);
@@ -289,7 +281,7 @@ test('rejects runtime status promotion without execution', () => {
   assert.notEqual(result.status, 0);
 });
 
-test('rejects cached snapshot plan drift', () => {
+test('rejects fail-closed plan drift', () => {
   const result = rejects((root) => writeFileSync(path.join(root, files.plan), ''));
   assert.notEqual(result.status, 0);
 });
