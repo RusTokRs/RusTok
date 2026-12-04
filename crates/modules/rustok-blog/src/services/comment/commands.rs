@@ -176,7 +176,8 @@ impl CommentService {
         call_comments_port(
             tenant_id,
             timeout,
-            self.require_comments_thread_port()?.delete_comment(context, comment_id),
+            self.require_comments_thread_port()?
+                .delete_comment(context, comment_id),
         )
         .await?;
         Ok(())
@@ -211,7 +212,8 @@ impl CommentService {
         let existing = call_comments_port(
             tenant_id,
             timeout,
-            self.require_comments_thread_port()?.get_comment(context, comment_id, None),
+            self.require_comments_thread_port()?
+                .get_comment(context, comment_id, None),
         )
         .await?;
         let post_id = Self::ensure_blog_target(&existing)?;
@@ -236,7 +238,8 @@ impl CommentService {
         let record = call_comments_port(
             tenant_id,
             timeout,
-            self.require_comments_thread_port()?.update_comment(context, comment_id, domain_input),
+            self.require_comments_thread_port()?
+                .update_comment(context, comment_id, domain_input),
         )
         .await?;
         Self::map_comment_record(record)
@@ -365,7 +368,8 @@ impl CommentService {
         let existing = call_comments_port(
             tenant_id,
             timeout,
-            self.require_comments_thread_port()?.get_comment(context, comment_id, None),
+            self.require_comments_thread_port()?
+                .get_comment(context, comment_id, None),
         )
         .await?;
         let post_id = Self::ensure_blog_target(&existing)?;
@@ -384,7 +388,8 @@ impl CommentService {
         call_comments_port(
             tenant_id,
             timeout,
-            self.require_comments_thread_port()?.delete_comment(context, comment_id),
+            self.require_comments_thread_port()?
+                .delete_comment(context, comment_id),
         )
         .await?;
 
