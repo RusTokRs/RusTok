@@ -27,6 +27,7 @@ const MAX_PRODUCT_CATALOG_FACET_CODES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RouteInput {
+    pub product_id: Option<uuid::Uuid>,
     pub handle: Option<String>,
     pub locale: Option<String>,
     pub currency_code: Option<String>,
@@ -39,6 +40,7 @@ pub struct RouteInput {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FetchRequest {
+    pub product_id: Option<uuid::Uuid>,
     pub selected_handle: Option<String>,
     pub locale: Option<String>,
     pub currency_code: Option<String>,
@@ -49,13 +51,31 @@ pub struct FetchRequest {
     pub quantity: Option<i32>,
 }
 
-pub(crate) fn resolve_catalog_preview_handle(
-    requested_handle: Option<&str>,
-    first_handle: Option<&str>,
-) -> Option<String> {
-    requested_handle
-        .and_then(normalize_ui_text)
-        .or_else(|| first_handle.and_then(normalize_ui_text))
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CatalogPreviewSelector {
+    ProductId(uuid::Uuid),
+    Handle(String),
+}
+
+pub(crate) fn resolve_catalog_preview_selector(
+    request: &FetchRequest,
+    first: Option<&crate::model::ProductListItem>,
+) -> Result<Option<CatalogPreviewSelector>, StorefrontPricingQueryError> {
+    if let Some(id) = request.product_id {
+        return Ok(Some(CatalogPreviewSelector::ProductId(id)));
+    }
+    if let Some(handle) = request.selected_handle.as_deref().and_then(normalize_ui_text) {
+        return Ok(Some(CatalogPreviewSelector::Handle(handle)));
+    }
+    first
+        .map(|product| {
+            uuid::Uuid::parse_str(&product.id)
+                .ok()
+                .filter(|id| !id.is_nil())
+                .map(CatalogPreviewSelector::ProductId)
+                .ok_or(StorefrontPricingQueryError::InvalidUuid { field_name: "product_id" })
+        })
+        .transpose()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +116,7 @@ pub fn build_transport_error_dom_evidence(
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_route_input(
+    product_id: Option<String>,
     handle: Option<String>,
     locale: Option<String>,
     currency_code: Option<String>,
@@ -106,7 +127,12 @@ pub fn build_route_input(
     quantity: Option<String>,
 ) -> Result<RouteInput, StorefrontPricingQueryError> {
     let quantity = parse_pricing_route_quantity(quantity.as_deref())?;
+    let product_id = product_id
+        .map(|id| uuid::Uuid::parse_str(id.trim()).ok().filter(|id| !id.is_nil())
+            .ok_or(StorefrontPricingQueryError::InvalidUuid { field_name: "product_id" }))
+        .transpose()?;
     let request = FetchRequest {
+        product_id,
         selected_handle: handle.clone(),
         locale: locale.clone(),
         currency_code: currency_code.clone(),
@@ -118,6 +144,7 @@ pub fn build_route_input(
     };
     validate_fetch_request(&request)?;
     Ok(RouteInput {
+        product_id,
         handle,
         locale,
         currency_code,
@@ -131,6 +158,7 @@ pub fn build_route_input(
 
 pub fn build_fetch_request(input: &RouteInput) -> FetchRequest {
     FetchRequest {
+        product_id: input.product_id,
         selected_handle: input.handle.clone(),
         locale: input.locale.clone(),
         currency_code: input.currency_code.clone(),
@@ -791,7 +819,7 @@ pub fn build_catalog_rail_view_model(
                 .unwrap_or_else(|| product.created_at.clone()),
             href: apply_ui_query_pairs(
                 module_route_base,
-                &[("handle", Some(product.handle.clone()))],
+                &[("product_id", Some(product.id.clone()))],
             ),
             image_url: product
                 .primary_image
@@ -1054,6 +1082,7 @@ mod tests {
     #[test]
     fn route_input_parses_quantity_without_ui_runtime() {
         let input = build_route_input(
+            None,
             Some("boot".to_string()),
             Some("en".to_string()),
             Some("USD".to_string()),
@@ -1068,11 +1097,12 @@ mod tests {
         assert_eq!(input.handle.as_deref(), Some("boot"));
         assert_eq!(input.quantity, Some(3));
         assert!(
-            build_route_input(None, None, None, None, None, None, None, Some("bad".into()))
+            build_route_input(None, None, None, None, None, None, None, None, Some("bad".into()))
                 .is_err()
         );
         assert!(
             build_route_input(
+                None,
                 None,
                 None,
                 None,
@@ -1157,7 +1187,7 @@ mod tests {
     #[test]
     fn catalog_rail_view_model_is_built_without_ui_runtime() {
         let item = crate::model::ProductListItem {
-            id: "product-1".to_string(),
+            id: uuid::Uuid::from_u128(1).to_string(),
             status: "published".to_string(),
             seller_id: Some("seller-1".to_string()),
             vendor: None,
@@ -1181,9 +1211,26 @@ mod tests {
             created_at: "2026-05-29T00:00:00Z".to_string(),
         };
 
+        let product_id = uuid::Uuid::from_u128(1);
+        let other_id = uuid::Uuid::from_u128(2);
+        let mut other = item.clone();
+        other.id = other_id.to_string();
+        let route = build_route_input(None, None, None, None, None, None, None, None, None).unwrap();
+        let mut request = build_fetch_request(&route);
+        assert_eq!(
+            resolve_catalog_preview_selector(&request, Some(&item)).unwrap(),
+            Some(CatalogPreviewSelector::ProductId(product_id))
+        );
+        request.product_id = Some(other_id);
+        request.selected_handle = Some(item.handle.clone());
+        assert_eq!(
+            resolve_catalog_preview_selector(&request, Some(&item)).unwrap(),
+            Some(CatalogPreviewSelector::ProductId(other_id))
+        );
+
         let view_model = build_catalog_rail_view_model(
             "/products",
-            &[item],
+            &[item, other],
             3,
             Some("en"),
             ProductCatalogRailLabels {
@@ -1203,14 +1250,18 @@ mod tests {
         assert_eq!(view_model.total_label, "3 total");
         assert_eq!(view_model.open_label, "Open");
         assert!(!view_model.show_empty_state);
-        assert_eq!(view_model.items.len(), 1);
+        assert_eq!(view_model.items.len(), 2);
+        assert_eq!(
+            view_model.items[1].href,
+            format!("/products?product_id={other_id}")
+        );
         let item = &view_model.items[0];
         assert_eq!(item.product_type, "catalog");
         assert_eq!(item.title, "Trail boot");
         assert_eq!(item.vendor, "Independent label");
         assert_eq!(item.seller_boundary, "seller id: seller-1");
         assert_eq!(item.published_at, "2026-05-29T00:00:00Z");
-        assert_eq!(item.href, "/products?handle=trail-boot");
+        assert_eq!(item.href, format!("/products?product_id={product_id}"));
         assert_eq!(
             item.image_url.as_deref(),
             Some("/api/v1/media/00000000-0000-0000-0000-000000000001")

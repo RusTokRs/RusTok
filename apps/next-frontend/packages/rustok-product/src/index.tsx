@@ -72,6 +72,9 @@ export {
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
   fetchStorefrontProducts,
+  storefrontProductHref,
+  storefrontProductPath,
+  storefrontProductSubject,
   loadStorefrontCatalog,
 } from "./api/products";
 

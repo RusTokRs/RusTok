@@ -41,7 +41,6 @@ import {
 
 export interface ProductBuyerPanelProps {
   product: StorefrontProductDetail;
-  handle: string;
   locale: string;
   tenantSlug?: string | null;
   token?: string | null;
@@ -70,7 +69,7 @@ export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
           )}
         </p>
         <Button asChild variant="outline">
-          <a href={props.path}>{messages("buyerReset")}</a>
+          <a href={`${props.path}?product_id=${encodeURIComponent(props.product.id)}`}>{messages("buyerReset")}</a>
         </Button>
       </section>
     );
@@ -81,7 +80,6 @@ export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
 
 function ProductBuyerInteraction({
   product,
-  handle,
   locale,
   tenantSlug,
   token,
@@ -103,8 +101,8 @@ function ProductBuyerInteraction({
     cartState.actionError !== "restore" &&
     cartState.actionError !== "unconfirmed";
   const scope = useMemo(
-    () => ({ product, handle, locale, tenantSlug }),
-    [product, handle, locale, tenantSlug],
+    () => ({ product, locale, tenantSlug }),
+    [product, locale, tenantSlug],
   );
   const [storedInput, setInput] = useState(() =>
     createBuyerInput(scope, initialRoute),
@@ -196,6 +194,7 @@ function ProductBuyerInteraction({
   const shareHref = buyerHref(
     path,
     cartSearch.toString(),
+    product.id,
     selection,
     query,
     quantityText,
@@ -221,6 +220,7 @@ function ProductBuyerInteraction({
       ? buyerHref(
           cartRecovery.path,
           cartSearch.toString(),
+          product.id,
           selection,
           pricingContextQuery(cartExpectation),
           quantityText,
@@ -276,7 +276,7 @@ function ProductBuyerInteraction({
     });
     void fetchStorefrontProductPricing(
       graphql,
-      handle,
+      product.id,
       locale,
       {
         currencyCode: query.currencyCode,
@@ -325,7 +325,6 @@ function ProductBuyerInteraction({
     quantity,
     selection.status,
     graphql,
-    handle,
     locale,
     tenantSlug,
     token,

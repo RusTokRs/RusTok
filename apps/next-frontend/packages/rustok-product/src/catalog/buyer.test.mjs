@@ -359,12 +359,14 @@ test("links retain unrelated query/context/raw invalid quantity without inventin
   const href = buyer.buyerHref(
     "/en/products/boots",
     `campaign=a+b&cart_id=${id(70)}`,
+    catalog.id,
     partial,
     request,
     "2tail",
   );
   const params = new URL(href, "https://shop.example").searchParams;
   assert.equal(params.get("campaign"), "a b");
+  assert.equal(params.get("product_id"), catalog.id);
   assert.equal(params.get("cart_id"), id(70));
   assert.equal(params.get("quantity"), "2tail");
   assert.equal(params.get("variant_id"), null);

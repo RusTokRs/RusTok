@@ -310,9 +310,9 @@ impl PricingReadPort for crate::PricingService {
             request.public_channel_slug,
         )
         .await?;
-        self.get_published_product_pricing_by_handle_with_locale_fallback(
-            context.clone(),
-            request.handle.trim(),
+        self.get_published_product_pricing(
+            context,
+            request.subject,
             request.fallback_locale.as_deref(),
             public_channel_slug.as_deref(),
         )

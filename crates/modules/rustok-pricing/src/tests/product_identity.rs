@@ -668,7 +668,9 @@ async fn storefront_projection_refuses_a_different_stable_link_without_local_sub
         .read_storefront_product_pricing_projection(
             context(tenant),
             StorefrontProductPricingProjectionRequest {
-                handle: "another-product".to_owned(),
+                subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                    handle: "another-product".to_owned(),
+                },
                 fallback_locale: Some("en".to_owned()),
                 public_channel_id: None,
                 public_channel_slug: None,
@@ -849,7 +851,9 @@ async fn storefront_stable_link_keeps_product_owner_any_locale_lookup_behavior()
         .read_storefront_product_pricing_projection(
             context(tenant),
             StorefrontProductPricingProjectionRequest {
-                handle: "produit-choisi".to_owned(),
+                subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                    handle: "produit-choisi".to_owned(),
+                },
                 fallback_locale: Some("en".to_owned()),
                 public_channel_id: None,
                 public_channel_slug: None,
@@ -863,4 +867,31 @@ async fn storefront_stable_link_keeps_product_owner_any_locale_lookup_behavior()
         owner.catalog_reads.lock().unwrap()[0].0,
         "storefront_detail"
     );
+}
+
+#[tokio::test]
+async fn storefront_pricing_refuses_a_different_product_returned_for_a_uuid() {
+    let tenant = Uuid::from_u128(1);
+    let actual = Uuid::from_u128(2);
+    let requested = Uuid::from_u128(3);
+    let owner = Arc::new(SelectedProduct::new(
+        tenant, actual, &[Uuid::from_u128(4)], IdentityReply::Exact,
+    ));
+    let port = in_process_pricing_read_port(database(false).await, events(), owner.runtime(true));
+    for (id, expected) in [(actual, Some(actual)), (requested, None)] {
+        let response = port.read_storefront_product_pricing_projection(
+            context(tenant),
+            StorefrontProductPricingProjectionRequest {
+                subject: rustok_product::StorefrontProductProjectionSubject::ProductId { product_id: id },
+                fallback_locale: Some("en".to_owned()),
+                public_channel_id: None,
+                public_channel_slug: None,
+            },
+        ).await;
+        if let Some(expected) = expected {
+            assert_eq!(response.unwrap().unwrap().id, expected);
+        } else {
+            assert_eq!(response.unwrap_err().kind, PortErrorKind::InvariantViolation);
+        }
+    }
 }

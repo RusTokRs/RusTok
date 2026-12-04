@@ -75,10 +75,11 @@ pub(super) async fn require_request_context(
 }
 
 pub async fn fetch_product_detail(
-    handle: String,
+    product_id: Option<uuid::Uuid>,
+    handle: Option<String>,
     locale: Option<String>,
 ) -> Result<Option<ProductDetail>, ApiError> {
-    storefront_product_detail_native(handle, locale)
+    storefront_product_detail_native(product_id, handle, locale)
         .await
         .map_err(ApiError::from)
 }
@@ -464,14 +465,20 @@ pub(super) fn map_product_port_error(error: rustok_api::PortError) -> ServerFnEr
 
 #[server(prefix = "/api/fn", endpoint = "product/storefront-data", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 async fn storefront_product_detail_native(
-    handle: String,
+    product_id: Option<uuid::Uuid>,
+    handle: Option<String>,
     locale: Option<String>,
 ) -> Result<Option<ProductDetail>, ServerFnError> {
-    if handle.trim().is_empty() || handle.len() > 255 {
-        return Err(ServerFnError::new("Invalid product handle"));
-    }
     #[cfg(feature = "ssr")]
     {
+        use rustok_product::StorefrontProductProjectionSubject;
+        let subject = match (product_id, handle) {
+            (Some(product_id), None) if !product_id.is_nil() =>
+                StorefrontProductProjectionSubject::ProductId { product_id },
+            (None, Some(handle)) if !handle.trim().is_empty() && handle.len() <= 255 =>
+                StorefrontProductProjectionSubject::Handle { handle },
+            _ => return Err(ServerFnError::new("Invalid Product identifier or handle")),
+        };
         let scope = product_buyer_scope("storefront_product_detail").await?;
         let locale = resolve_requested_locale(
             locale,
@@ -483,7 +490,7 @@ async fn storefront_product_detail_native(
             product_read_port(&scope).read_storefront_product_projection(
                 product_read_context(&scope, locale.clone(), scope.request.channel_slug.clone()),
                 rustok_product::StorefrontProductProjectionRequest {
-                    subject: rustok_product::StorefrontProductProjectionSubject::Handle { handle },
+                    subject,
                     locale: Some(locale),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),
                     public_channel_slug: scope.request.channel_slug.clone(),
@@ -496,7 +503,7 @@ async fn storefront_product_detail_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (handle, locale);
+        let _ = (product_id, handle, locale);
         Err(ServerFnError::new(
             "Native product details require the SSR server",
         ))
@@ -566,8 +573,8 @@ async fn storefront_buyer_quote_native(
             product_read_port(&scope).read_storefront_product_projection(
                 product_read_context(&scope, locale.clone(), channel.clone()),
                 rustok_product::StorefrontProductProjectionRequest {
-                    subject: rustok_product::StorefrontProductProjectionSubject::Handle {
-                        handle: request.handle.clone(),
+                    subject: rustok_product::StorefrontProductProjectionSubject::ProductId {
+                        product_id,
                     },
                     locale: Some(locale),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),

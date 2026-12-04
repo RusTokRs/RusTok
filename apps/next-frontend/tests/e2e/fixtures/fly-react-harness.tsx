@@ -181,7 +181,7 @@ function App() {
       ? '<span data-fly-island="cart_count" data-testid="replacement-count">0</span>' : html} css="" />
     {checkout && <div data-testid="checkout"><CheckoutView locale="ru" tenantSlug="acme" /></div>}
     {buyer && <div data-testid="buyer"><ProductBuyerPanel
-      product={product} handle="cup" locale="ru" tenantSlug="acme"
+      product={product} locale="ru" tenantSlug="acme"
       graphql={storefrontGraphql as unknown as ProductGraphqlExecutor}
       path="/ru/products/cup" initialSearch={buyerUrl.search.slice(1)}
       initialRoute={initialRoute} initialQuote={productQuote}

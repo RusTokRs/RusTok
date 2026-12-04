@@ -221,6 +221,8 @@ export function parseBuyerRoute(
     );
     if (encoded.toString().length > 16 * 1024)
       throw new ProductBuyerError("request");
+    if (typeof params.product_id === "string" && uuid(params.product_id) !== product.id)
+      throw new ProductBuyerError("request");
     const currencies = buyerCurrencies(product);
     const currency =
       params.currency === undefined && currencies.length === 1
@@ -349,11 +351,13 @@ export function buyerCanPurchase(
 export function buyerHref(
   path: string,
   search: string,
+  productId: string,
   selection: BuyerSelection,
   request: StorefrontPricingQuery,
   quantityText: string,
 ): string {
   const params = new URLSearchParams(search);
+  params.set("product_id", uuid(productId));
   for (const key of [...params.keys()])
     if (key === "variant_id" || key.startsWith("axis.")) params.delete(key);
   if (selection.variant) params.set("variant_id", selection.variant.id);

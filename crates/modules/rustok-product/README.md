@@ -390,6 +390,13 @@ tenant/locale data before retrying a refused migration.
   from SQL, then load alt-text translations only for those images. The image
   with the lowest position wins; equal positions use image ID as a tie breaker.
 
+Catalog navigation keeps Product identity independent of localization. Next.js catalog
+links and locale recovery carry `product_id`; Leptos catalog links and automatic first-row
+preview use the listed Product UUID. Direct handle-only links still resolve normally.
+Buyer links and price observations are pinned to the loaded Product UUID; the Product owner
+still enforces tenant, publication and public-channel visibility. On an identity-pinned
+Next.js URL, a slug that resolves to a different Product cannot supply canonical metadata.
+
 ## Interactions
 
 - Owns Product DTOs, ORM entities, errors, tables, and migration history without

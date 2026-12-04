@@ -10,8 +10,8 @@ use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
 const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
-const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $handle: String!) { storefrontProduct(locale: $locale, handle: $handle) { id status sellerId vendor productType tags publishedAt images { mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
-const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $handle: String!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, handle: $handle, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
+const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status sellerId vendor productType tags publishedAt images { mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
+const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
 const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label } attributeOptions { value label } } }";
 const STOREFRONT_CATALOG_FACETS_QUERY: &str = "query StorefrontCatalogFacets($locale: String, $filter: StorefrontProductCatalogFilter, $facetCodes: [String!]!) { storefrontProductCatalogFacets(locale: $locale, filter: $filter, facetCodes: $facetCodes) { code label valueType isLocalized isEnumerable isTruncated totalProducts values { value label count } } }";
 
@@ -48,13 +48,14 @@ struct StorefrontProductsVariables {
 #[derive(Debug, Serialize)]
 struct StorefrontProductVariables {
     locale: Option<String>,
-    handle: String,
+    id: Option<uuid::Uuid>,
+    handle: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 struct StorefrontPricingProductVariables {
     locale: Option<String>,
-    handle: String,
+    id: String,
     #[serde(rename = "currencyCode")]
     currency_code: Option<String>,
     #[serde(rename = "regionId")]
@@ -197,12 +198,13 @@ pub(super) async fn fetch_products(
 }
 
 pub(super) async fn fetch_product_detail(
-    handle: String,
+    id: Option<uuid::Uuid>,
+    handle: Option<String>,
     locale: Option<String>,
 ) -> Result<Option<ProductDetail>, ApiError> {
     let response: StorefrontProductResponse = request(
         STOREFRONT_PRODUCT_QUERY,
-        StorefrontProductVariables { locale, handle },
+        StorefrontProductVariables { locale, id, handle },
     )
     .await?;
     Ok(response.storefront_product)
@@ -218,7 +220,7 @@ pub(super) async fn fetch_buyer_quote(
         STOREFRONT_PRICING_PRODUCT_QUERY,
         StorefrontPricingProductVariables {
             locale: input.locale,
-            handle: input.handle,
+            id: input.product_id,
             currency_code: Some(pricing.currency_code),
             region_id: pricing.region_id,
             price_list_id: pricing.price_list_id,

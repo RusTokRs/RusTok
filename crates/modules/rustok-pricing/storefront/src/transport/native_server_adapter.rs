@@ -482,7 +482,7 @@ async fn storefront_pricing_native(
                 .read_storefront_product_pricing_projection(
                     detail_context,
                     StorefrontProductPricingProjectionRequest {
-                        handle,
+                        subject: rustok_product::StorefrontProductProjectionSubject::Handle { handle },
                         fallback_locale: Some(tenant.default_locale.clone()),
                         public_channel_id: selected_channel_id,
                         public_channel_slug: selected_channel_slug.clone(),

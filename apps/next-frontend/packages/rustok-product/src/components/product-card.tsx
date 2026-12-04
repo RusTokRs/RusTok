@@ -11,6 +11,7 @@
 import Link from "next/link";
 import { ArrowRight, Boxes, Package, Sparkles } from "lucide-react";
 import type { StorefrontProductListItem } from "../api/types";
+import { storefrontProductHref } from "../api/products";
 
 interface ProductCardProps {
   product: StorefrontProductListItem;
@@ -22,7 +23,7 @@ export function ProductCard({ product, locale }: ProductCardProps) {
     product.productType?.toLowerCase() === "bundle" ||
     product.tags.some((t) => t.toLowerCase() === "bundle");
   const isRu = locale === "ru";
-  const productUrl = `/${locale}/products/${product.handle}`;
+  const productUrl = storefrontProductHref(locale, product.handle, product.id);
 
   return (
     <div className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card p-5 shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-primary/40 hover:shadow-md">

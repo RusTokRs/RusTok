@@ -28,10 +28,10 @@
 
 - `fetchStorefrontProducts(graphql, locale, filter?, tenantSlug?): Promise<StorefrontProductListResponse>`:
   - Fetches paginated storefront catalog products matching search text, category, attributes, and currency. Propagates GraphQL errors.
-- `fetchStorefrontProduct(graphql, handle, locale?, tenantSlug?): Promise<StorefrontProductDetail | null>`:
-  - Fetches detailed product information by handle. Propagates GraphQL errors.
-- `fetchStorefrontProductPricing(graphql, handle, locale?, options?, tenantSlug?, token?): Promise<StorefrontProductPricingDetail | null>`:
-  - Resolves and validates a correlated Pricing observation (context, timestamp and variants) for the requested handle.
+- `fetchStorefrontProduct(graphql, subject, locale?, tenantSlug?): Promise<StorefrontProductDetail | null>`:
+  - Fetches public detail by Product UUID or by a direct handle. A UUID response must match the request; GraphQL errors propagate.
+- `fetchStorefrontProductPricing(graphql, productId, locale?, options?, tenantSlug?, token?): Promise<StorefrontProductPricingDetail | null>`:
+  - Resolves and validates a correlated Pricing observation (context, timestamp and variants) for the selected Product UUID.
 - `fetchStorefrontCatalogFacets(graphql, locale, filter?, facetCodes, tenantSlug?): Promise<ProductCatalogFacet[]>`:
   - Loads owner-counted attribute bucket counts for faceted navigation.
 - `fetchCatalogSearchOptions(requestOrGraphql, locale?, tenantSlug?): Promise<ProductCatalogSearchOptions>`:

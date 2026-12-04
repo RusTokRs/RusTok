@@ -35,7 +35,6 @@ pub struct BuyerQuoteRequest {
     pub product_id: String,
     pub variant_id: String,
     pub variant_ids: Vec<String>,
-    pub handle: String,
     pub locale: Option<String>,
     pub pricing: PricingResolutionContext,
 }
@@ -54,7 +53,6 @@ pub struct ProductBuyerSnapshot {
     pub product: ProductDetail,
     pub route: UiRouteContext,
     pub input: RouteInput,
-    pub handle: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -219,9 +217,11 @@ pub fn build_input(
     product: &ProductDetail,
     route: &UiRouteContext,
     input: &RouteInput,
-    handle: &str,
 ) -> Result<BuyerInput, BuyerError> {
     validate_product(product)?;
+    if input.product_id.is_some_and(|id| id.to_string() != product.id) {
+        return Err(BuyerError::Projection);
+    }
     let mut values = BTreeMap::new();
     for (key, value) in &route.query {
         if let Some(axis) = key.strip_prefix("axis.") {
@@ -256,7 +256,6 @@ pub fn build_input(
         values = requested_tuple;
     }
     let mut request = build_fetch_request(input);
-    request.selected_handle = Some(handle.to_string());
     let currencies = buyer_currencies(product);
     if request.currency_code.is_none() && currencies.len() == 1 {
         request.currency_code = Some(currencies[0].clone());
@@ -362,20 +361,13 @@ pub fn quote_request(
             .iter()
             .map(|variant| variant.id.clone())
             .collect(),
-        handle: input
-            .request
-            .selected_handle
-            .clone()
-            .ok_or(BuyerError::Request)?,
         locale: input.request.locale.clone(),
         pricing,
     }))
 }
 
 pub fn validate_quote_request(request: &BuyerQuoteRequest) -> Result<(), BuyerError> {
-    if request.handle.trim().is_empty()
-        || request.handle.len() > 255
-        || request.variant_ids.is_empty()
+    if request.variant_ids.is_empty()
         || request.variant_ids.len() > MAX_VARIANTS
         || uuid(&request.product_id)? != request.product_id
         || uuid(&request.variant_id)? != request.variant_id
@@ -633,9 +625,7 @@ pub fn selection_href(
         }
     }
     query.insert("quantity".into(), input.quantity_text.clone());
-    if let Some(handle) = input.request.selected_handle.as_ref() {
-        query.insert("handle".into(), handle.clone());
-    }
+    query.insert("product_id".into(), product.id.clone());
     let pairs = query
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -659,11 +649,10 @@ pub fn error_message(error: BuyerError, locale: Option<&str>) -> String {
 pub fn snapshot(
     product: ProductDetail,
     route: UiRouteContext,
-    handle: String,
     tenant_slug: String,
 ) -> Result<ProductBuyerSnapshot, BuyerError> {
     let input = route_input(&route).map_err(|_| BuyerError::Request)?;
-    build_input(&product, &route, &input, &handle)?;
+    build_input(&product, &route, &input)?;
     if tenant_slug.trim().is_empty() || tenant_slug.len() > 255 {
         return Err(BuyerError::Projection);
     }
@@ -671,7 +660,6 @@ pub fn snapshot(
         product,
         route,
         input,
-        handle,
         tenant_slug,
     })
 }
@@ -681,6 +669,7 @@ pub fn route_input(
 ) -> Result<RouteInput, rustok_pricing_storefront::StorefrontPricingQueryError> {
     let get = |key| route.query.get(key).cloned();
     super::build_route_input(
+        get("product_id"),
         get("handle"),
         route.locale.clone(),
         get("currency"),
@@ -714,12 +703,7 @@ pub fn decode_snapshot(json: &str) -> Result<ProductBuyerSnapshot, BuyerError> {
     if expected != snapshot.input {
         return Err(BuyerError::Projection);
     }
-    build_input(
-        &snapshot.product,
-        &snapshot.route,
-        &snapshot.input,
-        &snapshot.handle,
-    )?;
+    build_input(&snapshot.product, &snapshot.route, &snapshot.input)?;
     Ok(snapshot)
 }
 
@@ -773,6 +757,9 @@ pub fn reset_href(route: &UiRouteContext) -> String {
         .query
         .iter()
         .filter(|(key, _)| {
+            if key.as_str() == "product_id" {
+                return route.query.get("product_id").is_some_and(|value| uuid(value).is_ok());
+            }
             !matches!(
                 key.as_str(),
                 "variant_id"
@@ -881,7 +868,7 @@ mod tests {
             ]),
             ..Default::default()
         };
-        let mut snapshot = snapshot(product, route, "boots".into(), "shop".into()).unwrap();
+        let mut snapshot = snapshot(product, route, "shop".into()).unwrap();
         let encoded = encode_snapshot(&snapshot).unwrap();
         assert!(decode_snapshot(&encoded).is_ok());
         snapshot.input.quantity = Some(3);
@@ -897,6 +884,7 @@ mod tests {
             values: BTreeMap::from([(id(10), id(11)), (id(20), id(21))]),
             quantity_text: "1".into(),
             request: FetchRequest {
+                product_id: None,
                 selected_handle: Some("boots".into()),
                 locale: Some("en".into()),
                 currency_code: None,

@@ -13,7 +13,10 @@ import assert from "node:assert/strict";
 import {
   fetchStorefrontProducts,
   fetchStorefrontProduct,
+  fetchStorefrontProductPricing,
   loadStorefrontCatalog,
+  storefrontProductHref,
+  storefrontProductSubject,
 } from "./api/products.ts";
 import {
   buildProductSpecificationLabels,
@@ -117,11 +120,39 @@ test("fetchStorefrontProduct propagates GraphQL errors (anti-swallowing)", async
 
   await assert.rejects(
     async () => {
-      await fetchStorefrontProduct(mockFailingGraphql, "widget-1", "en");
+      await fetchStorefrontProduct(mockFailingGraphql, { handle: "widget-1" }, "en");
     },
     {
       name: "Error",
       message: "Product query error",
     }
   );
+});
+
+test("catalog links and the pricing read keep the Product UUID when locale slugs collide", async () => {
+  const fallback = "00000000-0000-0000-0000-000000000001";
+  const local = "00000000-0000-0000-0000-000000000002";
+  for (const locale of ["en", "ru"]) {
+    const url = new URL(storefrontProductHref(locale, "cup", fallback), "https://shop.example");
+    const competing = new URL(storefrontProductHref(locale, "cup", local), "https://shop.example");
+    assert.equal(url.pathname, competing.pathname);
+    assert.notEqual(url.href, competing.href);
+    const subject = storefrontProductSubject("cup", url.searchParams.get("product_id"));
+    const product = await fetchStorefrontProduct(async ({ variables }) => {
+      assert.deepEqual(variables, { id: fallback, locale });
+      return { data: { storefrontProduct: { id: fallback } } };
+    }, subject, locale);
+    assert.equal(product.id, fallback);
+  }
+  assert.deepEqual(storefrontProductSubject("cup", undefined), { handle: "cup" });
+  assert.throws(() => storefrontProductSubject("cup", [fallback, local]));
+  await assert.rejects(fetchStorefrontProduct(
+    async () => ({ data: { storefrontProduct: { id: local } } }),
+    { id: fallback },
+  ), /does not match/);
+  await assert.rejects(fetchStorefrontProductPricing(async ({ variables }) => {
+    assert.equal(variables.id, fallback);
+    assert.equal(variables.handle, undefined);
+    return { data: { storefrontPricingProduct: { id: local } } };
+  }, fallback, "ru", { currencyCode: "USD" }), /does not match/);
 });

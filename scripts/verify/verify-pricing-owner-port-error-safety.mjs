@@ -155,7 +155,7 @@ for (const marker of [
   "self.list_active_price_lists(",
   "self.list_active_price_lists_for_channel(",
   "self.get_admin_product_pricing_with_locale_fallback(",
-  "self.get_published_product_pricing_by_handle_with_locale_fallback(",
+  "self.get_published_product_pricing(",
   "self.upsert_admin_variant_price_with_channel(",
   "self.set_price_list_scope(",
   "self.apply_percentage_discount_with_channel(",

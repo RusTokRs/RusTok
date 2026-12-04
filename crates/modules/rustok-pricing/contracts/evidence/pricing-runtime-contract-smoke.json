@@ -71,7 +71,7 @@
       "source_order": [
         "context.require_policy(PortCallPolicy::read())?",
         "canonical_channel_scope(",
-        ".get_published_product_pricing_by_handle_with_locale_fallback("
+        ".get_published_product_pricing("
       ]
     },
     {

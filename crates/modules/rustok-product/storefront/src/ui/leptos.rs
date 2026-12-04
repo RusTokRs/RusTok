@@ -384,7 +384,7 @@ fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
         <div class="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
             {match data.selected_product {
                 Ok(product) => view! {
-                    <SelectedProductCard product=product selected_handle=data.selected_handle />
+                    <SelectedProductCard product=product />
                 }.into_any(),
                 Err(error) => view! {
                     <ProductTransportErrorMessage
@@ -399,10 +399,7 @@ fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
 }
 
 #[component]
-fn SelectedProductCard(
-    product: Option<ProductDetail>,
-    selected_handle: Option<String>,
-) -> impl IntoView {
+fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let Some(product) = product else {
@@ -425,9 +422,8 @@ fn SelectedProductCard(
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
     #[cfg(not(feature = "ssr"))]
     let tenant = rustok_auth_ui::ui::leptos::storage::get_tenant();
-    let buyer = selected_handle.and_then(|handle| {
-        let tenant = tenant?;
-        crate::core::buyer::snapshot(product.clone(), route_context.clone(), handle, tenant).ok()
+    let buyer = tenant.and_then(|tenant| {
+        crate::core::buyer::snapshot(product.clone(), route_context.clone(), tenant).ok()
     });
     let is_bundle = product
         .product_type

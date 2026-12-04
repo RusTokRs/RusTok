@@ -359,10 +359,16 @@ impl PricingReadPort for InProcessPricingReadPort {
         request: StorefrontProductPricingProjectionRequest,
     ) -> Result<Option<StorefrontPricingProductDetail>, PortError> {
         let diagnostic_context = context.clone();
+        let (product_id, handle_length) = match &request.subject {
+            rustok_product::StorefrontProductProjectionSubject::ProductId { product_id } => (Some(*product_id), None),
+            rustok_product::StorefrontProductProjectionSubject::Handle { handle } => (None, Some(handle.chars().count())),
+        };
         let diagnostic_facts = PricingReadDiagnosticFacts {
             channel_id_present: request.public_channel_id.is_some(),
             channel_id_non_nil: request.public_channel_id.is_some_and(|id| !id.is_nil()),
-            handle_length: Some(request.handle.chars().count()),
+            product_id_present: product_id.is_some(),
+            product_id_non_nil: product_id.is_some_and(|id| !id.is_nil()),
+            handle_length,
             fallback_locale_length: request
                 .fallback_locale
                 .as_ref()

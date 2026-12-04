@@ -24,6 +24,8 @@ import {
   assertBuyerQuote,
   parseBuyerRoute,
   ProductBuyerError,
+  storefrontProductPath,
+  storefrontProductSubject,
   type BuyerErrorCode,
   type BuyerRoute,
   type StorefrontProductPricingDetail,
@@ -34,33 +36,39 @@ interface ProductPageProps {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
+function routeSubject(slug: string, productId: string | string[] | undefined) {
+  try {
+    return storefrontProductSubject(slug, productId);
+  } catch {
+    notFound();
+  }
+}
+
 export async function generateMetadata({
   params,
+  searchParams,
 }: ProductPageProps): Promise<Metadata> {
   const { locale, slug } = await params;
+  const query = searchParams ? await searchParams : {};
+  const subject = routeSubject(slug, query.product_id);
   const tenantSlug = getStorefrontTenantSlug();
-  const product = await fetchStorefrontProduct(
-    storefrontGraphql,
-    slug,
-    locale,
-    tenantSlug,
-  );
-
-  const path = `/products/${slug}`;
-  const seoResolution = await resolveSeoPageContextForRoute({
-    locale,
-    route: path,
-  });
+  const product = await fetchStorefrontProduct(storefrontGraphql, subject, locale, tenantSlug);
+  if (!product) notFound();
 
   const translation =
-    product?.translations.find((t) => t.locale === locale) ||
-    product?.translations[0];
+    product.translations.find((t) => t.locale === locale) ||
+    product.translations[0];
 
-  const title = translation?.title || product?.handle || "Product Details";
+  const title = translation?.title || product.handle || "Product Details";
   const description =
     translation?.description?.slice(0, 160) ||
     "Buy product online at RusToK Storefront.";
 
+  // Pinned buyer locations are navigation state, not owner-issued canonical SEO routes.
+  if ("id" in subject) return { title, description, robots: { index: false } };
+
+  const path = `/products/${slug}`;
+  const seoResolution = await resolveSeoPageContextForRoute({ locale, route: path });
   return buildSeoMetadata({
     locale,
     title: `${title} | RusToK`,
@@ -76,17 +84,12 @@ export default async function ProductDetailPage({
 }: ProductPageProps) {
   const { locale, slug } = await params;
   const query = searchParams ? await searchParams : {};
-  const path = `/products/${slug}`;
-  const seoResolution = await resolveSeoPageContextForRoute({
-    locale,
-    route: path,
-  });
-
+  const subject = routeSubject(slug, query.product_id);
   const tenantSlug = getStorefrontTenantSlug();
 
   const product = await fetchStorefrontProduct(
     storefrontGraphql,
-    slug,
+    subject,
     locale,
     tenantSlug,
   );
@@ -96,7 +99,7 @@ export default async function ProductDetailPage({
   }
 
   const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value ?? null;
-  const buyerPath = `/${encodeURIComponent(locale)}/products/${encodeURIComponent(slug)}`;
+  const buyerPath = storefrontProductPath(locale, slug);
   const originalSearch = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (Array.isArray(value))
@@ -121,7 +124,7 @@ export default async function ProductDetailPage({
     try {
       pricingData = await fetchStorefrontProductPricing(
         storefrontGraphql,
-        slug,
+        product.id,
         locale,
         {
           currencyCode: request.currencyCode,
@@ -147,14 +150,16 @@ export default async function ProductDetailPage({
         <ProductRouteClient
           key={`${tenantSlug}:${locale}:${product.id}:${originalSearch.toString()}`}
           product={product}
-          handle={slug}
           locale={locale}
           tenantSlug={tenantSlug}
           path={buyerPath}
           localePaths={Object.fromEntries(
             locales.map((supported) => [
               supported,
-              `/${encodeURIComponent(supported)}/products/${encodeURIComponent(slug)}`,
+              storefrontProductPath(
+                supported,
+                product.translations.find((item) => item.locale === supported)?.handle || slug,
+              ),
             ]),
           )}
           initialSearch={originalSearch.toString()}

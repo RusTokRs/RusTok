@@ -5,7 +5,7 @@ mod graphql_error_safety;
 mod native_server_adapter;
 
 use crate::catalog_controls::CatalogListInput;
-use crate::core::{FetchRequest, resolve_catalog_preview_handle};
+use crate::core::{CatalogPreviewSelector, FetchRequest, resolve_catalog_preview_selector};
 use crate::model::{ProductCatalogFacet, ProductCatalogSearchOptions, StorefrontProductsData};
 use rustok_ui_transport::{
     UiTransportError, UiTransportPath, UiTransportResult, execute_selected_transport,
@@ -22,6 +22,13 @@ fn selected_transport_path() -> UiTransportPath {
     #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
     {
         UiTransportPath::Graphql
+    }
+}
+
+fn storefront_identity_error(message: &'static str) -> ProductTransportError {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => ProductTransportError::native("product", message),
+        UiTransportPath::Graphql => ProductTransportError::graphql("product", message),
     }
 }
 
@@ -55,33 +62,39 @@ pub async fn fetch_products(
         },
     )
     .await?;
-    let selected_handle = resolve_catalog_preview_handle(
-        request.selected_handle.as_deref(),
-        products.items.first().map(|item| item.handle.as_str()),
-    );
-    let selected_product = match selected_handle.clone() {
-        Some(handle) => {
+    let selector = resolve_catalog_preview_selector(&request, products.items.first())
+        .map_err(|_| storefront_identity_error("Invalid Product identifier"))?;
+    let selected_product = match selector {
+        Some(selector) => {
+            let (product_id, handle) = match selector {
+                CatalogPreviewSelector::ProductId(id) => (Some(id), None),
+                CatalogPreviewSelector::Handle(handle) => (None, Some(handle)),
+            };
             let native_handle = handle.clone();
             let native_locale = request.locale.clone();
             execute_selected_transport(
                 "product",
                 selected_transport_path(),
-                move || native_server_adapter::fetch_product_detail(native_handle, native_locale),
+                move || native_server_adapter::fetch_product_detail(product_id, native_handle, native_locale),
                 move || async move {
-                    graphql_adapter::fetch_product_detail(handle, request.locale)
+                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale)
                         .await
                         .map_err(|error| preview_context.map_error(error))
                 },
             )
             .await
+            .and_then(|product| {
+                if let (Some(id), Some(product)) = (product_id, product.as_ref())
+                    && product.id != id.to_string()
+                {
+                    return Err(storefront_identity_error("Product response identity mismatch"));
+                }
+                Ok(product)
+            })
         }
         None => Ok(None),
     };
-    Ok(StorefrontProductsData {
-        products,
-        selected_product,
-        selected_handle,
-    })
+    Ok(StorefrontProductsData { products, selected_product })
 }
 
 /// Facet bucket counts for the requested attribute codes on the selected transport path.
