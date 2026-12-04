@@ -1184,6 +1184,8 @@ blog-preview-expiresLabel = Expires
 blog-preview-done = Done
 blog-preview-post = Draft post:
 blog-preview-lifetime = Lifetime
+blog-preview-generateLink = Generate link
+blog-preview-generating = Generating…
 
 blog-grid-title = Title
 blog-grid-slug = Slug
