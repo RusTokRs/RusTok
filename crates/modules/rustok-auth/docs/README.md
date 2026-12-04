@@ -1869,3 +1869,8 @@ The browser lifecycle proxy accepts only the four public operations required
 for reset and verification. It enforces same-origin requests, bounded JSON
 bodies, a fixed upstream path allow-list, and non-cacheable responses. It does
 not forward browser cookies or arbitrary upstream paths.
+
+The Leptos verification screen refreshes an existing registration session after
+confirmation. If invite acceptance did not establish a session, or that refresh
+cannot be confirmed, the client does not treat the stale projection as
+authenticated and directs the user to sign in.
