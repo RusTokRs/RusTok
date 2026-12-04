@@ -10,7 +10,8 @@ use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
     FORUM_MODERATION_REPORT_CAPABILITY, ForumError, ForumModerationReportCommand,
-    ForumModerationReportPort, ForumModerationReportService, ForumModule, ReplyService,
+    ForumModerationReportPort, ForumModerationReportService, ForumModule, ModerationService,
+    ReplyService,
     SharedForumModerationReportPort, TopicService,
 };
 use rustok_moderation::{ModerationReasonCode, ModerationScopeRef, ModerationSubjectKind};
@@ -418,4 +419,83 @@ async fn missing_moderation_intake_fails_closed_with_capability_failure() {
             if *capability == FORUM_MODERATION_REPORT_CAPABILITY
                 && source_code == "forum.moderation_report.unavailable"
     ));
+}
+
+#[tokio::test]
+async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects() {
+    let (db, event_bus, tenant_id) = setup().await;
+    let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let replier = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let reporter = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let (topic_id, reply_id) =
+        seed_topic_and_reply(&db, &event_bus, tenant_id, &author, &replier).await;
+    let recording = Arc::new(RecordingReportIntake {
+        report_id: Uuid::new_v4(),
+        submissions: Mutex::new(Vec::new()),
+    });
+    let service = ForumModerationReportService::new(db.clone(), None, Some(recording.clone()));
+
+    ModerationService::new(db.clone(), event_bus.clone())
+        .archive_topic(tenant_id, topic_id, admin.clone())
+        .await
+        .expect("topic archive should succeed");
+    assert!(matches!(
+        service
+            .report_topic(
+                tenant_id,
+                topic_id,
+                reporter.clone(),
+                write_context(tenant_id, &reporter),
+                ModerationReasonCode::Spam,
+            )
+            .await,
+        Err(ForumError::TopicNotFound(id)) if id == topic_id
+    ));
+    assert!(matches!(
+        service
+            .report_reply(
+                tenant_id,
+                reply_id,
+                reporter.clone(),
+                write_context(tenant_id, &reporter),
+                ModerationReasonCode::Spam,
+            )
+            .await,
+        Err(ForumError::ReplyNotFound(id)) if id == reply_id
+    ));
+
+    TopicService::new(db.clone(), event_bus)
+        .with_settings_providers(test_settings_providers())
+        .delete(tenant_id, topic_id, admin.clone())
+        .await
+        .expect("admin should be able to delete the archived topic");
+    assert!(matches!(
+        service
+            .report_topic(
+                tenant_id,
+                topic_id,
+                admin.clone(),
+                write_context(tenant_id, &admin),
+                ModerationReasonCode::Spam,
+            )
+            .await,
+        Err(ForumError::TopicNotFound(id)) if id == topic_id
+    ));
+    assert!(matches!(
+        service
+            .report_reply(
+                tenant_id,
+                reply_id,
+                admin.clone(),
+                write_context(tenant_id, &admin),
+                ModerationReasonCode::Spam,
+            )
+            .await,
+        Err(ForumError::ReplyNotFound(id)) if id == reply_id
+    ));
+    assert!(
+        recording.submissions.lock().expect("recording intake lock").is_empty(),
+        "hidden subjects must never reach Moderation intake"
+    );
 }

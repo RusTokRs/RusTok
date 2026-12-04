@@ -7,16 +7,19 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Transac
 use uuid::Uuid;
 
 use crate::audience::SharedForumAudienceFactsPort;
-use crate::entities::{forum_reply, forum_topic};
+use crate::entities::forum_reply;
 use crate::error::{ForumError, ForumResult};
 use crate::moderation_report::{
     FORUM_MODERATION_REPORT_CAPABILITY, ForumModerationReportCommand,
     SharedForumModerationReportPort,
 };
 use crate::moderation_subject::{FORUM_MODERATION_MODULE, current_subject_revision};
+use crate::services::category_audience::lock_category_tree_in_tx;
+use crate::services::pending_visibility::can_read_non_public;
 use crate::services::rbac::enforce_scope;
-use crate::services::topic_write_audience::topic_write_audience_allows;
-use crate::state_machine::ReplyStatus;
+use crate::services::topic_facade::TopicService;
+use crate::services::topic_write_audience::topic_write_audience_allows_in_tx;
+use crate::state_machine::{ReplyStatus, TopicStatus};
 
 /// Files user reports about forum topics and replies with the Moderation owner.
 ///
@@ -73,13 +76,25 @@ impl ForumModerationReportService {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
         let reporter_id = require_reporter(&security)?;
 
-        let topic = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
-            .ok_or(ForumError::TopicNotFound(topic_id))?;
-        if !topic_write_audience_allows(
+        // Use the same category-tree boundary as Forum lifecycle and audience
+        // writers, and the canonical topic lookup that excludes soft deletes.
+        let txn = self.db.begin().await?;
+        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let topic = TopicService::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
+        if !reportable_topic_status(&topic, &security) {
+            return Err(ForumError::TopicNotFound(topic_id));
+        }
+        let revision = current_subject_revision(
+            &txn,
+            tenant_id,
+            ModerationSubjectKind::ForumTopic,
+            topic_id,
+        )
+        .await
+        .map_err(map_intake_port_error)?;
+        if !topic_write_audience_allows_in_tx(
             &self.db,
+            &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
             tenant_id,
@@ -97,9 +112,8 @@ impl ForumModerationReportService {
             ));
         }
 
-        let revision = self
-            .subject_revision(tenant_id, ModerationSubjectKind::ForumTopic, topic_id)
-            .await?;
+        // Release the Forum transaction before calling the Moderation owner.
+        txn.commit().await?;
         self.submit(
             ModerationSubjectRef {
                 module: FORUM_MODERATION_MODULE.to_string(),
@@ -125,17 +139,36 @@ impl ForumModerationReportService {
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
         let reporter_id = require_reporter(&security)?;
 
+        let txn = self.db.begin().await?;
+        lock_category_tree_in_tx(&txn, tenant_id).await?;
         let reply = forum_reply::Entity::find_by_id(reply_id)
             .filter(forum_reply::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ForumError::ReplyNotFound(reply_id))?;
         // Only approved replies are visible to other readers, so only they can be reported.
         if reply.status != ReplyStatus::Approved {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
-        if !topic_write_audience_allows(
+        let topic = match TopicService::find_topic_in_tx(&txn, tenant_id, reply.topic_id).await {
+            Ok(topic) => topic,
+            Err(ForumError::TopicNotFound(_)) => return Err(ForumError::ReplyNotFound(reply_id)),
+            Err(error) => return Err(error),
+        };
+        if !reportable_topic_status(&topic, &security) {
+            return Err(ForumError::ReplyNotFound(reply_id));
+        }
+        let revision = current_subject_revision(
+            &txn,
+            tenant_id,
+            ModerationSubjectKind::ForumPost,
+            reply_id,
+        )
+        .await
+        .map_err(map_intake_port_error)?;
+        if !topic_write_audience_allows_in_tx(
             &self.db,
+            &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
             tenant_id,
@@ -153,9 +186,7 @@ impl ForumModerationReportService {
             ));
         }
 
-        let revision = self
-            .subject_revision(tenant_id, ModerationSubjectKind::ForumPost, reply_id)
-            .await?;
+        txn.commit().await?;
         self.submit(
             ModerationSubjectRef {
                 module: FORUM_MODERATION_MODULE.to_string(),
@@ -168,20 +199,6 @@ impl ForumModerationReportService {
             context,
         )
         .await
-    }
-
-    async fn subject_revision(
-        &self,
-        tenant_id: Uuid,
-        kind: ModerationSubjectKind,
-        subject_id: Uuid,
-    ) -> ForumResult<i64> {
-        let transaction = self.db.begin().await?;
-        let revision = current_subject_revision(&transaction, tenant_id, kind, subject_id)
-            .await
-            .map_err(map_intake_port_error)?;
-        transaction.commit().await?;
-        Ok(revision)
     }
 
     async fn submit(
@@ -220,6 +237,14 @@ impl ForumModerationReportService {
             .await
             .map_err(map_intake_port_error)
     }
+}
+
+fn reportable_topic_status(
+    topic: &crate::entities::forum_topic::Model,
+    security: &SecurityContext,
+) -> bool {
+    matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
+        || can_read_non_public(security, Resource::ForumTopics, topic.author_id)
 }
 
 fn require_reporter(security: &SecurityContext) -> ForumResult<Uuid> {

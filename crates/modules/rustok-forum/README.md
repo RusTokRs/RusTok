@@ -482,7 +482,10 @@ wrappers. Each one has an owner decision or a follow-up task in
   Rust compilation and configured-window runtime verification remain pending.
 - User reports on topics and replies are filed with the Moderation owner through the `reportForumTopic` and
   `reportForumReply` GraphQL mutations, which return the report id. Forum checks the reporter's read audience, rejects
-  self-reports, and pins the current subject revision; the host adapter forwards the report through
+  self-reports, and pins the current subject revision. Soft-deleted topics and their replies are
+  not reportable; archived/pending parent topics follow owner-read visibility. The Forum checks and
+  revision read share the category-tree transaction, released before calling Moderation.
+  The host adapter forwards the report through
   `ForumModerationReportPort`. Without that adapter the mutations fail closed. The Leptos storefront
   files the same mutations from topic and reply report actions. Not yet implemented: automatic flags
   (a `rustok-moderation` policy, not a forum setting), free-text descriptions, report rate limits, and REST transport.

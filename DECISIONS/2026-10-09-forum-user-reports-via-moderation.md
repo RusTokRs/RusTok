@@ -72,7 +72,11 @@ The product decision is that user reports and flags on forum content belong to `
 
 ## Data, transaction, and concurrency boundary
 
-- No schema change in Forum. The revision read runs in its own short transaction.
+- No schema change in Forum. The subject status, parent topic, audience and revision are checked in
+  one Forum transaction under the category-tree scope used by lifecycle and audience writers.
+  Topic lookup excludes soft-deleted rows, and pending/archived topics require the canonical
+  non-public owner-read permission. Replies under a missing or hidden parent return ReplyNotFound.
+  The Forum transaction is released before the Moderation owner call.
 - The owner submission is a separate transaction in Moderation. A crash between the Forum read and the submission
   loses no data: the caller retries with the same key and gets the same report.
 - A subject edited between the revision read and the submission produces a report pinned to the older revision. The
