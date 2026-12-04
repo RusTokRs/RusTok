@@ -172,29 +172,26 @@ fn admin_asset_response(
     is_head: bool,
 ) -> AxumResponse {
     let is_document = path.ends_with("index.html");
-    let raw_bytes = bytes.into_owned();
-    let response_bytes = if is_document {
-        if let Some(nonce) = csp_nonce {
-            match std::str::from_utf8(raw_bytes.as_slice()) {
-                Ok(html) => nonce_trusted_admin_elements(html, nonce).into_bytes(),
-                Err(error) => {
-                    tracing::error!(
-                        %error,
-                        path_group = crate::middleware::http_stack::trace_path_family(path),
-                        "Embedded admin document is not valid UTF-8"
-                    );
-                    return (
-                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                        "Admin UI document is invalid",
-                    )
-                        .into_response();
-                }
+    let response_bytes = if is_document && let Some(nonce) = csp_nonce {
+        match std::str::from_utf8(bytes.as_ref()) {
+            Ok(html) => {
+                std::borrow::Cow::Owned(nonce_trusted_admin_elements(html, nonce).into_bytes())
             }
-        } else {
-            raw_bytes
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    path_group = crate::middleware::http_stack::trace_path_family(path),
+                    "Embedded admin document is not valid UTF-8"
+                );
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    "Admin UI document is invalid",
+                )
+                    .into_response();
+            }
         }
     } else {
-        raw_bytes
+        bytes
     };
 
     // Serving a static asset must never panic on a malformed header value.
@@ -212,7 +209,7 @@ fn admin_asset_response(
     let content_length = response_bytes.len().to_string();
 
     if !is_document {
-        let digest = hex::encode(Sha256::digest(response_bytes.as_slice()));
+        let digest = hex::encode(Sha256::digest(response_bytes.as_ref()));
         let opaque_tag = format!("\"{digest}\"");
         // The outer HTTP stack can encode the same asset differently. This
         // validator identifies the decoded content, not the wire bytes.
@@ -240,12 +237,7 @@ fn admin_asset_response(
             }
         }
 
-        let body = if is_head {
-            axum::body::Body::empty()
-        } else {
-            axum::body::Body::from(response_bytes)
-        };
-        let mut response = body.into_response();
+        let mut response = admin_asset_body(response_bytes, is_head).into_response();
         let headers = response.headers_mut();
         headers.insert(
             CONTENT_TYPE,
@@ -261,12 +253,7 @@ fn admin_asset_response(
         return response;
     }
 
-    let body = if is_head {
-        axum::body::Body::empty()
-    } else {
-        axum::body::Body::from(response_bytes)
-    };
-    let mut response = body.into_response();
+    let mut response = admin_asset_body(response_bytes, is_head).into_response();
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,
@@ -275,6 +262,20 @@ fn admin_asset_response(
     headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
     headers.insert(CONTENT_LENGTH, header_value(&content_length, "0"));
     response
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn admin_asset_body(bytes: std::borrow::Cow<'static, [u8]>, is_head: bool) -> axum::body::Body {
+    if is_head {
+        return axum::body::Body::empty();
+    }
+    // Keep bytes from the release bundle borrowed. HEAD and revalidation
+    // responses never need an owned copy, and GET can reference the bundle.
+    let bytes = match bytes {
+        std::borrow::Cow::Borrowed(bytes) => bytes::Bytes::from_static(bytes),
+        std::borrow::Cow::Owned(bytes) => bytes::Bytes::from(bytes),
+    };
+    axum::body::Body::from(bytes)
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -1482,6 +1483,31 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[tokio::test]
+    async fn embedded_admin_get_reuses_borrowed_asset_bytes() {
+        use http_body::Body as _;
+        use std::{borrow::Cow, future::poll_fn, pin::Pin};
+
+        static BUNDLE_BYTES: &[u8] = b"embedded JavaScript bundle";
+        let response = super::admin_asset_response(
+            "pkg/admin-1234abcd.js",
+            Cow::Borrowed(BUNDLE_BYTES),
+            None,
+            None,
+            false,
+        );
+        let mut body = response.into_body();
+        let data = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx))
+            .await
+            .expect("asset frame")
+            .expect("asset body succeeds")
+            .into_data()
+            .expect("asset data");
+        assert_eq!(data.as_ref(), BUNDLE_BYTES);
+        assert_eq!(data.as_ptr(), BUNDLE_BYTES.as_ptr());
     }
 
     #[cfg(feature = "embed-admin-assets")]

@@ -30,6 +30,9 @@ database or task-drain operations.
 
 - Compose platform modules into the live runtime.
 - Expose GraphQL, HTTP, and Leptos server-function surfaces.
+- Serve embedded admin release assets directly from the bundle without copying
+  their contents for each request. HTML nonce rewriting still uses a separate
+  response buffer; HEAD, ETag and cache policies stay the same.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points
