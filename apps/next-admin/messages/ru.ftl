@@ -149,6 +149,7 @@ auth-demoLink = Перейти в демонстрационный дашбор�
 auth-emailLabel = Email
 auth-errorDemoDisabled = Демо-вход отключен. Используйте серверную аутентификацию или включите RUSTOK_DEMO_MODE.
 auth-errorRequired = Заполните все поля
+auth-errorSignInFailed = Не удалось войти. Проверьте email, пароль и tenant или подтвердите адрес электронной почты.
 auth-footer = Нужен доступ? Напишите администратору безопасности для активации.
 auth-heroListSubtitle = Логин, роли, графики активности и контроль модулей.
 auth-heroListTitle = Входит в v1.0
