@@ -1597,6 +1597,12 @@ See the [recovery ADR](../../../../DECISIONS/2026-11-26-session-refresh-retry-pr
 Mounted Auth.js route/cookie behavior and late or partial response recovery
 remain unverified; this is not distributed atomic cookie delivery.
 
+OAuth token writes verify the active tenant before committing. Code exchange,
+refresh rotation, and refresh recovery also reread the locked account and
+consent after writing tokens. If a write changes that authority, the
+transaction rolls back rather than consuming the original credential and
+only discovering the change during response publication.
+
 ## Witnessed authority clock floor
 
 The existing authenticated rollback-witness checkpoint now includes a
