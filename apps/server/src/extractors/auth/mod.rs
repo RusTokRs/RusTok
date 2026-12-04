@@ -1,11 +1,10 @@
 use crate::auth::decode_access_token;
 use crate::context::{TenantContextExt, infer_user_role_from_permissions};
 use crate::models::{
-    _entities::tenants as tenant_rows,
     oauth_apps::{self, Entity as OAuthApps},
     oauth_consents::Entity as OAuthConsents,
     oauth_tokens::{self, Entity as OAuthTokens},
-    sessions::{self, Entity as Sessions},
+    sessions::{self, Entity as Sessions, read_live_direct_session},
     tenants,
     users::{self, Entity as Users},
 };
@@ -1403,33 +1402,6 @@ async fn revalidate_admitted_authority(
         return Err((StatusCode::FORBIDDEN, "Tenant is unavailable"));
     }
     Ok(current_policy)
-}
-
-/// Corroborate the tenant, account and session in a single owner read.
-async fn read_live_direct_session(
-    db: &DatabaseConnection,
-    tenant_id: uuid::Uuid,
-    actor_id: uuid::Uuid,
-    session_id: uuid::Uuid,
-    recovery_revision: i64,
-    require_verified: bool,
-) -> Result<Option<sessions::Model>, sea_orm::DbErr> {
-    if recovery_revision < 0 {
-        return Ok(None);
-    }
-    let mut query = Sessions::find_by_id(session_id)
-        .inner_join(Users)
-        .inner_join(tenant_rows::Entity)
-        .filter(sessions::Column::TenantId.eq(tenant_id))
-        .filter(sessions::Column::UserId.eq(actor_id))
-        .filter(users::Column::TenantId.eq(tenant_id))
-        .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
-        .filter(users::Column::RecoveryRevision.eq(recovery_revision))
-        .filter(tenant_rows::Column::IsActive.eq(true));
-    if require_verified {
-        query = query.filter(users::Column::EmailVerifiedAt.is_not_null());
-    }
-    query.one(db).await
 }
 
 /// Revalidate admitted credential evidence at an asynchronous request

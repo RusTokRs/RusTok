@@ -970,6 +970,13 @@ session relation for bulk revocation. This is a self-service effect fence,
 not global cancellation of admitted requests. Source regressions for relation
 admission and contention are authored, unrun.
 
+REST and GraphQL active-session listings, and the REST retained login
+history, use the exact admitted direct-session evidence as well. They check
+active tenant, active account, account revision and the proving session in
+the same read snapshot as the returned rows, then check the deadline before
+returning. This does not acquire session write locks or cancel a response
+when revocation happens after the snapshot.
+
 Bearer-authorized single-session and all-other-session revocation now share
 the exact admitted direct-session evidence, recovery revision and original
 access deadline. The owner transaction locks the user before the proving
