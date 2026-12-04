@@ -44,12 +44,12 @@ async fn read_authoritative_comment_count(
     )
     .await
     .map_err(|_| {
-        Error::Internal(format!(
+        Error::External(format!(
             "Blog comment projection timed out while reading authoritative Comments state for post {post_id}"
         ))
     })?
     .map_err(|error| {
-        Error::Internal(format!(
+        Error::External(format!(
             "Blog comment projection could not read authoritative Comments state: {}",
             error.message
         ))
@@ -448,7 +448,7 @@ mod tests {
                 .await
                 .expect_err("a stalled Comments provider must be cancelled at the caller deadline");
 
-        assert!(matches!(error, Error::Internal(message) if message.contains("timed out")));
+        assert!(matches!(error, Error::External(message) if message.contains("timed out")));
     }
 
     struct DelayedFirstReadTransport {
