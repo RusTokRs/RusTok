@@ -146,6 +146,11 @@ test('rejects removal of the bounded snapshot payload limit', () => {
   assert.notEqual(result.status, 0);
 });
 
+test('rejects unbounded best-effort snapshot cache operations', () => {
+  const result = rejects(removeMarker(files.snapshot, 'tokio::time::timeout('));
+  assert.notEqual(result.status, 0);
+});
+
 test('rejects snapshot fallback for non-availability errors', () => {
   const result = rejects(
     removeMarker(files.snapshot, 'return Err(error);'),
