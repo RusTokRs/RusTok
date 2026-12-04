@@ -79,36 +79,29 @@ impl BlogCommentProjectionHandler {
         let Some(change) = comment_projection_change(&envelope.event) else {
             return Ok(());
         };
-        let comments_thread_port = self.comments_thread_port.as_ref().ok_or_else(|| {
-            Error::Internal("Blog comment projection requires the Comments owner port".into())
-        })?;
 
-        let txn = self.db.begin().await?;
-        let Some(post) = blog_post::Entity::find_by_id(change.post_id)
+        // A missing target is terminal. Check before the owner call so a
+        // deleted Blog post does not retry forever when Comments is offline.
+        if blog_post::Entity::find_by_id(change.post_id)
             .filter(blog_post::Column::TenantId.eq(envelope.tenant_id))
-            .lock_exclusive()
-            .one(&txn)
+            .one(&self.db)
             .await?
-        else {
+            .is_none()
+        {
+            let txn = self.db.begin().await?;
             blog_comment_projection_delivery::Entity::delete_many()
                 .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
                 .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
                 .exec(&txn)
                 .await?;
             txn.commit().await?;
-            tracing::debug!(
-                tenant_id = %envelope.tenant_id,
-                post_id = %change.post_id,
-                comment_id = %change.comment_id,
-                "ignoring Blog comment projection event for deleted post"
-            );
             return Ok(());
-        };
+        }
 
-        // Event identity is globally unique and remains useful for exact
-        // duplicate detection and scope-collision rejection. It is not ordered.
+        // Fast path for exact replays. The in-transaction check below closes
+        // the race where two workers receive the same event simultaneously.
         if let Some(delivery) = blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
-            .one(&txn)
+            .one(&self.db)
             .await?
         {
             if delivery.tenant_id != envelope.tenant_id
@@ -119,109 +112,174 @@ impl BlogCommentProjectionHandler {
                     "Blog comment projection event identity belongs to another scope".into(),
                 ));
             }
+            return Ok(());
+        }
+
+        let comments_thread_port = self.comments_thread_port.as_ref().ok_or_else(|| {
+            Error::Internal("Blog comment projection requires the Comments owner port".into())
+        })?;
+
+        // Read owner state outside a Blog transaction. The per-post projection
+        // revision below is an optimistic concurrency token: if another worker
+        // commits while this read is in flight, retry with a fresh owner read.
+        // This avoids holding a pooled Blog DB connection across a port call.
+        const MAX_PROJECTION_ATTEMPTS: usize = 5;
+        for attempt in 0..MAX_PROJECTION_ATTEMPTS {
+            let observed_revision = blog_comment_projection_delivery::Entity::find()
+                .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
+                .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
+                .order_by_desc(blog_comment_projection_delivery::Column::ProjectionRevision)
+                .one(&self.db)
+                .await?
+                .map(|delivery| delivery.projection_revision)
+                .unwrap_or(0);
+
+            let port_context = PortContext::new(
+                envelope.tenant_id.to_string(),
+                PortActor::service("blog-comment-projection"),
+                "en",
+                format!("blog-comment-projection:{}:{}", envelope.id, attempt),
+            )
+            .with_causation_id(envelope.id.to_string())
+            .with_deadline(Duration::from_secs(2));
+            let (_, owner_total) = comments_thread_port
+                .list_public_comments_for_target(
+                    port_context,
+                    BLOG_POST_TARGET_TYPE.to_string(),
+                    change.post_id,
+                    ListCommentsFilter {
+                        locale: "en".to_string(),
+                        page: 1,
+                        per_page: 1,
+                    },
+                    Some("en".to_string()),
+                )
+                .await
+                .map_err(|error| {
+                    Error::Internal(format!(
+                        "Blog comment projection could not read authoritative Comments state: {}",
+                        error.message
+                    ))
+                })?;
+            let authoritative_count = authoritative_comment_count(owner_total)?;
+
+            let txn = self.db.begin().await?;
+            let Some(post) = blog_post::Entity::find_by_id(change.post_id)
+                .filter(blog_post::Column::TenantId.eq(envelope.tenant_id))
+                .lock_exclusive()
+                .one(&txn)
+                .await?
+            else {
+                blog_comment_projection_delivery::Entity::delete_many()
+                    .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
+                    .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
+                    .exec(&txn)
+                    .await?;
+                txn.commit().await?;
+                return Ok(());
+            };
+
+            if let Some(delivery) = blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
+                .one(&txn)
+                .await?
+            {
+                if delivery.tenant_id != envelope.tenant_id
+                    || delivery.post_id != change.post_id
+                    || delivery.comment_id != change.comment_id
+                {
+                    return Err(Error::Internal(
+                        "Blog comment projection event identity belongs to another scope".into(),
+                    ));
+                }
+                txn.commit().await?;
+                return Ok(());
+            }
+
+            let current_revision = blog_comment_projection_delivery::Entity::find()
+                .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
+                .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
+                .order_by_desc(blog_comment_projection_delivery::Column::ProjectionRevision)
+                .one(&txn)
+                .await?
+                .map(|delivery| delivery.projection_revision)
+                .unwrap_or(0);
+            if current_revision != observed_revision {
+                txn.rollback().await?;
+                continue;
+            }
+
+            if post.comment_count < 0 {
+                return Err(Error::Internal(
+                    "Blog comment projection encountered a negative stored count".into(),
+                ));
+            }
+            let applied_delta = authoritative_count
+                .checked_sub(post.comment_count)
+                .ok_or_else(|| Error::Internal("Blog comment projection delta is out of range".into()))?;
+            let next_projection_revision = observed_revision.checked_add(1).ok_or_else(|| {
+                Error::Internal(format!(
+                    "blog comment projection revision exhausted for post {}",
+                    change.post_id
+                ))
+            })?;
+
+            let post_updated = if applied_delta == 0 {
+                false
+            } else {
+                let result = blog_post::Entity::update_many()
+                    .col_expr(
+                        blog_post::Column::CommentCount,
+                        Expr::value(authoritative_count),
+                    )
+                    .filter(blog_post::Column::Id.eq(post.id))
+                    .filter(blog_post::Column::TenantId.eq(envelope.tenant_id))
+                    .filter(blog_post::Column::CommentCount.eq(post.comment_count))
+                    .exec(&txn)
+                    .await?;
+                result.rows_affected == 1
+            };
+            if applied_delta != 0 && !post_updated {
+                return Err(Error::Internal(format!(
+                    "blog comment projection could not update post {} after row lock",
+                    change.post_id
+                )));
+            }
+
+            blog_comment_projection_delivery::Entity::insert(
+                blog_comment_projection_delivery::ActiveModel {
+                    event_id: Set(envelope.id),
+                    tenant_id: Set(envelope.tenant_id),
+                    comment_id: Set(change.comment_id),
+                    post_id: Set(change.post_id),
+                    projection_revision: Set(next_projection_revision),
+                    delta: Set(applied_delta),
+                    processed_at: Set(Utc::now().into()),
+                },
+            )
+            .exec(&txn)
+            .await?;
+
+            if post_updated {
+                self.event_bus
+                    .publish_in_tx(
+                        &txn,
+                        envelope.tenant_id,
+                        envelope.actor_id,
+                        DomainEvent::ReindexRequested {
+                            target_type: "blog".to_string(),
+                            target_id: Some(change.post_id),
+                        },
+                    )
+                    .await?;
+            }
             txn.commit().await?;
             return Ok(());
         }
 
-        if post.comment_count < 0 {
-            return Err(Error::Internal(
-                "Blog comment projection encountered a negative stored count".into(),
-            ));
-        }
-
-        // One target and one-row page: Comments computes the total from approved,
-        // non-deleted rows. The event payload never decides visibility. The post
-        // lock serializes competing deliveries while this bounded read runs.
-        let port_context = PortContext::new(
-            envelope.tenant_id.to_string(),
-            PortActor::service("blog-comment-projection"),
-            "en",
-            format!("blog-comment-projection:{}", envelope.id),
-        )
-        .with_causation_id(envelope.id.to_string())
-        .with_deadline(Duration::from_secs(2));
-        let (_, owner_total) = comments_thread_port
-            .list_public_comments_for_target(
-                port_context,
-                BLOG_POST_TARGET_TYPE.to_string(),
-                change.post_id,
-                ListCommentsFilter { locale: "en".to_string(), page: 1, per_page: 1 },
-                Some("en".to_string()),
-            )
-            .await
-            .map_err(|error| {
-                Error::Internal(format!(
-                    "Blog comment projection could not read authoritative Comments state: {}",
-                    error.message
-                ))
-            })?;
-        let authoritative_count = authoritative_comment_count(owner_total)?;
-        let applied_delta = authoritative_count
-            .checked_sub(post.comment_count)
-            .ok_or_else(|| Error::Internal("Blog comment projection delta is out of range".into()))?;
-
-        // Allocate the independent Blog per-post generation under the post lock.
-        // Never derive this processing cursor from event ID or delivery time.
-        let latest_projection_revision = blog_comment_projection_delivery::Entity::find()
-            .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
-            .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
-            .order_by_desc(blog_comment_projection_delivery::Column::ProjectionRevision)
-            .one(&txn)
-            .await?
-            .map(|delivery| delivery.projection_revision)
-            .unwrap_or(0);
-        let next_projection_revision = latest_projection_revision.checked_add(1).ok_or_else(|| {
-            Error::Internal(format!("blog comment projection revision exhausted for post {}", change.post_id))
-        })?;
-
-        let post_updated = if applied_delta == 0 {
-            false
-        } else {
-            let result = blog_post::Entity::update_many()
-                .col_expr(blog_post::Column::CommentCount, Expr::value(authoritative_count))
-                .filter(blog_post::Column::Id.eq(post.id))
-                .filter(blog_post::Column::TenantId.eq(envelope.tenant_id))
-                .filter(blog_post::Column::CommentCount.eq(post.comment_count))
-                .exec(&txn)
-                .await?;
-            result.rows_affected == 1
-        };
-        if applied_delta != 0 && !post_updated {
-            return Err(Error::Internal(format!(
-                "blog comment projection could not update post {} after row lock",
-                change.post_id
-            )));
-        }
-
-        blog_comment_projection_delivery::Entity::insert(
-            blog_comment_projection_delivery::ActiveModel {
-                event_id: Set(envelope.id),
-                tenant_id: Set(envelope.tenant_id),
-                comment_id: Set(change.comment_id),
-                post_id: Set(change.post_id),
-                projection_revision: Set(next_projection_revision),
-                delta: Set(applied_delta),
-                processed_at: Set(Utc::now().into()),
-            },
-        )
-        .exec(&txn)
-        .await?;
-
-        if post_updated {
-            self.event_bus
-                .publish_in_tx(
-                    &txn,
-                    envelope.tenant_id,
-                    envelope.actor_id,
-                    DomainEvent::ReindexRequested {
-                        target_type: "blog".to_string(),
-                        target_id: Some(change.post_id),
-                    },
-                )
-                .await?;
-        }
-        txn.commit().await?;
-        Ok(())
+        Err(Error::Internal(format!(
+            "Blog comment projection for post {} remained contended after {} attempts",
+            change.post_id, MAX_PROJECTION_ATTEMPTS
+        )))
     }
 }
 
