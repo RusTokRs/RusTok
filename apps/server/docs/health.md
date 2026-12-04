@@ -250,6 +250,13 @@ Therefore, context-bound modules like `rustok-email`, `rustok-outbox` and `rusto
 
 ## Runtime guardrails
 
+The HTTP rate-limit runtime owns its periodic in-memory counter cleanup tasks.
+Explicit shutdown closes registration, cancels the tasks and waits for their
+completion within the drain budget. Dropping the last registry owner without
+an explicit drain still requests cancellation rather than detaching tasks;
+this fallback does not wait for their completion. Redis counters and rate-limit
+admission are unchanged.
+
 `/health/runtime` returns a rollout-aware snapshot for operators:
 
 - `status` and `observed_status` for effective/raw severity;
