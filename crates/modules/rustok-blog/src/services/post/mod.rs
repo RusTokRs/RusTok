@@ -556,7 +556,7 @@ fn normalize_channel_slugs(channel_slugs: &[String]) -> BlogResult<Vec<String>> 
     Ok(normalized)
 }
 
-fn apply_public_post_channel_filter(
+pub(crate) fn apply_public_post_channel_filter(
     select: Select<blog_post::Entity>,
     tenant_id: Uuid,
     channel_slug: Option<&str>,
@@ -575,6 +575,32 @@ fn apply_public_post_channel_filter(
     };
 
     select.filter(condition)
+}
+
+/// Current published revisions across all channels. Search ingestion and SEO
+/// bulk scans need the owner corpus; request-facing reads additionally apply
+/// their channel-specific admission rule.
+pub(crate) async fn published_post_versions(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    post_ids: &[Uuid],
+) -> BlogResult<HashMap<Uuid, i32>> {
+    if post_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let versions = blog_post::Entity::find()
+        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(blog_post::Column::Id.is_in(post_ids.iter().copied()))
+        .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
+        .filter(blog_post::Column::PublishedAt.is_not_null())
+        .select_only()
+        .column(blog_post::Column::Id)
+        .column(blog_post::Column::Version)
+        .into_tuple::<(Uuid, i32)>()
+        .all(db)
+        .await
+        .map_err(BlogError::from)?;
+    Ok(versions.into_iter().collect())
 }
 
 fn all_blog_post_channel_visibility_subquery(tenant_id: Uuid) -> SelectStatement {

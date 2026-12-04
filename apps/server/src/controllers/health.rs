@@ -18,6 +18,7 @@ use sea_orm::{
 };
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
@@ -31,8 +32,8 @@ use crate::middleware::tenant::{
     TenantInvalidationListenerStatus, tenant_invalidation_listener_snapshot,
 };
 use crate::services::app_lifecycle::{
-    RuntimeWorkerLifecycleState, StopHandle, additional_cache_reconciliation_worker_snapshots,
-    runtime_worker_snapshots,
+    RuntimeWorkerLifecycleState, StopHandle, runtime_worker_snapshots,
+    serving_runtime_worker_snapshots,
 };
 use crate::services::runtime_guardrails::{
     RuntimeGuardrailSnapshot, RuntimeGuardrailStatus, collect_runtime_guardrail_snapshot,
@@ -50,17 +51,37 @@ const CRITICAL_MODULES: &[&str] = &["content", "commerce"];
 /// Failure history belongs to one host runtime. A process-global name-keyed
 /// circuit could make a healthy host inherit another runtime's outage.
 #[derive(Clone, Default)]
-struct ReadinessCircuitRegistry(
-    Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<CircuitState>>>>>,
-);
+struct ReadinessCircuitRegistry(Arc<Mutex<HashMap<String, Arc<ReadinessCircuit>>>>);
 
 impl ReadinessCircuitRegistry {
-    fn circuit(&self, name: &str) -> Arc<tokio::sync::Mutex<CircuitState>> {
+    fn circuit(&self, name: &str) -> Arc<ReadinessCircuit> {
         let mut circuits = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         circuits.entry(name.to_string()).or_default().clone()
+    }
+}
+
+#[derive(Default)]
+struct ReadinessCircuit {
+    state: tokio::sync::Mutex<CircuitState>,
+    completed_observations: AtomicU64,
+}
+
+impl ReadinessCircuit {
+    fn observation_sequence(&self) -> u64 {
+        self.completed_observations.load(Ordering::Acquire)
+    }
+
+    fn record_observation(
+        &self,
+        state: &mut CircuitState,
+        name: &str,
+        result: std::result::Result<(), String>,
+    ) {
+        state.record_observation(name, result);
+        self.completed_observations.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -94,6 +115,50 @@ struct ReadinessCheck {
     status: ReadinessStatus,
     latency_ms: u128,
     reason: Option<String>,
+}
+
+struct PendingReadinessCheck {
+    timeout: ReadinessCheck,
+    future: BoxFuture<'static, ReadinessCheck>,
+}
+
+impl PendingReadinessCheck {
+    fn new(
+        name: impl Into<String>,
+        kind: &'static str,
+        criticality: DependencyCriticality,
+        future: impl std::future::Future<Output = ReadinessCheck> + Send + 'static,
+    ) -> Self {
+        Self {
+            timeout: ReadinessCheck {
+                name: name.into(),
+                kind,
+                criticality,
+                status: status_for_failure(criticality),
+                latency_ms: READINESS_TIMEOUT.as_millis(),
+                reason: Some("overall readiness deadline exceeded".to_string()),
+            },
+            future: future.boxed(),
+        }
+    }
+
+    fn guarded<F, Fut>(
+        circuits: &ReadinessCircuitRegistry,
+        name: impl Into<String>,
+        kind: &'static str,
+        criticality: DependencyCriticality,
+        check: F,
+    ) -> Self
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = std::result::Result<(), String>> + Send + 'static,
+    {
+        let circuits = circuits.clone();
+        let name = name.into();
+        Self::new(name.clone(), kind, criticality, async move {
+            run_guarded_check(&circuits, &name, criticality, kind, check).await
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -148,7 +213,7 @@ pub struct ModulesHealthResponse {
 struct CircuitState {
     consecutive_failures: u32,
     open_until: Option<Instant>,
-    last_observation: Option<(Instant, std::result::Result<(), String>)>,
+    last_observation: Option<std::result::Result<(), String>>,
 }
 
 impl CircuitState {
@@ -159,7 +224,6 @@ impl CircuitState {
     }
 
     fn record_observation(&mut self, name: &str, result: std::result::Result<(), String>) {
-        let completed_at = Instant::now();
         if result.is_ok() {
             self.consecutive_failures = 0;
             self.open_until = None;
@@ -168,7 +232,7 @@ impl CircuitState {
             // immediately reopens it, rather than resetting the failure streak.
             self.consecutive_failures = self.consecutive_failures.saturating_add(1);
             if self.consecutive_failures >= CIRCUIT_BREAKER_FAILURE_THRESHOLD {
-                self.open_until = Some(completed_at + CIRCUIT_BREAKER_COOLDOWN);
+                self.open_until = Some(Instant::now() + CIRCUIT_BREAKER_COOLDOWN);
                 tracing::warn!(
                     name,
                     threshold = CIRCUIT_BREAKER_FAILURE_THRESHOLD,
@@ -176,7 +240,7 @@ impl CircuitState {
                 );
             }
         }
-        self.last_observation = Some((completed_at, result));
+        self.last_observation = Some(result);
     }
 }
 
@@ -230,98 +294,48 @@ pub async fn ready(
     Extension(registry): Extension<ModuleRegistry>,
 ) -> Result<Response> {
     let include_details = readiness_details_authorized();
-    match tokio::time::timeout(READINESS_TIMEOUT, collect_readiness(ctx, registry)).await {
-        Ok(response) => {
-            let response = redact_readiness_details(response, include_details);
-            Ok((readiness_http_status(response.status), axum::Json(response)).into_response())
-        }
-        Err(_) => {
-            tracing::warn!("readiness probe exceeded its deadline");
-            let response = ReadinessResponse {
-                status: ReadinessStatus::Unhealthy,
-                checks: vec![ReadinessCheck {
-                    name: "readiness_deadline".to_string(),
-                    kind: "runtime",
-                    criticality: DependencyCriticality::Critical,
-                    status: ReadinessStatus::Unhealthy,
-                    latency_ms: READINESS_TIMEOUT.as_millis(),
-                    reason: Some("readiness probe timed out".to_string()),
-                }],
-                modules: Vec::new(),
-                degraded_reasons: vec!["readiness probe timed out".to_string()],
-            };
-            let response = redact_readiness_details(response, include_details);
-            Ok((StatusCode::SERVICE_UNAVAILABLE, axum::Json(response)).into_response())
-        }
-    }
+    let response = redact_readiness_details(collect_readiness(ctx, registry).await, include_details);
+    Ok((readiness_http_status(response.status), axum::Json(response)).into_response())
 }
 
 async fn collect_readiness(
     ctx: ServerRuntimeContext,
     registry: ModuleRegistry,
 ) -> ReadinessResponse {
+    let deadline = tokio::time::Instant::now() + READINESS_TIMEOUT;
     let settings = ctx.settings();
     let profile = ReadinessProfile::from_settings(settings);
     let circuits = ctx.shared_get_or_insert_with(ReadinessCircuitRegistry::default);
-    // A bounded stream limits simultaneous work per probe; each task is dropped
-    // when the overall deadline expires. The bool identifies module checks.
-    let mut pending: Vec<BoxFuture<'static, (bool, ReadinessCheck)>> = Vec::new();
+    let mut pending = Vec::new();
     {
         let db = ctx.db_clone();
-        let circuits = circuits.clone();
-        pending.push(
-            async move {
-                let check = run_guarded_check(
-                    &circuits,
-                    "database",
-                    DependencyCriticality::Critical,
-                    "dependency",
-                    move || async move { check_database(&db).await },
-                )
-                .await;
-                (false, check)
-            }
-            .boxed(),
-        );
+        pending.push(PendingReadinessCheck::guarded(
+            &circuits,
+            "database",
+            "dependency",
+            DependencyCriticality::Critical,
+            move || async move { check_database(&db).await },
+        ));
     }
     {
         let ctx = ctx.clone();
-        let circuits = circuits.clone();
-        pending.push(
-            async move {
-                let check =
-                    run_guarded_check(
-                        &circuits,
-                        "database_schema",
-                        DependencyCriticality::Critical,
-                        "dependency",
-                        move || async move {
-                            check_required_database_schema(&ctx, ctx.settings()).await
-                        },
-                    )
-                    .await;
-                (false, check)
-            }
-            .boxed(),
-        );
+        pending.push(PendingReadinessCheck::guarded(
+            &circuits,
+            "database_schema",
+            "dependency",
+            DependencyCriticality::Critical,
+            move || async move { check_required_database_schema(&ctx, ctx.settings()).await },
+        ));
     }
     {
         let ctx = ctx.clone();
-        let circuits = circuits.clone();
-        pending.push(
-            async move {
-                let check = run_guarded_check(
-                    &circuits,
-                    "cache_backend",
-                    DependencyCriticality::NonCritical,
-                    "dependency",
-                    move || async move { check_cache_backend(&ctx).await },
-                )
-                .await;
-                (false, check)
-            }
-            .boxed(),
-        );
+        pending.push(PendingReadinessCheck::guarded(
+            &circuits,
+            "cache_backend",
+            "dependency",
+            DependencyCriticality::NonCritical,
+            move || async move { check_cache_backend(&ctx).await },
+        ));
     }
     let mut checks = vec![marketplace_provider_check(&ctx)];
     let mut module_checks = Vec::new();
@@ -329,143 +343,101 @@ async fn collect_readiness(
     if profile.includes_runtime_dependencies() {
         {
             let ctx = ctx.clone();
-            let circuits = circuits.clone();
-            pending.push(
-                async move {
-                    let check = run_guarded_check(
-                        &circuits,
-                        "tenant_cache_invalidation",
-                        DependencyCriticality::NonCritical,
-                        "dependency",
-                        move || async move { check_tenant_invalidation_listener(&ctx).await },
-                    )
-                    .await;
-                    (false, check)
-                }
-                .boxed(),
-            );
+            pending.push(PendingReadinessCheck::guarded(
+                &circuits,
+                "tenant_cache_invalidation",
+                "dependency",
+                DependencyCriticality::NonCritical,
+                move || async move { check_tenant_invalidation_listener(&ctx).await },
+            ));
         }
         {
             let ctx = ctx.clone();
-            let circuits = circuits.clone();
-            pending.push(
-                async move {
-                    let check = run_guarded_check(
-                        &circuits,
-                        "event_transport",
-                        DependencyCriticality::Critical,
-                        "dependency",
-                        move || async move { check_event_transport(&ctx).await },
-                    )
-                    .await;
-                    (false, check)
-                }
-                .boxed(),
-            );
+            pending.push(PendingReadinessCheck::guarded(
+                &circuits,
+                "event_transport",
+                "dependency",
+                DependencyCriticality::Critical,
+                move || async move { check_event_transport(&ctx).await },
+            ));
         }
         if settings.rate_limit.enabled {
             for &namespace in &["api", "auth", "oauth", "search"] {
                 let ctx = ctx.clone();
-                let circuits = circuits.clone();
-                pending.push(
-                    async move {
-                        let name = format!("rate_limit:{namespace}");
-                        let check = run_guarded_check(
-                            &circuits,
-                            &name,
-                            DependencyCriticality::Critical,
-                            "dependency",
-                            move || async move { check_rate_limit_backend(&ctx, namespace).await },
-                        )
-                        .await;
-                        (false, check)
-                    }
-                    .boxed(),
-                );
+                pending.push(PendingReadinessCheck::guarded(
+                    &circuits,
+                    format!("rate_limit:{namespace}"),
+                    "dependency",
+                    DependencyCriticality::Critical,
+                    move || async move { check_rate_limit_backend(&ctx, namespace).await },
+                ));
             }
         }
         {
             let search = settings.search.clone();
-            let circuits = circuits.clone();
-            pending.push(
-                async move {
-                    let check = run_guarded_check(
-                        &circuits,
-                        "search_backend",
-                        DependencyCriticality::NonCritical,
-                        "dependency",
-                        move || async move {
-                            if !search.enabled
-                                || search.driver.eq_ignore_ascii_case("postgres")
-                                || search.driver.eq_ignore_ascii_case("memory")
-                                || search.url.trim().is_empty()
-                            {
-                                return Ok(());
-                            }
-                            let (host, port) = parse_host_port(&search.url)?;
-                            TcpStream::connect((host.as_str(), port))
-                                .await
-                                .map(|_| ())
-                                .map_err(|_| "search backend connection failed".to_string())
-                        },
-                    )
-                    .await;
-                    (false, check)
-                }
-                .boxed(),
-            );
+            pending.push(PendingReadinessCheck::guarded(
+                &circuits,
+                "search_backend",
+                "dependency",
+                DependencyCriticality::NonCritical,
+                move || async move {
+                    if !search.enabled
+                        || search.driver.eq_ignore_ascii_case("postgres")
+                        || search.driver.eq_ignore_ascii_case("memory")
+                        || search.url.trim().is_empty()
+                    {
+                        return Ok(());
+                    }
+                    let (host, port) = parse_host_port(&search.url)?;
+                    TcpStream::connect((host.as_str(), port))
+                        .await
+                        .map(|_| ())
+                        .map_err(|_| "search backend connection failed".to_string())
+                },
+            ));
         }
         {
             let ctx = ctx.clone();
-            pending.push(
-                async move {
-                    let check = check_runtime_guardrails(&ctx).await;
-                    (false, check)
-                }
-                .boxed(),
-            );
+            // This aggregate can contain critical guardrails. Without its
+            // result, there is no evidence that the host passed them.
+            pending.push(PendingReadinessCheck::new(
+                "runtime_guardrails",
+                "guardrail",
+                DependencyCriticality::Critical,
+                async move { check_runtime_guardrails(&ctx).await },
+            ));
         }
         {
             let ctx = ctx.clone();
-            pending.push(
-                async move {
-                    let check = check_outbox_pending_lag(&ctx, ctx.settings()).await;
-                    (false, check)
-                }
-                .boxed(),
-            );
+            pending.push(PendingReadinessCheck::new(
+                "outbox_pending_lag",
+                "lag",
+                DependencyCriticality::NonCritical,
+                async move { check_outbox_pending_lag(&ctx, ctx.settings()).await },
+            ));
         }
         if settings.features.search_indexing {
             let ctx = ctx.clone();
-            pending.push(
-                async move {
-                    let check = check_search_index_lag(&ctx, ctx.settings()).await;
-                    (false, check)
-                }
-                .boxed(),
-            );
+            pending.push(PendingReadinessCheck::new(
+                "search_index_lag",
+                "lag",
+                DependencyCriticality::NonCritical,
+                async move { check_search_index_lag(&ctx, ctx.settings()).await },
+            ));
         }
         checks.push(email_backend_check(settings));
         #[cfg(feature = "mod-media")]
         {
             let ctx = ctx.clone();
-            let circuits = circuits.clone();
-            pending.push(
-                async move {
-                    let check = run_guarded_check(
-                        &circuits,
-                        "storage",
-                        DependencyCriticality::NonCritical,
-                        "dependency",
-                        move || async move {
-                            crate::services::storage_health_probe::check_storage_backend(&ctx).await
-                        },
-                    )
-                    .await;
-                    (false, check)
-                }
-                .boxed(),
-            );
+            pending.push(PendingReadinessCheck::guarded(
+                &circuits,
+                "storage",
+                "dependency",
+                DependencyCriticality::NonCritical,
+                move || async move {
+                    crate::services::storage_health_probe::check_storage_backend(&ctx).await
+                },
+            ));
         }
     } else {
         checks.push(ReadinessCheck {
@@ -480,38 +452,26 @@ async fn collect_readiness(
 
     if profile.includes_module_health() {
         for module in registry.modules() {
+            let criticality = if CRITICAL_MODULES.contains(&module.slug()) {
+                DependencyCriticality::Critical
+            } else {
+                DependencyCriticality::NonCritical
+            };
+            let name = format!("module:{}", module.slug());
             let module = module.clone();
-            let circuits = circuits.clone();
-            pending.push(
-                async move {
-                    let criticality = if CRITICAL_MODULES.contains(&module.slug()) {
-                        DependencyCriticality::Critical
-                    } else {
-                        DependencyCriticality::NonCritical
-                    };
-                    let name = format!("module:{}", module.slug());
-                    let check = run_guarded_check(
-                        &circuits,
-                        &name,
-                        criticality,
-                        "module",
-                        move || async move {
-                            match module.health().await {
-                                HealthStatus::Healthy => Ok(()),
-                                HealthStatus::Degraded => {
-                                    Err("module reported degraded".to_string())
-                                }
-                                HealthStatus::Unhealthy => {
-                                    Err("module reported unhealthy".to_string())
-                                }
-                            }
-                        },
-                    )
-                    .await;
-                    (true, check)
-                }
-                .boxed(),
-            );
+            pending.push(PendingReadinessCheck::guarded(
+                &circuits,
+                name,
+                "module",
+                criticality,
+                move || async move {
+                    match module.health().await {
+                        HealthStatus::Healthy => Ok(()),
+                        HealthStatus::Degraded => Err("module reported degraded".to_string()),
+                        HealthStatus::Unhealthy => Err("module reported unhealthy".to_string()),
+                    }
+                },
+            ));
         }
     } else {
         module_checks.push(ReadinessCheck {
@@ -524,7 +484,7 @@ async fn collect_readiness(
         });
     }
 
-    finish_readiness_checks(&ctx, profile, checks, module_checks, pending).await
+    finish_readiness_checks(&ctx, profile, checks, module_checks, pending, deadline).await
 }
 
 async fn finish_readiness_checks(
@@ -532,11 +492,11 @@ async fn finish_readiness_checks(
     profile: ReadinessProfile,
     mut checks: Vec<ReadinessCheck>,
     mut module_checks: Vec<ReadinessCheck>,
-    pending: Vec<BoxFuture<'static, (bool, ReadinessCheck)>>,
+    pending: Vec<PendingReadinessCheck>,
+    deadline: tokio::time::Instant,
 ) -> ReadinessResponse {
-    let results = run_readiness_checks(pending).await;
-    for (is_module, check) in results {
-        if is_module {
+    for check in run_readiness_checks(pending, deadline).await {
+        if check.kind == "module" {
             module_checks.push(check);
         } else {
             checks.push(check);
@@ -550,7 +510,7 @@ async fn finish_readiness_checks(
             checks.extend(check_runtime_workers(ctx));
         } else {
             checks.push(worker_host_mode_check());
-            checks.extend(check_cache_reconciliation_workers(ctx));
+            checks.extend(check_serving_workers(ctx));
         }
     }
 
@@ -580,12 +540,48 @@ async fn finish_readiness_checks(
 }
 
 async fn run_readiness_checks(
-    pending: Vec<BoxFuture<'static, (bool, ReadinessCheck)>>,
-) -> Vec<(bool, ReadinessCheck)> {
-    stream::iter(pending)
-        .buffer_unordered(READINESS_CONCURRENCY)
-        .collect()
-        .await
+    mut pending: Vec<PendingReadinessCheck>,
+    deadline: tokio::time::Instant,
+) -> Vec<ReadinessCheck> {
+    // Critical checks should not queue behind optional work when all slots
+    // are occupied. Response ordering is determined after aggregation.
+    pending.sort_by_key(|check| check.timeout.criticality == DependencyCriticality::NonCritical);
+    let (mut unfinished, futures): (Vec<_>, Vec<_>) = pending
+        .into_iter()
+        .map(|check| (Some(check.timeout), check.future))
+        .unzip();
+    let mut finished = Vec::with_capacity(unfinished.len());
+    {
+        let active = stream::iter(futures.into_iter().enumerate())
+            .map(|(index, future)| async move { (index, future.await) })
+            .buffer_unordered(READINESS_CONCURRENCY);
+        tokio::pin!(active);
+        let expiry = tokio::time::sleep_until(deadline);
+        tokio::pin!(expiry);
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::select! {
+                biased;
+                _ = &mut expiry => break,
+                outcome = active.next() => match outcome {
+                    Some((index, check)) => {
+                        unfinished[index] = None;
+                        finished.push(check);
+                    }
+                    None => break,
+                },
+            }
+        }
+        // Drop active and queued futures before the post-I/O host checks.
+    }
+    let timed_out = unfinished.iter().filter(|check| check.is_some()).count();
+    if timed_out > 0 {
+        tracing::warn!(timed_out, "readiness probe exceeded its deadline");
+    }
+    finished.extend(unfinished.into_iter().flatten());
+    finished
 }
 
 fn marketplace_provider_check(ctx: &ServerRuntimeContext) -> ReadinessCheck {
@@ -1021,7 +1017,7 @@ fn worker_host_mode_check() -> ReadinessCheck {
         status: ReadinessStatus::Ok,
         latency_ms: 0,
         reason: Some(
-            "surface host mode does not run general background workers; local cache reconciliation readiness is still checked"
+            "surface host mode does not run general background workers; serving workers are still checked"
                 .to_string(),
         ),
     }
@@ -1044,12 +1040,12 @@ fn check_runtime_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
         .collect()
 }
 
-fn check_cache_reconciliation_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
+fn check_serving_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
     let stop_requested = ctx
         .shared_map::<StopHandle, _>(StopHandle::is_stopping)
         .unwrap_or(false);
 
-    additional_cache_reconciliation_worker_snapshots(ctx)
+    serving_runtime_worker_snapshots(ctx)
         .into_iter()
         .map(|worker| {
             runtime_worker_check(
@@ -1221,11 +1217,12 @@ where
 {
     let started_at = Instant::now();
     let circuit = circuits.circuit(name);
+    let observed_sequence = circuit.observation_sequence();
     // Each dependency has a separate async lock. Keep it through the bounded
     // check and state update, not just admission: old results cannot overwrite
     // a newer circuit state. Dropping a cancelled future releases the guard
     // without publishing an observation or resetting an expired open circuit.
-    let mut state = circuit.lock().await;
+    let mut state = circuit.state.lock().await;
     if let Some(remaining) = state.open_for(Instant::now()) {
         return ReadinessCheck {
             name: name.to_string(),
@@ -1237,11 +1234,11 @@ where
         };
     }
 
-    // Only reuse a completed observation that overlaps this invocation.
-    // Sequential probes still perform a fresh check; simultaneous callers do
-    // not multiply one failing dependency observation into several failures.
-    let result = if let Some((completed_at, result)) = &state.last_observation
-        && *completed_at > started_at
+    // Only reuse a result published since this probe started waiting.
+    // Comparing observation sequences avoids ambiguous equal clock ticks.
+    // A cancelled leader never publishes a result or advances the sequence.
+    let result = if let Some(result) = &state.last_observation
+        && circuit.observation_sequence() != observed_sequence
     {
         result.clone()
     } else {
@@ -1249,7 +1246,7 @@ where
             Ok(result) => result,
             Err(_) => Err("health check timed out".to_string()),
         };
-        state.record_observation(name, result.clone());
+        circuit.record_observation(&mut state, name, result.clone());
         result
     };
 
@@ -1570,7 +1567,7 @@ mod tests {
             settings.runtime.host_mode = host_mode;
             let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
 
-            let checks = check_cache_reconciliation_workers(&ctx);
+            let checks = check_serving_workers(&ctx);
             let field_cache = checks
                 .iter()
                 .find(|check| check.name == "worker:field_definition_cache_generation")
@@ -1597,6 +1594,76 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "mod-comments")]
+    #[tokio::test]
+    async fn surface_readiness_checks_the_elected_comments_listener() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::comments_provider_runtime::CommentsTcpListenerTask;
+
+        for host_mode in [
+            RuntimeHostMode::Api,
+            RuntimeHostMode::AdminSsr,
+            RuntimeHostMode::StorefrontSsr,
+        ] {
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = host_mode;
+            let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+            let profile = ReadinessProfile::from_settings(ctx.settings());
+            let check = || async {
+                finish_readiness_checks(
+                    &ctx,
+                    profile,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    tokio::time::Instant::now() + READINESS_TIMEOUT,
+                )
+                .await
+                .checks
+                .into_iter()
+                .find(|check| check.name == "worker:comments_tcp_listener")
+                .expect("surface hosts must include the Comments listener check")
+            };
+            let disabled = check().await;
+            assert_eq!(disabled.criticality, DependencyCriticality::NonCritical);
+            assert_eq!(disabled.status, ReadinessStatus::Ok);
+
+            ctx.require_runtime_worker::<CommentsTcpListenerTask>();
+            let missing = check().await;
+            assert_eq!(missing.criticality, DependencyCriticality::Critical);
+            assert_eq!(missing.status, ReadinessStatus::Unhealthy);
+            assert!(
+                missing.reason.as_deref().is_some_and(|reason| reason.contains("missing"))
+            );
+
+            let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
+            let task = tokio::spawn(async move {
+                finish_rx.await.expect("release test listener");
+            });
+            ctx.shared_insert(CommentsTcpListenerTask {
+                task,
+                shutdown_timeout: Duration::from_secs(1),
+            });
+            assert_eq!(check().await.status, ReadinessStatus::Ok);
+            finish_tx.send(()).expect("live test listener");
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while ctx.shared_map::<CommentsTcpListenerTask, _>(|task| task.task.is_finished())
+                    != Some(true)
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("listener exits");
+            let failed = check().await;
+            assert_eq!(failed.criticality, DependencyCriticality::Critical);
+            assert_eq!(
+                readiness_http_status(aggregate_status(&[failed], &[])),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+    }
+
     #[cfg(feature = "mod-seo")]
     #[test]
     fn seo_redirect_cache_reconciliation_is_not_required_on_worker_hosts() {
@@ -1604,7 +1671,7 @@ mod tests {
         settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::Worker;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
 
-        let check = check_cache_reconciliation_workers(&ctx)
+        let check = check_serving_workers(&ctx)
             .into_iter()
             .find(|check| check.name == "worker:seo_redirect_cache_reconciliation")
             .expect("SEO redirect cache reconciliation check");
@@ -1849,7 +1916,10 @@ mod tests {
             .unwrap();
         assert_eq!(initial.status, ReadinessStatus::Ok);
 
-        let pending: Vec<BoxFuture<'static, (bool, ReadinessCheck)>> = vec![
+        let pending = vec![PendingReadinessCheck::new(
+            "dependency",
+            "dependency",
+            DependencyCriticality::Critical,
             async move {
                 abort.abort();
                 tokio::time::timeout(Duration::from_secs(1), async {
@@ -1859,20 +1929,23 @@ mod tests {
                 })
                 .await
                 .expect("worker exits before dependency observation completes");
-                (
-                    false,
-                    check(
-                        "dependency",
-                        DependencyCriticality::Critical,
-                        ReadinessStatus::Ok,
-                        None,
-                    ),
+                check(
+                    "dependency",
+                    DependencyCriticality::Critical,
+                    ReadinessStatus::Ok,
+                    None,
                 )
-            }
-            .boxed(),
-        ];
-        let response =
-            finish_readiness_checks(&ctx, profile, Vec::new(), Vec::new(), pending).await;
+            },
+        )];
+        let response = finish_readiness_checks(
+            &ctx,
+            profile,
+            Vec::new(),
+            Vec::new(),
+            pending,
+            tokio::time::Instant::now() + READINESS_TIMEOUT,
+        )
+        .await;
         let observed = response
             .checks
             .iter()
@@ -1887,28 +1960,105 @@ mod tests {
     #[tokio::test]
     async fn readiness_checks_run_concurrently() {
         let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-        let pending: Vec<BoxFuture<'static, (bool, ReadinessCheck)>> = (0..2)
+        let pending = (0..2)
             .map(|_| {
                 let barrier = barrier.clone();
-                async move {
-                    barrier.wait().await;
-                    (
-                        false,
+                PendingReadinessCheck::new(
+                    "parallel",
+                    "dependency",
+                    DependencyCriticality::Critical,
+                    async move {
+                        barrier.wait().await;
                         check(
                             "parallel",
                             DependencyCriticality::Critical,
                             ReadinessStatus::Ok,
                             None,
-                        ),
-                    )
-                }
-                .boxed()
+                        )
+                    },
+                )
             })
             .collect();
-        let checks = tokio::time::timeout(Duration::from_secs(1), run_readiness_checks(pending))
-            .await
-            .expect("checks should run concurrently");
+        let checks = run_readiness_checks(
+            pending,
+            tokio::time::Instant::now() + Duration::from_secs(1),
+        )
+        .await;
         assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(|check| check.status == ReadinessStatus::Ok));
+    }
+
+    #[tokio::test]
+    async fn readiness_deadline_preserves_completed_and_uses_unfinished_criticality() {
+        for criticality in [DependencyCriticality::NonCritical, DependencyCriticality::Critical] {
+            let pending = vec![
+                PendingReadinessCheck::new(
+                    "finished",
+                    "dependency",
+                    DependencyCriticality::Critical,
+                    std::future::ready(check(
+                        "finished",
+                        DependencyCriticality::Critical,
+                        ReadinessStatus::Ok,
+                        None,
+                    )),
+                ),
+                PendingReadinessCheck::new(
+                    "unfinished",
+                    "module",
+                    criticality,
+                    std::future::pending::<ReadinessCheck>(),
+                ),
+            ];
+            let checks = run_readiness_checks(
+                pending,
+                tokio::time::Instant::now() + Duration::from_millis(100),
+            )
+            .await;
+            assert_eq!(checks.len(), 2);
+            assert!(checks.iter().any(|check| {
+                check.name == "finished" && check.status == ReadinessStatus::Ok
+            }));
+            let unfinished = checks.iter().find(|check| check.name == "unfinished").unwrap();
+            assert_eq!(unfinished.kind, "module");
+            assert_eq!(unfinished.criticality, criticality);
+            assert_eq!(aggregate_status(&checks, &[]), status_for_failure(criticality));
+        }
+    }
+
+    #[tokio::test]
+    async fn readiness_admits_required_checks_before_a_full_optional_queue() {
+        let mut pending: Vec<_> = (0..READINESS_CONCURRENCY)
+            .map(|index| {
+                PendingReadinessCheck::new(
+                    format!("optional:{index}"),
+                    "dependency",
+                    DependencyCriticality::NonCritical,
+                    std::future::pending::<ReadinessCheck>(),
+                )
+            })
+            .collect();
+        pending.push(PendingReadinessCheck::new(
+            "required",
+            "dependency",
+            DependencyCriticality::Critical,
+            std::future::ready(check(
+                "required",
+                DependencyCriticality::Critical,
+                ReadinessStatus::Ok,
+                None,
+            )),
+        ));
+        let checks = run_readiness_checks(
+            pending,
+            tokio::time::Instant::now() + Duration::from_millis(100),
+        )
+        .await;
+        assert_eq!(checks.len(), READINESS_CONCURRENCY + 1);
+        assert!(checks.iter().any(|check| {
+            check.name == "required" && check.status == ReadinessStatus::Ok
+        }));
+        assert_eq!(aggregate_status(&checks, &[]), ReadinessStatus::Degraded);
     }
 
     fn check(
@@ -2069,9 +2219,56 @@ mod tests {
         assert_eq!(second.status, first.status);
         assert_eq!(second.reason, first.reason);
         assert_eq!(
-            circuits.circuit("shared").lock().await.consecutive_failures,
+            circuits
+                .circuit("shared")
+                .state
+                .lock()
+                .await
+                .consecutive_failures,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn overlapping_probe_does_not_reuse_stale_result_after_leader_cancellation() {
+        let circuits = ReadinessCircuitRegistry::default();
+        let name = "cancelled_leader";
+        let circuit = circuits.circuit(name);
+
+        let previous = run_guarded_check(
+            &circuits,
+            name,
+            DependencyCriticality::Critical,
+            "dependency",
+            || async { Err("previous failure".to_string()) },
+        )
+        .await;
+        assert_eq!(previous.status, ReadinessStatus::Unhealthy);
+
+        let mut leader = Box::pin(run_guarded_check(
+            &circuits,
+            name,
+            DependencyCriticality::Critical,
+            "dependency",
+            std::future::pending::<std::result::Result<(), String>>,
+        ));
+        assert!(futures_util::poll!(&mut leader).is_pending());
+        let mut waiter = Box::pin(run_guarded_check(
+            &circuits,
+            name,
+            DependencyCriticality::Critical,
+            "dependency",
+            || async { Ok(()) },
+        ));
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        let before_cancel = circuit.observation_sequence();
+        drop(leader);
+        assert_eq!(circuit.observation_sequence(), before_cancel);
+
+        let recovered = waiter.await;
+        assert_eq!(recovered.status, ReadinessStatus::Ok);
+        assert_eq!(circuit.observation_sequence(), before_cancel + 1);
+        assert_eq!(circuit.state.lock().await.consecutive_failures, 0);
     }
 
     #[tokio::test]
@@ -2079,9 +2276,13 @@ mod tests {
         let circuits = ReadinessCircuitRegistry::default();
         let circuit = circuits.circuit("recovering");
         {
-            let mut state = circuit.lock().await;
+            let mut state = circuit.state.lock().await;
             for _ in 0..CIRCUIT_BREAKER_FAILURE_THRESHOLD {
-                state.record_observation("recovering", Err("dependency failed".to_string()));
+                circuit.record_observation(
+                    &mut state,
+                    "recovering",
+                    Err("dependency failed".to_string()),
+                );
             }
             state.open_until = Some(Instant::now());
         }
@@ -2094,10 +2295,10 @@ mod tests {
             std::future::pending::<std::result::Result<(), String>>,
         ));
         assert!(futures_util::poll!(&mut cancelled).is_pending());
-        assert!(circuit.try_lock().is_err());
+        assert!(circuit.state.try_lock().is_err());
         drop(cancelled);
         assert_eq!(
-            circuit.lock().await.consecutive_failures,
+            circuit.state.lock().await.consecutive_failures,
             CIRCUIT_BREAKER_FAILURE_THRESHOLD
         );
 
@@ -2110,7 +2311,7 @@ mod tests {
         )
         .await;
         assert_eq!(failed.status, ReadinessStatus::Unhealthy);
-        assert!(circuit.lock().await.open_for(Instant::now()).is_some());
+        assert!(circuit.state.lock().await.open_for(Instant::now()).is_some());
 
         let skipped = run_guarded_check(
             &circuits,
@@ -2123,7 +2324,7 @@ mod tests {
         assert_eq!(skipped.status, ReadinessStatus::Unhealthy);
         assert!(skipped.reason.unwrap().starts_with("circuit open"));
 
-        circuit.lock().await.open_until = Some(Instant::now());
+        circuit.state.lock().await.open_until = Some(Instant::now());
         let recovered = run_guarded_check(
             &circuits,
             "recovering",
@@ -2133,7 +2334,7 @@ mod tests {
         )
         .await;
         assert_eq!(recovered.status, ReadinessStatus::Ok);
-        let state = circuit.lock().await;
+        let state = circuit.state.lock().await;
         assert_eq!(state.consecutive_failures, 0);
         assert!(state.open_until.is_none());
     }

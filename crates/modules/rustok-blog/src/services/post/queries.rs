@@ -184,47 +184,16 @@ impl PostService {
         } else {
             None
         };
-        let post_ids = posts.iter().map(|post| post.id).collect::<Vec<_>>();
-
-        let translations_map = self.load_translations_map(tenant_id, &post_ids).await?;
-        let channel_slugs_map = self.load_channel_slugs_map(tenant_id, &post_ids).await?;
-        let tags_map = load_post_tags_map(
-            &*self.taxonomy_port,
-            &self.db,
-            tenant_id,
-            &post_ids,
-            &locale,
-            fallback_locale.as_deref(),
-        )
-        .await?;
-        let category_ids = posts
-            .iter()
-            .filter_map(|post| post.category_id)
-            .collect::<Vec<_>>();
-        let category_names_map = self
-            .load_category_names_map(
+        let items = self
+            .summarize_posts(
                 tenant_id,
-                &category_ids,
-                &locale,
-                fallback_locale.as_deref(),
+                posts,
+                locale,
+                fallback_locale,
+                !can_read_non_public && !can_read_own,
+                channel_slug,
             )
             .await?;
-
-        let items = posts
-            .into_iter()
-            .filter_map(|post| {
-                Self::project_post_summary(
-                    tenant_id,
-                    post,
-                    &translations_map,
-                    &tags_map,
-                    &channel_slugs_map,
-                    &category_names_map,
-                    &locale,
-                    fallback_locale.as_deref(),
-                )
-            })
-            .collect::<Vec<_>>();
 
         Ok(PostListResponse::new(items, next_cursor, query.per_page()))
     }
@@ -245,14 +214,48 @@ impl PostService {
             .map_err(BlogError::from)
     }
 
-    /// Builds public summaries for already-filtered posts: translations, channel
-    /// slugs, tags and category names are loaded in batch for the page only.
+    /// Revalidate the exact published revisions after reading their dependent
+    /// data. Otherwise an unpublish followed by a draft edit can mix a formerly
+    /// public row with new private translations, tags or channel visibility.
+    /// One bounded query covers a whole page; a changed row is not returned.
+    pub(in crate::services::post) async fn current_public_post_versions(
+        &self,
+        tenant_id: Uuid,
+        post_ids: &[Uuid],
+        channel_slug: Option<&str>,
+    ) -> BlogResult<HashMap<Uuid, i32>> {
+        if post_ids.is_empty()
+            || !self.channel_is_public_visible(tenant_id, channel_slug).await?
+        {
+            return Ok(HashMap::new());
+        }
+        let select = blog_post::Entity::find()
+            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(blog_post::Column::Id.is_in(post_ids.iter().copied()))
+            .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
+            .filter(blog_post::Column::PublishedAt.is_not_null());
+        let versions = apply_public_post_channel_filter(select, tenant_id, channel_slug)
+            .select_only()
+            .column(blog_post::Column::Id)
+            .column(blog_post::Column::Version)
+            .into_tuple::<(Uuid, i32)>()
+            .all(&self.db)
+            .await
+            .map_err(BlogError::from)?;
+        Ok(versions.into_iter().collect())
+    }
+
+    /// Builds summaries for already-filtered posts: dependent data is loaded
+    /// in batch for the page only. Public responses are revision-fenced after
+    /// the dependent reads; the cursor still advances over the original window.
     async fn summarize_posts(
         &self,
         tenant_id: Uuid,
-        posts: Vec<blog_post::Model>,
+        mut posts: Vec<blog_post::Model>,
         locale: String,
         fallback_locale: Option<String>,
+        public_only: bool,
+        channel_slug: Option<&str>,
     ) -> BlogResult<Vec<PostSummary>> {
         let post_ids = posts.iter().map(|post| post.id).collect::<Vec<_>>();
 
@@ -279,6 +282,13 @@ impl PostService {
                 fallback_locale.as_deref(),
             )
             .await?;
+
+        if public_only {
+            let versions = self
+                .current_public_post_versions(tenant_id, &post_ids, channel_slug)
+                .await?;
+            posts.retain(|post| versions.get(&post.id) == Some(&post.version));
+        }
 
         let items = posts
             .into_iter()
@@ -453,7 +463,7 @@ impl PostService {
         };
 
         let items = self
-            .summarize_posts(tenant_id, posts, locale, fallback_locale)
+            .summarize_posts(tenant_id, posts, locale, fallback_locale, true, channel_slug)
             .await?;
         Ok(PublicPostPage { items, next_cursor })
     }
@@ -518,9 +528,13 @@ impl PostService {
 
         let post_ids = posts.iter().map(|post| post.id).collect::<Vec<_>>();
         let translations_map = self.load_translations_map(tenant_id, &post_ids).await?;
+        let versions = published_post_versions(&self.db, tenant_id, &post_ids).await?;
 
         let mut items = Vec::with_capacity(posts.len());
         for post in posts {
+            if versions.get(&post.id) != Some(&post.version) {
+                continue;
+            }
             // `published_at` is stamped by every path that enters the published
             // state and is never reset, so a published row without it can only
             // be pre-existing corruption. Such a row has no publication date to

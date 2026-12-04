@@ -8,7 +8,7 @@ use std::{error::Error, io, sync::Arc, time::Duration};
 use rustok_api::{Permission, PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_auth::{
     AuthAdminMutationContext, AuthModule, CreateOAuthAppCommand, OAuthAdminPort,
-    OAuthAppMutationRecord, OAuthAppSecretResult, UpdateOAuthAppCommand,
+    OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult, UpdateOAuthAppCommand,
 };
 use rustok_core::{ModuleRegistry, UserRole};
 use rustok_migrations::Migrator;
@@ -699,7 +699,7 @@ async fn create_app(
     name: &str,
     description: &str,
     slug: &str,
-) -> TestResult<OAuthAppSecretResult> {
+) -> TestResult<OAuthAppCreationResult> {
     let context = owner_context(tenant_id, actor_id, locale, "create");
     let command = CreateOAuthAppCommand {
         name: name.to_string(),

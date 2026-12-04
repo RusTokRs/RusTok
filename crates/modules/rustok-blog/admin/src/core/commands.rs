@@ -87,17 +87,6 @@ pub fn is_save_busy(busy_key: Option<&str>) -> bool {
     busy_key == Some("create") || ui_busy_key_matches_action(busy_key, "save")
 }
 
-/// Releases the shared editor busy key when a request that finished is obsolete.
-///
-/// A completion can arrive after a newer request has already started. The stale
-/// completion must never drop the busy key of the request that is actually in
-/// flight, but it must also never leave the editor locked after the obsolete
-/// request resolves. Release the key only when it still belongs to the finishing
-/// request; otherwise leave the newer in-flight key untouched.
-pub fn should_release_busy_key(current: Option<&str>, expected: &str) -> bool {
-    current.is_some_and(|value| value == expected)
-}
-
 pub fn label_with_id(template: &str, id: &str) -> String {
     template.replace("{id}", id)
 }

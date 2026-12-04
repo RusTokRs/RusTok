@@ -149,6 +149,23 @@ pub trait RbacMutationAuthority: Send + Sync {
         target_role_id: Option<Uuid>,
         required: &[rustok_api::Permission],
     ) -> Result<RbacLockedMutationAuthority, RbacGraphqlRoleWriteError>;
+    /// Block concurrent delegated credential issuance before taking the
+    /// usual control-plane identity and role locks. Only grant patches need it.
+    async fn lock_role_grant_replacement_fence_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<(), RbacGraphqlRoleWriteError>;
+
+    /// Retire delegated Auth credentials for the members of the locked role.
+    /// Must run in the same transaction, before publishing its durable generation.
+    async fn revoke_role_delegation_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        role_id: Uuid,
+    ) -> Result<(), sea_orm::DbErr>;
+
     async fn ensure_deadline(
         &self,
         tx: &sea_orm::DatabaseTransaction,

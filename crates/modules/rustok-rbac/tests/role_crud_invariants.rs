@@ -39,6 +39,25 @@ impl RbacMutationAuthority for TestMutationAuthority {
             deadline: chrono::Utc::now() + chrono::Duration::minutes(1),
         })
     }
+    async fn lock_role_grant_replacement_fence_on(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+    ) -> Result<(), RbacGraphqlRoleWriteError> {
+        // This RBAC-only fixture has no Auth admissions.
+        Ok(())
+    }
+
+    async fn revoke_role_delegation_on(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+        _role_id: Uuid,
+    ) -> Result<(), sea_orm::DbErr> {
+        // This RBAC-only fixture has no Auth tables or delegated credentials.
+        Ok(())
+    }
+
     async fn ensure_deadline(
         &self,
         _tx: &sea_orm::DatabaseTransaction,
@@ -1964,6 +1983,25 @@ impl RbacMutationAuthority for DenyRetryAuthority {
             availability: None,
             deadline: chrono::Utc::now() + chrono::Duration::minutes(1),
         })
+    }
+
+    async fn lock_role_grant_replacement_fence_on(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+    ) -> Result<(), RbacGraphqlRoleWriteError> {
+        // This RBAC-only fixture has no Auth admissions.
+        Ok(())
+    }
+
+    async fn revoke_role_delegation_on(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+        _role_id: Uuid,
+    ) -> Result<(), sea_orm::DbErr> {
+        // This RBAC-only fixture has no Auth tables or delegated credentials.
+        Ok(())
     }
 
     async fn ensure_deadline(

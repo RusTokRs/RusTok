@@ -186,6 +186,7 @@ pub fn start_comments_tcp_delegation_schedule_audit_handoff_worker_with_source_r
         ));
     }
 
+    runtime_ctx.require_runtime_worker::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>();
     let stop_handle = ensure_stop_handle(runtime_ctx);
     ensure_comments_schedule_audit_handoff_start_not_stopping(&stop_handle)?;
     if existing_comments_schedule_audit_handoff_worker(runtime_ctx)? {

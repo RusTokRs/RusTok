@@ -297,6 +297,7 @@ fn superseded_completions_cannot_relabel_or_replace_the_selected_snapshot() {
     // Returning to the same post and locale starts a different request; an old
     // write acknowledgement or load response is still superseded.
     let third = EditorRequest::new(Some(a.id.clone()), "en".into());
+    // Same post and locale means the visible action key is unchanged, but the UUID is not.
     assert!(!first.is_current(Some(&third)));
     assert!(!third.is_current(None));
     let mut wrong_locale = a.clone();

@@ -344,12 +344,16 @@ The executable owns TCP connection tasks and Hyper HTTP/2 executor tasks in
 JoinSets, preserving the composed Axum router and trusted socket ConnectInfo.
 A socket permit is acquired before accept and retained by the IO object,
 including HTTP/1 upgrades. The first-request deadline covers protocol
-detection and the first complete request; Hyper's HTTP/1 header timer also
-covers subsequent requests. Transport shutdown stops accepting, closes the
+detection and the first complete request. After expiry the host does not poll
+Hyper for another first request, even if the socket woke the task before the
+timer. Requests already dispatched are not dropped by this first-request
+deadline. Hyper's HTTP/1 header timer still covers subsequent requests. Transport shutdown stops accepting, closes the
 listener, requests graceful shutdown on existing connections and waits for
 one configured drain budget shared by connections and Hyper executor tasks.
 The serving future continuously reaps both task sets, including when no new
-stream is submitted. An unexpected task panic or cancellation stops
+stream is submitted. A socket accept error delays only the next accept attempt
+by 250 ms; shutdown and task completions remain observable during that delay.
+An unexpected task panic or cancellation stops
 transport admission and triggers the same ordered drain; ordinary peer
 protocol/IO errors remain connection-local. After connections finish,
 executor admission closes atomically and residual tasks receive the
@@ -396,9 +400,13 @@ to the live worker runtime.
 Both upgrade handlers reserve a read guard before the response; completion,
 cancellation or failed upgrade releases it. Shutdown interrupts pending
 protocol work, including build-stream authorization revalidation and event
-delivery, and attempts a bounded 1001 close. The GraphQL inbound forwarder
-is joined on normal exit and aborted on cancellation. Build-stream shutdown
-and post-stop admission regression sources are authored but unrun.
+delivery, and attempts a bounded 1001 close. The GraphQL inbound forwarder is
+aborted when the protocol task exits, with up to two seconds to reap it;
+connection cancellation also requests abort. During shutdown the close frame
+and inbound join run concurrently. An incomplete inbound join is recorded as
+a shutdown failure even if the connection reservation was released. A missed
+close frame on a disconnected peer alone is not a shutdown failure. Build-stream
+shutdown, post-stop admission and bounded cleanup regression sources are unrun.
 
 Before draining producer handles, runtime shutdown closes upgrade admission
 and waits up to six seconds for reserved connections. Timeout is diagnosed
@@ -423,6 +431,32 @@ the original host failure when one already exists. This is process-local
 completion evidence, not a proof of durable business success or a hard
 process-exit bound. Regression sources are unrun.
 
+An enabled Comments TCP listener is required on its serving host, including
+API-only and SSR profiles that do not run the general worker set. The optional
+schedule audit handoff remains a background-host responsibility. Startup records
+each requirement after validating the profile, separately from the task handle:
+a missing or stopped elected task fails readiness and is reflected in the shared
+worker metrics. Disabled operations remain non-critical. The regressions model
+host profiles and task states without starting a TCP service.
+
+Paid-order label recovery and marketplace financial recovery are required only
+after their starters resolve the Fulfillment registry or Marketplace Financial
+runtime, respectively. Compiling the features alone does not make these workers
+mandatory. Once elected, their requirements survive removal of their handles.
+
+## Comments TCP listener lifecycle
+
+The host-owned Comments TCP listener is opt-in and binds only to an explicit
+loopback address. It uses the Comments owner port with bounded frame reads
+and connection concurrency. A serving host that enables the listener also
+tracks it as a required readiness worker.
+
+Shutdown stops admitting new connections before draining accepted ones. If the
+configured drain grace expires, the listener requests cancellation and gives
+connection tasks a separate two-second join grace. A forced cancellation is
+recorded as incomplete shutdown even when the join succeeds. These source-level
+checks do not establish TCP runtime or production verification.
+
 ## Concurrent runtime shutdown ownership
 
 The runtime owns the ordered shutdown task and its JoinHandle, independently
@@ -431,15 +465,17 @@ joining or replacing that handle. Callers await it by mutable reference; a
 cancelled waiter leaves the registered task running, including its current
 producer joins. The task proceeds through producers, dispatcher and event
 forwarder even with no waiter. A subsequent call rejoins it, rather than
-snapshotting a partially drained runtime. If the task itself panics or is
-cancelled, failure evidence is retained and a later drain may take remaining
-registered handles. Existing per-worker deadlines and abort-on-drop guards
-remain in force. This is process-local ordering, not a crash guarantee or
-protection against runtime destruction.
+snapshotting a partially drained runtime. After a clean drain, later calls do
+not restart shutdown or re-enter startup barriers. A failed drain may still
+be retried to take remaining registered handles, without erasing its failure
+evidence. Existing per-worker deadlines and abort-on-drop guards remain in
+force. This is process-local ordering, not a crash guarantee or protection
+against runtime destruction.
 
-Regressions hold the bootstrap lock across concurrent shutdown attempts,
-cancel waiters during accepted installer work, and distinguish actual drain
-task cancellation from waiter cancellation. Source and compilation unrun.
+Regressions hold the bootstrap lock across concurrent shutdown attempts and
+after a successful drain, cancel waiters during accepted installer work, and
+distinguish actual drain task cancellation from waiter cancellation. Rust tests
+were not executed in this environment.
 
 ## Host startup preflight and cancellation
 
@@ -1329,12 +1365,13 @@ unavailable.
 Redis uses millisecond TTLs, and memory/Redis reset headers round up to whole
 seconds so clients are not instructed to retry before the window actually ends.
 
-Database pool settings are validated before connecting: an omitted
-`max_connections` uses the pool default of 10, explicit values may not exceed
-1,024, and `min_connections` may not exceed the effective maximum. Database
-`connect_timeout` is capped at 300,000 ms and `idle_timeout` at 86,400,000 ms.
-Out-of-range values fail startup instead of creating unbounded pool limits or
-timeouts.
+The host validates and builds the database pool options before connecting. An
+omitted or zero `max_connections` uses 10 for PostgreSQL and 1 for SQLite, based
+on the resolved database URI. Explicit values may not exceed 1,024, and
+`min_connections` may not exceed the same effective maximum applied to the
+pool. Database `connect_timeout` is capped at 300,000 ms and `idle_timeout` at
+86,400,000 ms. Zero disables the idle timeout, not the separate connection
+lifetime limit. Out-of-range values fail startup.
 
 OAuth browser-consent forms preserve absent optional `scope` and `state` values
 across GET-to-POST submission. The HMAC also binds the effective scope set
@@ -1641,7 +1678,12 @@ tests for long chains and context-sensitive cycles are present but unrun.
   configuration work before it adds tenant-generation or Redis-status listener
   tasks. The RBAC invalidation listener may already be started by early server
   initialization; it remains registered in the shared runtime and is drained if
-  later event-runtime validation fails.
+  later event-runtime validation fails. The read-only check for pending Iggy
+  delivery when resuming local Outbox can be interrupted by stop. After durable
+  execution-policy admission returns, a stopped host does not start a transport.
+  Final publication shares a registration gate with shutdown's Iggy take, even
+  if the async startup barrier expired. An unpublished Iggy connector gets up
+  to five seconds for compensating shutdown. Delivery profiles are unchanged.
 - The HTTP server bootstrap is serialized per `ServerRuntimeContext` and shares
   its initialization fence with shutdown. Shutdown signals workers first, then
   gives bootstrap and direct worker initializers one shared five-second

@@ -30,6 +30,7 @@ use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 use tokio::task::JoinHandle;
 
 use crate::common::settings::EventDeliveryProfile;
+use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::iggy_module_delivery_worker::IggyModuleDeliveryConfig;
@@ -80,6 +81,7 @@ pub type OutboxRetentionRuntimeConfig =
 /// keeping every delivered row forever.
 const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;
 const MAX_OUTBOX_RETENTION_INTERVAL_SECONDS: u64 = 86_400;
+const UNPUBLISHED_IGGY_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OutboxRelaySupervisorMetricsSnapshot {
@@ -182,6 +184,11 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 .verify_execution_admission(&ctx.db_clone())
                 .await
                 .map_err(|error| Error::BadRequest(error.to_string()))?;
+            // Execution-policy admission can write durable state. Let it
+            // settle, but do not start the transport if stop arrived meanwhile.
+            if stop.is_stopping() {
+                return Err(event_runtime_shutdown_error());
+            }
             let artifact_projector = ModuleControlPlane::new(ctx.db_clone())
                 .artifact_event_projector(ArtifactEventDeliveryConfig::default())
                 .map_err(|error| {
@@ -203,9 +210,13 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let (relay, iggy_mode) = match delivery_profile {
                 EventDeliveryProfile::Outbox => {
                     if settings.runtime.runs_background_workers() {
-                        IggyCutover::verify_local_resume(&ctx.db_clone())
-                            .await
-                            .map_err(|error| Error::BadRequest(error.to_string()))?;
+                        await_worker_startup_or_stop(
+                            &stop,
+                            IggyCutover::verify_local_resume(ctx.db()),
+                        )
+                        .await
+                        .ok_or_else(event_runtime_shutdown_error)?
+                        .map_err(|error| Error::BadRequest(error.to_string()))?;
                     }
                     let target = with_delivery_effects(
                         ctx,
@@ -336,29 +347,62 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     )
     .await;
 
-    if stop.is_stopping() {
+    if !publish_event_runtime(
+        ctx,
+        &stop,
+        &runtime,
+        iggy_transport_handle.as_ref(),
+        iggy_module_delivery,
+    ) {
         shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
         return Err(event_runtime_shutdown_error());
     }
-    if let Some(iggy_transport) = iggy_transport_handle {
-        ctx.shared_insert(iggy_transport);
-    }
-    if let Some(config) = iggy_module_delivery {
-        ctx.shared_insert(config);
-    }
-    // Module listeners and relay startup resolve this exact published graph.
-    ctx.shared_insert(Arc::new(runtime.clone()));
     Ok(runtime)
 }
 
-async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
+fn publish_event_runtime(
+    ctx: &ServerRuntimeContext,
+    stop: &StopHandle,
+    runtime: &EventRuntime,
+    transport: Option<&Arc<IggyTransport>>,
+    module_delivery: Option<IggyModuleDeliveryConfig>,
+) -> bool {
+    // The async initialization barrier is bounded during shutdown. Use the
+    // same synchronous gate as the shutdown take for final publication, even
+    // if that barrier expired. Never hold it during I/O or connector cleanup.
+    let registration = DirectWorkerRegistrationLock::ensure(ctx);
+    let _guard = registration
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if stop.is_stopping() {
+        return false;
+    }
     if let Some(transport) = transport {
-        if transport.shutdown().await.is_err() {
-            tracing::warn!(
-                error_code = "event_runtime_unpublished_iggy_shutdown_failed",
-                "Failed to shut down unpublished Iggy transport"
-            );
-        }
+        ctx.shared_insert(Arc::clone(transport));
+    }
+    if let Some(config) = module_delivery {
+        ctx.shared_insert(config);
+    }
+    // Publish the graph last so its consumers also see its prerequisites.
+    ctx.shared_insert(Arc::new(runtime.clone()));
+    true
+}
+
+async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
+    let Some(transport) = transport else {
+        return;
+    };
+    match tokio::time::timeout(UNPUBLISHED_IGGY_SHUTDOWN_GRACE, transport.shutdown()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => tracing::warn!(
+            failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
+            "Failed to shut down unpublished Iggy transport"
+        ),
+        Err(_) => tracing::warn!(
+            failure_code = "event_runtime_unpublished_iggy_shutdown_timeout",
+            "Unpublished Iggy transport shutdown exceeded startup cleanup grace"
+        ),
     }
 }
 
@@ -1068,6 +1112,29 @@ mod tests {
         ));
         StopHandle::ensure(&ctx).stop().await;
         assert!(build_event_runtime(&ctx).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn event_runtime_publication_is_fenced_after_preparation_loses_to_stop() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let runtime = EventRuntime {
+            delivery_profile: EventDeliveryProfile::Outbox,
+            iggy_mode: None,
+            transport: Arc::new(MemoryTransport::with_capacity(8)),
+            listener_bus: MemoryTransport::with_capacity(8).event_bus(),
+            relay_config: None,
+            outbox_retention: None,
+            channel_capacity: 8,
+            relay_fallback_active: false,
+        };
+        let stop = StopHandle::ensure(&ctx);
+        stop.stop().await;
+
+        assert!(!publish_event_runtime(&ctx, &stop, &runtime, None, None));
+        assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
     }
 
     #[tokio::test]

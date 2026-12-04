@@ -50,6 +50,7 @@ pub fn spawn_paid_order_create_label_worker(
         );
         return None;
     };
+    runtime_ctx.require_runtime_worker::<PaidOrderCreateLabelWorkerHandle>();
     let service = rustok_commerce::PaidOrderCreateLabelSweepService::new(
         runtime_ctx.db_clone(),
         fulfillment_provider_registry,

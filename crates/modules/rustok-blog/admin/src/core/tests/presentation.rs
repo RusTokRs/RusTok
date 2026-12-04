@@ -429,14 +429,3 @@ fn grid_column_copy_and_unicode_filtering_have_no_language_branch() {
     assert!(sort_field_change("INVALID", BlogPostSortOrder::Desc).is_none());
 }
 
-#[test]
-fn stale_busy_key_release_never_drops_a_newer_in_flight_key() {
-    // The obsolete request's own key is released so the editor does not stay
-    // locked after a stale completion.
-    assert!(should_release_busy_key(Some("edit:post-1"), "edit:post-1"));
-    // A newer request has taken over the shared key: the stale completion must
-    // not release it.
-    assert!(!should_release_busy_key(Some("save:post-2"), "edit:post-1"));
-    // No busy key is active: nothing to release, and nothing is dropped.
-    assert!(!should_release_busy_key(None, "edit:post-1"));
-}

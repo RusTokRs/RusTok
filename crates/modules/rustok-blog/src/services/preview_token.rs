@@ -298,14 +298,42 @@ impl PreviewTokenService {
         // draft-only preview accessor rather than through system authority.
         let post_service = PostService::new(self.db.clone(), self.event_bus.clone())
             .with_taxonomy_port(self.taxonomy_port.clone());
-        post_service
+        let post = post_service
             .get_draft_preview(
                 token_record.tenant_id,
                 token_record.post_id,
                 locale,
                 fallback_locale,
             )
+            .await?;
+        if post.is_none() {
+            return Ok(None);
+        }
+
+        // Projection may await other owners. Do not return content using a
+        // credential revoked (including by publish/unpublish) during that read.
+        if !self.preview_token_is_live(&token_record).await? {
+            return Ok(None);
+        }
+        Ok(post)
+    }
+
+    async fn preview_token_is_live(&self, token: &blog_preview_token::Model) -> BlogResult<bool> {
+        if !rustok_api::is_tenant_module_enabled(&self.db, token.tenant_id, "blog")
             .await
+            .map_err(BlogError::from)?
+        {
+            return Ok(false);
+        }
+        Ok(blog_preview_token::Entity::find_by_id(token.id)
+            .filter(blog_preview_token::Column::TenantId.eq(token.tenant_id))
+            .filter(blog_preview_token::Column::PostId.eq(token.post_id))
+            .filter(blog_preview_token::Column::Token.eq(token.token.as_str()))
+            .filter(blog_preview_token::Column::ExpiresAt.gt(Utc::now()))
+            .one(&self.db)
+            .await
+            .map_err(BlogError::from)?
+            .is_some())
     }
 
     /// Revoke a specific preview token.
@@ -486,6 +514,50 @@ fn generate_preview_token() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_admitted_preview_credential_cannot_survive_a_round_trip_to_draft() {
+        use crate::tests::hardening::{
+            admin, create_draft_post, post_service, set_blog_module_enabled, setup_hardening_schema,
+        };
+
+        let (db, events) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        set_blog_module_enabled(&db, tenant_id, true).await;
+        let post_id = create_draft_post(&db, &events, tenant_id, "preview-recheck").await;
+        let service = PreviewTokenService::new(db.clone(), events.clone());
+        let created = service
+            .create_token(tenant_id, post_id, admin(), None)
+            .await
+            .expect("mint");
+        let admitted = blog_preview_token::Entity::find_by_id(created.id)
+            .one(&db)
+            .await
+            .expect("lookup")
+            .expect("token exists");
+        assert!(service.preview_token_is_live(&admitted).await.expect("live"));
+
+        let posts = post_service(&db, &events);
+        posts
+            .publish_post(tenant_id, post_id, admin())
+            .await
+            .expect("publish");
+        posts
+            .unpublish_post(tenant_id, post_id, admin())
+            .await
+            .expect("unpublish");
+        service
+            .create_token(tenant_id, post_id, admin(), None)
+            .await
+            .expect("new token");
+
+        assert!(
+            !service
+                .preview_token_is_live(&admitted)
+                .await
+                .expect("recheck")
+        );
+    }
 
     /// Both directions of the cleanup bound are pinned here, because only a pure unit
     /// test can observe the upper clamp without writing `MAX + 1` expired rows.

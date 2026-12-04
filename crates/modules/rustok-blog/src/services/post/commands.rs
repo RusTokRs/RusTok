@@ -613,6 +613,17 @@ impl PostService {
 
         let txn = self.db.begin().await.map_err(BlogError::from)?;
         lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
+        // Acquire the post before any child rows. Preview minting and comment
+        // projection already use this order; deleting children first could
+        // deadlock against either writer while waiting for the post lock.
+        blog_post::Entity::find_by_id(post_id)
+            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(blog_post::Column::Version.eq(post.version))
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .map_err(BlogError::from)?
+            .ok_or_else(|| BlogError::conflict("Blog post changed concurrently before deletion"))?;
         remove_post_tag_links_with_port_in_tx(Some(&*self.taxonomy_port), &txn, tenant_id, post_id)
             .await?;
         // The comment projection ledger of a deleted post is terminal state:

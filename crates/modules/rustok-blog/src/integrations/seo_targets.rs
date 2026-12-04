@@ -13,8 +13,6 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::dto::PublishedSeoPost;
-use crate::services::is_post_visible_for_channel;
-use crate::state_machine::BlogPostStatus;
 use crate::{BlogError, PostResponse, PostService, canonical_post_route};
 
 const BULK_FETCH_SIZE: u32 = 48;
@@ -69,33 +67,28 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetLoadRequest<'_>,
     ) -> AnyResult<Option<SeoLoadedTargetRecord>> {
-        let service = PostService::new(runtime.db.clone(), runtime.event_bus.clone());
-        let Some(post) = optional_post(
-            service
-                .get_post_with_locale_fallback(
-                    request.tenant_id,
-                    SecurityContext::system(),
-                    request.target_id,
-                    request.locale,
-                    Some(request.default_locale),
-                )
-                .await,
-        )?
-        else {
-            return Ok(None);
+        let service = seo_post_service(runtime);
+        let public = matches!(request.scope, SeoTargetLoadScope::PublicRoute);
+        let security = if public {
+            SecurityContext::public_read()
+        } else {
+            SecurityContext::system()
         };
-
-        if matches!(request.scope, SeoTargetLoadScope::PublicRoute)
-            && (post.status != BlogPostStatus::Published
-                || !is_post_visible_for_channel(
-                    post.channel_slugs.as_slice(),
-                    request.channel_slug,
-                ))
-        {
+        let result = service
+            .get_post_with_locale_fallback_on_channel(
+                request.tenant_id,
+                security,
+                request.target_id,
+                request.locale,
+                Some(request.default_locale),
+                request.channel_slug,
+            )
+            .await;
+        // A public miss and a hidden post have the same external meaning.
+        if public && matches!(&result, Err(BlogError::Forbidden(_))) {
             return Ok(None);
         }
-
-        Ok(Some(map_post_response(post)?))
+        optional_post(result)?.map(map_post_response).transpose()
     }
 
     async fn resolve_route(
@@ -107,7 +100,7 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
             return Ok(None);
         };
         let target_kind = blog_target_slug()?;
-        let service = PostService::new(runtime.db.clone(), runtime.event_bus.clone());
+        let service = seo_post_service(runtime);
         let post = service
             .get_post_by_slug_on_channel(
                 request.tenant_id,
@@ -131,7 +124,7 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetBulkPageRequest<'_>,
     ) -> AnyResult<SeoBulkSummaryPage> {
-        let service = PostService::new(runtime.db.clone(), runtime.event_bus.clone());
+        let service = seo_post_service(runtime);
         let after = request
             .after
             .map(Uuid::parse_str)
@@ -163,7 +156,7 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
-        let service = PostService::new(runtime.db.clone(), runtime.event_bus.clone());
+        let service = seo_post_service(runtime);
         let mut after = None;
         let mut candidates = Vec::new();
         let mut truncated = false;
@@ -208,6 +201,23 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
 
         Ok(candidates)
     }
+}
+
+fn seo_post_service(runtime: &SeoTargetRuntimeContext) -> PostService {
+    let mut service = PostService::new(runtime.db.clone(), runtime.event_bus.clone());
+    if let Some(port) = runtime.runtime_extensions
+        .get::<std::sync::Arc<dyn crate::ports::taxonomy::BlogTaxonomyPort>>()
+        .cloned()
+    {
+        service = service.with_taxonomy_port(port);
+    }
+    if let Some(port) = runtime.runtime_extensions
+        .get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>()
+        .cloned()
+    {
+        service = service.with_channel_public_module_port(port);
+    }
+    service
 }
 
 fn map_post_bulk_summary(item: PublishedSeoPost) -> AnyResult<SeoBulkSummaryRecord> {
@@ -365,5 +375,48 @@ fn optional_post(result: crate::BlogResult<PostResponse>) -> AnyResult<Option<Po
         Ok(post) => Ok(Some(post)),
         Err(BlogError::PostNotFound(_)) => Ok(None),
         Err(error) => Err(SeoTargetError::provider(error)),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::hardening::{admin, create_draft_post, post_service, setup_hardening_schema};
+
+    #[tokio::test]
+    async fn public_seo_target_does_not_use_authoring_authority() {
+        let (db, event_bus) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        let post_id = create_draft_post(&db, &event_bus, tenant_id, "seo-draft").await;
+        let runtime = SeoTargetRuntimeContext {
+            runtime_extensions: Default::default(),
+            db: db.clone(),
+            event_bus: event_bus.clone(),
+            static_settings_reader: None,
+        };
+        let provider = BlogSeoTargetProvider;
+        let mut request = SeoTargetLoadRequest {
+            tenant_id,
+            default_locale: "en",
+            locale: "en",
+            target_id: post_id,
+            scope: SeoTargetLoadScope::PublicRoute,
+            channel_slug: None,
+        };
+        assert!(provider.load_target(&runtime, request).await.unwrap().is_none());
+        request.scope = SeoTargetLoadScope::Authoring;
+        assert!(provider.load_target(&runtime, request).await.unwrap().is_some());
+        post_service(&db, &event_bus).publish_post(tenant_id, post_id, admin()).await.unwrap();
+        request.scope = SeoTargetLoadScope::PublicRoute;
+        assert!(provider.load_target(&runtime, request).await.unwrap().is_some());
+        crate::tests::hardening::allow_legacy_invalid_post_fixture(&db).await;
+        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+        let row = crate::entities::blog_post::Entity::find_by_id(post_id)
+            .one(&db).await.unwrap().unwrap();
+        let mut active: crate::entities::blog_post::ActiveModel = row.into();
+        active.published_at = Set(None);
+        active.update(&db).await.unwrap();
+        assert!(provider.load_target(&runtime, request).await.unwrap().is_none());
     }
 }

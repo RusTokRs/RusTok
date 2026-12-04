@@ -218,7 +218,14 @@ async fn comments_set_comment_status_native(
         } else {
             command.locale
         };
-        let service = rustok_comments::CommentsService::new(runtime_ctx.db_clone());
+        // Moderation is a lifecycle mutation. Use the same host-composed
+        // transactional writer as the Comments port; without it, committing
+        // the status would strand Blog's derived count and snapshot cursor.
+        let event_bus = runtime_ctx
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
+            .ok_or_else(|| ServerFnError::new("Comments event writer unavailable"))?;
+        let service =
+            rustok_comments::CommentsService::with_event_bus(runtime_ctx.db_clone(), event_bus);
         service
             .set_comment_status(
                 tenant.id,

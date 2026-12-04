@@ -49,6 +49,7 @@ pub fn spawn_marketplace_financial_worker(
         );
         return None;
     };
+    runtime_ctx.require_runtime_worker::<MarketplaceFinancialWorkerHandle>();
     let event_bus = runtime_ctx
         .shared_get::<rustok_outbox::TransactionalEventBus>()
         .unwrap_or_else(|| {

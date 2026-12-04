@@ -48,5 +48,10 @@ export interface UpdateOAuthAppInput {
 
 export interface CreateOAuthAppResult {
   app: OAuthApp;
+  clientSecret: string | null;
+}
+
+export interface RotateOAuthAppSecretResult {
+  app: OAuthApp;
   clientSecret: string;
 }

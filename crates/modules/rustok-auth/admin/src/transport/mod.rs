@@ -1096,7 +1096,7 @@ pub struct CreateOAuthAppResponse {
 #[serde(rename_all = "camelCase")]
 pub struct CreateOAuthAppResult {
     pub app: OAuthApp,
-    pub client_secret: String,
+    pub client_secret: Option<String>,
 }
 
 impl std::fmt::Debug for CreateOAuthAppResult {
@@ -1129,7 +1129,23 @@ pub struct OAuthAppIdVariables {
 #[derive(serde::Deserialize)]
 pub struct RotateOAuthAppSecretResponse {
     #[serde(rename = "rotateOAuthAppSecret")]
-    pub rotate_oauth_app_secret: CreateOAuthAppResult,
+    pub rotate_oauth_app_secret: RotateOAuthAppSecretResult,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct RotateOAuthAppSecretResult {
+    pub app: OAuthApp,
+    pub client_secret: String,
+}
+
+impl std::fmt::Debug for RotateOAuthAppSecretResult {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RotateOAuthAppSecretResult")
+            .field("app", &self.app)
+            .field("client_secret", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1182,7 +1198,7 @@ async fn rotate_oauth_app_secret_graphql(
     token: Option<String>,
     tenant: Option<String>,
     id: uuid::Uuid,
-) -> Result<CreateOAuthAppResult, ApiError> {
+) -> Result<RotateOAuthAppSecretResult, ApiError> {
     let response = request::<OAuthAppIdVariables, RotateOAuthAppSecretResponse>(
         ROTATE_OAUTH_APP_SECRET_MUTATION,
         OAuthAppIdVariables { id },
@@ -1243,7 +1259,7 @@ pub async fn rotate_oauth_app_secret(
     token: Option<String>,
     tenant: Option<String>,
     id: uuid::Uuid,
-) -> Result<CreateOAuthAppResult, ApiError> {
+) -> Result<RotateOAuthAppSecretResult, ApiError> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => native_server_adapter::rotate_oauth_app_secret_native(id)
             .await

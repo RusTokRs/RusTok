@@ -26,6 +26,64 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const RBAC_POSTGRES_ADMIN_URL_ENV: &str = "RUSTOK_MIGRATION_SMOKE_ADMIN_URL";
 
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn role_grant_retirement_serializes_with_shared_oauth_admission() -> TestResult<()> {
+    use rustok_auth::tenant_admission::{
+        lock_active_auth_tenant, lock_active_auth_tenant_for_delegation_revocation,
+    };
+    use rustok_core::resilience::retry::PostgresTransactionConflict;
+
+    with_rbac_postgres_database("rustok_rbac_oauth_fence", |db_a, db_b| async move {
+        let tenant_id = insert_tenant(&db_a, "oauth-admission").await?;
+        let other_tenant = insert_tenant(&db_a, "independent-oauth-admission").await?;
+
+        // Test actual PostgreSQL lock conflicts instead of timing a Rust
+        // future: an unscheduled waiter could otherwise look like a DB lock.
+        let issuance = db_a.begin().await?;
+        assert!(lock_active_auth_tenant(&issuance, tenant_id).await?);
+        let replacement = db_b.begin().await?;
+        replacement
+            .execute_unprepared("SET LOCAL lock_timeout = '250ms'")
+            .await?;
+        let err = lock_active_auth_tenant_for_delegation_revocation(&replacement, tenant_id)
+            .await
+            .expect_err("grant replacement must wait for shared admission to end");
+        assert_eq!(
+            PostgresTransactionConflict::classify(DbBackend::Postgres, &err),
+            Some(PostgresTransactionConflict::LockUnavailable)
+        );
+        replacement.rollback().await?;
+        issuance.commit().await?;
+
+        let replacement = db_b.begin().await?;
+        assert!(lock_active_auth_tenant_for_delegation_revocation(&replacement, tenant_id).await?);
+        let issuance = db_a.begin().await?;
+        issuance
+            .execute_unprepared("SET LOCAL lock_timeout = '250ms'")
+            .await?;
+        assert!(lock_active_auth_tenant(&issuance, other_tenant).await?);
+        let err = lock_active_auth_tenant(&issuance, tenant_id)
+            .await
+            .expect_err("new shared admission must wait for grant replacement to end");
+        assert_eq!(
+            PostgresTransactionConflict::classify(DbBackend::Postgres, &err),
+            Some(PostgresTransactionConflict::LockUnavailable)
+        );
+        issuance.rollback().await?;
+        replacement.commit().await?;
+
+        let issuance = db_a.begin().await?;
+        issuance
+            .execute_unprepared("SET LOCAL lock_timeout = '250ms'")
+            .await?;
+        assert!(lock_active_auth_tenant(&issuance, tenant_id).await?);
+        issuance.commit().await?;
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires PostgreSQL admin access"]
 async fn concurrent_role_replacement_serializes_one_target_and_advances_two_generations() {

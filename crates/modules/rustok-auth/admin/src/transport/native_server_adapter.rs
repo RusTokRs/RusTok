@@ -1067,7 +1067,7 @@ pub async fn update_oauth_app_native(
 #[server(prefix = "/api/fn", endpoint = "admin/rotate-oauth-app-secret")]
 pub async fn rotate_oauth_app_secret_native(
     id: uuid::Uuid,
-) -> Result<super::CreateOAuthAppResult, ServerFnError> {
+) -> Result<super::RotateOAuthAppSecretResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         if id.is_nil() {
@@ -1079,7 +1079,7 @@ pub async fn rotate_oauth_app_secret_native(
             .rotate_oauth_app_secret(&context, id)
             .await
             .map_err(|error| server_error(error.to_string()))?;
-        Ok(super::CreateOAuthAppResult {
+        Ok(super::RotateOAuthAppSecretResult {
             app: oauth_app_from_mutation_record(result.app),
             client_secret: result.client_secret,
         })

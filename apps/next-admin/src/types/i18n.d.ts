@@ -204,6 +204,8 @@ export type AppMessageKey =
   | 'auth.errorDemoDisabled'
   | 'auth-errorRequired'
   | 'auth.errorRequired'
+  | 'auth-errorSignInFailed'
+  | 'auth.errorSignInFailed'
   | 'auth-footer'
   | 'auth.footer'
   | 'auth-heroListSubtitle'
@@ -1674,6 +1676,8 @@ export type AppMessageKey =
   | 'register.badge'
   | 'register-emailLabel'
   | 'register.emailLabel'
+  | 'register-errorFailed'
+  | 'register.errorFailed'
   | 'register-errorRequired'
   | 'register.errorRequired'
   | 'register-heroListSubtitle'
@@ -1710,6 +1714,8 @@ export type AppMessageKey =
   | 'register.passwordLabel'
   | 'register-resetLink'
   | 'register.resetLink'
+  | 'register-sessionUnavailable'
+  | 'register.sessionUnavailable'
   | 'register-submit'
   | 'register.submit'
   | 'register-subtitle'
@@ -2824,6 +2830,8 @@ export interface AppMessageArgs {
   'auth-errorDemoDisabled'?: Record<string, never>;
   'auth.errorRequired'?: Record<string, never>;
   'auth-errorRequired'?: Record<string, never>;
+  'auth.errorSignInFailed'?: Record<string, never>;
+  'auth-errorSignInFailed'?: Record<string, never>;
   'auth.footer'?: Record<string, never>;
   'auth-footer'?: Record<string, never>;
   'auth.heroListSubtitle'?: Record<string, never>;
@@ -4294,9 +4302,13 @@ export interface AppMessageArgs {
   'register-badge'?: Record<string, never>;
   'register.emailLabel'?: Record<string, never>;
   'register-emailLabel'?: Record<string, never>;
+  'register.errorFailed'?: Record<string, never>;
+  'register-errorFailed'?: Record<string, never>;
   'register.errorRequired'?: Record<string, never>;
   'register-errorRequired'?: Record<string, never>;
   'register.heroListSubtitle'?: Record<string, never>;
+  'register.sessionUnavailable'?: Record<string, never>;
+  'register-sessionUnavailable'?: Record<string, never>;
   'register-heroListSubtitle'?: Record<string, never>;
   'register.heroListTitle'?: Record<string, never>;
   'register-heroListTitle'?: Record<string, never>;

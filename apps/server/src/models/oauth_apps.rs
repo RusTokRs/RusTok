@@ -795,11 +795,14 @@ impl Model {
     pub fn can_rotate_secret(&self) -> bool {
         // First-party apps are public PKCE clients by default. Operators may
         // add a confidential credential later for server-side client_credentials.
+        // Third-party and service apps can use confidential client credentials.
+        // Mobile apps are public PKCE clients: token and revocation endpoints
+        // deliberately do not authenticate them with a client secret.
         // Revocation is terminal for this credential-management operation.
         self.revoked_at.is_none()
             && matches!(
                 self.app_type.as_str(),
-                "first_party" | "third_party" | "mobile" | "service"
+                "first_party" | "third_party" | "service"
             )
     }
 
@@ -982,7 +985,10 @@ mod tests {
 
         let hydrated = hydrate_with_translations_for_locale(
             candidate.clone(),
-            &[translation("en", "Mobile EN"), translation("ru", "Мобильное")],
+            &[
+                translation("en", "Mobile EN"),
+                translation("ru", "Мобильное"),
+            ],
             Some("ru"),
             Some("en"),
         );
@@ -990,7 +996,10 @@ mod tests {
 
         let fallback_to_tenant_default = hydrate_with_translations_for_locale(
             candidate.clone(),
-            &[translation("en", "Mobile EN"), translation("fr", "Mobile FR")],
+            &[
+                translation("en", "Mobile EN"),
+                translation("fr", "Mobile FR"),
+            ],
             Some("de"),
             Some("fr"),
         );

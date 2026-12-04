@@ -138,6 +138,9 @@ async fn event_dispatcher_replays_duplicate_envelope_without_double_commit() -> 
     extensions.insert(rustok_core::events::TransactionalEventBus::new(
         std::sync::Arc::new(rustok_outbox::OutboxTransport::new(test_db.db.clone())),
     ));
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 1);
+    extensions.insert(comments_port);
     let context = ModuleEventListenerContext {
         db: test_db.db.clone(),
         extensions: &extensions,

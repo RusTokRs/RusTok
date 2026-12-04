@@ -51,6 +51,70 @@ framework-agnostic row view-model and renders it through the shared
 collapses moderation content to a plain-text node, does not own a direct HTML
 sink, and does not load the editor runtime for read-only moderation.
 
+## Comment revision authority
+
+See [the accepted decision](../../../../DECISIONS/2026-12-04-comment-revision-authority.md).
+The first implementation slice adds `comments.revision`, a positive BIGINT
+baseline initialized to 1 without discarding existing data. The owner
+allocates a checked successor on body change, status transition and soft
+deletion while holding the comment row lock. No-op body/status operations
+do not advance it. The storage and service regressions are authored, unrun.
+
+The follow-up producer-boundary hardening closes an existing loss path: the
+native admin moderation endpoint now requires the host transactional event
+writer before invoking the owner. Low-level create/delete transaction commands
+publish their lifecycle facts directly when configured, so wrapper calls
+cannot omit or duplicate publication. Delete locks thread before comment and
+revalidates the live child under the lock, matching reply creation and target
+deletion. The first-thread conflict fallback also reacquires the thread lock.
+The authored regressions cover transactional publication and moderation rollback;
+source guards protect the native admin composition. Execution remains pending.
+
+### Owner-local reads and event scope
+
+The public page is a direct owner read, not a reconstruction from lifecycle
+events. The owner reads thread identity, approved membership, total and
+localized bodies in one database snapshot and releases it before rich-text
+projection. The short-first-page fast path avoids unnecessary counting.
+No event or additional durable ledger is introduced for these reads.
+The authored regression exercises this path without any event writer.
+
+Retain events only for actual downstream obligations. Local validation,
+position allocation, thread counters, body persistence, moderation and
+ordinary reads remain owner transactions or queries; do not model each
+internal step as an event. The existing public count and degraded-cache
+contracts currently require cross-owner delivery, so their published
+lifecycle facts are not removed in isolation. Any replacement must avoid
+double publication and preserve downstream compatibility.
+
+### Events delivery profile boundary
+
+The [separate delivery profiles decision](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
+requires Comments and Blog to publish exclusively through the host-selected
+`rustok_core::events::TransactionalEventBus`. The Events runtime owns the
+Outbox/Iggy selection. A domain module must not instantiate a concrete
+transport, read delivery queue tables, or fall back to another profile.
+The service and in-process port now import the neutral bus directly. An
+authored contract-double fixture exercises all four lifecycle writes and
+rollback without a `sys_events` table; the Outbox-specific fixture is evidence
+for that profile only. Neither fixture has been executed.
+
+The existing command-idempotency API still comes from `rustok-outbox` and its
+storage migration owns `owner_operation_receipts`. This is a separate
+dependency, not the event publishing API. Standalone Iggy admission needs
+receipt storage available independently of Outbox delivery, including the
+normal Comments port path. Do not remove the receipt or silently bypass
+idempotency; coordinate extraction with the platform receipt owner.
+
+The next slice must define the new owner state event without mutating a
+published event schema, regenerate the canonical event contract digests
+using the repository Rust generator, and integrate the producer and consumer.
+The current connector environment cannot perform that generation. Blog
+frontier migration, cache invalidation, retention and reconciliation of
+existing counts are tracked in the
+[Blog plan](../../rustok-blog/docs/implementation-plan.md#comment-projection-causal-ordering).
+No wire contract or remote readiness promotion is made by the storage slice.
+
 ## Accepted consumer-capability cutover
 
 The static `blog -> comments` edge is removed without moving comment storage into Blog.

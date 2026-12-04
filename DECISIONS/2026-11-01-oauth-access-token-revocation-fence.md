@@ -41,7 +41,10 @@ consent-presence check alone could not distinguish an old epoch from a new grant
    granted permissions invalidates all of its existing tokens, pending codes
    and active consents in the same app-locked transaction. Equivalent policy
    sets and presentation-only edits preserve credentials. Both manual and
-   first-party manifest policy writers enforce this rule.
+   first-party manifest policy writers enforce this rule and re-read the
+   persisted app policy and credential retirement after writing the app and
+   its translation journal. App lifecycle entries reflect the successor state,
+   not the pre-update snapshot.
 7. Consent re-grant durably revokes the previous subject's tokens and pending
    codes before publishing the replacement grant, even when the clock repeats
    the previous consent timestamp. Revocation history remains intact.
@@ -221,6 +224,19 @@ app/consent admin mutations, RBAC role-definition writes, artifact permissions,
 all tenant activity races or global cross-module deadlock freedom. SQLite
 regression authored, compile and live PostgreSQL contention tests unrun.
 
+## Public and confidential revocation authority
+
+The OAuth revocation endpoint shares the token service's client authentication
+policy. Its owner-specific authority binds the app snapshot to the verified
+mode. Public authentication may retire only delegated user credential families.
+For the hybrid first-party registration, service-family revocation requires
+successful verification of the currently configured SSR secret. A supplied
+first-party revocation secret cannot fall back to public mode on failure.
+Check the existing client snapshot under the app lock before selecting a
+family, and treat a family outside the admitted mode like a missing token.
+This preserves the original secretless PKCE flow and does not expose whether
+an out-of-scope token exists. Embedded applications do not participate.
+
 ## OAuth administration owner-transaction extension (2026-11-27)
 
 All six OAuth admin writes now enter the host provider's common authority
@@ -233,7 +249,14 @@ module-policy-filtered. For app create/update/rotate/revoke require both the
 original request and current settings authority; create/update and rotation
 also check the corresponding delegation ceiling. App/tenant-bound prepared
 secret material is hashed outside the SQL transaction; rotation preserves CAS.
-Response projection and final credential time checks occur before commit.
+Rotation retires previously issued token registrations in the same app-locked
+transaction. For a hybrid first-party client, this is limited to its service
+grant; its public PKCE delegation never depends on the SSR secret. For service
+and third-party clients, all existing token registrations are retired. This is
+not a consent or redirect-policy change, so codes and consent remain intact.
+The transaction verifies the exact retired scope and the persisted secret
+successor before returning a plaintext result. Response projection and final
+credential time checks occur before commit.
 
 Acquire tenant FK protection before UUID-ordered issuer and target OAuth app
 locks, then actor user and direct session or OAuth registration, then module

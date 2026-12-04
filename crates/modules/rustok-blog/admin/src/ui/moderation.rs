@@ -4,7 +4,6 @@ use leptos_ui_routing::use_route_query_value;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
-use uuid::Uuid;
 
 use crate::core;
 use crate::i18n::t;
@@ -25,12 +24,13 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
     let tenant = use_tenant();
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (page, set_page) = signal(1_u64);
-    let (busy_comment_id, set_busy_comment_id) = signal(Option::<String>::None);
+    let busy_request = RwSignal::new(None::<core::ModerationRequest>);
     let (action_error, set_action_error) = signal(Option::<String>::None);
 
     Effect::new(move |_| {
         selected_post_query.track();
         set_page.set(1);
+        set_action_error.set(None);
     });
 
     // Resolved by the request: the page mounts inside the `Async` admin layout, so a
@@ -69,26 +69,44 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
 
     let moderate_comment = Callback::new(
         move |(comment_id, status): (String, BlogModerationStatus)| {
+            if !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref()) {
+                return;
+            }
+            let request = core::ModerationRequest::new(
+                selected_post_query.get_untracked(),
+                comment_id,
+            );
             let token = token.get_untracked();
             let tenant = tenant.get_untracked();
             let locale = action_locale.clone();
-            let command_id = Uuid::new_v4().to_string();
+            let command_id = request.command_id();
             set_action_error.set(None);
-            set_busy_comment_id.set(Some(comment_id.clone()));
+            busy_request.set(Some(request.clone()));
 
             spawn_local(async move {
-                match transport::moderate_comment(
-                    token, tenant, comment_id, command_id, status, locale,
+                let result = transport::moderate_comment(
+                    token,
+                    tenant,
+                    request.comment_id().to_string(),
+                    command_id,
+                    status,
+                    locale,
                 )
-                .await
-                {
-                    Ok(true) => set_refresh_nonce.update(|value| *value += 1),
-                    Ok(false) => {
-                        set_action_error.set(Some("Comment moderation returned false".to_string()))
+                .await;
+
+                if request.is_current(busy_request.get_untracked().as_ref()) {
+                    // A result for the previous post must not refresh or report an
+                    // error in the newly selected post's moderation queue.
+                    if request.targets_post(selected_post_query.get_untracked().as_deref()) {
+                        match result {
+                            Ok(true) => set_refresh_nonce.update(|value| *value += 1),
+                            Ok(false) => set_action_error
+                                .set(Some("Comment moderation returned false".to_string())),
+                            Err(error) => set_action_error.set(Some(error.to_string())),
+                        }
                     }
-                    Err(error) => set_action_error.set(Some(error.to_string())),
+                    busy_request.set(None);
                 }
-                set_busy_comment_id.set(None);
             });
         },
     );
@@ -150,7 +168,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                         comments
                                         page=page.get()
                                         per_page=MODERATION_PAGE_SIZE
-                                        busy_comment_id=busy_comment_id.get()
+                                        busy_request=busy_request.get()
                                         on_moderate=moderate_comment
                                         on_previous=previous_page
                                         on_next=next_page
@@ -192,12 +210,13 @@ fn ModerationQueue(
     comments: BlogModerationCommentList,
     page: u64,
     per_page: u64,
-    busy_comment_id: Option<String>,
+    busy_request: Option<core::ModerationRequest>,
     on_moderate: Callback<(String, BlogModerationStatus)>,
     on_previous: Callback<()>,
     on_next: Callback<()>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let actions_disabled = busy_request.is_some();
     if comments.items.is_empty() && comments.total == 0 {
         return view! {
             <ModerationEmptyState
@@ -240,23 +259,23 @@ fn ModerationQueue(
                 .items
                 .into_iter()
                 .map(|comment| {
-                    let is_busy = busy_comment_id.as_deref() == Some(comment.id.as_str());
+                    let is_busy = busy_request.as_ref().is_some_and(|request| request.matches_comment(comment.id.as_str()));
                     view! {
-                        <ModerationCommentCard comment is_busy on_moderate />
+                        <ModerationCommentCard comment is_busy actions_disabled on_moderate />
                     }
                 })
                 .collect_view()}
             <div class="flex items-center justify-end gap-2 pt-2">
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
-                    disabled=!can_previous
+                    disabled=!can_previous || actions_disabled
                     on_click=Box::new(move || on_previous.run(()))
                 >
                     {previous_label}
                 </Button>
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
-                    disabled=!can_next
+                    disabled=!can_next || actions_disabled
                     on_click=Box::new(move || on_next.run(()))
                 >
                     {next_label}
@@ -271,6 +290,7 @@ fn ModerationQueue(
 fn ModerationCommentCard(
     comment: BlogModerationComment,
     is_busy: bool,
+    actions_disabled: bool,
     on_moderate: Callback<(String, BlogModerationStatus)>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
@@ -297,6 +317,9 @@ fn ModerationCommentCard(
                 {reply_label.map(|label| view! {
                     <span class="rounded-full border border-border px-2 py-0.5">{label}</span>
                 })}
+                {is_busy.then(|| view! {
+                    <span class="rounded-full border border-border px-2 py-0.5">{t(locale.as_deref(), "blog.moderation.saving", "Saving...")}</span>
+                })}
             </div>
             <p class="mt-3 whitespace-pre-line text-sm leading-6 text-card-foreground">
                 {comment.content_preview}
@@ -304,21 +327,21 @@ fn ModerationCommentCard(
             <div class="mt-4 flex flex-wrap gap-2">
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
-                    disabled=is_busy
+                    disabled=actions_disabled
                     on_click=Box::new(move || on_moderate.run((approve_id.clone(), BlogModerationStatus::Approved)))
                 >
                     {approve_label}
                 </Button>
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
-                    disabled=is_busy
+                    disabled=actions_disabled
                     on_click=Box::new(move || on_moderate.run((spam_id.clone(), BlogModerationStatus::Spam)))
                 >
                     {spam_label}
                 </Button>
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
-                    disabled=is_busy
+                    disabled=actions_disabled
                     on_click=Box::new(move || on_moderate.run((trash_id.clone(), BlogModerationStatus::Trash)))
                 >
                     {trash_label}

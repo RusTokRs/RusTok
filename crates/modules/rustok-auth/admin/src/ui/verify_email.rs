@@ -103,14 +103,28 @@ where
                 Ok(()) => {
                     // A registration flow may already have a refresh cookie. Once the
                     // address is verified, rotate it so the existing browser session
-                    // becomes usable without requiring another password entry.
-                    let _ = auth_for_confirm.refresh_session().await;
+                    // becomes usable without requiring another password entry. Invite
+                    // acceptance can reach this page without an established session.
+                    let refresh_succeeded =
+                        if auth_for_confirm.session().get_untracked().is_some() {
+                            match auth_for_confirm.refresh_session().await {
+                                Ok(()) => true,
+                                Err(_) => false,
+                            }
+                        } else {
+                            false
+                        };
                     set_form_state.set(FormState::idle());
                     set_confirmed.set(true);
-                    set_success_message.set(Some(t_local(
-                        "verifyEmail.confirmSuccess",
-                        "Your email address has been confirmed.",
-                    )));
+                    let (message_key, fallback) = if refresh_succeeded {
+                        ("verifyEmail.confirmSuccess", "Your email address has been confirmed.")
+                    } else {
+                        (
+                            "verifyEmail.confirmedLoginRequired",
+                            "Your email address has been confirmed. Sign in to continue.",
+                        )
+                    };
+                    set_success_message.set(Some(t_local(message_key, fallback)));
                 }
                 Err(error) => {
                     set_form_state.set(FormState::with_form_error(error.to_string()));

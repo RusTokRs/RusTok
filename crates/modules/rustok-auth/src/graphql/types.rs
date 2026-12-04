@@ -132,7 +132,7 @@ pub struct UpdateOAuthAppInput {
 #[derive(SimpleObject)]
 pub struct CreateOAuthAppResultGql {
     pub app: OAuthAppGql,
-    pub client_secret: String,
+    pub client_secret: Option<String>,
 }
 
 impl std::fmt::Debug for CreateOAuthAppResultGql {
@@ -210,7 +210,7 @@ mod tests {
     fn create_and_rotate_result_debug_redacts_client_secret() {
         let create_res = CreateOAuthAppResultGql {
             app: OAuthAppGql(dummy_record()),
-            client_secret: "secret-plaintext-key-123".to_string(),
+            client_secret: Some("secret-plaintext-key-123".to_string()),
         };
         let formatted = format!("{create_res:?}");
         assert!(!formatted.contains("secret-plaintext-key-123"));

@@ -43,6 +43,23 @@ certification wording below where it implies executed or complete readiness.
 - The storefront Comments write guard now checks the current tenant and channel
   checks inside the native create endpoint before its owner call. Its negative
   case keeps the read-side tenant checks while removing the create-side check.
+- Blog Admin async busy-state ownership is now tied to the exact `EditorRequest`
+  UUID, not the visible action key. A stale completion cannot release a newer
+  same-post/same-action request. The regression is covered by the core editor
+  supersession test.
+- Blog comment moderation in the Leptos admin now uses a core request identity,
+  follows the Next admin's single-flight policy, disables every action and
+  pagination control while a command is pending, and ignores results after the
+  selected post changes.
+- Storefront active-filter copy now comes from the Fluent catalog, search
+  labels interpolate the query with the effective locale, and icon-only filter
+  removals have accessible names. The Russian composer and metadata copy no
+  longer falls back to English.
+- The accepted durable Comments revision ADR remains an explicit P0 blocker:
+  the current Blog projection still uses envelope IDs as its replay frontier.
+  Safe closure requires the Events schema admission, Comments producer revision,
+  Blog consumer cutover and authoritative count/frontier reconciliation as one
+  cross-owner rollout; this UI pass does not claim to solve it.
 
 On 2026-11-27 the corrected guard and all 15 fixtures passed. The Blog Next.js
 model and utility suites passed 33 tests across admin and storefront. These
@@ -51,10 +68,150 @@ thread ordering, reactions and actual Fluent plural rules. The scoped checks
 for the admin and storefront boundaries and the Next.js GraphQL documents
 also passed. Mounted client evidence remains part of the gates below.
 
+### Comment projection causal ordering
+
+The 2026-12-04 cutover removes event-envelope ordering from the visibility
+calculation. Existing CommentCreated, CommentUpdated, CommentStatusChanged and
+CommentDeleted events are invalidation signals only. For each delivery, Blog
+reads the current public comment total through the Comments owner port and
+writes that absolute value. The event payload does not decide visibility and
+a ULID is never a causal frontier. Delayed body edits, approvals, spam
+transitions and deletes therefore converge to the same current owner state.
+
+The delivery row remains an exact event-identity receipt and records the
+resulting count delta for diagnostics. The independent Blog post projection
+revision advances in processing order under the post lock. Retention preserves
+the maximum projection revision per tenant/post, not the greatest ULID or one
+frontier per comment. Search reindex is published only when the authoritative
+count changes. The handler uses the host-selected transactional Events writer;
+it creates no second event type, Outbox or transport.
+
+The owner read runs outside a Blog transaction. Blog captures the current
+per-post projection revision, reads Comments with a bounded port deadline,
+then locks the Blog post and compares the revision again. If another delivery
+committed during the read, Blog retries with a fresh owner read. This prevents
+holding a pooled Blog database connection across a port call and prevents an
+older concurrent read from overwriting a newer completed projection.
+
+The accepted [owner revision ADR](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
+has been amended: Comments' positive per-comment revision remains owner-local
+metadata; Blog's count projection uses a bounded authoritative owner read
+instead of a second state event. This avoids changing the published event
+schema or its canonical digest while retaining one visibility authority.
+The existing delivery profile remains governed by the
+[Events delivery-profile ADR](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+
+The live public Comments port reads page membership, total and bodies at one
+owner-local database snapshot. The projection's one-target, one-row public
+read uses its total and does not issue an N+1 list query. Provider failure
+aborts the Blog projection so the event can retry; it is never interpreted
+as zero.
+
+Required remaining cross-owner work:
+
+1. Reconcile existing `blog_post.comment_count` values from authoritative
+   Comments state. Historical delivery deltas are not a source of truth. Use a
+   bounded/batch owner read if reconciliation spans multiple posts; do not
+   introduce an N+1 request-path loop.
+2. Verify permutations of create/approve/edit/spam/delete, same-millisecond
+   and clock-skewed IDs, duplicates, concurrent deliveries, cross-post
+   identity collisions, restart, retention, snapshot invalidation and
+   transactional reindex rollback on PostgreSQL.
+3. Decide the degraded public snapshot contract separately. A cached body or
+   moderation state must not be served merely to avoid an unavailable response
+   unless the cache can prove moderation freshness.
+
+### Projection simplification and infrastructure budget (2026-12-04)
+
+This work follows the platform rule in
+[AGENTS.md](../../../../AGENTS.md#choosing-owner-local-operations-and-justified-infrastructure)
+and the accepted
+[owner-local operations ADR](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md).
+The goal is not to remove reliable delivery where a real consumer depends on it.
+The goal is to stop using event infrastructure as a substitute for ordinary owner
+queries and to reduce derived state only after its consumers and failure contracts
+have been accounted for.
+
+#### Current boundary
+
+- Live public comment pages are read from the Comments owner port in one owner
+  database snapshot. This is the authoritative live read; Blog's event ledger is
+  not used to construct the live page.
+- Blog maintains `blog_post.comment_count` for its Search payload and existing
+  response contracts. Existing lifecycle events invalidate that projection;
+  the handler re-reads the current public total from Comments and writes the
+  absolute value.
+- Event IDs identify exact deliveries only. The per-post projection revision
+  records processing order for snapshot generation; retention preserves its
+  maximum per tenant/post. Neither is used as Comments state authority.
+- The owner read occurs outside the Blog transaction. Blog uses an optimistic
+  per-post revision check under the row lock and retries if another projection
+  commits during the owner read; no database connection is held across the port
+  call.
+- Search reindex is emitted only when the authoritative public count changes.
+  Body edits may advance the snapshot generation but do not cause redundant
+  Search refresh work.
+- The accepted
+  [Durable Comment Revision Authority ADR](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
+  keeps the Comments revision owner-local. Blog does not publish or consume a
+  second state event for the count projection.
+
+#### Required simplification sequence
+
+1. **Keep live reads direct.** Public and authenticated comment list/detail paths
+   MUST use the Comments owner port with the appropriate public/moderator policy.
+   Do not route a live response through the Blog delivery ledger or create an
+   event to answer a read.
+2. **Keep invalidation and state separate.** Existing lifecycle events are
+   invalidation hints only. Re-read the authoritative public total through the
+   Comments port with a bounded deadline; never apply event-payload deltas or
+   compare ULIDs/timestamps for causality. Provider failure must fail the
+   projection and leave the delivery retryable, never become a zero count.
+3. **Keep the count for demonstrated consumers.** The current Search projection
+   and response contracts consume `comment_count`; maintain it from an
+   absolute owner read. A batch owner read may be added for reconciliation;
+   an N+1 request-path loop is not acceptable. Preserve Search/list response
+   contracts or version them deliberately.
+4. **Reconcile existing counts.** Historical ledger deltas are not authoritative
+   after the cutover. Recompute existing counts from Comments owner state using a
+   bounded/batch read before declaring the projection fully reconciled.
+5. **Keep Search refresh proportional to actual Search changes.** Continue using
+   the canonical Search/Events contract. Publish a reindex request only when the
+   indexed Blog document actually changes; use an existing Search coalescing or
+   batching capability if one exists. Do not create a Blog-specific search queue,
+   refresh ledger or duplicate index.
+6. **Audit the ledger indexes from their actual queries.** Capture PostgreSQL
+   plans for the per-post projection-revision lookup, retention candidate scan
+   and tenant/post cleanup. Specifically review the leading-prefix overlap
+   between `idx_blog_comment_projection_deliveries_tenant_post` and
+   `idx_blog_comment_projection_deliveries_tenant_post_revision`, and whether
+   `idx_blog_comment_projection_deliveries_comment` is now redundant after
+   removing the per-comment latest-state lookup. The retention
+   `(tenant_id, processed_at)` index must be justified by the worker's bounded
+   scan. These are review targets, not pre-decided removals or additions: use
+   `EXPLAIN (ANALYZE, BUFFERS)` with representative PostgreSQL data before
+   changing the schema.
+7. **Remove only proven-obsolete machinery.** After reconciliation and observed
+   production behavior, remove superseded delivery rows/indexes/workers in a
+   safe migration. Preserve the latest post projection generation until every
+   dependent consumer has crossed the cutover.
+
+#### Infrastructure budget
+
+This phase MUST NOT add a new Outbox table, event relay, delivery ledger, cache
+invalidation index, projection table, retention worker or database index unless
+the consumer inventory or measured query plan demonstrates a missing capability.
+Reuse the existing neutral transactional Events writer, owner port, cache
+capability and Search projection. Any proposal to add durable infrastructure must
+state its named consumer, correctness/availability requirement, write amplification,
+storage/retention cost, retry/recovery behavior and migration plan before code is
+written.
+
 ### Remaining acceptance gates
 
 | Priority | Boundary and current evidence | Required result before complete reference acceptance |
 | --- | --- | --- |
+| P0 | The comment projection now re-reads authoritative Comments state and no longer orders by ULID; persisted counts still need reconciliation | Reconcile existing counts from Comments owner state and execute the PostgreSQL projection, replay, retention and rollback regressions. |
 | P1 | Blog-owned catalog/validation/preview services, REST/GraphQL/native adapters and host preview/property bindings are implemented in source; mounted editor behavior remains unexecuted | Execute catalog, property validation and preview through the real editor. Manifest/registry adapter tests alone cannot satisfy this gate. |
 | P1 | Both editors construct typed partial updates from the loaded locale/revision snapshot; core and native HTTP acknowledgement tests pass, including a write-only actor whose independent read is denied | Exercise fallback, stale-write, navigation and reload-failure behavior in both mounted clients. |
 | P1 | Post creation requires stable command identity. Both editors now persist the frozen command in tab storage | Verify response loss and recovery through both mounted clients, including storage failure, actor/tenant switch and a rejected detail reload after acknowledgement. |

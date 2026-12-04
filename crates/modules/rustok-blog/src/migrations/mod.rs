@@ -1,6 +1,7 @@
 pub mod m20261029_000001_create_blog_schema;
 pub mod m20261030_000001_widen_blog_translation_columns;
 pub mod m20261030_000002_add_blog_list_indexes;
+pub mod m20261204_000001_guard_blog_storage_identity;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -10,6 +11,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261029_000001_create_blog_schema::Migration),
         Box::new(m20261030_000001_widen_blog_translation_columns::Migration),
         Box::new(m20261030_000002_add_blog_list_indexes::Migration),
+        Box::new(m20261204_000001_guard_blog_storage_identity::Migration),
     ]
 }
 
@@ -29,6 +31,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261030_000002_add_blog_list_indexes",
             vec!["m20261029_000001_create_blog_schema"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261204_000001_guard_blog_storage_identity",
+            vec!["m20261030_000002_add_blog_list_indexes"],
         ),
     ]
 }

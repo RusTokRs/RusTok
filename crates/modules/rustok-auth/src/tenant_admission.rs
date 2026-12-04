@@ -12,6 +12,24 @@ pub async fn lock_active_auth_tenant(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
 ) -> Result<bool, DbErr> {
+    lock_active_auth_tenant_with_mode(tx, tenant_id, false).await
+}
+
+/// Block new shared admissions while replacing tenant role grants and
+/// retiring affected delegation. Acquire this before any lower-ranked lock;
+/// no caller may upgrade an already-held shared admission to this mode.
+pub async fn lock_active_auth_tenant_for_delegation_revocation(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+) -> Result<bool, DbErr> {
+    lock_active_auth_tenant_with_mode(tx, tenant_id, true).await
+}
+
+async fn lock_active_auth_tenant_with_mode(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    exclusive: bool,
+) -> Result<bool, DbErr> {
     if tenant_id.is_nil() {
         return Ok(false);
     }
@@ -20,7 +38,11 @@ pub async fn lock_active_auth_tenant(
         DbBackend::Postgres => Ok(tx
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
+                if exclusive {
+                    "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR NO KEY UPDATE"
+                } else {
+                    "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE"
+                },
                 [tenant_id.into()],
             ))
             .await?

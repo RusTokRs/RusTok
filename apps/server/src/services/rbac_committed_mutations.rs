@@ -1,8 +1,9 @@
 use rustok_cache::CacheService;
-use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, TransactionTrait};
 
 use crate::error::{Error, Result};
 
+use super::oauth_token_service::revoke_user_delegated_tokens_in_tx;
 use super::rbac_cache_invalidation::publish_user_rbac_invalidation;
 use super::rbac_invalidation_generation::flush_rbac_static_relation_generation;
 use super::rbac_persistence::replace_user_role_via_store;
@@ -28,6 +29,8 @@ impl RbacService {
 
     /// Replace a role outside an enclosing transaction and invalidate the
     /// authorization snapshot after confirmed commit, locally and across replicas.
+    /// On effective change, the same transaction retires delegated OAuth
+    /// credentials before it commits the new membership.
     /// An unconfirmed commit expires local authority without fan-out or retry.
     ///
     /// The target user and the tenant's built-in super-admin role row are
@@ -46,7 +49,14 @@ impl RbacService {
         Self::record_committed_mutation_entrypoint();
         let mut attempt = 1;
         let durable_generation = loop {
-            let tx = db.begin().await?;
+            let tx = if db.get_database_backend() == DbBackend::Postgres {
+                // A credential issuance that released the target user fence
+                // while we waited must be visible to the revocation statements.
+                db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                    .await?
+            } else {
+                db.begin().await?
+            };
             // Recompute the locked target and continuity facts on each attempt.
             let result = async {
                 let changed = rustok_rbac::replace_persisted_user_role_on(
@@ -60,6 +70,11 @@ impl RbacService {
                 if !changed {
                     return Ok(None);
                 }
+                // The RBAC writer retained the target user lock used by OAuth
+                // issuance. Keep the retirement in this transaction even for
+                // callers outside the authenticated user-admin provider.
+                let now = rustok_auth::application_clock::verified_now(&tx).await?;
+                revoke_user_delegated_tokens_in_tx(&tx, *tenant_id, *user_id, now).await?;
                 flush_rbac_static_relation_generation(&tx).await.map(Some)
             }
             .await;
@@ -171,7 +186,7 @@ mod tests {
     use rustok_core::{UserRole, UserStatus};
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use rustok_test_utils::db::setup_test_db_with_migrations;
-    use sea_orm::{ConnectionTrait, EntityTrait, Set};
+    use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set};
 
     async fn insert_tenant_and_user(
         db: &impl ConnectionTrait,
@@ -307,6 +322,163 @@ mod tests {
             RbacService::has_permission(&db, &tenant_id, &user_id, &Permission::PRODUCTS_READ,)
                 .await
                 .expect("customer permission lookup should succeed")
+        );
+    }
+
+    #[tokio::test]
+    async fn committed_role_change_retires_delegation_but_preserves_direct_sessions() {
+        use crate::models::{oauth_apps, oauth_authorization_codes, oauth_tokens, sessions};
+        use crate::services::oauth_app::{CreateOAuthAppInput, OAuthAppService};
+        use uuid::Uuid;
+
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let cache_service = CacheService::from_url(None);
+        let (tenant_id, user_id) =
+            insert_tenant_and_user(&db, "role-oauth-retirement", "role-oauth@example.test").await;
+        RbacService::assign_role_permissions(&db, &user_id, &tenant_id, UserRole::Admin)
+            .await
+            .unwrap();
+        let redirect_uri = "com.example.mobile:/oauth/callback".to_string();
+        let app = oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            OAuthAppService::create_app(
+                &db,
+                tenant_id,
+                CreateOAuthAppInput {
+                    name: "Mobile client".to_string(),
+                    slug: "mobile-client".to_string(),
+                    description: None,
+                    app_type: "mobile".to_string(),
+                    icon_url: None,
+                    redirect_uris: vec![redirect_uri.clone()],
+                    scopes: vec!["openid".to_string()],
+                    grant_types: vec![
+                        "authorization_code".to_string(),
+                        "refresh_token".to_string(),
+                    ],
+                    granted_permissions: vec![],
+                },
+            ),
+        )
+        .await
+        .unwrap()
+        .app;
+
+        let now = Utc::now();
+        let expires_at = now + chrono::Duration::minutes(10);
+        let token_id = Uuid::new_v4();
+        let code_id = Uuid::new_v4();
+        oauth_tokens::ActiveModel {
+            id: Set(token_id),
+            app_id: Set(app.id),
+            user_id: Set(Some(user_id)),
+            tenant_id: Set(tenant_id),
+            token_hash: Set("role-change-token-fixture".to_string()),
+            family_id: Set(token_id),
+            authorization_code_id: Set(None),
+            grant_type: Set("authorization_code".to_string()),
+            token_kind: Set(oauth_tokens::TOKEN_KIND_REFRESH.to_string()),
+            consent_granted_at: Set(None),
+            scopes: Set(serde_json::json!(["openid"])),
+            expires_at: Set(expires_at.into()),
+            revoked_at: Set(None),
+            last_used_at: Set(None),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        oauth_authorization_codes::ActiveModel {
+            id: Set(code_id),
+            app_id: Set(app.id),
+            user_id: Set(user_id),
+            tenant_id: Set(tenant_id),
+            code_hash: Set("role-change-code-fixture".to_string()),
+            consent_id: Set(None),
+            redirect_uri: Set(redirect_uri),
+            scopes: Set(serde_json::json!(["openid"])),
+            code_challenge: Set("role-change-pkce-fixture".to_string()),
+            code_challenge_method: Set("S256".to_string()),
+            expires_at: Set(expires_at.into()),
+            used_at: Set(None),
+            created_at: Set(now.into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let session = sessions::ActiveModel::new(
+            tenant_id,
+            user_id,
+            "role-change-direct-session-fixture".to_string(),
+            expires_at,
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
+
+        let generation = read_rbac_invalidation_generation(&db).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_code_retirement
+             BEFORE UPDATE OF used_at ON oauth_authorization_codes
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .await
+        .unwrap();
+        let err = RbacService::replace_user_role_committed(
+            &db,
+            &cache_service,
+            &user_id,
+            &tenant_id,
+            UserRole::Customer,
+        )
+        .await
+        .expect_err("incomplete OAuth retirement must roll back membership replacement");
+        assert!(
+            err.to_string()
+                .contains("delegated credential revocation left an outstanding credential")
+        );
+        assert_eq!(
+            rustok_rbac::resolve_persisted_role_slug_on(&db, tenant_id, user_id)
+                .await
+                .unwrap(),
+            UserRole::Admin.to_string()
+        );
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        db.execute_unprepared("DROP TRIGGER suppress_code_retirement")
+            .await
+            .unwrap();
+
+        for (role, revokes) in [(UserRole::Admin, false), (UserRole::Customer, true)] {
+            RbacService::replace_user_role_committed(&db, &cache_service, &user_id, &tenant_id, role)
+                .await
+                .unwrap();
+            let token = oauth_tokens::Entity::find_by_id(token_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let code = oauth_authorization_codes::Entity::find_by_id(code_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(token.revoked_at.is_some(), revokes);
+            assert_eq!(code.used_at.is_some(), revokes);
+        }
+        assert!(
+            sessions::Entity::find_by_id(session.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_none()
         );
     }
 

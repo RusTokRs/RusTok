@@ -111,7 +111,8 @@ for (const marker of [
   'Some(CommentStatus::Approved) => true,',
   'fn projection_applied_delta(',
   'fn next_comment_count(comment_count: i32, delta: i32)',
-  'comment_count.saturating_add(delta).max(0)',
+  '.checked_add(delta)',
+  '.filter(|count| *count >= 0)',
   'let Some(change) = comment_projection_change(&envelope.event) else',
   'let txn = self.db.begin().await?;',
   'lock_exclusive()',
@@ -121,12 +122,15 @@ for (const marker of [
   'order_by_desc(blog_comment_projection_delivery::Column::EventId)',
   'delivery.event_id >= envelope.id',
   'let (applied_delta, counted) = projection_applied_delta(',
-  'let next_comment_count = next_comment_count(post.comment_count, applied_delta);',
+  'let next_comment_count = next_comment_count(post.comment_count, applied_delta)?;',
   'let post_updated =',
   'Column::CommentCount.eq(post.comment_count)',
   'delta: Set(i32::from(counted))',
-  'OnConflict::column(blog_comment_projection_delivery::Column::EventId)',
-  '.do_nothing()',
+  'blog_comment_projection_delivery::Entity::find_by_id(envelope.id)',
+  'delivery.tenant_id != envelope.tenant_id',
+  'delivery.post_id != change.post_id',
+  'delivery.comment_id != change.comment_id',
+  'blog_comment_projection_delivery::Entity::insert(',
   'if post_updated',
   'DomainEvent::ReindexRequested',
   '.publish_in_tx(',
@@ -144,6 +148,8 @@ for (const marker of [
 }
 
 for (const marker of [
+  'comment_count.saturating_add(delta)',
+  '.do_nothing()',
   'MAX_PROJECTION_UPDATE_ATTEMPTS',
   'ProjectionUpdateDecision',
   'projection_update_decision(',
@@ -211,7 +217,7 @@ const appliedDelta = handler.indexOf(
 );
 const postUpdate = handler.indexOf('let post_updated =', appliedDelta);
 const deliveryInsert = handler.indexOf(
-  'OnConflict::column(blog_comment_projection_delivery::Column::EventId)',
+  'blog_comment_projection_delivery::Entity::insert(',
   postUpdate,
 );
 const reindex = handler.indexOf('DomainEvent::ReindexRequested', deliveryInsert);

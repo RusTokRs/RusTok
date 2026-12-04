@@ -559,7 +559,9 @@ pub fn RotateSecretDialog(
             <p class="text-sm text-slate-500">
                 "Rotate the secret for "<span class="font-semibold">{name}</span>"."
                 <br/>
-                "The old secret stops working immediately."
+                "The old secret stops working immediately. Tokens for confidential access are revoked."
+                <br/>
+                "First-party browser sign-ins are not affected."
             </p>
 
             <Show when=move || error.get().is_some()>
@@ -743,10 +745,14 @@ pub fn OAuthAppsPage() -> impl IntoView {
                                         tenant=tenant_value
                                         on_success=move |result| {
                                             set_refresh_counter.update(|value| *value += 1);
-                                            set_modal_state.set(ModalState::SecretRevealed {
-                                                secret: result.client_secret,
-                                                app: result.app,
-                                            });
+                                            if let Some(secret) = result.client_secret {
+                                                set_modal_state.set(ModalState::SecretRevealed {
+                                                    secret,
+                                                    app: result.app,
+                                                });
+                                            } else {
+                                                close();
+                                            }
                                         }
                                         on_cancel=move || close()
                                     />

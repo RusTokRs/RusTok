@@ -103,14 +103,24 @@ async fn restarted_handler_reuses_delivery_ledger_without_reapplying_counter() -
     insert_post(&test_db.db, tenant_id, post_id, actor_id).await?;
 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
-    let first_handler = BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus.clone());
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 1);
+    let first_handler = BlogCommentProjectionHandler::new(
+        test_db.db.clone(),
+        event_bus.clone(),
+        Some(comments_port.clone()),
+    );
     first_handler.handle(&envelope).await?;
     drop(first_handler);
 
     let restarted_db = test_db.restarted_connection().await?;
     let event_bus =
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(restarted_db.clone())));
-    let restarted_handler = BlogCommentProjectionHandler::new(restarted_db.clone(), event_bus);
+    let restarted_handler = BlogCommentProjectionHandler::new(
+        restarted_db.clone(),
+        event_bus,
+        Some(comments_port.clone()),
+    );
     restarted_handler.handle(&envelope).await?;
 
     assert_eq!(
@@ -212,7 +222,9 @@ async fn process_restart_worker_applies_envelope_from_env() -> TestResult<()> {
     envelope.correlation_id = event_id;
 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let handler = BlogCommentProjectionHandler::new(db, event_bus);
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 1);
+    let handler = BlogCommentProjectionHandler::new(db, event_bus, Some(comments_port));
     handler.handle(&envelope).await?;
     Ok(())
 }

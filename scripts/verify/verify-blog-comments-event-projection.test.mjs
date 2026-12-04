@@ -86,7 +86,8 @@ fn status_counts_publicly(
 Some(CommentStatus::Approved) => true,
 fn projection_applied_delta(previous_delta: Option<i32>, current_delta: i32) -> i32
 fn next_comment_count(comment_count: i32, delta: i32)
-comment_count.saturating_add(delta).max(0)
+.checked_add(delta)
+.filter(|count| *count >= 0)
 let Some(change) = comment_projection_change(&envelope.event) else
 Column::PostId.eq(change.post_id)
 Column::CommentId.eq(change.comment_id)
@@ -94,13 +95,16 @@ async fn project(&self, envelope: &EventEnvelope) {
 let txn = self.db.begin().await?;
 ${missingPostLock ? '' : `let Some(post) = blog_post::Entity::find_by_id(change.post_id)\n${missingTenantScope ? '' : '.filter(blog_post::Column::TenantId.eq(envelope.tenant_id))\n'}.lock_exclusive()`}
 ${missingDeliveryOrdering ? '' : 'order_by_desc(blog_comment_projection_delivery::Column::EventId)\ndelivery.event_id >= envelope.id'}
-${missingStateDelta ? '' : 'let (applied_delta, counted) = projection_applied_delta(\nlet next_comment_count = next_comment_count(post.comment_count, applied_delta);\n'}
+${missingStateDelta ? '' : 'let (applied_delta, counted) = projection_applied_delta(\nlet next_comment_count = next_comment_count(post.comment_count, applied_delta)?;\n'}
 let post_updated =
 ${missingTenantScope ? '' : 'Column::TenantId.eq(envelope.tenant_id)'}
 Column::CommentCount.eq(post.comment_count)
 delta: Set(i32::from(counted))
-OnConflict::column(blog_comment_projection_delivery::Column::EventId)
-.do_nothing()
+blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
+delivery.tenant_id != envelope.tenant_id
+delivery.post_id != change.post_id
+delivery.comment_id != change.comment_id
+blog_comment_projection_delivery::Entity::insert(
 .insert(&txn)
 ${missingOutbox ? '' : 'if post_updated {\nDomainEvent::ReindexRequested\n.publish_in_tx('}
 txn.commit().await?;

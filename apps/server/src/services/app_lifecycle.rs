@@ -327,14 +327,19 @@ impl ServerBootstrapInitializationLock {
     }
 }
 
-/// Owns the ordered drain task independently of the futures awaiting it.
-/// Holding the mutex while joining serializes observation and replacement.
-/// A cancelled waiter leaves the task registered, including its current
-/// upstream JoinHandles, until a subsequent waiter observes completion.
+/// Owns the ordered drain independently of the futures awaiting it.
+/// A cancelled waiter leaves the task and its upstream JoinHandles registered.
+/// A completed clean drain is terminal; failed drains can still be retried.
 #[derive(Clone, Default)]
-struct RuntimeShutdownDrain(
-    std::sync::Arc<tokio::sync::Mutex<Option<JoinHandle<Result<()>>>>>,
-);
+struct RuntimeShutdownDrain(std::sync::Arc<tokio::sync::Mutex<RuntimeShutdownState>>);
+
+#[derive(Default)]
+enum RuntimeShutdownState {
+    #[default]
+    Idle,
+    Draining(JoinHandle<Result<()>>),
+    Drained,
+}
 
 /// Monotonic process-local evidence: a subsequent drain cannot prove that
 /// work discarded by an earlier timeout or cancellation completed normally.
@@ -467,10 +472,20 @@ pub(crate) struct RuntimeWorkerSnapshot {
     pub finished: Option<bool>,
 }
 
-pub(crate) fn additional_cache_reconciliation_worker_snapshots(
+pub(crate) fn serving_runtime_worker_snapshots(
     ctx: &ServerRuntimeContext,
 ) -> Vec<RuntimeWorkerSnapshot> {
+    #[cfg(feature = "mod-comments")]
+    use crate::services::comments_provider_runtime::CommentsTcpListenerTask;
+
     vec![
+        #[cfg(feature = "mod-comments")]
+        RuntimeWorkerSnapshot {
+            name: "comments_tcp_listener",
+            required: ctx.settings().runtime.serves_http()
+                && ctx.runtime_worker_required::<CommentsTcpListenerTask>(),
+            finished: ctx.shared_map::<CommentsTcpListenerTask, _>(|task| task.task.is_finished()),
+        },
         RuntimeWorkerSnapshot {
             name: "field_definition_cache_generation",
             required: ctx.settings().runtime.serves_http(),
@@ -568,9 +583,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
     ctx: &ServerRuntimeContext,
 ) -> Vec<RuntimeWorkerSnapshot> {
     #[cfg(feature = "mod-comments")]
-    use crate::services::comments_provider_runtime::{
-        CommentsTcpDelegationScheduleAuditHandoffWorkerHandle, CommentsTcpListenerTask,
-    };
+    use crate::services::comments_provider_runtime::CommentsTcpDelegationScheduleAuditHandoffWorkerHandle;
     use crate::services::event_bus::EventForwarderHandle;
     #[cfg(feature = "mod-forum")]
     use crate::services::forum_search_inbox_worker::{
@@ -685,15 +698,9 @@ pub(crate) fn additional_runtime_worker_snapshots(
         },
         #[cfg(feature = "mod-comments")]
         RuntimeWorkerSnapshot {
-            name: "comments_tcp_listener",
-            required: local && ctx.shared_contains::<CommentsTcpListenerTask>(),
-            finished: ctx.shared_map::<CommentsTcpListenerTask, _>(|task| task.task.is_finished()),
-        },
-        #[cfg(feature = "mod-comments")]
-        RuntimeWorkerSnapshot {
             name: "comments_schedule_audit_handoff",
             required: local
-                && ctx.shared_contains::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>(),
+                && ctx.runtime_worker_required::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>(),
             finished: ctx.shared_map::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle, _>(
                 CommentsTcpDelegationScheduleAuditHandoffWorkerHandle::is_finished,
             ),
@@ -741,7 +748,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "mod-commerce")]
         RuntimeWorkerSnapshot {
             name: "paid_order_create_label",
-            required: local,
+            required: local && ctx.runtime_worker_required::<PaidOrderCreateLabelWorkerHandle>(),
             finished: ctx.shared_map::<PaidOrderCreateLabelWorkerHandle, _>(
                 PaidOrderCreateLabelWorkerHandle::is_finished,
             ),
@@ -749,7 +756,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "commerce-marketplace-financial")]
         RuntimeWorkerSnapshot {
             name: "marketplace_financial_recovery",
-            required: local,
+            required: local && ctx.runtime_worker_required::<MarketplaceFinancialWorkerHandle>(),
             finished: ctx.shared_map::<MarketplaceFinancialWorkerHandle, _>(
                 MarketplaceFinancialWorkerHandle::is_finished,
             ),
@@ -780,7 +787,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
             ),
         },
     ];
-    snapshots.extend(additional_cache_reconciliation_worker_snapshots(ctx));
+    snapshots.extend(serving_runtime_worker_snapshots(ctx));
     snapshots
 }
 
@@ -1208,21 +1215,30 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     startup_barrier_timeout: Duration,
 ) -> Result<()> {
     let drain = RuntimeShutdownDrain::ensure(runtime_ctx);
-    let mut task = drain.0.lock().await;
-    let result = task
-        .get_or_insert_with(|| {
-            let ctx = runtime_ctx.clone();
-            tokio::spawn(async move {
-                drain_runtime_workers(&ctx, startup_barrier_timeout).await
-            })
-        })
-        .await;
+    let mut state = drain.0.lock().await;
+    if matches!(*state, RuntimeShutdownState::Idle) {
+        let ctx = runtime_ctx.clone();
+        *state = RuntimeShutdownState::Draining(tokio::spawn(async move {
+            drain_runtime_workers(&ctx, startup_barrier_timeout).await
+        }));
+    }
+    let RuntimeShutdownState::Draining(task) = &mut *state else {
+        return RuntimeShutdownFailures::ensure(runtime_ctx).result();
+    };
+
     // Joining by mutable reference is cancellation-safe. Only a waiter
-    // that observed completion may remove the registered task.
-    *task = None;
-    match result {
-        Ok(result) => result,
+    // that observed completion may replace the registered task.
+    match task.await {
+        Ok(Ok(())) => {
+            *state = RuntimeShutdownState::Drained;
+            Ok(())
+        }
+        Ok(Err(error)) => {
+            *state = RuntimeShutdownState::Idle;
+            Err(error)
+        }
         Err(error) => {
+            *state = RuntimeShutdownState::Idle;
             tracing::error!(
                 panicked = error.is_panic(),
                 cancelled = error.is_cancelled(),
@@ -2030,7 +2046,9 @@ async fn drain_runtime_workers(
     // handlers may enqueue final events while they finish, so only after
     // their join may the forwarder observe an empty queue and exit.
     event_forwarder_drain.await;
-    if let Some(iggy) = runtime_ctx.shared_take::<std::sync::Arc<rustok_iggy::IggyTransport>>() {
+    if let Some(iggy) =
+        take_direct_worker_for_shutdown::<std::sync::Arc<rustok_iggy::IggyTransport>>(runtime_ctx)
+    {
         match tokio::time::timeout(timeout_duration, iggy.shutdown()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
@@ -3078,6 +3096,8 @@ mod tests {
                         | "notification_candidate"
                         | "comments_tcp_listener"
                         | "comments_schedule_audit_handoff"
+                        | "paid_order_create_label"
+                        | "marketplace_financial_recovery"
                         | "event_forwarder"
                 );
                 let required = match worker.name {
@@ -3825,17 +3845,19 @@ mod tests {
     #[cfg(feature = "mod-comments")]
     #[tokio::test]
     async fn comments_listener_and_audit_handoff_workers_are_required_when_started() {
-        use super::additional_runtime_worker_snapshots;
+        use super::runtime_worker_snapshots;
         use crate::common::settings::RuntimeHostMode;
         use crate::services::comments_provider_runtime::{
             CommentsTcpDelegationScheduleAuditHandoffWorkerHandle, CommentsTcpListenerTask,
         };
 
         let mut settings = RustokSettings::default();
-        settings.runtime.host_mode = RuntimeHostMode::Worker;
+        settings.runtime.host_mode = RuntimeHostMode::Full;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
         let stop = super::StopHandle::ensure(&ctx);
 
+        ctx.require_runtime_worker::<CommentsTcpListenerTask>();
+        ctx.require_runtime_worker::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>();
         let mut listener_stop = stop.subscribe();
         let listener_task = tokio::spawn(async move {
             let _ = listener_stop.changed().await;
@@ -3853,7 +3875,7 @@ mod tests {
             CommentsTcpDelegationScheduleAuditHandoffWorkerHandle::for_test(handoff_task),
         );
 
-        let snapshots = additional_runtime_worker_snapshots(&ctx);
+        let snapshots = runtime_worker_snapshots(&ctx);
         for name in ["comments_tcp_listener", "comments_schedule_audit_handoff"] {
             let snapshot = snapshots
                 .iter()
@@ -3868,6 +3890,14 @@ mod tests {
             .expect("runtime drains cleanly");
         assert!(!ctx.shared_contains::<CommentsTcpListenerTask>());
         assert!(!ctx.shared_contains::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>());
+        for name in ["comments_tcp_listener", "comments_schedule_audit_handoff"] {
+            let snapshot = runtime_worker_snapshots(&ctx)
+                .into_iter()
+                .find(|snapshot| snapshot.name == name)
+                .expect("elected worker must remain visible after handle removal");
+            assert!(snapshot.required);
+            assert_eq!(snapshot.finished, None);
+        }
     }
 
     #[tokio::test]
@@ -3995,6 +4025,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clean_shutdown_is_not_restarted_by_a_later_waiter() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        super::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("first shutdown completes cleanly");
+
+        let bootstrap = ServerBootstrapInitializationLock::ensure(&ctx);
+        let _held = bootstrap.lock().await;
+        super::shutdown_runtime_workers_with_startup_barrier(&ctx, Duration::ZERO)
+            .await
+            .expect("a completed shutdown must not re-enter startup barriers");
+    }
+
+    #[tokio::test]
     async fn shutdown_failure_remains_visible_after_repeated_drain() {
         let ctx = ServerRuntimeContext::new(
             sea_orm::DatabaseConnection::default(),
@@ -4094,8 +4141,11 @@ mod tests {
         drop(waiter);
         let owner = super::RuntimeShutdownDrain::ensure(&ctx);
         {
-            let task = owner.0.lock().await;
-            task.as_ref().expect("owned drain").abort();
+            let state = owner.0.lock().await;
+            let super::RuntimeShutdownState::Draining(task) = &*state else {
+                panic!("expected an owned drain");
+            };
+            task.abort();
         }
         let error = super::shutdown_runtime_workers(&ctx)
             .await

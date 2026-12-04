@@ -22,16 +22,16 @@ fn rbac_invalidation_startup_is_serialized_supervised_and_runtime_owned() {
     for required in [
         "RbacCacheInvalidationListenerStartLock",
         "shared_insert_if_absent(RbacCacheInvalidationListenerStartLock::default())",
-        "let _start_guard = start_lock.0.lock().await;",
+        "await_worker_startup_or_stop(&stop, start_lock.0.lock()).await",
         "AbortOnDropInvalidationTask",
         "RbacCacheInvalidationRuntime",
-        "self.task.abort();",
+        "task.abort();",
         "existing.is_running()",
         "existing.abort();",
         "if let Err(error) = listener.recover_generation_and_clear().await",
         "startup_recovery_deferred",
         "cache: &CacheService",
-        "publish_rbac_invalidation(cache,",
+        "publish_rbac_invalidation(\n        cache,",
         "publish_durable(&record)",
         "spawn_supervised_rbac_invalidation_worker",
         "AssertUnwindSafe(worker_factory()).catch_unwind().await",
@@ -65,10 +65,13 @@ fn rbac_invalidation_startup_is_serialized_supervised_and_runtime_owned() {
     assert!(early_subscription < recovery);
     assert!(recovery < runtime_commit);
     assert!(!rbac.contains("RBAC_INVALIDATION_CACHE_SERVICE"));
-    assert!(
-        event_runtime
-            .contains("start_rbac_cache_invalidation_listener(ctx, cache.clone()).await?;")
-    );
+    let listener = event_runtime
+        .find("start_rbac_cache_invalidation_listener(ctx, cache.clone())")
+        .expect("event startup must initialize the RBAC invalidation listener");
+    let publish = event_runtime
+        .find("if !publish_event_runtime(")
+        .expect("event runtime must be published");
+    assert!(listener < publish);
     assert!(event_runtime.contains("CacheService must be initialized before the event runtime"));
 }
 

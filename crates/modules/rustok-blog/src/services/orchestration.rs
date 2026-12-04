@@ -11,7 +11,7 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -24,8 +24,8 @@ use super::{
     post::{MAX_TAG_NAME_CHARS, status_to_storage, storage_to_status, validate_tags},
     rbac::enforce_scope,
     tag::{
-        TAG_SLUG_MAX_CHARS, publish_blog_reindex_in_tx, remove_post_tag_links_with_port_in_tx,
-        sync_post_tags_in_tx,
+        TAG_SLUG_MAX_CHARS, lock_tag_attachments_writer_in_tx, publish_blog_reindex_in_tx,
+        remove_post_tag_links_with_port_in_tx, sync_post_tags_in_tx,
     },
 };
 use crate::entities::{
@@ -382,7 +382,10 @@ pub struct DemotedPostRecord {
     pub translations: Vec<DemotedPostTranslationRecord>,
 }
 
-/// Loads a blog post and its translations for demotion within an active transaction.
+/// Loads and locks the source post before copying its translations for demotion.
+/// The caller must keep this transaction through destination creation and source
+/// deletion. Locking only at deletion would admit a newer revision than the one
+/// copied, losing any intervening edit when the source is removed.
 pub async fn load_post_for_demotion_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -394,8 +397,10 @@ pub async fn load_post_for_demotion_in_tx(
     if post_id.is_nil() {
         return Err(BlogError::validation("post_id must not be nil"));
     }
+    lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
     let post = blog_post::Entity::find_by_id(post_id)
         .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .lock_exclusive()
         .one(txn)
         .await
         .map_err(BlogError::from)?
@@ -447,14 +452,18 @@ pub async fn delete_demoted_post_in_tx(
     if post_id.is_nil() {
         return Err(BlogError::validation("post_id must not be nil"));
     }
+    lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
     let post = blog_post::Entity::find_by_id(post_id)
         .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .lock_exclusive()
         .one(txn)
         .await
         .map_err(BlogError::from)?
         .ok_or(BlogError::PostNotFound(post_id))?;
 
-    // Remove tags and refresh usage projection
+    // Keep parent-before-child ordering even for a direct owner-command caller.
+    // The source lock is already held when called from the demotion loader.
+    // Remove tags and refresh usage projection.
     remove_post_tag_links_with_port_in_tx(Some(taxonomy), txn, tenant_id, post_id).await?;
 
     // Delete comment projection delivery records

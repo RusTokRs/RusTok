@@ -245,6 +245,14 @@ copy must use the canonical Taxonomy owner contract.
   allowlist and Channel's active Blog-module binding rather than trusting the
   potentially stale search payload. Channel/tenant module disable and
   publication changes therefore hide results before the index catches up.
+  Publication and channel membership are checked together in SQL. Search
+  projection pages bound localized documents (not just post rows), resume
+  within multilingual posts, and reject mixed-revision builds so a failed
+  refresh is not mistaken for an empty replacement. SEO public target loads
+  use the same public Blog read authority as slug resolution; authoring
+  retains its separate system-authorized path. Bounded route reconciliation
+  limits the SQL read itself and reports purge events only for bindings that
+  were actually removed, without deleting a concurrently reassigned target.
 - Public Blog reads honor channel module bindings and typed post visibility
   allowlists. **Authentication alone does not bypass** that gate: only a
   tenant-wide editor may read posts independently of storefront channels.
@@ -255,10 +263,25 @@ copy must use the canonical Taxonomy owner contract.
   REST and GraphQL authenticated post lists apply public channel filtering in
   the owner query before cursor/limit calculation for readers without editor
   authority; direct unscoped public reads see globally visible posts only.
+  An effective `blog_posts:manage` grant is explicit editorial authority even
+  when a narrowly scoped token has no unrelated grants used to infer a staff
+  role. Public detail and list reads recheck the selected post revisions and
+  channel admission after loading dependent data. A concurrently changed or
+  withdrawn revision is not returned; a list cursor still advances over its
+  original bounded window.
 - Post adapters validate `blog_posts:*`; category adapters validate only
   `blog_categories:*`. Catalog `categories:*` and `blog_posts:*` do not
   authorize Blog Category operations.
 - Blog services re-validate RBAC locally.
+- Storage identity is immutable: the tenant and UUID of a post/category, a
+  translation's parent post and a preview credential's identity/binding cannot
+  be reassigned with SQL UPDATE. PostgreSQL uses owner-table triggers in
+  addition to its composite foreign keys; SQLite also rejects identity-changing
+  REPLACE operations on those identities. The migration
+  `m20261204_000001_guard_blog_storage_identity` checks existing SQLite
+  tenant links before installing guards and fails without guessing ownership
+  if inconsistent rows already exist. Legitimate edits, lifecycle commands,
+  revocation and deletion remain supported.
 - `CategoryService::new(db, event_bus)` is the Category service constructor; the
   required `TransactionalEventBus` keeps owner mutation and Search reindex
   publication in the same transaction.
@@ -343,13 +366,13 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   safety net for a missed `TargetDeleted` delivery, so it complements the idempotent
   `blog_target_deletion_routes` handler rather than replacing it.
 - `blog_comment_projection_retention` compacts the Comments projection delivery ledger
-  (`blog_comment_projection_deliveries`): for each comment it deletes the deliveries that
-  are at least 30 days old **and** sit strictly below that comment's newest delivery, at
-  most 200 rows per tenant iteration. The newest delivery is the only row the projection
-  ever reads — the ULID idempotency frontier and the carried delta state — and a post's
-  maximum `projection_revision` always lives on one of those frontier rows, so compacting
-  everything below them is exactly lossless, and deleting a whole post still cascades its
-  ledger rows away.
+  (`blog_comment_projection_deliveries`): for each tenant/post it deletes deliveries
+  that are at least 30 days old when a strictly newer per-post projection revision
+  exists, at most 200 rows per tenant iteration. Discovery and batch selection
+  preserve the highest revision for each post; they do not compare event IDs or
+  retain a permanent frontier for every comment. A post with no newer delivery
+  retains one generation row, and deleting a whole post still cascades its ledger
+  rows away.
 
 ## Preview tokens
 
@@ -375,6 +398,9 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   current authenticated/request tenant, so a foreign tenant's token cannot
   leak its draft through a different tenant's GraphQL endpoint. A revoked,
   expired, foreign (in GraphQL), or module-disabled token reads as "not found".
+  After assembling the draft response, the owner rechecks the exact credential,
+  expiry and module admission before returning it, including when publication
+  and subsequent unpublication occurred while the read was in flight.
 - `revoke_token` reports a missing or foreign token as `PreviewTokenNotFound`
   (`PREVIEW_TOKEN_NOT_FOUND`), never as a missing post.
 - A token authorizes a read of a draft only, so leaving the draft state revokes the post's
@@ -382,6 +408,11 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   `blog_scheduled_publish`) and archiving both delete them. The accessor already refuses to
   serve a non-draft post, and revoking on the transition keeps a token row from coming back
   to life if the post returns to draft through `unpublish` or `restore`.
+  Post deletion acquires the post row before deleting preview-token and comment
+  projection children, matching the lock order of their writers.
+  The Blog-to-Forum demotion owner locks the same source post before reading its
+  translations and keeps the lock through source deletion, so the destination
+  cannot copy one revision and then delete a newer source revision.
 - Retention is tenant-scoped: `cleanup_expired(tenant_id, limit)` (limit clamped to
   `MAX_PREVIEW_TOKEN_CLEANUP_BATCH` = 500) is drained by the `blog_preview_token_cleanup`
   module-work registration of `src/services/scheduler.rs`, and deleting a post removes its tokens through
@@ -459,6 +490,15 @@ records the findings, execution evidence, and the sequence before scaffold
 extraction.
 
 The following limitations are tracked in the module backlog:
+
+- Comment lifecycle events now invalidate the Blog count projection; the handler
+  reads the current approved/non-deleted total from CommentsThreadPort and writes
+  an absolute count. ULIDs are exact-delivery identities only, and retention
+  preserves the maximum per-post projection revision. Existing persisted counts
+  still require one-time reconciliation from authoritative Comments state.
+  PostgreSQL execution evidence for the new concurrency/replay/retention behavior
+  is also pending. The [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
+  tracks the remaining acceptance work.
 
 - No server-side text search or facets for the post list.
 - The rich-text body has no inline images, tables, or embeds.

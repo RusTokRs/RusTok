@@ -42,16 +42,14 @@ export default function UserAuthForm() {
         redirect: false
       });
 
-      if (result?.error) {
-        toast.error(
-          'Invalid credentials. Check your email, password and workspace.'
-        );
+      if (!result || result.error || !result.ok) {
+        toast.error(t('errorSignInFailed'));
       } else {
         router.push(callbackUrl);
         router.refresh();
       }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Sign-in failed');
+    } catch {
+      toast.error(t('errorSignInFailed'));
     } finally {
       setIsLoading(false);
     }

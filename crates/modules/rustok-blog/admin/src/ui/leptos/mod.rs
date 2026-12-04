@@ -1,6 +1,6 @@
 mod lifecycle;
 mod page;
-use lifecycle::release_stale_busy_key;
+use lifecycle::release_busy_request;
 use page::BlogAdminPageState;
 
 use leptos::either::Either;
@@ -84,6 +84,7 @@ pub fn BlogAdmin() -> impl IntoView {
     let (schedule_editable, set_schedule_editable) = signal(true);
     let (publish_now, set_publish_now) = signal(false);
     let (busy_key, set_busy_key) = signal(Option::<String>::None);
+    let busy_request = RwSignal::new(None::<core::EditorRequest>);
     let (submit_error, set_submit_error) = signal(Option::<WritePathIssue>::None);
     let storage_issue = StoredValue::new(t(
         ui_locale.as_deref(),
@@ -119,6 +120,7 @@ pub fn BlogAdmin() -> impl IntoView {
             creation_scope.set(None);
             editor_request.set(None);
             set_busy_key.set(None);
+            busy_request.set(None);
             set_save_notice.set(None);
             reset_form(form_setters, default_locale.as_str())
         }
@@ -284,6 +286,7 @@ pub fn BlogAdmin() -> impl IntoView {
         editor_request.set(Some(request.clone()));
         set_submit_error.set(None);
         set_busy_key.set(Some(edit_busy_key.clone()));
+        busy_request.set(Some(request.clone()));
 
         spawn_local(async move {
             match transport::fetch_post(
@@ -295,7 +298,7 @@ pub fn BlogAdmin() -> impl IntoView {
             .await
             {
                 _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                    release_stale_busy_key(busy_key, set_busy_key, edit_busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 Ok(Some(post))
@@ -351,7 +354,7 @@ pub fn BlogAdmin() -> impl IntoView {
                 }
             }
 
-            set_busy_key.set(None);
+            release_busy_request(busy_request, set_busy_key, &request);
         });
     });
     let initial_edit_post = edit_post;
@@ -505,6 +508,7 @@ pub fn BlogAdmin() -> impl IntoView {
             core::EditorRequest::new(editing_post_id.get_untracked(), reload_locale.clone());
         editor_request.set(Some(request.clone()));
         set_busy_key.set(Some(command.busy_key.clone()));
+        busy_request.set(Some(request.clone()));
 
         spawn_local(async move {
             let result = match write {
@@ -514,7 +518,7 @@ pub fn BlogAdmin() -> impl IntoView {
             if !request.is_current(editor_request.try_get_untracked().flatten().as_ref())
                 || editor_principal.try_get_untracked().as_ref() != Some(&principal)
             {
-                release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                release_busy_request(busy_request, set_busy_key, &request);
                 return;
             }
             let cleanup_failed = retained.as_ref().is_some_and(|(scope, draft)| {
@@ -553,11 +557,7 @@ pub fn BlogAdmin() -> impl IntoView {
                             || editor_principal.try_get_untracked().as_ref()
                                 != Some(&principal) =>
                         {
-                            release_stale_busy_key(
-                                busy_key,
-                                set_busy_key,
-                                command.busy_key.as_str(),
-                            );
+                            release_busy_request(busy_request, set_busy_key, &request);
                             return;
                         }
                         Ok(Some(post))
@@ -596,7 +596,7 @@ pub fn BlogAdmin() -> impl IntoView {
                 }
             }
 
-            set_busy_key.set(None);
+            release_busy_request(busy_request, set_busy_key, &request);
         });
     });
 
@@ -611,6 +611,7 @@ pub fn BlogAdmin() -> impl IntoView {
         tenant,
         busy_key,
         set_busy_key,
+        busy_request,
         editor_request,
         editing_post_id,
         locale,
@@ -639,11 +640,12 @@ pub fn BlogAdmin() -> impl IntoView {
         editor_request.set(Some(request.clone()));
         set_submit_error.set(None);
         set_busy_key.set(Some(command.busy_key.clone()));
+        busy_request.set(Some(request.clone()));
 
         spawn_local(async move {
             match transport::delete_post(token_value, tenant_value, command.post_id.clone()).await {
                 _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                    release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 Ok(deleted) => {
@@ -687,7 +689,7 @@ pub fn BlogAdmin() -> impl IntoView {
                 }
             }
 
-            set_busy_key.set(None);
+            release_busy_request(busy_request, set_busy_key, &request);
         });
     });
     let open_query_writer = query_writer.clone();
@@ -715,6 +717,7 @@ pub fn BlogAdmin() -> impl IntoView {
         set_submit_error.set(None);
         let preview_busy_key = core::busy_key_for_preview(post_id.as_str());
         set_busy_key.set(Some(preview_busy_key.clone()));
+        busy_request.set(Some(request.clone()));
 
         spawn_local(async move {
             // The default TTL (168h) matches the backend default; the owner
@@ -722,7 +725,7 @@ pub fn BlogAdmin() -> impl IntoView {
             // lifecycle transition away from draft.
             match transport::create_preview_token(token_value, tenant_value, post_id, None).await {
                 _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                    release_stale_busy_key(busy_key, set_busy_key, preview_busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 Ok(minted) => {
@@ -740,7 +743,7 @@ pub fn BlogAdmin() -> impl IntoView {
                 }
             }
 
-            set_busy_key.set(None);
+            release_busy_request(busy_request, set_busy_key, &request);
         });
     });
 

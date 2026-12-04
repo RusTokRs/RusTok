@@ -21,7 +21,10 @@ Hyper executor task registry. Axum remains the sole routing and middleware
 implementation. HTTP/1 and HTTP/2 auto negotiation and upgrades remain supported;
 ConnectInfo is derived exclusively from the accepted peer address. Socket
 permits follow the IO object into upgrades. Configured first-request and HTTP/1
-header timers bound slow initial requests. Stop admission before graceful
+header timers bound slow initial requests. Before polling Hyper for an
+undispatched first request, enforce the monotonic deadline regardless of
+which event woke the task. A first request already dispatched is not subject
+to that gate. Stop admission before graceful
 connection drain; continuously reap both task sets and close executor
 admission after connections finish or receive forced abort. Give residual
 executor tasks the remaining shared drain budget; abort and bounded-join
@@ -75,8 +78,9 @@ ordering is retained after HTTP drain.
 Malformed explicit transport settings or OS shutdown-handler registration
 fail startup. A shutdown signal stream failure is a host error: drain
 accepted work and preserve the original failure. Unix requires both SIGINT
-and SIGTERM handlers. Accept errors retry with
-bounded backoff. Connection-local Hyper protocol/IO errors remain isolated.
+and SIGTERM handlers. Accept errors retry with bounded backoff on the accept
+branch only; both task registries and shutdown remain polled during the delay.
+Connection-local Hyper protocol/IO errors remain isolated.
 Unexpected connection/executor task panic or cancellation is terminal.
 One graceful deadline covers connection and executor drain; expiry aborts
 both remaining task groups and a separate abort-join deadline bounds

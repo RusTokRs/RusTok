@@ -169,11 +169,13 @@ export default function VerifyEmailView({
           </Button>
         )}
 
-        <div className='text-center text-sm'>
-          <a href='/auth/sign-in' className='text-primary underline underline-offset-4'>
-            {t('loginLink')}
-          </a>
-        </div>
+        {!signOutPending && (
+          <div className='text-center text-sm'>
+            <a href='/auth/sign-in' className='text-primary underline underline-offset-4'>
+              {t('loginLink')}
+            </a>
+          </div>
+        )}
       </section>
     </main>
   );

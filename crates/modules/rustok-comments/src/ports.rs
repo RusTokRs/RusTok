@@ -74,10 +74,9 @@ mod in_process {
     use async_trait::async_trait;
     use rustok_api::{PortActor, PortCallPolicy, PortErrorKind};
     use rustok_core::SecurityContext;
-    use rustok_outbox::{
-        TransactionalEventBus,
-        idempotency::{self, Admission, OwnerOperationScope},
-    };
+    use rustok_core::events::TransactionalEventBus;
+    // Command receipts are distinct from the selected Events delivery profile.
+    use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
     use sea_orm::{DatabaseConnection, TransactionTrait};
     use std::sync::Arc;
 

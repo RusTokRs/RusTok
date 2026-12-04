@@ -531,3 +531,40 @@ async fn graphql_preview_read_refuses_a_token_from_another_tenant() {
         "nil request tenant is invalid"
     );
 }
+
+
+#[tokio::test]
+async fn bounded_route_cleanup_reports_only_removed_bindings() {
+    use sea_orm::TransactionTrait;
+
+    let (db, event_bus) = setup_hardening_schema().await;
+    let tenant_id = Uuid::new_v4();
+    let target_id = Uuid::new_v4();
+    let first = insert_route(&db, tenant_id, "a-retired", BLOG_POST_TARGET_TYPE, target_id).await;
+    let second = insert_route(&db, tenant_id, "b-retired", BLOG_POST_TARGET_TYPE, target_id).await;
+    let foreign = insert_route(&db, tenant_id, "c-foreign", "forum_topic", target_id).await;
+    let owner = BlogPostRouteOwner::new(event_bus);
+
+    for (removed_route, remaining_route) in [
+        (first.as_str(), second.as_str()),
+        (second.as_str(), foreign.as_str()),
+    ] {
+        let txn = db.begin().await.unwrap();
+        assert_eq!(
+            owner.remove_target_routes_up_to_in_tx(&txn, tenant_id, None, target_id, 1)
+                .await.unwrap(),
+            1
+        );
+        txn.commit().await.unwrap();
+        assert!(BlogPostRouteOwner::find_redirect(&db, tenant_id, removed_route).await.unwrap().is_none());
+        assert!(BlogPostRouteOwner::find_redirect(&db, tenant_id, remaining_route).await.unwrap().is_some());
+    }
+    let txn = db.begin().await.unwrap();
+    assert_eq!(
+        owner.remove_target_routes_up_to_in_tx(&txn, tenant_id, None, target_id, 1)
+            .await.unwrap(),
+        0
+    );
+    txn.commit().await.unwrap();
+    assert_eq!(outbox_event_count(&db, "content.url_alias.purged").await, 2);
+}

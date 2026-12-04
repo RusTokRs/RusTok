@@ -186,10 +186,13 @@ fn committed_role_replacement_delegates_authority_before_generation_bump() {
         .find("rustok_rbac::replace_persisted_user_role_on")
         .unwrap();
     let noop = committed.find("if !changed").unwrap();
+    let revoke = committed
+        .find("revoke_user_delegated_tokens_in_tx(&tx")
+        .unwrap();
     let reserve = committed
         .find("flush_rbac_static_relation_generation(&tx)")
         .unwrap();
-    assert!(delegate < noop && noop < reserve);
+    assert!(delegate < noop && noop < revoke && revoke < reserve);
     for required in [
         "SELECT status FROM users WHERE id = ? AND tenant_id = ? FOR UPDATE",
         "UPDATE users SET updated_at = updated_at",

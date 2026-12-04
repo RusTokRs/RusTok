@@ -36,6 +36,48 @@
 
 All write operations exposed through CommentsThreadPort use a durable owner-operation receipt. The receipt remains scoped to the tenant, Comments owner, operation and caller idempotency key, and its request identity additionally includes the authenticated PortContext.actor plus the exact request payload. A terminal replay therefore cannot cross users or service actors inside the same tenant, while retries from the same principal replay the original committed result. Only non-retryable domain failures become terminal error receipts. For retryable failures (including temporary unavailability and an uncertain commit), the Comments port uses Outbox's lease- and status-fenced `release_retryable` command: a command can be retried with the original key, and no already-completed receipt may be removed.
 
+## Public read consistency
+
+Public comment pages read the canonical Comments database directly through the
+owner port. Thread identity, approved membership, total and localized bodies
+share one read snapshot (PostgreSQL repeatable-read/read-only, SQLite read
+transaction). A short first page avoids a separate count query; a later
+empty page retains the actual total. Rich-text projection runs after the
+transaction ends. No event, delivery queue, or Blog projection is needed to
+serve the current owner page.
+
+## Durable comment revision authority
+
+The [owner revision decision](../../../DECISIONS/2026-12-04-comment-revision-authority.md)
+establishes `comments.revision` as a positive, monotonic BIGINT. Creation starts
+at 1. Body changes, moderation transitions and soft deletion advance the
+revision under the tenant-scoped comment row lock in the owner transaction.
+An identical body or unchanged status is a no-op. Exhaustion aborts the
+mutation; existing rows receive revision 1 as a new baseline, not a
+reconstructed history.
+
+The native admin moderation endpoint requires the host-composed transactional
+writer; missing writer fails before mutation. The low-level transactional
+create/delete commands own publication when configured, rather than depending
+on their response wrappers. Delete acquires the tenant thread lock before the
+live comment lock and reads the event identity from the locked owner state.
+
+Publication uses only the host-selected Events capability
+(`rustok_core::events::TransactionalEventBus`), not an Outbox-specific
+publisher. Events selects the delivery profile; Comments must not select,
+construct or fall back to Outbox or Iggy. The owner-operation receipt API
+remains a separate storage dependency pending the platform's independent
+receipt lifecycle cutover.
+
+## Known Limitations / Pending Implementation
+
+The revision is persisted by Comments, but the currently published lifecycle
+event payloads do not carry it or a complete authoritative visibility state.
+Blog still uses the old event-ID frontier. The new event contract, digest
+admission, consumer/retention cutover and authoritative count reconciliation
+remain required; the [implementation plan](docs/implementation-plan.md#comment-revision-authority)
+tracks them. This is not end-to-end causal-ordering evidence.
+
 ## Thread write invariants
 
 `comment::ActiveModelBehavior` is the position owner for transactional insert

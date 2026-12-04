@@ -89,6 +89,7 @@ function fixture({
   missingWritePolicy = false,
   publicBypass = false,
   missingApprovedFilter = false,
+  unscopedPublicRead = false,
   missingErrorMapping = false,
   missingPrincipalBinding = false,
   promoteRemoteProfile = false,
@@ -166,6 +167,13 @@ function fixture({
       comment::Column::DeletedAt.is_null();
       ${missingApprovedFilter ? "" : "comment::Column::Status.eq(CommentStatus::Approved);"}
       filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE);
+      IsolationLevel::RepeatableRead;
+      AccessMode::ReadOnly;
+      .one(&txn);
+      .paginate(&txn, per_page);
+      .all(&txn);
+      txn.commit().await?;
+      ${unscopedPublicRead ? ".all(db);" : ""}
       project_comment_body(&resolved.body)?;
       projection.plain_text.chars().take(200);
     `,
@@ -362,4 +370,8 @@ test("rejects source promotion of the remote placeholder", () => {
 
 test("rejects runtime promotion without retained execution", () => {
   expectRejected({ promoteRuntime: true }, /execution policy drift|contract-test status\/runner drift/);
+});
+
+test("rejects public snapshot queries outside the owner transaction", () => {
+  expectRejected({ unscopedPublicRead: true }, /public snapshot queries must share the owner read transaction/);
 });

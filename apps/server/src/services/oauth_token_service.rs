@@ -22,8 +22,8 @@ use crate::services::oauth_app::{OAuthAppService, lock_oauth_app_for_mutation};
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerAuthRuntime;
 
-const CLIENT_CREDENTIALS_GRANT: &str = "client_credentials";
-const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
+pub(super) const CLIENT_CREDENTIALS_GRANT: &str = "client_credentials";
+pub(super) const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
 const REFRESH_TOKEN_GRANT: &str = "refresh_token";
 const SERVICE_ACCESS_TOKEN_TTL_SECS: u64 = 60 * 60;
 const USER_ACCESS_TOKEN_TTL_SECS: u64 = 15 * 60;
@@ -182,7 +182,12 @@ impl OAuthTokenService {
         let (prepared, scopes, recovery) = match request.grant_type.as_str() {
             CLIENT_CREDENTIALS_GRANT => {
                 require_grant(&app, CLIENT_CREDENTIALS_GRANT)?;
-                authenticate_client(&app, request, true).await?;
+                authenticate_client(
+                    &app,
+                    request.client_secret.as_deref(),
+                    OAuthClientOperation::ClientCredentials,
+                )
+                .await?;
                 let tx = db.begin().await.map_err(|_| {
                     OAuthTokenProtocolError::server_error(
                         "Failed to begin client-credentials exchange",
@@ -206,7 +211,12 @@ impl OAuthTokenService {
             }
             AUTHORIZATION_CODE_GRANT => {
                 require_grant(&app, AUTHORIZATION_CODE_GRANT)?;
-                authenticate_client(&app, request, false).await?;
+                authenticate_client(
+                    &app,
+                    request.client_secret.as_deref(),
+                    OAuthClientOperation::DelegatedExchange,
+                )
+                .await?;
                 let code = required(request.code.as_deref(), "code is required")?;
                 let redirect_uri =
                     required(request.redirect_uri.as_deref(), "redirect_uri is required")?;
@@ -254,7 +264,12 @@ impl OAuthTokenService {
             }
             REFRESH_TOKEN_GRANT => {
                 require_grant(&app, REFRESH_TOKEN_GRANT)?;
-                authenticate_client(&app, request, false).await?;
+                authenticate_client(
+                    &app,
+                    request.client_secret.as_deref(),
+                    OAuthClientOperation::DelegatedExchange,
+                )
+                .await?;
                 let raw_refresh_token = required(
                     request.refresh_token.as_deref(),
                     "refresh_token is required",
@@ -413,30 +428,92 @@ fn require_grant(
     }
 }
 
-async fn authenticate_client(
-    app: &oauth_apps::Model,
-    request: &TokenRequest,
-    secret_required: bool,
-) -> Result<(), OAuthTokenProtocolError> {
-    // First-party clients intentionally combine a browser PKCE flow with a
-    // confidential SSR flow. PKCE proves the browser exchange; only the
-    // client_credentials grant authenticates with the optional client secret.
-    if matches!(app.app_type.as_str(), "first_party" | "mobile") && !secret_required {
-        return Ok(());
+#[derive(Clone, Copy)]
+enum OAuthClientOperation {
+    ClientCredentials,
+    DelegatedExchange,
+    Revocation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClientAuthentication {
+    Public,
+    Confidential,
+}
+
+/// Only the revocation-specific admission path can construct this proof. The
+/// locked mutation must recheck the same app snapshot before using the scope.
+pub(crate) struct OAuthRevocationAuthority<'a> {
+    app: &'a oauth_apps::Model,
+    authentication: ClientAuthentication,
+}
+
+impl OAuthRevocationAuthority<'_> {
+    pub(crate) fn app(&self) -> &oauth_apps::Model {
+        self.app
     }
 
-    let Some(secret_hash) = app.client_secret_hash.as_deref() else {
-        return if secret_required {
-            Err(OAuthTokenProtocolError::invalid_client(
-                "Confidential client credentials are required",
-            ))
-        } else {
-            Ok(())
-        };
-    };
-    let secret = request
-        .client_secret
-        .as_deref()
+    pub(crate) fn delegated_only(&self) -> bool {
+        self.authentication == ClientAuthentication::Public
+    }
+}
+
+pub(crate) async fn authenticate_revocation_client<'a>(
+    app: &'a oauth_apps::Model,
+    client_secret: Option<&str>,
+) -> Result<OAuthRevocationAuthority<'a>, OAuthTokenProtocolError> {
+    let authentication =
+        authenticate_client(app, client_secret, OAuthClientOperation::Revocation).await?;
+    Ok(OAuthRevocationAuthority {
+        app,
+        authentication,
+    })
+}
+
+fn client_authentication_policy(
+    app: &oauth_apps::Model,
+    operation: OAuthClientOperation,
+    secret_supplied: bool,
+) -> Result<ClientAuthentication, OAuthTokenProtocolError> {
+    use ClientAuthentication::{Confidential, Public};
+    use OAuthClientOperation::{ClientCredentials, DelegatedExchange, Revocation};
+    match (app.app_type.as_str(), operation) {
+        ("first_party" | "service", ClientCredentials) | ("service", Revocation) => {
+            Ok(Confidential)
+        }
+        // The same first-party registration serves a public browser and a
+        // confidential SSR backend. An explicit revocation secret is verified,
+        // never silently downgraded to the browser's delegated-only scope.
+        ("first_party", Revocation) if secret_supplied => Ok(Confidential),
+        ("first_party" | "mobile", DelegatedExchange | Revocation) => Ok(Public),
+        // Existing third-party PKCE registrations without a stored secret
+        // retain their public-client policy; they cannot obtain service grants.
+        ("third_party", DelegatedExchange | Revocation) => {
+            if app.client_secret_hash.is_some() {
+                Ok(Confidential)
+            } else {
+                Ok(Public)
+            }
+        }
+        _ => Err(OAuthTokenProtocolError::invalid_client(
+            "Client type does not support this OAuth operation",
+        )),
+    }
+}
+
+async fn authenticate_client(
+    app: &oauth_apps::Model,
+    client_secret: Option<&str>,
+    operation: OAuthClientOperation,
+) -> Result<ClientAuthentication, OAuthTokenProtocolError> {
+    let authentication = client_authentication_policy(app, operation, client_secret.is_some())?;
+    if authentication == ClientAuthentication::Public {
+        return Ok(authentication);
+    }
+    let secret_hash = app.client_secret_hash.as_deref().ok_or_else(|| {
+        OAuthTokenProtocolError::invalid_client("Confidential client credentials are required")
+    })?;
+    let secret = client_secret
         .filter(|value| !value.is_empty())
         .ok_or_else(|| OAuthTokenProtocolError::invalid_client("client_secret is required"))?;
     let valid =
@@ -445,7 +522,7 @@ async fn authenticate_client(
             .map_err(OAuthTokenProtocolError::client_secret_verification_failed)?;
 
     if valid {
-        Ok(())
+        Ok(authentication)
     } else {
         Err(OAuthTokenProtocolError::invalid_client(
             "Invalid client credentials",
@@ -1264,6 +1341,14 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
     Ok(result.rows_affected)
 }
 
+// Both credential tables are tenant-scoped independently of member lookup.
+const ROLE_MEMBER_SCOPE: &str = "user_id IN (
+    SELECT ur.user_id FROM user_roles ur
+    JOIN roles r ON r.id = ur.role_id
+    JOIN users u ON u.id = ur.user_id AND u.tenant_id = r.tenant_id
+    WHERE r.tenant_id = $1 AND r.id = $2
+)";
+
 /// A broad revocation may intersect another owner (app-wide versus
 /// user-wide). Its caller already holds the corresponding owner mutation
 /// fence. Never acquire a new app after a user: prelock exact credential
@@ -1273,6 +1358,7 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
 pub(crate) enum BulkOAuthRevocationScope {
     Application(Uuid),
     User(Uuid),
+    RoleMembers(Uuid),
     Consent { app_id: Uuid, user_id: Uuid },
 }
 
@@ -1306,6 +1392,12 @@ pub(crate) async fn lock_bulk_oauth_credentials(
         }
         BulkOAuthRevocationScope::User(id) => (
             "user_id = $2",
+            vec![tenant_id.into(), id.into()],
+            " AND grant_type = 'authorization_code'",
+            false,
+        ),
+        BulkOAuthRevocationScope::RoleMembers(id) => (
+            ROLE_MEMBER_SCOPE,
             vec![tenant_id.into(), id.into()],
             " AND grant_type = 'authorization_code'",
             false,
@@ -1402,6 +1494,65 @@ pub(super) async fn verify_user_delegated_revocation_settlement(
     if live_token || unused_code {
         return Err(sea_orm::DbErr::Custom(
             "delegated credential revocation left an outstanding credential".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Called with exclusive tenant admission and the destination role lock held
+/// by the RBAC control-plane transaction. This tenant fence serializes OAuth
+/// code births and exchanges, and membership writers must fence the role.
+/// Do not wait on lower credential rows while holding those owner fences.
+pub(crate) async fn revoke_role_delegated_credentials_in_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    role_id: Uuid,
+) -> Result<(), sea_orm::DbErr> {
+    lock_bulk_oauth_credentials(
+        tx,
+        tenant_id,
+        BulkOAuthRevocationScope::RoleMembers(role_id),
+    )
+    .await?;
+    let now = rustok_auth::application_clock::verified_now(tx).await?;
+    let backend = tx.get_database_backend();
+    let statement = |sql: String, values: Vec<sea_orm::Value>| {
+        let sql = if backend == DbBackend::Sqlite {
+            sql.replace('$', "?")
+        } else {
+            sql
+        };
+        sea_orm::Statement::from_sql_and_values(backend, sql, values)
+    };
+    let token_scope = format!(
+        "tenant_id = $1 AND {ROLE_MEMBER_SCOPE} AND grant_type = 'authorization_code' AND revoked_at IS NULL"
+    );
+    let code_scope = format!("tenant_id = $1 AND {ROLE_MEMBER_SCOPE} AND used_at IS NULL");
+    let values: [sea_orm::Value; 3] = [tenant_id.into(), role_id.into(), now.into()];
+    tx.execute_raw(statement(
+        format!("UPDATE oauth_tokens SET revoked_at = $3, updated_at = $3 WHERE {token_scope}"),
+        values.to_vec(),
+    ))
+    .await?;
+    tx.execute_raw(statement(
+        format!("UPDATE oauth_authorization_codes SET used_at = $3 WHERE {code_scope}"),
+        values.to_vec(),
+    ))
+    .await?;
+
+    if tx
+        .query_one_raw(statement(
+            format!(
+                "SELECT 1 FROM oauth_tokens WHERE {token_scope}
+                 UNION ALL SELECT 1 FROM oauth_authorization_codes WHERE {code_scope} LIMIT 1"
+            ),
+            vec![tenant_id.into(), role_id.into()],
+        ))
+        .await?
+        .is_some()
+    {
+        return Err(sea_orm::DbErr::Custom(
+            "role grant replacement left outstanding delegated credentials".into(),
         ));
     }
     Ok(())
@@ -2504,8 +2655,8 @@ fn required<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        PreparedOAuthTokens, REFRESH_TOKEN_GRANT, USER_REFRESH_FAMILY_ABSOLUTE_LIFETIME_DAYS,
-        authenticate_client, commit_refresh_rotation, lock_active_oauth_subject,
+        ClientAuthentication, OAuthClientOperation, PreparedOAuthTokens, REFRESH_TOKEN_GRANT,
+        USER_REFRESH_FAMILY_ABSOLUTE_LIFETIME_DAYS, authenticate_client, commit_refresh_rotation, lock_active_oauth_subject,
         refresh_family_deadline, require_grant, resolve_client, scopes_for_refresh,
         validate_requested_scopes,
     };
@@ -2681,18 +2832,16 @@ mod tests {
         app.app_type = "first_party".to_string();
         app.client_secret_hash = Some("stored-ssr-secret-hash".to_string());
 
-        let request = TokenRequest {
-            grant_type: "authorization_code".to_string(),
-            client_id: Some(app.client_id.to_string()),
-            client_secret: None,
-            scope: None,
-            code: None,
-            redirect_uri: None,
-            code_verifier: None,
-            refresh_token: None,
-        };
-
-        assert!(authenticate_client(&app, &request, false).await.is_ok());
+        assert_eq!(
+            authenticate_client(
+                &app,
+                None,
+                OAuthClientOperation::DelegatedExchange,
+            )
+            .await
+            .unwrap(),
+            ClientAuthentication::Public
+        );
     }
 
     #[tokio::test]
@@ -2704,18 +2853,59 @@ mod tests {
         app.app_type = "first_party".to_string();
         app.client_secret_hash = None;
 
-        let request = TokenRequest {
-            grant_type: "client_credentials".to_string(),
-            client_id: Some(app.client_id.to_string()),
-            client_secret: None,
-            scope: None,
-            code: None,
-            redirect_uri: None,
-            code_verifier: None,
-            refresh_token: None,
-        };
+        assert!(
+            authenticate_client(
+                &app,
+                None,
+                OAuthClientOperation::ClientCredentials,
+            )
+            .await
+            .is_err()
+        );
+    }
 
-        assert!(authenticate_client(&app, &request, true).await.is_err());
+    #[test]
+    fn revocation_policy_distinguishes_public_and_confidential_admission() {
+        use super::client_authentication_policy;
+
+        let mut client = app(serde_json::json!(["profile"]), serde_json::json!([]));
+        for (kind, has_hash, supplies_secret, expected) in [
+            ("first_party", true, false, Some(ClientAuthentication::Public)),
+            (
+                "first_party",
+                true,
+                true,
+                Some(ClientAuthentication::Confidential),
+            ),
+            ("mobile", false, false, Some(ClientAuthentication::Public)),
+            (
+                "service",
+                false,
+                false,
+                Some(ClientAuthentication::Confidential),
+            ),
+            ("third_party", false, false, Some(ClientAuthentication::Public)),
+            (
+                "third_party",
+                true,
+                false,
+                Some(ClientAuthentication::Confidential),
+            ),
+            ("embedded", false, false, None),
+        ] {
+            client.app_type = kind.to_string();
+            client.client_secret_hash = has_hash.then(|| "credential-fixture".to_string());
+            assert_eq!(
+                client_authentication_policy(
+                    &client,
+                    OAuthClientOperation::Revocation,
+                    supplies_secret,
+                )
+                .ok(),
+                expected,
+                "{kind}"
+            );
+        }
     }
 
     #[test]
@@ -4296,6 +4486,133 @@ mod tests {
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn role_grant_change_retires_only_member_delegation_and_fails_closed() {
+        use sea_orm::{DbBackend, Statement};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER, host_ms INTEGER, database_ms INTEGER);
+             INSERT INTO auth_application_clock VALUES (1, 0, 0);
+             CREATE TABLE roles (id BLOB, tenant_id BLOB);
+             CREATE TABLE users (id BLOB, tenant_id BLOB);
+             CREATE TABLE user_roles (role_id BLOB, user_id BLOB);
+             CREATE TABLE oauth_tokens (
+                id INTEGER, user_id BLOB, tenant_id BLOB, grant_type TEXT, revoked_at TEXT, updated_at TEXT
+             );
+             CREATE TABLE oauth_authorization_codes (
+                id INTEGER, user_id BLOB, tenant_id BLOB, used_at TEXT
+             );",
+        )
+        .await
+        .unwrap();
+        let tenant = Uuid::new_v4();
+        let role = Uuid::new_v4();
+        let member = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let outsider = Uuid::new_v4();
+        let exec = |sql: &str, values: Vec<sea_orm::Value>| {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+        };
+        exec(
+            "INSERT INTO roles VALUES (?1, ?2)",
+            vec![role.into(), tenant.into()],
+        )
+        .await
+        .unwrap();
+        exec(
+            "INSERT INTO users VALUES (?1, ?2), (?3, ?4)",
+            vec![
+                member.into(),
+                tenant.into(),
+                outsider.into(),
+                other_tenant.into(),
+            ],
+        )
+        .await
+        .unwrap();
+        // Include a malformed cross-tenant relation. The revoker must never
+        // use it as authority to modify the other tenant's credentials.
+        exec(
+            "INSERT INTO user_roles VALUES (?1, ?2), (?1, ?3)",
+            vec![role.into(), member.into(), outsider.into()],
+        )
+        .await
+        .unwrap();
+        exec(
+            "INSERT INTO oauth_tokens VALUES
+             (1, ?1, ?2, 'authorization_code', NULL, NULL),
+             (2, ?1, ?2, 'authorization_code', NULL, NULL),
+             (3, NULL, ?2, 'client_credentials', NULL, NULL),
+             (4, ?3, ?4, 'authorization_code', NULL, NULL)",
+            vec![
+                member.into(),
+                tenant.into(),
+                outsider.into(),
+                other_tenant.into(),
+            ],
+        )
+        .await
+        .unwrap();
+        exec(
+            "INSERT INTO oauth_authorization_codes VALUES (1, ?1, ?2, NULL), (2, ?3, ?4, NULL)",
+            vec![
+                member.into(),
+                tenant.into(),
+                outsider.into(),
+                other_tenant.into(),
+            ],
+        )
+        .await
+        .unwrap();
+
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_code_revocation
+             BEFORE UPDATE OF used_at ON oauth_authorization_codes
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .await
+        .unwrap();
+        let tx = db.begin().await.unwrap();
+        assert!(
+            super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role)
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+        let remaining_ids = |sql: &'static str| {
+            let db = &db;
+            async move {
+                db.query_all_raw(Statement::from_string(DbBackend::Sqlite, sql.to_string()))
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|row| row.try_get::<i32>("", "id").unwrap())
+                    .collect::<Vec<_>>()
+            }
+        };
+        let live_tokens = "SELECT id FROM oauth_tokens WHERE revoked_at IS NULL ORDER BY id";
+        let live_codes =
+            "SELECT id FROM oauth_authorization_codes WHERE used_at IS NULL ORDER BY id";
+        assert_eq!(remaining_ids(live_tokens).await, vec![1, 2, 3, 4]);
+        assert_eq!(remaining_ids(live_codes).await, vec![1, 2]);
+
+        db.execute_unprepared("DROP TRIGGER suppress_code_revocation")
+            .await
+            .unwrap();
+        let tx = db.begin().await.unwrap();
+        super::revoke_role_delegated_credentials_in_tx(&tx, tenant, role)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(remaining_ids(live_tokens).await, vec![3, 4]);
+        assert_eq!(remaining_ids(live_codes).await, vec![2]);
     }
 
     #[tokio::test]

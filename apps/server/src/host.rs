@@ -164,6 +164,7 @@ pub async fn run() -> Result<()> {
     let production = crate::common::is_production_security_mode();
     validate_database_deployment(&database_uri, production)?;
     validate_database_runtime_policy(&config.database, production)?;
+    let database_options = database_connect_options(&config.database, &database_uri)?;
     check_production_environment(&config.auth.jwt.mac_root, &database_uri, production)?;
     validate_https_deployment(production, hsts_enabled())?;
 
@@ -211,7 +212,7 @@ pub async fn run() -> Result<()> {
             tracing::info!("Shutdown signal received before database connection");
             return Ok(());
         }
-        result = connect_database(&config.database, &database_uri) => result?,
+        result = Database::connect(database_options) => result.map_err(Error::Database)?,
     };
     // Do not cancel a migration halfway through. If shutdown arrives during
     // migration, let the current migration finish and then exit before starting
@@ -889,7 +890,8 @@ fn apply_database_environment_overrides(config: &mut DatabaseConfig) -> Result<(
     Ok(())
 }
 
-const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
+const DEFAULT_POSTGRES_MAX_CONNECTIONS: u32 = 10;
+const DEFAULT_SQLITE_MAX_CONNECTIONS: u32 = 1;
 const MAX_DATABASE_CONNECTIONS: u32 = 1_024;
 const MAX_DATABASE_CONNECT_TIMEOUT_MS: u64 = 300_000;
 const MAX_DATABASE_IDLE_TIMEOUT_MS: u64 = 86_400_000;
@@ -907,8 +909,6 @@ fn database_idle_timeout(config: &DatabaseConfig) -> Option<Duration> {
 }
 
 fn validate_database_runtime_policy(config: &DatabaseConfig, production: bool) -> Result<()> {
-    validate_database_connection_settings(config)?;
-
     if production && config.auto_migrate {
         return Err(Error::BadRequest(
             concat!(
@@ -928,7 +928,7 @@ fn validate_database_runtime_policy(config: &DatabaseConfig, production: bool) -
     Ok(())
 }
 
-fn validate_database_connection_settings(config: &DatabaseConfig) -> Result<()> {
+fn database_connect_options(config: &DatabaseConfig, uri: &str) -> Result<ConnectOptions> {
     if config.max_connections > MAX_DATABASE_CONNECTIONS {
         return Err(Error::BadRequest(format!(
             "Database max_connections ({}) cannot exceed {MAX_DATABASE_CONNECTIONS}",
@@ -936,12 +936,12 @@ fn validate_database_connection_settings(config: &DatabaseConfig) -> Result<()> 
         )));
     }
 
-    // SeaORM/SQLx uses a default maximum of ten connections when no explicit
-    // max_connections value is supplied.
-    let effective_max_connections = if config.max_connections == 0 {
-        DEFAULT_DATABASE_MAX_CONNECTIONS
-    } else {
-        config.max_connections
+    // Retain the backend defaults in effect before the host set the maximum
+    // explicitly, including SeaORM's single-connection SQLite pool.
+    let effective_max_connections = match config.max_connections {
+        0 if uri.starts_with("sqlite:") => DEFAULT_SQLITE_MAX_CONNECTIONS,
+        0 => DEFAULT_POSTGRES_MAX_CONNECTIONS,
+        configured => configured,
     };
     if config.min_connections > effective_max_connections {
         return Err(Error::BadRequest(format!(
@@ -963,30 +963,18 @@ fn validate_database_connection_settings(config: &DatabaseConfig) -> Result<()> 
         )));
     }
 
-    Ok(())
-}
-
-async fn connect_database(
-    config: &DatabaseConfig,
-    uri: &str,
-) -> Result<sea_orm::DatabaseConnection> {
-    validate_database_connection_settings(config)?;
-
-    let mut options = ConnectOptions::new(uri.to_string());
-    options.sqlx_logging(config.enable_logging);
     let timeout = database_connect_timeout(config);
-    options.connect_timeout(timeout);
-    options.acquire_timeout(timeout);
-    if let Some(idle_timeout) = database_idle_timeout(config) {
-        options.idle_timeout(idle_timeout);
-    }
-    if config.min_connections > 0 {
-        options.min_connections(config.min_connections);
-    }
-    if config.max_connections > 0 {
-        options.max_connections(config.max_connections);
-    }
-    Database::connect(options).await.map_err(Error::Database)
+    let mut options = ConnectOptions::new(uri.to_string());
+    options
+        .sqlx_logging(config.enable_logging)
+        .connect_timeout(timeout)
+        .acquire_timeout(timeout)
+        // Explicit None disables retirement for idleness; not setting the
+        // option leaves SQLx's default idle timeout active.
+        .idle_timeout(database_idle_timeout(config))
+        .min_connections(config.min_connections)
+        .max_connections(effective_max_connections);
+    Ok(options)
 }
 
 fn required_jwt_keyring_file_path_from(value: Option<&str>) -> Result<PathBuf> {
@@ -2359,8 +2347,8 @@ auth:
         assert!(error.to_string().contains("between 1 and 65535"));
     }
 
-    #[tokio::test]
-    async fn connect_database_rejects_min_connections_exceeding_max() {
+    #[test]
+    fn database_connect_options_rejects_min_connections_exceeding_max() {
         let config = super::DatabaseConfig {
             uri: "sqlite::memory:".to_string(),
             auto_migrate: false,
@@ -2370,9 +2358,9 @@ auth:
             min_connections: 20,
             max_connections: 5,
         };
-        let error = super::connect_database(&config, "sqlite::memory:")
-            .await
-            .expect_err("min_connections exceeding max_connections must be rejected");
+        let error = super::database_connect_options(&config, &config.uri)
+            .err()
+            .expect("min_connections exceeding max_connections must be rejected");
         assert!(error.to_string().contains("cannot exceed max_connections"));
     }
 
@@ -2448,41 +2436,58 @@ auth:
             .expect("development may opt into automatic migrations and SQL logging");
     }
 
-    #[test]
-    fn database_connection_timeouts_honor_positive_configured_values() {
+    #[tokio::test]
+    async fn database_pool_applies_explicit_idle_timeout_including_disabled() {
+        use std::time::Duration;
+
         let mut config = database_config_for_validation();
-        config.connect_timeout = 500;
-        config.idle_timeout = 250;
-
-        assert_eq!(
-            super::database_connect_timeout(&config),
-            std::time::Duration::from_millis(500)
-        );
-        assert_eq!(
-            super::database_idle_timeout(&config),
-            Some(std::time::Duration::from_millis(250))
-        );
-
-        config.connect_timeout = 0;
-        config.idle_timeout = 0;
-        assert_eq!(
-            super::database_connect_timeout(&config),
-            std::time::Duration::from_secs(10)
-        );
-        assert_eq!(super::database_idle_timeout(&config), None);
+        for (configured, expected) in [(0, None), (250, Some(Duration::from_millis(250)))] {
+            config.idle_timeout = configured;
+            config.connect_timeout = if configured == 0 { 0 } else { 500 };
+            let options = super::database_connect_options(&config, "sqlite::memory:")
+                .expect("valid database configuration");
+            let db = sea_orm::Database::connect(options)
+                .await
+                .expect("open SQLite pool");
+            let pool_options = db.get_sqlite_connection_pool().options();
+            assert_eq!(pool_options.get_idle_timeout(), expected);
+            assert_eq!(pool_options.get_max_connections(), 1);
+            let expected_acquire_timeout = if configured == 0 {
+                Duration::from_secs(10)
+            } else {
+                Duration::from_millis(500)
+            };
+            assert_eq!(pool_options.get_acquire_timeout(), expected_acquire_timeout);
+            db.close().await.expect("close SQLite pool");
+        }
     }
 
     #[test]
-    fn database_minimum_is_checked_against_the_effective_default_maximum() {
+    fn database_minimum_is_checked_against_the_effective_backend_maximum() {
         let mut config = database_config_for_validation();
-        config.min_connections = super::DEFAULT_DATABASE_MAX_CONNECTIONS + 1;
-        let error = super::validate_database_connection_settings(&config)
-            .expect_err("minimum above the implicit default maximum must fail");
-        assert!(error.to_string().contains("cannot exceed max_connections"));
+        let uri = config.uri.as_str();
+        config.min_connections = super::DEFAULT_POSTGRES_MAX_CONNECTIONS + 1;
+        let error = super::database_connect_options(&config, uri)
+            .err()
+            .expect("minimum above the implicit PostgreSQL maximum must fail");
+        assert!(error.to_string().contains("cannot exceed max_connections (10)"));
 
-        config.min_connections = super::DEFAULT_DATABASE_MAX_CONNECTIONS;
-        super::validate_database_connection_settings(&config)
-            .expect("minimum equal to the implicit default maximum is valid");
+        config.min_connections = super::DEFAULT_POSTGRES_MAX_CONNECTIONS;
+        let options = super::database_connect_options(&config, uri)
+            .expect("minimum equal to the implicit PostgreSQL maximum is valid");
+        assert_eq!(options.get_max_connections(), Some(10));
+
+        // The resolved URI, not the YAML URI, selects the backend's default.
+        config.min_connections = 2;
+        let error = super::database_connect_options(&config, "sqlite::memory:")
+            .err()
+            .expect("minimum above the implicit SQLite maximum must fail");
+        assert!(error.to_string().contains("cannot exceed max_connections (1)"));
+        config.max_connections = 2;
+        let options = super::database_connect_options(&config, "sqlite::memory:")
+            .expect("explicit SQLite maximum supersedes the default");
+        assert_eq!(options.get_max_connections(), Some(2));
+        assert_eq!(options.get_min_connections(), Some(2));
     }
 
     #[test]
@@ -2490,8 +2495,9 @@ auth:
         let mut config = database_config_for_validation();
         config.max_connections = super::MAX_DATABASE_CONNECTIONS + 1;
         assert!(
-            super::validate_database_connection_settings(&config)
-                .expect_err("excessive max_connections must fail")
+            super::database_connect_options(&config, &config.uri)
+                .err()
+                .expect("excessive max_connections must fail")
                 .to_string()
                 .contains("max_connections")
         );
@@ -2500,8 +2506,9 @@ auth:
         config.min_connections = 5;
         config.connect_timeout = super::MAX_DATABASE_CONNECT_TIMEOUT_MS + 1;
         assert!(
-            super::validate_database_connection_settings(&config)
-                .expect_err("excessive connect timeout must fail")
+            super::database_connect_options(&config, &config.uri)
+                .err()
+                .expect("excessive connect timeout must fail")
                 .to_string()
                 .contains("connect_timeout")
         );
@@ -2509,8 +2516,9 @@ auth:
         config.connect_timeout = 0;
         config.idle_timeout = super::MAX_DATABASE_IDLE_TIMEOUT_MS + 1;
         assert!(
-            super::validate_database_connection_settings(&config)
-                .expect_err("excessive idle timeout must fail")
+            super::database_connect_options(&config, &config.uri)
+                .err()
+                .expect("excessive idle timeout must fail")
                 .to_string()
                 .contains("idle_timeout")
         );

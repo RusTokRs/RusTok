@@ -104,6 +104,9 @@ async fn concurrent_duplicate_envelope_commits_once_and_replays_cleanly() -> Tes
     // Hold the post row before starting either handler. Both workers must block
     // at the owner lock before inspecting its delivery ledger. Once released,
     // the second worker observes the first commit and acknowledges the replay.
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 1);
+
     let lock_db = test_db
         .isolated_connection("rustok_blog_duplicate_race_lock_holder")
         .await?;
@@ -125,8 +128,8 @@ async fn concurrent_duplicate_envelope_commits_once_and_replays_cleanly() -> Tes
         .await?;
     let start = Arc::new(Barrier::new(2));
 
-    let task_a = spawn_projection(worker_a, Arc::clone(&start), envelope.clone());
-    let task_b = spawn_projection(worker_b, Arc::clone(&start), envelope.clone());
+    let task_a = spawn_projection(worker_a, Arc::clone(&start), envelope.clone(), comments_port.clone());
+    let task_b = spawn_projection(worker_b, Arc::clone(&start), envelope.clone(), comments_port.clone());
 
     wait_for_both_workers_to_block(&test_db.control).await?;
     lock_txn.commit().await?;
@@ -154,7 +157,7 @@ async fn concurrent_duplicate_envelope_commits_once_and_replays_cleanly() -> Tes
         .isolated_connection("rustok_blog_duplicate_race_replay")
         .await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(replay_db.clone())));
-    BlogCommentProjectionHandler::new(replay_db, event_bus)
+    BlogCommentProjectionHandler::new(replay_db, event_bus, Some(comments_port))
         .handle(&envelope)
         .await?;
 
@@ -172,10 +175,11 @@ fn spawn_projection(
     db: DatabaseConnection,
     start: Arc<Barrier>,
     envelope: EventEnvelope,
+    comments_port: Arc<dyn rustok_comments::CommentsThreadPort>,
 ) -> tokio::task::JoinHandle<rustok_core::Result<()>> {
     tokio::spawn(async move {
         let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-        let handler = BlogCommentProjectionHandler::new(db, event_bus);
+        let handler = BlogCommentProjectionHandler::new(db, event_bus, Some(comments_port));
         start.wait().await;
         handler.handle(&envelope).await
     })

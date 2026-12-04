@@ -16,7 +16,7 @@ RusTok supports two OAuth app groups:
 ## App Types
 
 - `ThirdParty`: browser-based or partner integrations. Consent is required.
-- `Mobile`: native/mobile clients that use PKCE.
+- `Mobile`: public native clients that use PKCE; client secrets are not used for their token or revocation requests. Never embed a client secret in a mobile binary.
 - `Service`: machine-to-machine clients that use `client_credentials`.
 - `FirstParty`: standalone Admin or Storefront frontends. These are manifest-managed and are not created manually.
 - `Embedded`: frontends compiled into the server binary. These are manifest-managed and do not use OAuth login flows.
@@ -35,7 +35,10 @@ Rules:
 - `embedded` apps are created automatically when the surface is embedded into the server.
 - standalone `first_party` admin/storefront apps are created automatically with `authorization_code` and `client_credentials`.
 - manual edits and revocation are blocked for manifest-managed apps in both admin UIs.
-- client secret rotation is allowed for standalone `first_party` apps.
+- client secret rotation is allowed for standalone `first_party` apps. It
+  revokes their service tokens but keeps public browser PKCE tokens.
+- rotating a service or third-party client secret revokes that app's existing
+  OAuth tokens. Reacquire them after installing the new secret.
 
 App reconciliation runs:
 
@@ -50,7 +53,7 @@ You can manage manual OAuth apps from both admin UIs:
 2. Click **Create New App**.
 3. Choose `ThirdParty`, `Mobile`, or `Service`.
 4. Fill in `redirectUris`, `scopes`, `grantTypes`, and `grantedPermissions` when the app uses `client_credentials`.
-5. Save the displayed `clientSecret` immediately. It is shown only once.
+5. Save the displayed `clientSecret` immediately for confidential ThirdParty and Service clients. Mobile clients use public PKCE authentication: do not embed or rely on the displayed secret. Secret rotation is disabled for Mobile apps.
 
 The same operations are available via GraphQL:
 
@@ -107,6 +110,30 @@ Use `POST /api/oauth/token` for machine/API steps:
 - `refresh_token`
 - `client_credentials`
 
+#### Safe refresh retries
+
+A refresh request may commit on the server even when the response is lost. To recover
+that exact operation, clients may send the optional
+`x-rustok-refresh-retry-key` header on `refresh_token` requests:
+
+1. Generate a fresh 32-byte value with a cryptographically secure random generator
+   for each logical refresh operation; encode it as exactly 64 lowercase hex characters
+   and reject the all-zero value.
+2. Keep the original refresh bearer, client authentication, requested scope and key
+   together while the request outcome is ambiguous.
+3. Only after a timeout, connection reset or other ambiguous transport outcome, retry
+   the exact same request with the same key within 30 seconds. Do not retry a definitive
+   OAuth error as if it were an ambiguous commit.
+4. On success, atomically persist the returned access/refresh token pair and discard
+   the retry key. The recovered response contains a fresh access registration and the
+   same refresh successor; it does not create another refresh row or extend its expiry.
+
+A changed scope, wrong or duplicate key, revoked successor, or retry outside the
+recovery window fails closed. Presenting the stale refresh bearer after the grace
+window is treated as replay and can revoke its token family. Never log or echo the
+key, put it in a URL, or send it to analytics; reverse proxies and telemetry must
+redact it as well.
+
 For `client_credentials`:
 
 - OAuth `scopes` still gate transport/API intent.
@@ -119,6 +146,10 @@ Related endpoints:
 - `GET /api/oauth/userinfo`
 - `GET /.well-known/oauth-authorization-server`
 - `GET /.well-known/openid-configuration`
+
+Revoking a service token requires confidential client authentication with the
+current secret. For a first-party app that has both browser and SSR flows, a
+secretless revocation is limited to the browser's delegated user tokens.
 
 ## 6. Operational Rules
 

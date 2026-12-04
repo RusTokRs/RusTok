@@ -18,6 +18,39 @@ invite/reset, email verification, profile/password, sessions, user list/detail, 
 authorize/consent, browser-session and revocation flows live in `rustok-auth::rest`; the server
 controller modules re-export or import those owner DTOs only for OpenAPI/route compatibility.
 
+## Public mobile OAuth and delegated credential retirement
+
+Manual mobile OAuth registration never allocates, hashes, or returns a client
+secret. Its GraphQL creation result has a nullable `clientSecret`; confidential
+manual clients still receive it once and rotation remains non-null. Both admin
+clients use a reverse-domain callback example for mobile. The Auth migration
+removes unused mobile hashes and prevents new ones. Stop old mobile registration
+writers before applying the migration; existing mobile PKCE credentials do not
+depend on those hashes.
+
+Manual and manifest OAuth policy updates verify the persisted app and the
+exact credential retirement after the owner writes. Redirect, scope, grant,
+and permission changes retire outstanding tokens, codes and consent; an
+equivalent policy or copy-only edit does not. App deactivation and manifest
+reactivation publish the resulting lifecycle to the Translation change
+journal in the same transaction, without changing the copy revision solely
+because of a lifecycle transition.
+
+Secret rotation retires service tokens for first-party apps, but preserves
+their public PKCE tokens. Service and third-party app rotation retires all
+existing token registrations for that client; pending codes and consents are
+unchanged. Both the new secret hash and the exact token revocation scope must
+settle under the app lock, in one transaction, before returning plaintext.
+
+An effective account-status transition, including reactivation, revokes old
+direct sessions and delegated OAuth credentials. A user role replacement retires
+the user's delegated access/refresh tokens and pending authorization codes
+without signing out direct sessions. A static permission change through the
+role administration mutation retires the same credentials for members of the
+locked tenant role in the grant transaction, before generation settlement. A
+failed retirement aborts the owner change; exact role/grant replays do not
+retire credentials. Existing consent is not removed by these role changes.
+
 ## Identity email admission
 
 New or changed identity email addresses use `normalize_email`, which trims
@@ -780,11 +813,19 @@ expiries beyond its ten-minute window. Source regressions unrun.
 ## OAuth revocation client fence
 
 RFC 7009 revocation rechecks the authenticated client snapshot under the app
-mutation lock before inspecting the token. Concurrent secret or client policy
-changes invalidate the preflight authentication; unknown tokens still succeed
+mutation lock before inspecting the token. A change to the client identity,
+type, or secret invalidates the preflight authentication; unknown tokens still succeed
 for an authenticated client. Authorization-code and refresh-token replay
 revocation revalidate the active client snapshot and grant under the same
 app mutation lock, rejecting stale authentication before changing a family.
+Token exchange and revocation use the same client authentication policy.
+A public client authorization covers only user-delegated credentials. On the
+hybrid first-party application, the browser can still revoke its delegated
+tokens without a secret, but the SSR backend must authenticate with its current
+client secret to revoke service tokens. An explicitly supplied first-party
+revocation secret is verified, not ignored. Revocation outside the authenticated
+scope is indistinguishable from an unknown token. Embedded applications have no
+OAuth client authentication mode.
 Source regressions unrun.
 
 ## OAuth issuance fences
@@ -1862,10 +1903,17 @@ requesting a reset email and confirming a token with a new password.
 Registration responses expose `email_verification_required` as an
 account-specific admission requirement. Next Admin carries this value in its
 Auth.js session, redirects unverified accounts away from protected dashboard
-routes, and provides a resend/confirm screen. After verification, the pending
-session is revoked and the user signs in again with the now-verified account.
+routes, and provides a resend/confirm screen. Missing verification claims in
+legacy Auth.js sessions fail closed and require a fresh credential sign-in.
+After verification, the pending session is revoked and the user signs in again
+with the now-verified account.
 
 The browser lifecycle proxy accepts only the four public operations required
 for reset and verification. It enforces same-origin requests, bounded JSON
 bodies, a fixed upstream path allow-list, and non-cacheable responses. It does
 not forward browser cookies or arbitrary upstream paths.
+
+The Leptos verification screen refreshes an existing registration session after
+confirmation. If invite acceptance did not establish a session, or that refresh
+cannot be confirmed, the client does not treat the stale projection as
+authenticated and directs the user to sign in.

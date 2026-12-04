@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -24,7 +24,9 @@ use crate::ports::taxonomy::{BlogTaxonomyPort, NoopBlogTaxonomyPort};
 use crate::services::category::name_projection::{
     BlogCategoryProjectionInfo, load_category_projections_map,
 };
-use crate::services::post::{is_post_visible_for_channel, normalize_public_channel_slug};
+use crate::services::post::{
+    apply_public_post_channel_filter, normalize_public_channel_slug, published_post_versions,
+};
 use crate::services::post::{
     order_published_post_scan, published_post_scan_after_condition, published_post_scan_cursor,
     status_to_storage,
@@ -64,49 +66,30 @@ pub async fn filter_public_search_post_ids(
         return Ok(Vec::new());
     }
 
-    let published = blog_post::Entity::find()
+    let select = blog_post::Entity::find()
         .filter(blog_post::Column::TenantId.eq(tenant_id))
-        .filter(blog_post::Column::Id.is_in(candidate_ids.to_vec()))
+        .filter(blog_post::Column::Id.is_in(candidate_ids.iter().copied()))
         .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
-        .filter(blog_post::Column::PublishedAt.is_not_null())
-        .all(db)
-        .await
-        .map_err(BlogError::from)?;
-    if published.is_empty() {
-        return Ok(Vec::new());
-    }
-    let published_ids = published
-        .iter()
-        .map(|post| post.id)
-        .collect::<std::collections::HashSet<_>>();
-    let visibility = blog_post_channel_visibility::Entity::find()
-        .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
-        .filter(
-            blog_post_channel_visibility::Column::PostId
-                .is_in(published_ids.iter().copied().collect::<Vec<_>>()),
-        )
-        .all(db)
-        .await
-        .map_err(BlogError::from)?;
-    let mut channels_by_post = HashMap::<Uuid, Vec<String>>::new();
-    for visibility_row in visibility {
-        channels_by_post
-            .entry(visibility_row.post_id)
-            .or_default()
-            .push(visibility_row.channel_slug);
-    }
-    // Return only IDs that were actually requested; the Search SPI verifies
-    // this invariant too, independently of Blog.
+        .filter(blog_post::Column::PublishedAt.is_not_null());
+    // Status and allowlist must be read in the same SQL snapshot. Two
+    // separate reads could admit a combination that was never public.
+    let published_ids = apply_public_post_channel_filter(
+        select,
+        tenant_id,
+        normalized_channel.as_deref(),
+    )
+    .select_only()
+    .column(blog_post::Column::Id)
+    .into_tuple::<Uuid>()
+    .all(db)
+    .await
+    .map_err(BlogError::from)?
+    .into_iter()
+    .collect::<std::collections::HashSet<_>>();
     Ok(candidate_ids
         .iter()
         .copied()
-        .filter(|id| {
-            published_ids.contains(id)
-                && is_post_visible_for_channel(
-                    channels_by_post.get(id).map(Vec::as_slice).unwrap_or(&[]),
-                    normalized_channel.as_deref(),
-                )
-        })
+        .filter(|id| published_ids.contains(id))
         .collect())
 }
 
@@ -175,12 +158,10 @@ impl BlogSearchProjectionSource {
 
         let post_ids = posts.iter().map(|p| p.id).collect::<Vec<_>>();
 
-        // 1. Load translations. The translation table carries no tenant
-        // column; tenant isolation is inherited from the caller, which only
-        // ever passes posts already filtered by `tenant_id` (see
-        // `list_public_documents`), so these post ids cannot cross tenants.
+        // The translation table inherits tenant ownership from the post.
         let translations = blog_post_translation::Entity::find()
-            // Tenant isolation: post_ids are already filtered by tenant_id above
+            .inner_join(blog_post::Entity)
+            .filter(blog_post::Column::TenantId.eq(tenant_id))
             .filter(blog_post_translation::Column::PostId.is_in(post_ids.clone()))
             .all(&self.db)
             .await
@@ -195,6 +176,11 @@ impl BlogSearchProjectionSource {
                 .entry(translation.post_id)
                 .or_default()
                 .push(translation);
+        }
+
+        // Document cursor order must not depend on database row order.
+        for translations in translations_by_post.values_mut() {
+            translations.sort_by(|left, right| left.locale.cmp(&right.locale));
         }
 
         // 2. Load channel visibility
@@ -430,6 +416,17 @@ impl BlogSearchProjectionSource {
             }
         }
 
+        // Never publish mixed revisions (for example a formerly published
+        // row with newly edited private translations). A changed source is a
+        // retryable projection failure, not a successful empty replacement.
+        let versions = published_post_versions(&self.db, tenant_id, &post_ids)
+            .await
+            .map_err(|error| Error::External(error.to_string()))?;
+        if posts.iter().any(|post| versions.get(&post.id) != Some(&post.version)) {
+            return Err(Error::External(
+                "Blog Search source changed while projecting; retry the refresh".into(),
+            ));
+        }
         Ok(documents)
     }
 
@@ -521,10 +518,30 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
             .filter(blog_post::Column::PublishedAt.is_not_null());
 
+        // An optional locale suffix resumes *within* a multilingual post.
+        // Old post-only cursors still resume strictly after that post.
+        let mut resume_locale = None;
         if let Some(token) = after.as_deref() {
-            let cursor = PublishedPostCursor::decode(token)
+            let (post_token, locale) = token
+                .split_once('.')
+                .map_or((token, None), |(post, locale)| (post, Some(locale)));
+            let cursor = PublishedPostCursor::decode(post_token)
                 .map_err(|e| Error::Validation(format!("Invalid blog post cursor: {e}")))?;
-            select = select.filter(published_post_scan_after_condition(&cursor));
+            let mut condition = published_post_scan_after_condition(&cursor);
+            if let Some(locale) = locale {
+                if locale.is_empty() || locale.len() > 128
+                    || !locale.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                {
+                    return Err(Error::Validation("Invalid Blog Search locale cursor".into()));
+                }
+                condition = condition.add(
+                    Condition::all()
+                        .add(blog_post::Column::PublishedAt.eq(cursor.published_at))
+                        .add(blog_post::Column::Id.eq(cursor.id)),
+                );
+                resume_locale = Some((cursor.id, locale));
+            }
+            select = select.filter(condition);
         }
 
         // Immutable ordering: a walk must stay complete while posts are pinned
@@ -550,7 +567,27 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
             None
         };
 
-        let documents = self.project_posts(tenant_id, &posts).await?;
+        let mut documents = self.project_posts(tenant_id, &posts).await?;
+        if let Some((post_id, locale)) = resume_locale {
+            documents.retain(|doc| doc.document_id != post_id || doc.locale.as_str() > locale);
+        }
+        // Search bounds documents, not posts. Each translation is a document.
+        // If a raw page expands beyond the limit, resume at the last emitted
+        // locale instead of discarding the remaining translations.
+        let next_cursor = if documents.len() > limit {
+            documents.truncate(limit);
+            let last = documents.last().ok_or_else(|| {
+                Error::Internal("Blog Search page has no last document".into())
+            })?;
+            let post = posts.iter().find(|post| post.id == last.document_id).ok_or_else(|| {
+                Error::Internal("Blog Search document has no source post".into())
+            })?;
+            let cursor = published_post_scan_cursor(post)
+                .map_err(|error| Error::Internal(error.to_string()))?;
+            Some(format!("{}.{}", cursor.encode(), last.locale))
+        } else {
+            next_cursor
+        };
 
         Ok(SearchProjectionPage {
             documents,

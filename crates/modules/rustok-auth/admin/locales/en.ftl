@@ -236,6 +236,8 @@ profile-emailChangeConfirmed = Email address updated. Other active sessions were
 
 auth-verifyEmailLink = Verify email
 acceptInvite-verifyEmail = Verify email
+acceptInvite-acceptedNotice = Invitation accepted. If email verification is required, confirm your address before signing in.
+verifyEmail-confirmedLoginRequired = Your email address has been confirmed. Sign in to continue.
 reset-confirmRequired = Tenant, reset token and new password are required.
 reset-passwordMismatch = Passwords do not match.
 reset-confirmSuccess = Your password has been updated. You can now sign in.

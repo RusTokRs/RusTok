@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 
 import {
   CreateOAuthAppInput,
-  CreateOAuthAppResult,
+  RotateOAuthAppSecretResult,
   ManualAppType,
   OAuthApp,
   UpdateOAuthAppInput
@@ -47,7 +47,7 @@ const DEFAULTS_BY_TYPE: Record<
     grantTypes: ['authorization_code', 'refresh_token']
   },
   Mobile: {
-    redirectUris: ['myapp://auth/callback'],
+    redirectUris: ['com.example.app:/oauth/callback'],
     scopes: [],
     grantTypes: ['authorization_code', 'refresh_token']
   },
@@ -316,7 +316,7 @@ export function CreateAppDialog({
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<CreateOAuthAppResult | null>(null);
+  const [secret, setSecret] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -339,7 +339,7 @@ export function CreateAppDialog({
     setError(null);
     applyDefaults('ThirdParty');
     setScopesText('');
-    setResult(null);
+    setSecret(null);
   };
 
   const handleClose = () => {
@@ -368,8 +368,13 @@ export function CreateAppDialog({
         )
       );
 
-      setResult(created);
       onSuccess(created.app);
+      if (created.clientSecret === null) {
+        toast.success('OAuth app created');
+        handleClose();
+      } else {
+        setSecret(created.clientSecret);
+      }
     } catch (nextError) {
       const message =
         nextError instanceof Error
@@ -382,13 +387,13 @@ export function CreateAppDialog({
     }
   };
 
-  if (result) {
+  if (secret !== null) {
     return (
       <SecretDialog
         open={open}
         title='App Created Successfully'
         description='Your new OAuth application has been created. Here is the client secret.'
-        secret={result.clientSecret}
+        secret={secret}
         onClose={handleClose}
       />
     );
@@ -569,7 +574,7 @@ export function RotateSecretDialog({
   onSuccess: (app: OAuthApp) => void;
 }) {
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<CreateOAuthAppResult | null>(null);
+  const [result, setResult] = useState<RotateOAuthAppSecretResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!app) {
@@ -623,7 +628,8 @@ export function RotateSecretDialog({
           <DialogDescription>
             Rotate the client secret for{' '}
             <span className='font-semibold'>{app.name}</span>. The old secret
-            stops working immediately.
+            stops working immediately. Tokens for confidential access are
+            revoked. First-party browser sign-ins are not affected.
           </DialogDescription>
         </DialogHeader>
         {error ? <p className='text-destructive text-sm'>{error}</p> : null}

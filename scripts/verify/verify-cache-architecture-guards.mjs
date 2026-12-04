@@ -75,7 +75,17 @@ for (const rel of [
   assert(rate_limit.includes('redis_with_timeout('), 'Redis rate-limit operations must use the shared timeout wrapper');
   assert(rate_limit.includes('redis_rate_limit_key'), 'Redis rate-limit identities must use a bounded canonical key helper');
   assert(rate_limit.includes('Sha256::digest(identity.as_bytes())'), 'Redis rate-limit keys must not contain raw IP, tenant or OAuth identity');
-  assert(rate_limit.includes('bounded_redis_window_seconds'), 'Redis EXPIRE arguments must not overflow when converting to i64');
+  for (const required of [
+    '.clamp(MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW)',
+    'window.as_millis().clamp(1, i64::MAX as u128) as i64',
+    'let window_ms = bounded_redis_window_millis(self.config.window)',
+    '.arg(window_ms)',
+    "redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')",
+    "redis.call('PEXPIRE', KEYS[1], ARGV[1])",
+    'decode_redis_rate_limit_result(current, ttl, window_ms)?',
+  ]) {
+    assert(rate_limit.includes(required), `Redis rate-limit TTL must stay bounded and validated in milliseconds: ${required}`);
+  }
 }
 
 // 5. weighted_backend_uses_cache_service_owned_redis_client
@@ -436,12 +446,10 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
 {
   const factory = source('apps/server/src/services/event_transport_factory.rs');
   assert(factory.includes('transport: outbox_transport'), 'outbox must keep transactional transport');
-  assert(
-    factory.includes('TenantCacheGenerationTransport::new(gated, cache.clone())') ||
-    factory.includes('tenant_generation_transport(ctx, &cache, relay_target)'),
-    'must rotate relay target'
-  );
-  assert(factory.includes('start_tenant_cache_generation_listener(ctx, cache.clone()).await?'), 'must start tenant generation listener');
+  assert(factory.includes('TenantCacheGenerationTransport::new(gated, cache.clone())'), 'must rotate relay target');
+  const listener = factory.indexOf('start_tenant_cache_generation_listener(ctx, cache.clone())');
+  const publish = factory.indexOf('if !publish_event_runtime(');
+  assert(listener !== -1 && publish !== -1 && listener < publish, 'must initialize the tenant generation listener before publishing Events');
 }
 
 // Tenant Guard 11: tenant_generation_closes_subscribe_gap_and_rotates_before_delivery

@@ -1,12 +1,12 @@
 # Comments-to-Blog Monotonic Snapshot Cursor
 
 - Date: 2026-09-22
-- Decision status: Accepted
+- Decision status: Superseded
 - Implementation status: Implemented
 - Owners: rustok-blog / rustok-comments
 - Extends: [Comments-to-Blog public snapshot invalidation](./2026-09-22-comments-blog-public-snapshot-invalidation.md)
 - Supersedes: None
-- Superseded by: None
+- Superseded by: [Durable Comment Revision Authority](./2026-12-04-comment-revision-authority.md)
 
 ## Context
 

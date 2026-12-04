@@ -9,6 +9,10 @@ use crate::models::oauth_consents::{
 };
 use crate::models::oauth_tokens::{self, Entity as OAuthTokens};
 use crate::models::{tenants, users};
+use crate::services::oauth_token_service::{
+    AUTHORIZATION_CODE_GRANT, CLIENT_CREDENTIALS_GRANT, OAuthRevocationAuthority,
+    revoke_oauth_token_scope_in_tx,
+};
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
@@ -73,7 +77,7 @@ pub struct UpdateOAuthAppInput {
 /// Prepared credentials stay outside SQL transactions while Argon2 runs.
 pub(crate) struct PreparedOAuthApp {
     model: OAuthAppActiveModel,
-    client_secret: String,
+    client_secret: Option<String>,
 }
 
 pub(crate) struct PreparedOAuthSecret {
@@ -84,10 +88,10 @@ pub(crate) struct PreparedOAuthSecret {
     client_secret: String,
 }
 
-/// Result of creating an OAuth app — includes the plaintext secret shown once
+/// Result of creating an OAuth app. Confidential clients receive a secret once.
 pub struct CreateOAuthAppResult {
     pub app: oauth_apps::Model,
-    pub client_secret: String,
+    pub client_secret: Option<String>,
 }
 
 impl std::fmt::Debug for CreateOAuthAppResult {
@@ -158,6 +162,37 @@ fn oauth_app_policy_changed(
         || !oauth_policy_matches(&app.scopes, scopes)
         || !oauth_policy_matches(&app.grant_types, grant_types)
         || !oauth_policy_matches(&app.granted_permissions, granted_permissions)
+}
+
+/// Check the persisted app after policy, lifecycle and journal writes.
+async fn verify_oauth_app_settlement(
+    tx: &DatabaseTransaction,
+    expected: &oauth_apps::Model,
+    operation: &'static str,
+) -> Result<oauth_apps::Model> {
+    let actual = OAuthApps::find_by_id(expected.id)
+        .filter(oauth_apps::Column::TenantId.eq(expected.tenant_id))
+        .one(tx)
+        .await?
+        .ok_or(Error::InternalServerError)?;
+    if &actual != expected {
+        tracing::error!(
+            app_id = %expected.id,
+            tenant_id = %expected.tenant_id,
+            operation,
+            "OAuth app mutation did not persist its expected successor"
+        );
+        return Err(Error::InternalServerError);
+    }
+    Ok(actual)
+}
+
+fn persisted_oauth_app_timestamp(
+    tx: &DatabaseTransaction,
+    at: chrono::DateTime<Utc>,
+) -> Result<chrono::DateTime<chrono::FixedOffset>> {
+    super::auth_lifecycle::recovery_persisted_timestamp(tx, at)
+        .map_err(|_| Error::InternalServerError)
 }
 
 /// Lock an OAuth app in the same order used by token issuance. Consent
@@ -391,8 +426,14 @@ impl OAuthAppService {
         )?;
         validate_app_display_fields(&input.name, Some(&input.slug), input.icon_url.as_deref())?;
         let client_id = Uuid::new_v4();
-        let client_secret_plain = generate_client_secret()?;
-        let client_secret_hash = auth::hash_password_async(client_secret_plain.clone()).await?;
+        // Mobile apps are public PKCE clients and cannot authenticate with a secret.
+        let (client_secret, client_secret_hash) = if input.app_type == "mobile" {
+            (None, None)
+        } else {
+            let secret = generate_client_secret()?;
+            let hash = auth::hash_password_async(secret.clone()).await?;
+            (Some(secret), Some(hash))
+        };
         let model = OAuthAppActiveModel {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant_id),
@@ -402,7 +443,7 @@ impl OAuthAppService {
             app_type: Set(input.app_type),
             icon_url: Set(input.icon_url),
             client_id: Set(client_id),
-            client_secret_hash: Set(Some(client_secret_hash)),
+            client_secret_hash: Set(client_secret_hash),
             redirect_uris: Set(serde_json::to_value(&input.redirect_uris).map_err(|error| {
                 Error::Message(format!("failed to serialize redirect_uris: {error}"))
             })?),
@@ -423,7 +464,7 @@ impl OAuthAppService {
         };
         Ok(PreparedOAuthApp {
             model,
-            client_secret: client_secret_plain,
+            client_secret,
         })
     }
 
@@ -503,47 +544,47 @@ impl OAuthAppService {
         // path syncs them into oauth_app_translations. The base model marks
         // immutable, lifecycle and runtime-owned columns NotSet so this
         // pre-read cannot undo a concurrent revoke, secret rotation or use.
-        if oauth_app_policy_changed(
+        let now = Utc::now();
+        let retirement = if oauth_app_policy_changed(
             &app,
             &input.redirect_uris,
             &input.scopes,
             &input.grant_types,
             &granted_permissions,
         ) {
-            revoke_oauth_app_credentials(tx, app_id, tenant_id, Utc::now()).await?;
-        }
+            Some(revoke_oauth_app_credentials(tx, app_id, tenant_id, now).await?)
+        } else {
+            None
+        };
+        let mut expected = app.clone();
+        expected.icon_url = input.icon_url;
+        expected.redirect_uris = serde_json::to_value(&input.redirect_uris)
+            .map_err(|_| Error::InternalServerError)?;
+        expected.scopes =
+            serde_json::to_value(&input.scopes).map_err(|_| Error::InternalServerError)?;
+        expected.grant_types =
+            serde_json::to_value(&input.grant_types).map_err(|_| Error::InternalServerError)?;
+        expected.granted_permissions = to_json_array(&granted_permissions)?;
+        expected.updated_at = persisted_oauth_app_timestamp(tx, now)?;
+
         let mut active = manual_app_update_base(app);
         active.name = Set(input.name);
         active.description = Set(input.description);
-        active.icon_url = Set(input.icon_url);
-        active.redirect_uris =
-            Set(serde_json::to_value(&input.redirect_uris)
-                .map_err(|_| Error::InternalServerError)?);
-        active.scopes =
-            Set(serde_json::to_value(&input.scopes).map_err(|_| Error::InternalServerError)?);
-        active.grant_types =
-            Set(serde_json::to_value(&input.grant_types).map_err(|_| Error::InternalServerError)?);
-        active.granted_permissions = Set(to_json_array(&granted_permissions)?);
-        active.updated_at = Set(Utc::now().into());
-
-        let mut updated = active
-            .update(tx)
-            .await
-            .map_err(|_| Error::InternalServerError)?;
-        // The ActiveModel update deliberately leaves these columns NotSet.
-        // Read their projection under the same lock/transaction so the response
-        // represents the committed mutation, not a stale preflight snapshot.
-        let current = OAuthApps::find_by_id(app_id)
-            .filter(oauth_apps::Column::TenantId.eq(tenant_id))
-            .one(tx)
-            .await
-            .map_err(|_| Error::InternalServerError)?
-            .ok_or(Error::NotFound)?;
-        updated.client_secret_hash = current.client_secret_hash;
-        updated.is_active = current.is_active;
-        updated.revoked_at = current.revoked_at;
-        updated.last_used_at = current.last_used_at;
-        Ok(updated)
+        active.icon_url = Set(expected.icon_url.clone());
+        active.redirect_uris = Set(expected.redirect_uris.clone());
+        active.scopes = Set(expected.scopes.clone());
+        active.grant_types = Set(expected.grant_types.clone());
+        active.granted_permissions = Set(expected.granted_permissions.clone());
+        active.updated_at = Set(expected.updated_at);
+        let translated = active.update(tx).await?;
+        let mut stored = verify_oauth_app_settlement(tx, &expected, "manual policy update").await?;
+        if let Some(receipt) = retirement {
+            receipt.verify(tx).await?;
+        }
+        // Return confirmed security columns and the wrapper's localized copy.
+        stored.name = translated.name;
+        stored.description = translated.description;
+        Ok(stored)
     }
 
     /// Find an active app by its public client_id scoped to a tenant
@@ -600,7 +641,8 @@ impl OAuthAppService {
             .map_err(|_| Error::InternalServerError)
     }
 
-    /// Rotate client_secret — generates a new secret, returns plaintext once
+    /// Rotate the secret and retire tokens issued under the previous client
+    /// authentication. The committed replacement is returned as plaintext once.
     pub async fn rotate_secret(
         db: &DatabaseConnection,
         tenant_id: Uuid,
@@ -620,7 +662,13 @@ impl OAuthAppService {
         }
 
         let prepared = Self::prepare_secret(&app).await?;
-        let tx = db.begin().await?;
+        rustok_auth::application_clock::admit_now(db).await?;
+        let tx = if db.get_database_backend() == DbBackend::Postgres {
+            db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+                .await?
+        } else {
+            db.begin().await?
+        };
         let locked = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
             .await?
             .ok_or(Error::NotFound)?;
@@ -661,7 +709,7 @@ impl OAuthAppService {
                 "This OAuth app does not support client secret rotation".to_string(),
             ));
         }
-        let updated_at = Utc::now();
+        let updated_at = rustok_auth::application_clock::verified_now(tx).await?;
         if !replace_oauth_secret_if_current(
             tx,
             app.tenant_id,
@@ -676,10 +724,23 @@ impl OAuthAppService {
                 "OAuth client secret changed during rotation; retry the operation".to_string(),
             ));
         }
+        let token_scope = sea_orm::Condition::all()
+            .add(oauth_tokens::Column::TenantId.eq(app.tenant_id))
+            .add(oauth_tokens::Column::AppId.eq(app.id));
+        let token_scope = if app.app_type == "first_party" {
+            // The browser PKCE half of this hybrid registration does not
+            // use the confidential SSR secret. Leave its delegation intact.
+            token_scope.add(oauth_tokens::Column::GrantType.eq(CLIENT_CREDENTIALS_GRANT))
+        } else {
+            token_scope
+        };
+        revoke_oauth_token_scope_in_tx(tx, token_scope, updated_at).await?;
+
         app.client_secret_hash = Some(prepared.secret_hash);
-        app.updated_at = updated_at.into();
+        app.updated_at = persisted_oauth_app_timestamp(tx, updated_at)?;
+        let stored = verify_oauth_app_settlement(tx, &app, "secret rotation").await?;
         Ok(RotateSecretResult {
-            app,
+            app: stored,
             client_secret: prepared.client_secret,
         })
     }
@@ -740,16 +801,20 @@ impl OAuthAppService {
             return Err(Error::NotFound);
         }
 
-        let updated = OAuthApps::find_by_id(app_id)
-            .filter(oauth_apps::Column::TenantId.eq(tenant_id))
-            .one(tx)
-            .await
-            .map_err(|_| Error::InternalServerError)?
-            .ok_or_else(|| Error::NotFound)?;
-
-        revoke_oauth_app_credentials(tx, app_id, tenant_id, now).await?;
-
-        Ok(updated)
+        let mut expected = app;
+        let at = persisted_oauth_app_timestamp(tx, now)?;
+        let lifecycle_changed = expected.is_active();
+        expected.is_active = false;
+        expected.revoked_at = Some(at);
+        expected.updated_at = at;
+        let retirement = revoke_oauth_app_credentials(tx, app_id, tenant_id, now).await?;
+        if lifecycle_changed {
+            oauth_apps::record_translation_change(tx, &expected, Some(rustok_core::generate_id()))
+                .await?;
+        }
+        let stored = verify_oauth_app_settlement(tx, &expected, "manual revocation").await?;
+        retirement.verify(tx).await?;
+        Ok(stored)
     }
 
     /// Verify a client_secret against the stored hash asynchronously
@@ -1159,15 +1224,15 @@ impl OAuthAppService {
     pub(crate) async fn revoke_authenticated_token_by_hash(
         db: &DatabaseConnection,
         token_hash: &str,
-        authenticated_app: &oauth_apps::Model,
+        authority: &OAuthRevocationAuthority<'_>,
         tenant_id: Uuid,
     ) -> Result<()> {
         Self::revoke_token_by_hash_inner(
             db,
             token_hash,
-            authenticated_app.id,
+            authority.app().id,
             tenant_id,
-            Some(authenticated_app),
+            Some(authority),
         )
         .await
     }
@@ -1187,7 +1252,7 @@ impl OAuthAppService {
         token_hash: &str,
         app_id: Uuid,
         tenant_id: Uuid,
-        authenticated_app: Option<&oauth_apps::Model>,
+        authority: Option<&OAuthRevocationAuthority<'_>>,
     ) -> Result<()> {
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
         // A hidden token is not an unknown token. Apply the same deny-filtering
@@ -1201,7 +1266,8 @@ impl OAuthAppService {
         let current_app = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
             .await
             .map_err(|_| Error::InternalServerError)?;
-        if let Some(authenticated) = authenticated_app {
+        if let Some(authority) = authority {
+            let authenticated = authority.app();
             // Secret verification is intentionally outside the transaction.
             // The app snapshot must still describe the same authenticated
             // client under the mutation fence, even for an unknown token.
@@ -1219,10 +1285,17 @@ impl OAuthAppService {
                 ));
             }
         }
-        let token = OAuthTokens::find()
+        let mut token_lookup = OAuthTokens::find()
             .filter(oauth_tokens::Column::TokenHash.eq(token_hash))
             .filter(oauth_tokens::Column::AppId.eq(app_id))
-            .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
+            .filter(oauth_tokens::Column::TenantId.eq(tenant_id));
+        if authority.is_some_and(|authority| authority.delegated_only()) {
+            // Keep the RFC 7009 no-op response for out-of-scope targets.
+            token_lookup = token_lookup
+                .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
+                .filter(oauth_tokens::Column::UserId.is_not_null());
+        }
+        let token = token_lookup
             .one(&tx)
             .await
             .map_err(|_| Error::InternalServerError)?;
@@ -1233,7 +1306,8 @@ impl OAuthAppService {
             let mut family_scope = sea_orm::Condition::all()
                 .add(oauth_tokens::Column::AppId.eq(app_id))
                 .add(oauth_tokens::Column::TenantId.eq(tenant_id))
-                .add(oauth_tokens::Column::FamilyId.eq(family_id));
+                .add(oauth_tokens::Column::FamilyId.eq(family_id))
+                .add(oauth_tokens::Column::GrantType.eq(token.grant_type));
             family_scope = match token.user_id {
                 Some(user_id) => family_scope.add(oauth_tokens::Column::UserId.eq(user_id)),
                 None => family_scope.add(oauth_tokens::Column::UserId.is_null()),
@@ -1609,7 +1683,13 @@ pub async fn sync_app_connections(
 
         // Also repair legacy inactive rows whose dependent credentials were
         // not revoked by earlier manifest-sync implementations.
+        let lifecycle_changed = current_app.is_active();
+        let mut expected = current_app.clone();
         if current_app.is_active || current_app.revoked_at.is_none() {
+            let at = persisted_oauth_app_timestamp(&tx, now)?;
+            expected.is_active = false;
+            expected.revoked_at = Some(at);
+            expected.updated_at = at;
             let result = oauth_apps::Entity::update_many()
                 .col_expr(oauth_apps::Column::IsActive, Expr::value(false))
                 .col_expr(
@@ -1646,7 +1726,13 @@ pub async fn sync_app_connections(
             }
         }
 
-        revoke_oauth_app_credentials(&tx, current_app.id, tenant_id, now.clone()).await?;
+        let retirement = revoke_oauth_app_credentials(&tx, current_app.id, tenant_id, now).await?;
+        if lifecycle_changed {
+            oauth_apps::record_translation_change(&tx, &expected, Some(rustok_core::generate_id()))
+                .await?;
+        }
+        verify_oauth_app_settlement(&tx, &expected, "manifest orphan cleanup").await?;
+        retirement.verify(&tx).await?;
     }
 
     crate::services::auth_lifecycle::commit_auth_transaction(tx, "sync_app_connections").await?;
@@ -1715,6 +1801,7 @@ where
 
 /// Exact retirement receipt for all outstanding credentials owned by one app.
 /// The caller keeps the app mutation fence and credential prelocks until commit.
+#[must_use = "verify OAuth credential retirement after all related writes"]
 struct OAuthAppRevocationSettlement {
     tenant_id: Uuid,
     app_id: Uuid,
@@ -1807,7 +1894,7 @@ async fn revoke_oauth_app_credentials(
     app_id: Uuid,
     tenant_id: Uuid,
     now: chrono::DateTime<Utc>,
-) -> Result<()> {
+) -> Result<OAuthAppRevocationSettlement> {
     crate::services::oauth_token_service::lock_bulk_oauth_credentials(
         db,
         tenant_id,
@@ -1894,8 +1981,7 @@ async fn revoke_oauth_app_credentials(
         return Err(Error::InternalServerError);
     }
 
-    receipt.verify(db).await?;
-    Ok(())
+    Ok(receipt)
 }
 
 fn ensure_manifest_app_ownership(
@@ -1961,7 +2047,7 @@ async fn upsert_embedded_app(
         // unrelated runtime-owned fields such as last_used_at.
         if !app.is_active() {
             let now = Utc::now();
-            revoke_oauth_app_credentials(db, app.id, tenant_id, now.clone()).await?;
+            let retirement = revoke_oauth_app_credentials(db, app.id, tenant_id, now).await?;
             let updated = oauth_apps::Entity::update_many()
                 .col_expr(oauth_apps::Column::IsActive, Expr::value(true))
                 .col_expr(
@@ -1990,6 +2076,14 @@ async fn upsert_embedded_app(
                     "embedded OAuth app `{slug}` changed during manifest sync"
                 )));
             }
+            let mut expected = app;
+            expected.is_active = true;
+            expected.revoked_at = None;
+            expected.updated_at = persisted_oauth_app_timestamp(db, now)?;
+            oauth_apps::record_translation_change(db, &expected, Some(rustok_core::generate_id()))
+                .await?;
+            verify_oauth_app_settlement(db, &expected, "embedded app reactivation").await?;
+            retirement.verify(db).await?;
         }
     } else {
         let scopes_vec: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
@@ -2093,9 +2187,6 @@ async fn upsert_first_party_app(
                     "first-party OAuth app `{slug}` disappeared during manifest sync"
                 ))
             })?;
-        if !app.is_active() {
-            revoke_oauth_app_credentials(db, app.id, tenant_id, Utc::now()).await?;
-        }
         update_first_party_app_from_manifest(
             db,
             &app,
@@ -2172,37 +2263,47 @@ async fn update_first_party_app_from_manifest(
     granted_permissions: &[String],
 ) -> Result<()> {
     ensure_manifest_app_ownership(app, slug, "first_party")?;
-    if oauth_app_policy_changed(app, redirect_uris, scopes, grant_types, granted_permissions) {
-        revoke_oauth_app_credentials(db, app.id, tenant_id, Utc::now()).await?;
-    }
-    let scopes_json = serde_json::to_value(scopes).map_err(|_| Error::InternalServerError)?;
-    let grant_types_json =
-        serde_json::to_value(grant_types).map_err(|_| Error::InternalServerError)?;
-    let redirect_uris_json =
-        serde_json::to_value(redirect_uris).map_err(|_| Error::InternalServerError)?;
     let now = Utc::now();
+    let retirement = if !app.is_active()
+        || oauth_app_policy_changed(app, redirect_uris, scopes, grant_types, granted_permissions)
+    {
+        Some(revoke_oauth_app_credentials(db, app.id, tenant_id, now).await?)
+    } else {
+        None
+    };
+    let mut expected = app.clone();
+    expected.scopes = serde_json::to_value(scopes).map_err(|_| Error::InternalServerError)?;
+    expected.grant_types =
+        serde_json::to_value(grant_types).map_err(|_| Error::InternalServerError)?;
+    expected.redirect_uris =
+        serde_json::to_value(redirect_uris).map_err(|_| Error::InternalServerError)?;
+    expected.granted_permissions = to_json_array(granted_permissions)?;
+    expected.metadata = build_manifest_managed_metadata(public_url);
+    expected.is_active = true;
+    expected.revoked_at = None;
+    expected.updated_at = persisted_oauth_app_timestamp(db, now)?;
     let updated = oauth_apps::Entity::update_many()
         .col_expr(oauth_apps::Column::IsActive, Expr::value(true))
         .col_expr(
             oauth_apps::Column::RevokedAt,
             Expr::value(None::<sea_orm::prelude::DateTimeWithTimeZone>),
         )
-        .col_expr(oauth_apps::Column::Scopes, Expr::value(scopes_json))
+        .col_expr(oauth_apps::Column::Scopes, Expr::value(expected.scopes.clone()))
         .col_expr(
             oauth_apps::Column::GrantTypes,
-            Expr::value(grant_types_json),
+            Expr::value(expected.grant_types.clone()),
         )
         .col_expr(
             oauth_apps::Column::GrantedPermissions,
-            Expr::value(to_json_array(granted_permissions)?),
+            Expr::value(expected.granted_permissions.clone()),
         )
         .col_expr(
             oauth_apps::Column::RedirectUris,
-            Expr::value(redirect_uris_json),
+            Expr::value(expected.redirect_uris.clone()),
         )
         .col_expr(
             oauth_apps::Column::Metadata,
-            Expr::value(build_manifest_managed_metadata(public_url)),
+            Expr::value(expected.metadata.clone()),
         )
         .col_expr(
             oauth_apps::Column::ManifestRef,
@@ -2249,7 +2350,7 @@ async fn update_first_party_app_from_manifest(
         );
         Error::InternalServerError
     })?;
-    oauth_apps::record_translation_change(db, app, Some(rustok_core::generate_id()))
+    oauth_apps::record_translation_change(db, &expected, Some(rustok_core::generate_id()))
         .await
         .map_err(|error| {
             tracing::error!(
@@ -2260,6 +2361,10 @@ async fn update_first_party_app_from_manifest(
             );
             Error::InternalServerError
         })?;
+    verify_oauth_app_settlement(db, &expected, "first-party manifest update").await?;
+    if let Some(receipt) = retirement {
+        receipt.verify(db).await?;
+    }
     Ok(())
 }
 
@@ -2298,7 +2403,6 @@ async fn replace_oauth_secret_if_current(
         .filter(oauth_apps::Column::AppType.is_in([
             "first_party",
             "third_party",
-            "mobile",
             "service",
         ]))
         .filter(oauth_apps::Column::RevokedAt.is_null())
@@ -2749,8 +2853,11 @@ mod tests {
                             .into_iter()
                             .filter(|migration| {
                                 migration.name().contains("_oauth_")
-                                    || migration.name()
-                                        == "m20260713_000001_create_auth_invite_consumptions"
+                                    || matches!(
+                                        migration.name(),
+                                        "m20260713_000001_create_auth_invite_consumptions"
+                                            | "m20261126_000062_create_auth_application_clock"
+                                    )
                             }),
                     )
                     .map(|migration| migration.name().to_owned())
@@ -2773,6 +2880,20 @@ mod tests {
             );
             migrations
         }
+    }
+
+    async fn latest_journal_lifecycle(db: &DatabaseConnection, app: &oauth_apps::Model) -> String {
+        db.query_one_raw(sea_orm::Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT lifecycle FROM oauth_app_translation_change_journal
+             WHERE tenant_id = ? AND app_id = ? ORDER BY change_seq DESC LIMIT 1",
+            [app.tenant_id.into(), app.id.into()],
+        ))
+        .await
+        .expect("query OAuth app change journal")
+        .expect("journal entry")
+        .try_get("", "lifecycle")
+        .expect("journal lifecycle")
     }
 
     async fn test_db_with_manifest_tenant() -> (DatabaseConnection, tenants::Model) {
@@ -4261,14 +4382,16 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn revocation_rechecks_client_credentials_under_app_lock() {
+        use crate::services::oauth_token_service::authenticate_revocation_client;
+
         let (db, tenant) = test_db_with_tenant().await;
         let app = insert_revocation_app(&db, tenant.id, "revoke-client-fence").await;
         let token = insert_revocation_token(&db, &app, "revoke-client-fence-token", None).await;
+        let original_authority = authenticate_revocation_client(&app, None).await.unwrap();
+        let secret = "current-oauth-client-test-secret";
+        let hash = auth::hash_password(secret).expect("hash fixture credential");
         oauth_apps::Entity::update_many()
-            .col_expr(
-                oauth_apps::Column::ClientSecretHash,
-                Expr::value("new-secret-hash"),
-            )
+            .col_expr(oauth_apps::Column::ClientSecretHash, Expr::value(hash))
             .filter(oauth_apps::Column::Id.eq(app.id))
             .exec(&db)
             .await
@@ -4276,7 +4399,7 @@ mod tests {
         let rejected = OAuthAppService::revoke_authenticated_token_by_hash(
             &db,
             &token.token_hash,
-            &app,
+            &original_authority,
             tenant.id,
         )
         .await;
@@ -4292,10 +4415,13 @@ mod tests {
                 .await
                 .expect("read client")
                 .expect("active client");
+        let current_authority = authenticate_revocation_client(&current, Some(secret))
+            .await
+            .expect("authenticate the current client");
         OAuthAppService::revoke_authenticated_token_by_hash(
             &db,
             &token.token_hash,
-            &current,
+            &current_authority,
             tenant.id,
         )
         .await
@@ -4309,7 +4435,7 @@ mod tests {
         OAuthAppService::revoke_authenticated_token_by_hash(
             &db,
             "unknown-token",
-            &current,
+            &current_authority,
             tenant.id,
         )
         .await
@@ -4453,6 +4579,11 @@ mod tests {
             "CREATE TRIGGER app_revocation_fault AFTER UPDATE OF revoked_at ON oauth_consents
              WHEN NEW.id = 'CONSENT_ID'
              BEGIN UPDATE oauth_consents SET revoked_at = NULL WHERE id = NEW.id; END;",
+            "CREATE TRIGGER app_revocation_fault AFTER UPDATE OF scopes ON oauth_apps
+             BEGIN UPDATE oauth_consents SET revoked_at = NULL WHERE id = 'CONSENT_ID'; END;",
+            "CREATE TRIGGER app_revocation_fault AFTER UPDATE OF scopes ON oauth_apps
+             WHEN json_extract(NEW.scopes, '$[0]') = 'profile'
+             BEGIN UPDATE oauth_apps SET scopes = OLD.scopes WHERE id = NEW.id; END;",
         ];
         for fault in faults {
             let fault = fault
@@ -4983,6 +5114,45 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn manual_mobile_app_has_no_secret_and_accepts_the_admin_default_redirect() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let redirect = "com.example.app:/oauth/callback".to_string();
+        let created = oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            OAuthAppService::create_app(
+                &db,
+                tenant.id,
+                CreateOAuthAppInput {
+                    name: "Mobile app".to_string(),
+                    slug: "mobile-app".to_string(),
+                    description: None,
+                    app_type: "mobile".to_string(),
+                    icon_url: None,
+                    redirect_uris: vec![redirect.clone()],
+                    scopes: vec!["openid".to_string()],
+                    grant_types: vec![
+                        "authorization_code".to_string(),
+                        "refresh_token".to_string(),
+                    ],
+                    granted_permissions: vec![],
+                },
+            ),
+        )
+        .await
+        .expect("register a public mobile client");
+        assert!(created.client_secret.is_none());
+        let stored = OAuthAppsEntity::find_by_id(created.app.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("persisted mobile app");
+        assert!(stored.client_secret_hash.is_none());
+        assert!(!stored.can_rotate_secret());
+        assert_eq!(stored.redirect_uris_list(), vec![redirect]);
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn manual_app_crud_and_token_revocation_round_trip() {
         let (db, tenant) = test_db_with_tenant().await;
 
@@ -5013,10 +5183,14 @@ mod tests {
         assert!(created.app.can_edit());
         assert!(created.app.can_rotate_secret());
         assert!(created.app.can_revoke());
-        assert!(created.client_secret.starts_with("sk_live_"));
+        let secret = created
+            .client_secret
+            .as_deref()
+            .expect("confidential secret");
+        assert!(secret.starts_with("sk_live_"));
         let created_debug = format!("{created:?}");
         assert!(created_debug.contains("<redacted>"));
-        assert!(!created_debug.contains(&created.client_secret));
+        assert!(!created_debug.contains(secret));
         let stale_secret_hash = created
             .app
             .client_secret_hash
@@ -5395,6 +5569,47 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn secret_rotation_rolls_back_when_the_replacement_does_not_persist() {
+        let (db, tenant) = test_db_with_tenant().await;
+        assert_eq!(db.get_database_backend(), DbBackend::Sqlite);
+        let app = insert_revocation_app(&db, tenant.id, "rotation-postcondition").await;
+        let token = insert_revocation_token(&db, &app, "rotation-postcondition-token", None).await;
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_rotated_secret AFTER UPDATE OF client_secret_hash ON oauth_apps
+             WHEN NEW.client_secret_hash IS NOT NULL
+             BEGIN UPDATE oauth_apps SET client_secret_hash = NULL WHERE id = NEW.id; END;",
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            OAuthAppService::rotate_secret(&db, tenant.id, app.id).await,
+            Err(Error::InternalServerError)
+        ));
+        let stored = OAuthApps::find_by_id(app.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.client_secret_hash, app.client_secret_hash);
+        let token = OAuthTokens::find_by_id(token.id).one(&db).await.unwrap().unwrap();
+        assert!(token.revoked_at.is_none());
+
+        db.execute_unprepared("DROP TRIGGER rewrite_rotated_secret")
+            .await
+            .unwrap();
+        let rotated = OAuthAppService::rotate_secret(&db, tenant.id, app.id)
+            .await
+            .expect("rotation after removing the failed postcondition");
+        assert!(
+            OAuthAppService::verify_client_secret(
+                &rotated.client_secret,
+                rotated.app.client_secret_hash.as_deref().unwrap(),
+            )
+            .unwrap()
+        );
+        let token = OAuthTokens::find_by_id(token.id).one(&db).await.unwrap().unwrap();
+        assert!(token.revoked_at.is_some());
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn manifest_managed_apps_are_read_only_but_secret_rotation_still_works() {
         let (db, tenant) = test_db_with_tenant().await;
         let secret = generate_client_secret().expect("generate client secret");
@@ -5470,9 +5685,61 @@ mod tests {
             .expect("managed app remains present");
         assert_eq!(unchanged.client_secret_hash, managed.client_secret_hash);
 
+        let user = users::ActiveModel::new(
+            tenant.id,
+            "rotation-delegation@example.test",
+            "unused-password-hash",
+        )
+        .insert(&db)
+        .await
+        .expect("insert delegated subject");
+        let service_token = Uuid::new_v4();
+        let pkce_token = Uuid::new_v4();
+        let issued_at = Utc::now();
+        for (id, owner, grant, kind) in [
+            (
+                service_token,
+                None,
+                CLIENT_CREDENTIALS_GRANT,
+                oauth_tokens::TOKEN_KIND_ACCESS,
+            ),
+            (
+                pkce_token,
+                Some(user.id),
+                AUTHORIZATION_CODE_GRANT,
+                oauth_tokens::TOKEN_KIND_REFRESH,
+            ),
+        ] {
+            oauth_tokens::ActiveModel {
+                id: Set(id),
+                app_id: Set(managed.id),
+                user_id: Set(owner),
+                tenant_id: Set(tenant.id),
+                token_hash: Set(id.to_string()),
+                family_id: Set(id),
+                authorization_code_id: Set(None),
+                grant_type: Set(grant.to_string()),
+                token_kind: Set(kind.to_string()),
+                consent_granted_at: Set(None),
+                scopes: Set(serde_json::json!(["admin:*"])),
+                expires_at: Set((issued_at + chrono::Duration::minutes(15)).into()),
+                revoked_at: Set(None),
+                last_used_at: Set(None),
+                created_at: Set(issued_at.into()),
+                updated_at: Set(issued_at.into()),
+            }
+            .insert(&db)
+            .await
+            .expect("register fixture credential");
+        }
+
         let rotated = OAuthAppService::rotate_secret(&db, tenant.id, managed.id)
             .await
             .expect("managed app secret rotation");
+        for (id, should_revoke) in [(service_token, true), (pkce_token, false)] {
+            let token = OAuthTokens::find_by_id(id).one(&db).await.unwrap().unwrap();
+            assert_eq!(token.revoked_at.is_some(), should_revoke);
+        }
         let rotated_hash = rotated
             .app
             .client_secret_hash
@@ -5532,6 +5799,7 @@ mod tests {
             .expect("load embedded app after sync")
             .expect("embedded app remains present");
         assert!(reactivated.is_active());
+        assert_eq!(latest_journal_lifecycle(&db, &reactivated).await, "active");
         assert!(
             reactivated.revoked_at.is_none(),
             "embedded app reactivation must clear a stale revocation timestamp"
@@ -5922,6 +6190,7 @@ mod tests {
             orphan_code.used_at.is_some(),
             "removing a managed app must invalidate its pending authorization codes"
         );
+        assert_eq!(latest_journal_lifecycle(&db, &orphan_app).await, "archived");
         let revoked_orphan_consent = oauth_consents::Entity::find_by_id(orphan_consent.id)
             .one(&db)
             .await
@@ -6017,6 +6286,7 @@ mod tests {
             .expect("previously orphaned app remains present");
         assert!(reactivated_orphan.is_active);
         assert!(reactivated_orphan.revoked_at.is_none());
+        assert_eq!(latest_journal_lifecycle(&db, &reactivated_orphan).await, "active");
         let consent_after_reactivation = oauth_consents::Entity::find_by_id(orphan_consent.id)
             .one(&db)
             .await

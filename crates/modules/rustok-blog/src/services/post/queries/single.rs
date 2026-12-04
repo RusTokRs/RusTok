@@ -87,14 +87,19 @@ impl PostService {
         {
             return Err(BlogError::forbidden("Permission denied"));
         }
-        self.build_post_response(
-            post,
-            translations,
-            channel_slugs,
-            &locale,
-            fallback_locale.as_deref(),
-        )
-        .await
+        let response = self
+            .build_post_response(
+                post,
+                translations,
+                channel_slugs,
+                &locale,
+                fallback_locale.as_deref(),
+            )
+            .await?;
+        if !can_read_this_post && !self.public_response_is_current(&response, channel_slug).await? {
+            return Err(BlogError::PostNotFound(post_id));
+        }
+        Ok(response)
     }
 
     /// Draft-only preview read used by token-authenticated preview requests.
@@ -223,14 +228,29 @@ impl PostService {
             return Ok(None);
         }
         let translations = self.load_translations(tenant_id, post.id).await?;
-        self.build_post_response(
-            post,
-            translations,
-            channel_slugs,
-            &locale,
-            fallback_locale.as_deref(),
-        )
-        .await
-        .map(Some)
+        let response = self
+            .build_post_response(
+                post,
+                translations,
+                channel_slugs,
+                &locale,
+                fallback_locale.as_deref(),
+            )
+            .await?;
+        if !can_read_this_post && !self.public_response_is_current(&response, channel_slug).await? {
+            return Ok(None);
+        }
+        Ok(Some(response))
+    }
+
+    async fn public_response_is_current(
+        &self,
+        response: &PostResponse,
+        channel_slug: Option<&str>,
+    ) -> BlogResult<bool> {
+        let versions = self
+            .current_public_post_versions(response.tenant_id, &[response.id], channel_slug)
+            .await?;
+        Ok(versions.get(&response.id) == Some(&response.version))
     }
 }

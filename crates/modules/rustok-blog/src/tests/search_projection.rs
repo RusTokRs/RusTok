@@ -174,3 +174,46 @@ async fn a_published_post_without_a_publication_timestamp_is_not_projectable() {
         "the single-entity lookup applies the same corpus rule"
     );
 }
+
+
+#[tokio::test]
+async fn multilingual_search_pages_bound_documents_and_resume_within_post() {
+    use rustok_api::Patch;
+    use crate::dto::UpdatePostInput;
+
+    let (db, event_bus) = setup_hardening_schema().await;
+    let tenant_id = Uuid::new_v4();
+    let post_id = publish(&db, &event_bus, tenant_id, "multilingual").await;
+    let service = post_service(&db, &event_bus);
+    let version = service.get_post(tenant_id, admin(), post_id, "en").await.unwrap().version;
+    service.update_post(
+        tenant_id,
+        post_id,
+        admin(),
+        UpdatePostInput {
+            locale: Some("fr".into()),
+            title: Some("French title".into()),
+            content: Some(crate::richtext::article_document_from_plain_text("French body")),
+            excerpt: Patch::Keep,
+            slug: None,
+            tags: None,
+            category_id: Patch::Keep,
+            featured_image_url: Patch::Keep,
+            seo_title: Patch::Keep,
+            seo_description: Patch::Keep,
+            channel_slugs: None,
+            metadata: None,
+            version,
+            scheduled_at: Patch::Keep,
+        },
+    ).await.unwrap();
+    let source = BlogSearchProjectionSource::new(db, None, Arc::new(NoopBlogTaxonomyPort));
+    let first = source.list_public_documents(tenant_id, None, 1).await.unwrap();
+    assert_eq!(first.documents.len(), 1);
+    assert_eq!(first.documents[0].locale, "en");
+    let second = source.list_public_documents(tenant_id, first.next_cursor.clone(), 1).await.unwrap();
+    assert_eq!(second.documents.len(), 1);
+    assert_eq!(second.documents[0].locale, "fr");
+    assert_eq!(second.documents[0].document_id, post_id);
+    assert!(second.next_cursor.is_none());
+}

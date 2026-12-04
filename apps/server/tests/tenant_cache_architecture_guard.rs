@@ -122,11 +122,14 @@ fn tenant_generation_matches_and_aliases_both_physical_backend_prefixes() {
 fn outbox_keeps_transactional_transport_and_rotates_relay_target() {
     let factory = source("apps/server/src/services/event_transport_factory.rs");
     assert!(factory.contains("transport: outbox_transport"));
-    assert!(
-        factory.contains("TenantCacheGenerationTransport::new(gated, cache.clone())")
-            || factory.contains("tenant_generation_transport(ctx, &cache, relay_target)")
-    );
-    assert!(factory.contains("start_tenant_cache_generation_listener(ctx, cache.clone()).await?"));
+    assert!(factory.contains("TenantCacheGenerationTransport::new(gated, cache.clone())"));
+    let listener = factory
+        .find("start_tenant_cache_generation_listener(ctx, cache.clone())")
+        .expect("tenant generation listener must start");
+    let publish = factory
+        .find("if !publish_event_runtime(")
+        .expect("event runtime must be published");
+    assert!(listener < publish);
 }
 
 #[test]

@@ -90,6 +90,18 @@ fn comments_admin_uses_private_transport_facade_without_pre_ffa_api() {
 }
 
 #[test]
+fn comment_moderation_requires_the_host_transactional_event_writer() {
+    let source = read_source("src/transport/native_server_adapter.rs");
+    let (_, moderation) = source
+        .split_once("async fn comments_set_comment_status_native(")
+        .expect("moderation endpoint");
+    assert!(moderation.contains(".shared_get::<rustok_core::events::TransactionalEventBus>()"));
+    assert!(moderation.contains("CommentsService::with_event_bus("));
+    assert!(!moderation.contains("CommentsService::new("));
+    assert!(moderation.contains("Comments event writer unavailable"));
+}
+
+#[test]
 fn comments_admin_native_only_exception_is_documented() {
     let admin_readme = read_source("README.md");
     let module_docs = read_source("../docs/README.md");

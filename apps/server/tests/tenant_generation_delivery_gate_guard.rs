@@ -22,12 +22,18 @@ fn every_runtime_transport_uses_the_canonical_listener_gate() {
 
     assert!(factory.contains("TenantGenerationDeliveryGate::new("));
     assert!(factory.contains("TenantCacheGenerationTransport::new(gated, cache.clone())"));
-    assert_eq!(
-        factory
-            .matches("tenant_generation_transport(ctx, &cache,")
-            .count(),
-        1
-    );
+    let (factory, effects) = factory
+        .split_once("\nfn with_delivery_effects(")
+        .expect("shared delivery effect chain");
+    let (_, relay_selection) = factory
+        .split_once("let (relay, iggy_mode) = match delivery_profile")
+        .expect("explicit relay route selection");
+    let (local, broker) = relay_selection
+        .split_once("EventDeliveryProfile::OutboxIggy => {")
+        .expect("different local and broker branches");
+    assert!(local.contains("let target = with_delivery_effects("));
+    assert!(broker.contains("with_delivery_effects("));
+    assert!(effects.contains("TenantCacheGenerationTransport::new(gated, cache.clone())"));
 
     for required in [
         "tenant_cache_generation_listener_snapshot(&self.ctx)",
