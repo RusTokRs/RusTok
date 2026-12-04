@@ -1130,6 +1130,7 @@ blog-categories-loading = Загрузка категорий...
 blog-categories-deleteTitle = Удаление категории
 blog-categories-cancel = Отмена
 blog-moderation-updated = Статус комментария обновлён
+blog-moderation-updateError = Не удалось изменить статус комментария.
 blog-moderation-title = Модерация комментариев
 blog-moderation-subtitle = Проверка комментариев к этой статье.
 blog-moderation-loading = Загрузка комментариев...
