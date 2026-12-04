@@ -16,7 +16,7 @@ use crate::services::oauth_token_service::{
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
-use rustok_api::context::{is_oauth_scope_token, scope_matches};
+use rustok_api::context::{is_oauth_scope_token, restrict_permissions_to_scopes, scope_matches};
 use rustok_core::{Rbac, UserRole};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -2686,12 +2686,26 @@ fn validate_app_configuration(
         ));
     }
 
-    if grant_types.iter().any(|item| item == "client_credentials") && granted_permissions.is_empty()
-    {
-        return Err(Error::BadRequest(
-            "Apps using client_credentials grant must declare at least one granted permission"
-                .to_string(),
-        ));
+    if supports_client_credentials {
+        if granted_permissions.is_empty() {
+            return Err(Error::BadRequest(
+                "Apps using client_credentials grant must declare at least one granted permission"
+                    .to_string(),
+            ));
+        }
+        let permissions = granted_permissions
+            .iter()
+            .map(|value| {
+                Permission::from_str(value).map_err(|error| {
+                    Error::BadRequest(format!("Invalid OAuth app permission '{value}': {error}"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if restrict_permissions_to_scopes(&permissions, scopes).is_empty() {
+            return Err(Error::BadRequest(
+                "Configured OAuth scopes allow none of the app's granted permissions".to_string(),
+            ));
+        }
     }
 
     for redirect_uri in redirect_uris {
@@ -3402,7 +3416,7 @@ mod tests {
                 &[],
                 &["catalog:read".to_string()],
                 &["client_credentials".to_string()],
-                &["catalog:read".to_string()],
+                &["products:read".to_string()],
             )
             .is_ok()
         );
@@ -3421,13 +3435,13 @@ mod tests {
             validate_managed_app_configuration(
                 "first_party",
                 &["https://shop.example/callback".to_string()],
-                &["storefront:read".to_string()],
+                &["storefront:*".to_string()],
                 &[
                     "authorization_code".to_string(),
                     "refresh_token".to_string(),
                     "client_credentials".to_string(),
                 ],
-                &["storefront:read".to_string()],
+                &["products:read".to_string()],
                 false,
             )
             .is_ok()
@@ -3445,6 +3459,32 @@ mod tests {
         );
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn service_configuration_must_allow_at_least_one_domain_permission() {
+        let permissions = ["products:manage".to_string()];
+        let grants = ["client_credentials".to_string()];
+        assert!(matches!(
+            validate_manual_app_configuration(
+                "service",
+                &[],
+                &["orders:read".to_string()],
+                &grants,
+                &permissions,
+            ),
+            Err(Error::BadRequest(_))
+        ));
+        assert!(
+            validate_manual_app_configuration(
+                "service",
+                &[],
+                &["openid".to_string(), "catalog:read".to_string()],
+                &grants,
+                &permissions,
+            )
+            .is_ok()
+        );
     }
 
     #[test]

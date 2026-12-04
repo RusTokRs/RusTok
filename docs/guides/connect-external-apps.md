@@ -182,7 +182,10 @@ secretless revocation is limited to the browser's delegated user tokens.
 
 - `authorization_code` apps must have at least one `redirect_uri`.
 - `service` apps cannot use `authorization_code`.
-- apps using `client_credentials` must declare at least one `granted_permission`.
+- Apps using `client_credentials` must declare at least one granted permission
+  covered by the configured scopes. Token requests that cover none of those
+  permissions fail with `invalid_scope`; module availability is still checked
+  when accessing the API.
 - `first_party` and `embedded` apps are not created manually.
 - both admin UIs display whether an app is manual or `managed by config/manifest`.
 
