@@ -2669,7 +2669,21 @@ export type AppMessageKey =
   | 'users-toast-update-error'
   | 'users.toast.update.error'
   | 'users-toast-update-success'
-  | 'users.toast.update.success';
+  | 'users.toast.update.success'
+  | 'blog-dashboard-posts'
+  | 'blog.dashboard.posts'
+  | 'blog-dashboard-loadingCounters'
+  | 'blog.dashboard.loadingCounters'
+  | 'blog-dashboard-unavailable'
+  | 'blog.dashboard.unavailable'
+  | 'blog-dashboard-publishedDraftCounts'
+  | 'blog.dashboard.publishedDraftCounts'
+  | 'blog-preview-generateLink'
+  | 'blog.preview.generateLink'
+  | 'blog-preview-generating'
+  | 'blog.preview.generating'
+  | 'blog-moderation-updateError'
+  | 'blog.moderation.updateError';
 
 export interface AppMessageArgs {
   'app-brand-title'?: Record<string, never>;
@@ -5340,6 +5354,20 @@ export interface AppMessageArgs {
   'users.toast.update.error'?: Record<string, never>;
   'users-toast-update-success'?: Record<string, never>;
   'users.toast.update.success'?: Record<string, never>;
+  'blog-dashboard-posts'?: Record<string, never>;
+  'blog.dashboard.posts'?: Record<string, never>;
+  'blog-dashboard-loadingCounters'?: Record<string, never>;
+  'blog.dashboard.loadingCounters'?: Record<string, never>;
+  'blog-dashboard-unavailable'?: Record<string, never>;
+  'blog.dashboard.unavailable'?: Record<string, never>;
+  'blog-dashboard-publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
+  'blog.dashboard.publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
+  'blog-preview-generateLink'?: Record<string, never>;
+  'blog.preview.generateLink'?: Record<string, never>;
+  'blog-preview-generating'?: Record<string, never>;
+  'blog.preview.generating'?: Record<string, never>;
+  'blog-moderation-updateError'?: Record<string, never>;
+  'blog.moderation.updateError'?: Record<string, never>;
 }
 
 export interface AppMessages {
@@ -8011,6 +8039,20 @@ export interface AppMessages {
   'users.toast.update.error': Record<string, never>;
   'users-toast-update-success': Record<string, never>;
   'users.toast.update.success': Record<string, never>;
+  'blog-dashboard-posts': Record<string, never>;
+  'blog.dashboard.posts': Record<string, never>;
+  'blog-dashboard-loadingCounters': Record<string, never>;
+  'blog.dashboard.loadingCounters': Record<string, never>;
+  'blog-dashboard-unavailable': Record<string, never>;
+  'blog.dashboard.unavailable': Record<string, never>;
+  'blog-dashboard-publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
+  'blog.dashboard.publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
+  'blog-preview-generateLink': Record<string, never>;
+  'blog.preview.generateLink': Record<string, never>;
+  'blog-preview-generating': Record<string, never>;
+  'blog.preview.generating': Record<string, never>;
+  'blog-moderation-updateError': Record<string, never>;
+  'blog.moderation.updateError': Record<string, never>;
 }
 
 declare global {
