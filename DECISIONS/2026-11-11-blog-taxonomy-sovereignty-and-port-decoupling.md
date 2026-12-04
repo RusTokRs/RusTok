@@ -123,10 +123,17 @@ Apply the Ports & Adapters (Hexagonal / FBA) architecture pattern to decouple `r
 
 ## Failure semantics
 
-- No adapter attached: `NoopBlogTaxonomyPort` answers reads with empty or locally-derived values and accepts writes as no-ops, so a standalone blog runs on a Blog-only schema. Tag creation in that mode stores nothing in Taxonomy and returns a generated identifier, which is why the README records it as open rather than complete.
+- No adapter attached: `NoopBlogTaxonomyPort` reads tag labels only from Blog-owned usage projections and never queries or mutates `taxonomy_terms`. Fallback snapshots are marked `scope_type=unavailable` and are display-only.
+- Tag creation, update, deletion, and attachment require the Taxonomy owner. Without an attached provider they fail closed with `TAXONOMY_PROVIDER_UNAVAILABLE` (503); Blog does not acknowledge unsupported writes or leave orphaned relations.
 - Adapter attached and the provider refuses: the refusal reaches the caller as a `BlogError` and the operation is not committed. A malformed snapshot (missing locale) is rejected the same way and rolls the update back.
 - A Blog Category delete without a `BlogCategoryDeleteCleanupPort` leaves the canonical term in place; the port is what asks Taxonomy to clean up.
-- Not decided here: whether a missing adapter should fail closed for write paths the way the pricing decision does. Today it does not.
+
+### Follow-up decision — 2026-12-04
+
+The missing-provider write policy is resolved as fail-closed for Tag operations.
+The Blog-only storage cutover for tag foreign keys remains a separate prerequisite
+for a fully standalone Tag lifecycle; this decision prevents the current fallback
+from mutating Taxonomy tables directly or returning false success in the meantime.
 
 ## Migration and cutover
 
