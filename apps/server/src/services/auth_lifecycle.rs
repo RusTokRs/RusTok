@@ -309,9 +309,11 @@ pub(super) async fn verify_recovery_user_settlement(
     let stored = stored
         .filter(|user| {
             user.matches_recovery_identity(
-                expected.tenant_id, expected.id, &expected.email, expected.recovery_revision,
-            )
-                && user.status == expected.status
+                expected.tenant_id,
+                expected.id,
+                &expected.email,
+                expected.recovery_revision,
+            ) && user.status == expected.status
                 && user.password_hash == expected.password_hash
                 && user.password_changed_at == expected.password_changed_at
                 && user.email_verified_at == expected.email_verified_at
