@@ -20,8 +20,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QuerySelect,
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
 };
 use crate::entities::blog_tag_usage;
 use uuid::Uuid;
@@ -615,7 +614,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
 #[cfg(test)]
 mod noop_taxonomy_tests {
     use super::*;
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set, TransactionTrait};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, TransactionTrait};
 
     #[tokio::test]
     async fn noop_tag_fallback_reads_only_blog_projection_and_rejects_writes() {
