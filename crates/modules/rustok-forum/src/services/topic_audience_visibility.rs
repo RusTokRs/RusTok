@@ -9,7 +9,7 @@ use crate::audience::{
 };
 use crate::error::{ForumError, ForumResult};
 use crate::services::engagement_mode::ForumSettingsProviders;
-use crate::services::pending_visibility::can_see_pending;
+use crate::services::pending_visibility::can_read_non_public;
 use crate::services::topic_audience::{
     ForumTopicModel, find_topic, load_policy_for_topic_with_port,
 };
@@ -156,9 +156,9 @@ impl ForumTopicAudienceVisibilityService {
     /// Exact owner-read visibility for a topic and resources owned by that topic.
     ///
     /// Unlike storefront visibility this intentionally does not require an open
-    /// topic or a matching route channel. It preserves owner/admin reads while
-    /// enforcing the inherited category floor and every richer category/topic
-    /// audience layer. Missing and denied topics both resolve to `false`.
+    /// topic or a matching route channel. Pending and archived topics remain
+    /// visible only to their author and moderators. Missing and denied topics
+    /// both resolve to `false`.
     pub async fn is_topic_owner_visible(
         &self,
         tenant_id: Uuid,
@@ -174,7 +174,7 @@ impl ForumTopicAudienceVisibilityService {
             return Ok(false);
         }
         if !self
-            .pending_topic_visible(tenant_id, topic_id, viewer)
+            .non_public_topic_visible(tenant_id, topic_id, viewer)
             .await?
         {
             return Ok(false);
@@ -213,8 +213,8 @@ impl ForumTopicAudienceVisibilityService {
         {
             return Ok(false);
         }
-        if topic.status == TopicStatus::Pending
-            && !can_see_pending(viewer.security(), Resource::ForumTopics, topic.author_id)
+        if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
+            && !can_read_non_public(viewer.security(), Resource::ForumTopics, topic.author_id)
         {
             return Ok(false);
         }
@@ -222,8 +222,8 @@ impl ForumTopicAudienceVisibilityService {
             .await
     }
 
-    /// A pending topic is visible only to its author and to moderators.
-    async fn pending_topic_visible(
+    /// A non-public topic is visible only to its author and to moderators.
+    async fn non_public_topic_visible(
         &self,
         tenant_id: Uuid,
         topic_id: Uuid,
@@ -234,8 +234,8 @@ impl ForumTopicAudienceVisibilityService {
             Err(ForumError::TopicNotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
         };
-        Ok(topic.status != TopicStatus::Pending
-            || can_see_pending(viewer.security(), Resource::ForumTopics, topic.author_id))
+        Ok(matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
+            || can_read_non_public(viewer.security(), Resource::ForumTopics, topic.author_id))
     }
 
     async fn policy_allows(
