@@ -126,9 +126,11 @@ timeout) open it for 30 seconds. During that interval the dependency is not
 called and the existing criticality determines the reported failure status.
 After the cooldown, one check at a time may attempt recovery. A failed
 recovery immediately reopens the circuit; a successful one clears the streak.
-Overlapping callers reuse a completed observation made during their own
-invocation rather than counting it twice. Independent check names remain
-concurrent. The five-second overall readiness deadline still bounds waiting
+Overlapping callers reuse a completed observation published after they entered
+the circuit instead of counting it twice. The circuit uses an observation
+sequence for this decision, so equal clock ticks cannot double-count a failure
+or cause a sequential probe to reuse an older result. Independent check names
+remain concurrent. The five-second overall readiness deadline still bounds waiting
 for another check; cancellation releases the per-check guard without recording
 a synthetic outcome or clearing recovery state. This is process-local
 readiness observation, not a distributed circuit breaker. Source regression

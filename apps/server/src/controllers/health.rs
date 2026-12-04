@@ -18,6 +18,7 @@ use sea_orm::{
 };
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
@@ -50,17 +51,37 @@ const CRITICAL_MODULES: &[&str] = &["content", "commerce"];
 /// Failure history belongs to one host runtime. A process-global name-keyed
 /// circuit could make a healthy host inherit another runtime's outage.
 #[derive(Clone, Default)]
-struct ReadinessCircuitRegistry(
-    Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<CircuitState>>>>>,
-);
+struct ReadinessCircuitRegistry(Arc<Mutex<HashMap<String, Arc<ReadinessCircuit>>>>);
 
 impl ReadinessCircuitRegistry {
-    fn circuit(&self, name: &str) -> Arc<tokio::sync::Mutex<CircuitState>> {
+    fn circuit(&self, name: &str) -> Arc<ReadinessCircuit> {
         let mut circuits = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         circuits.entry(name.to_string()).or_default().clone()
+    }
+}
+
+#[derive(Default)]
+struct ReadinessCircuit {
+    state: tokio::sync::Mutex<CircuitState>,
+    completed_observations: AtomicU64,
+}
+
+impl ReadinessCircuit {
+    fn observation_sequence(&self) -> u64 {
+        self.completed_observations.load(Ordering::Acquire)
+    }
+
+    fn record_observation(
+        &self,
+        state: &mut CircuitState,
+        name: &str,
+        result: std::result::Result<(), String>,
+    ) {
+        state.record_observation(name, result);
+        self.completed_observations.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -148,7 +169,7 @@ pub struct ModulesHealthResponse {
 struct CircuitState {
     consecutive_failures: u32,
     open_until: Option<Instant>,
-    last_observation: Option<(Instant, std::result::Result<(), String>)>,
+    last_observation: Option<std::result::Result<(), String>>,
 }
 
 impl CircuitState {
@@ -159,7 +180,6 @@ impl CircuitState {
     }
 
     fn record_observation(&mut self, name: &str, result: std::result::Result<(), String>) {
-        let completed_at = Instant::now();
         if result.is_ok() {
             self.consecutive_failures = 0;
             self.open_until = None;
@@ -168,7 +188,7 @@ impl CircuitState {
             // immediately reopens it, rather than resetting the failure streak.
             self.consecutive_failures = self.consecutive_failures.saturating_add(1);
             if self.consecutive_failures >= CIRCUIT_BREAKER_FAILURE_THRESHOLD {
-                self.open_until = Some(completed_at + CIRCUIT_BREAKER_COOLDOWN);
+                self.open_until = Some(Instant::now() + CIRCUIT_BREAKER_COOLDOWN);
                 tracing::warn!(
                     name,
                     threshold = CIRCUIT_BREAKER_FAILURE_THRESHOLD,
@@ -176,7 +196,7 @@ impl CircuitState {
                 );
             }
         }
-        self.last_observation = Some((completed_at, result));
+        self.last_observation = Some(result);
     }
 }
 
@@ -1221,11 +1241,12 @@ where
 {
     let started_at = Instant::now();
     let circuit = circuits.circuit(name);
+    let observed_sequence = circuit.observation_sequence();
     // Each dependency has a separate async lock. Keep it through the bounded
     // check and state update, not just admission: old results cannot overwrite
     // a newer circuit state. Dropping a cancelled future releases the guard
     // without publishing an observation or resetting an expired open circuit.
-    let mut state = circuit.lock().await;
+    let mut state = circuit.state.lock().await;
     if let Some(remaining) = state.open_for(Instant::now()) {
         return ReadinessCheck {
             name: name.to_string(),
@@ -1237,11 +1258,11 @@ where
         };
     }
 
-    // Only reuse a completed observation that overlaps this invocation.
-    // Sequential probes still perform a fresh check; simultaneous callers do
-    // not multiply one failing dependency observation into several failures.
-    let result = if let Some((completed_at, result)) = &state.last_observation
-        && *completed_at > started_at
+    // Only reuse a result published since this probe started waiting.
+    // Comparing observation sequences avoids ambiguous equal clock ticks.
+    // A cancelled leader never publishes a result or advances the sequence.
+    let result = if let Some(result) = &state.last_observation
+        && circuit.observation_sequence() != observed_sequence
     {
         result.clone()
     } else {
@@ -1249,7 +1270,7 @@ where
             Ok(result) => result,
             Err(_) => Err("health check timed out".to_string()),
         };
-        state.record_observation(name, result.clone());
+        circuit.record_observation(&mut state, name, result.clone());
         result
     };
 
@@ -2132,9 +2153,56 @@ mod tests {
         assert_eq!(second.status, first.status);
         assert_eq!(second.reason, first.reason);
         assert_eq!(
-            circuits.circuit("shared").lock().await.consecutive_failures,
+            circuits
+                .circuit("shared")
+                .state
+                .lock()
+                .await
+                .consecutive_failures,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn overlapping_probe_does_not_reuse_stale_result_after_leader_cancellation() {
+        let circuits = ReadinessCircuitRegistry::default();
+        let name = "cancelled_leader";
+        let circuit = circuits.circuit(name);
+
+        let previous = run_guarded_check(
+            &circuits,
+            name,
+            DependencyCriticality::Critical,
+            "dependency",
+            || async { Err("previous failure".to_string()) },
+        )
+        .await;
+        assert_eq!(previous.status, ReadinessStatus::Unhealthy);
+
+        let mut leader = Box::pin(run_guarded_check(
+            &circuits,
+            name,
+            DependencyCriticality::Critical,
+            "dependency",
+            std::future::pending::<std::result::Result<(), String>>,
+        ));
+        assert!(futures_util::poll!(&mut leader).is_pending());
+        let mut waiter = Box::pin(run_guarded_check(
+            &circuits,
+            name,
+            DependencyCriticality::Critical,
+            "dependency",
+            || async { Ok(()) },
+        ));
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        let before_cancel = circuit.observation_sequence();
+        drop(leader);
+        assert_eq!(circuit.observation_sequence(), before_cancel);
+
+        let recovered = waiter.await;
+        assert_eq!(recovered.status, ReadinessStatus::Ok);
+        assert_eq!(circuit.observation_sequence(), before_cancel + 1);
+        assert_eq!(circuit.state.lock().await.consecutive_failures, 0);
     }
 
     #[tokio::test]
@@ -2142,9 +2210,13 @@ mod tests {
         let circuits = ReadinessCircuitRegistry::default();
         let circuit = circuits.circuit("recovering");
         {
-            let mut state = circuit.lock().await;
+            let mut state = circuit.state.lock().await;
             for _ in 0..CIRCUIT_BREAKER_FAILURE_THRESHOLD {
-                state.record_observation("recovering", Err("dependency failed".to_string()));
+                circuit.record_observation(
+                    &mut state,
+                    "recovering",
+                    Err("dependency failed".to_string()),
+                );
             }
             state.open_until = Some(Instant::now());
         }
@@ -2157,10 +2229,10 @@ mod tests {
             std::future::pending::<std::result::Result<(), String>>,
         ));
         assert!(futures_util::poll!(&mut cancelled).is_pending());
-        assert!(circuit.try_lock().is_err());
+        assert!(circuit.state.try_lock().is_err());
         drop(cancelled);
         assert_eq!(
-            circuit.lock().await.consecutive_failures,
+            circuit.state.lock().await.consecutive_failures,
             CIRCUIT_BREAKER_FAILURE_THRESHOLD
         );
 
@@ -2173,7 +2245,7 @@ mod tests {
         )
         .await;
         assert_eq!(failed.status, ReadinessStatus::Unhealthy);
-        assert!(circuit.lock().await.open_for(Instant::now()).is_some());
+        assert!(circuit.state.lock().await.open_for(Instant::now()).is_some());
 
         let skipped = run_guarded_check(
             &circuits,
@@ -2186,7 +2258,7 @@ mod tests {
         assert_eq!(skipped.status, ReadinessStatus::Unhealthy);
         assert!(skipped.reason.unwrap().starts_with("circuit open"));
 
-        circuit.lock().await.open_until = Some(Instant::now());
+        circuit.state.lock().await.open_until = Some(Instant::now());
         let recovered = run_guarded_check(
             &circuits,
             "recovering",
@@ -2196,7 +2268,7 @@ mod tests {
         )
         .await;
         assert_eq!(recovered.status, ReadinessStatus::Ok);
-        let state = circuit.lock().await;
+        let state = circuit.state.lock().await;
         assert_eq!(state.consecutive_failures, 0);
         assert!(state.open_until.is_none());
     }
