@@ -91,10 +91,8 @@ export function BlogModerationPanel({
       });
       toast.success(t('moderation.updated'));
       setRevision((value) => value + 1);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to moderate comment'
-      );
+    } catch {
+      toast.error(t('moderation.updateError'));
     } finally {
       pendingIdRef.current = null;
       setPendingId(null);
