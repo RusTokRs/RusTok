@@ -49,6 +49,7 @@ pub(super) async fn fetch_current_user_graphql(
         email: user.email,
         name: user.name,
         role: user.role,
+        email_verification_required: false,
         permissions: user.permissions,
     }))
 }
