@@ -39,6 +39,9 @@ database or task-drain operations.
   A failed If-Match precondition returns 412 before If-None-Match can return
   304. The asset's weak ETag cannot satisfy a strong If-Match comparison;
   If-Match: * still matches an existing asset.
+  Missing assets and browser subresource requests do not fall back to the SPA
+  document. Extensionless SPA navigation still works, and fallback responses
+  vary on Sec-Fetch-Dest so caches keep navigation and asset misses separate.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points

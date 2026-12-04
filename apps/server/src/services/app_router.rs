@@ -70,6 +70,7 @@ fn is_admin_static_asset_path(path: &str) -> bool {
             | "wasm"
             | "map"
             | "json"
+            | "webmanifest"
             | "svg"
             | "png"
             | "jpg"
@@ -116,18 +117,62 @@ pub fn build_admin_router() -> AxumRouter {
             None if is_admin_static_asset_path(path) => {
                 (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
             }
-            None => match AdminAssets::get("index.html") {
-                Some(content) => admin_asset_http_response(
-                    "index.html",
-                    content.data,
-                    csp_nonce.as_ref(),
-                    request.headers(),
-                    is_head,
-                ),
-                None => (axum::http::StatusCode::NOT_FOUND, "Admin UI not bundled").into_response(),
-            },
+            None => admin_spa_fallback(request.headers(), || {
+                match AdminAssets::get("index.html") {
+                    Some(content) => admin_asset_http_response(
+                        "index.html",
+                        content.data,
+                        csp_nonce.as_ref(),
+                        request.headers(),
+                        is_head,
+                    ),
+                    None => {
+                        (axum::http::StatusCode::NOT_FOUND, "Admin UI not bundled").into_response()
+                    }
+                }
+            }),
         }
     })
+}
+
+#[cfg(feature = "embed-admin")]
+fn admin_spa_fallback(
+    headers: &axum::http::HeaderMap,
+    navigation: impl FnOnce() -> AxumResponse,
+) -> AxumResponse {
+    let subresource = headers.get("sec-fetch-dest").is_some_and(|destination| {
+        matches!(
+            destination.as_bytes(),
+            b"audio"
+                | b"audioworklet"
+                | b"embed"
+                | b"font"
+                | b"image"
+                | b"manifest"
+                | b"object"
+                | b"paintworklet"
+                | b"script"
+                | b"serviceworker"
+                | b"sharedworker"
+                | b"style"
+                | b"track"
+                | b"video"
+                | b"worker"
+                | b"xslt"
+        )
+    });
+    // Known subresource requests must not receive the SPA document even
+    // when an extensionless name looked like a client-side route. Ignore
+    // absent or unsupported metadata; it is not an authorization signal.
+    let mut response = if subresource {
+        (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
+    } else {
+        navigation()
+    };
+    response
+        .headers_mut()
+        .append(VARY, axum::http::HeaderValue::from_static("Sec-Fetch-Dest"));
+    response
 }
 
 #[cfg(feature = "embed-admin")]
@@ -820,6 +865,44 @@ mod admin_asset_path_tests {
     use super::is_admin_static_asset_path;
 
     #[test]
+    fn extensionless_admin_subresources_do_not_receive_the_spa_document() {
+        use super::admin_spa_fallback;
+        use axum::{
+            http::{HeaderMap, HeaderValue, StatusCode, header::VARY},
+            response::IntoResponse,
+        };
+
+        let mut headers = HeaderMap::new();
+        for destination in ["script", "style", "manifest"] {
+            headers.insert("sec-fetch-dest", HeaderValue::from_static(destination));
+            let response =
+                admin_spa_fallback(&headers, || panic!("asset request entered SPA fallback"));
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.headers()[VARY], "Sec-Fetch-Dest");
+        }
+        for destination in [None, Some("empty"), Some("document"), Some("iframe")] {
+            headers.remove("sec-fetch-dest");
+            if let Some(destination) = destination {
+                headers.insert("sec-fetch-dest", HeaderValue::from_static(destination));
+            }
+            let response = admin_spa_fallback(&headers, || {
+                ([(VARY, "Accept-Encoding")], "admin document").into_response()
+            });
+            assert_eq!(response.status(), StatusCode::OK);
+            let vary: Vec<_> = response
+                .headers()
+                .get_all(VARY)
+                .iter()
+                .map(|value| value.as_bytes())
+                .collect();
+            assert_eq!(
+                vary,
+                [b"Accept-Encoding".as_slice(), b"Sec-Fetch-Dest".as_slice()]
+            );
+        }
+    }
+
+    #[test]
     fn spa_navigation_paths_remain_spa_routes_but_missing_assets_do_not() {
         for asset in [
             "pkg/app-0123456789abcdef.js",
@@ -827,6 +910,7 @@ mod admin_asset_path_tests {
             "assets/logo.svg",
             "favicon.ico",
             "styles/site.CSS",
+            "site.webmanifest",
             "nested/fonts/ui.woff2",
         ] {
             assert!(is_admin_static_asset_path(asset), "{asset}");
