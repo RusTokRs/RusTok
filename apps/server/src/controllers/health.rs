@@ -374,29 +374,7 @@ async fn collect_readiness(
                 ));
             }
         }
-        {
-            let search = settings.search.clone();
-            pending.push(PendingReadinessCheck::guarded(
-                &circuits,
-                "search_backend",
-                "dependency",
-                DependencyCriticality::NonCritical,
-                move || async move {
-                    if !search.enabled
-                        || search.driver.eq_ignore_ascii_case("postgres")
-                        || search.driver.eq_ignore_ascii_case("memory")
-                        || search.url.trim().is_empty()
-                    {
-                        return Ok(());
-                    }
-                    let (host, port) = parse_host_port(&search.url)?;
-                    TcpStream::connect((host.as_str(), port))
-                        .await
-                        .map(|_| ())
-                        .map_err(|_| "search backend connection failed".to_string())
-                },
-            ));
-        }
+        pending.extend(pending_search_backend_check(&circuits, &settings.search));
         {
             let ctx = ctx.clone();
             // This aggregate can contain critical guardrails. Without its
@@ -1339,6 +1317,33 @@ fn collect_reasons(checks: &[ReadinessCheck], modules: &[ReadinessCheck]) -> Vec
         .collect()
 }
 
+fn pending_search_backend_check(
+    circuits: &ReadinessCircuitRegistry,
+    search: &crate::common::settings::SearchSettings,
+) -> Option<PendingReadinessCheck> {
+    if !search.enabled
+        || search.driver.eq_ignore_ascii_case("postgres")
+        || search.driver.eq_ignore_ascii_case("memory")
+    {
+        return None;
+    }
+
+    let url = search.url.clone();
+    Some(PendingReadinessCheck::guarded(
+        circuits,
+        "search_backend",
+        "dependency",
+        DependencyCriticality::NonCritical,
+        move || async move {
+            let (host, port) = parse_host_port(&url)?;
+            TcpStream::connect((host.as_str(), port))
+                .await
+                .map(|_| ())
+                .map_err(|_| "search backend connection failed".to_string())
+        },
+    ))
+}
+
 fn parse_host_port(raw: &str) -> std::result::Result<(String, u16), String> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -1699,6 +1704,33 @@ mod tests {
                 .reason
                 .as_deref()
                 .is_some_and(|reason| reason.contains("disabled"))
+        );
+    }
+
+    #[tokio::test]
+    async fn readiness_probes_only_configured_remote_search_and_rejects_a_missing_endpoint() {
+        use crate::common::settings::SearchSettings;
+
+        let circuits = ReadinessCircuitRegistry::default();
+        let mut search = SearchSettings::default();
+        assert!(super::pending_search_backend_check(&circuits, &search).is_none());
+
+        search.enabled = true;
+        for local_driver in ["postgres", "memory"] {
+            search.driver = local_driver.to_string();
+            assert!(super::pending_search_backend_check(&circuits, &search).is_none());
+        }
+
+        search.driver = "meilisearch".to_string();
+        search.url = "  ".to_string();
+        let result = super::pending_search_backend_check(&circuits, &search)
+            .expect("enabled remote search schedules a probe")
+            .future
+            .await;
+        assert_eq!(result.status, ReadinessStatus::Degraded);
+        assert_eq!(
+            result.reason.as_deref(),
+            Some("search backend URL is empty or invalid")
         );
     }
 

@@ -85,7 +85,11 @@ their selected surface.
   endpoint URLs or remote error content.
 - `tenant_cache_invalidation` — non-critical check of the durable tenant-cache generation listener for cross-instance invalidation;
 - `event_transport` — critical check of event transport initialization;
-- `search_backend` — non-critical check of search connectivity;
+- `search_backend` — non-critical TCP connectivity check for an enabled
+  remote search backend. Disabled search and local drivers omit this check.
+  An enabled remote backend without a valid endpoint degrades readiness.
+  Local index lag and its metrics still follow `rustok.features.search_indexing`
+  independently.
 - `storage` — non-critical object-store check in Media-enabled runtimes.
   HTTP readiness and GraphQL `systemHealth` share the same serialized probe.
   The probe task publishes `rustok_media_storage_health` before releasing its
