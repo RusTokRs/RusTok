@@ -36,8 +36,8 @@ pub(crate) mod routes_codegen {
 #[cfg(feature = "embed-admin-assets")]
 use axum::{
     http::header::{
-        ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
-        VARY,
+        ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_MATCH,
+        IF_NONE_MATCH, VARY,
     },
     response::Response as AxumResponse,
 };
@@ -131,10 +131,13 @@ pub fn build_admin_router() -> AxumRouter {
 }
 
 #[cfg(feature = "embed-admin")]
-fn admin_if_none_match(headers: &axum::http::HeaderMap) -> Option<std::borrow::Cow<'_, [u8]>> {
+fn admin_entity_tag_field(
+    headers: &axum::http::HeaderMap,
+    name: axum::http::HeaderName,
+) -> Option<std::borrow::Cow<'_, [u8]>> {
     // Repeated field lines form one list. Entity tags are opaque bytes, not
     // text: a valid tag can contain obs-text alongside a matching ASCII tag.
-    let values = headers.get_all(IF_NONE_MATCH);
+    let values = headers.get_all(name);
     let mut values = values.iter();
     let mut combined = std::borrow::Cow::Borrowed(values.next()?.as_bytes());
     for value in values {
@@ -153,8 +156,21 @@ fn admin_asset_http_response(
     request_headers: &axum::http::HeaderMap,
     is_head: bool,
 ) -> AxumResponse {
-    let condition = admin_if_none_match(request_headers);
+    // If-Match is evaluated first and requires a strong validator. Admin
+    // assets only expose weak validators, so only "*" can match an existing
+    // representation. A malformed field is ignored rather than matched.
+    let if_match_failed = admin_entity_tag_field(request_headers, IF_MATCH)
+        .and_then(|value| admin_entity_tag_condition_matches(&value, None))
+        == Some(false);
+    let condition = if if_match_failed {
+        None
+    } else {
+        admin_entity_tag_field(request_headers, IF_NONE_MATCH)
+    };
     let mut response = admin_asset_response(path, bytes, csp_nonce, condition.as_deref(), is_head);
+    if if_match_failed && response.status().is_success() {
+        return axum::http::StatusCode::PRECONDITION_FAILED.into_response();
+    }
     if is_head && response.status() == axum::http::StatusCode::OK {
         // The compression layer sees an empty HEAD body, so it cannot
         // determine the same metadata it would for a dynamically encoded GET.
@@ -174,9 +190,14 @@ fn admin_asset_http_response(
 
 #[cfg(feature = "embed-admin-assets")]
 fn admin_if_none_match_matches(value: &[u8], opaque_tag: &[u8]) -> bool {
+    admin_entity_tag_condition_matches(value, Some(opaque_tag)).unwrap_or(false)
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn admin_entity_tag_condition_matches(value: &[u8], opaque_tag: Option<&[u8]>) -> Option<bool> {
     let mut remaining = value.trim_ascii();
     if remaining == b"*" {
-        return true;
+        return Some(true);
     }
 
     let mut matched = false;
@@ -189,25 +210,25 @@ fn admin_if_none_match_matches(value: &[u8], opaque_tag: &[u8]) -> bool {
 
         let quoted = remaining.strip_prefix(b"W/").unwrap_or(remaining);
         let Some(content) = quoted.strip_prefix(b"\"") else {
-            return false;
+            return None;
         };
         let Some(closing) = content.iter().position(|byte| *byte == b'"') else {
-            return false;
+            return None;
         };
         if !content[..closing]
             .iter()
             .all(|byte| matches!(*byte, 0x21 | 0x23..=0x7e | 0x80..=0xff))
         {
-            return false;
+            return None;
         }
-        matched |= &quoted[..closing + 2] == opaque_tag;
+        matched |= opaque_tag.is_some_and(|tag| &quoted[..closing + 2] == tag);
 
         remaining = content[closing + 1..].trim_ascii_start();
         if !remaining.is_empty() && !remaining.starts_with(b",") {
-            return false;
+            return None;
         }
     }
-    matched
+    Some(matched)
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -1454,11 +1475,11 @@ mod tests {
         use axum::http::{HeaderMap, HeaderValue, header::IF_NONE_MATCH};
 
         let mut headers = HeaderMap::new();
-        assert!(super::admin_if_none_match(&headers).is_none());
+        assert!(super::admin_entity_tag_field(&headers, IF_NONE_MATCH).is_none());
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"current\""));
         assert_eq!(
-            super::admin_if_none_match(&headers).as_deref(),
+            super::admin_entity_tag_field(&headers, IF_NONE_MATCH).as_deref(),
             Some(b"\"old\",W/\"current\"".as_slice())
         );
     }
@@ -1479,7 +1500,7 @@ mod tests {
             HeaderValue::from_bytes(b"\"\xff,other\"").unwrap(),
         );
         headers.append(IF_NONE_MATCH, current.headers()[ETAG].clone());
-        let condition = super::admin_if_none_match(&headers);
+        let condition = super::admin_entity_tag_field(&headers, IF_NONE_MATCH);
 
         let response =
             super::admin_asset_response("asset.js", content, None, condition.as_deref(), false);
@@ -1496,6 +1517,40 @@ mod tests {
         assert!(!matches(b"\"other,current\"", b"\"current\""));
         assert!(!matches(b"\"current\", *", b"\"current\""));
         assert!(!matches(b"\"current\" \"bad\"", b"\"current\""));
+    }
+
+    #[cfg(feature = "embed-admin")]
+    #[test]
+    fn admin_asset_if_match_has_precedence_over_cache_revalidation() {
+        use axum::http::{
+            HeaderMap, HeaderValue,
+            header::{CACHE_CONTROL, ETAG, IF_MATCH, IF_NONE_MATCH, VARY},
+        };
+        use std::borrow::Cow;
+
+        let content = Cow::Borrowed(b"cached admin asset".as_slice());
+        let mut headers = HeaderMap::new();
+        let initial =
+            super::admin_asset_http_response("asset.js", content.clone(), None, &headers, false);
+        let weak = &initial.headers()[ETAG];
+        let strong = weak.to_str().unwrap().strip_prefix("W/").unwrap();
+        headers.insert(IF_NONE_MATCH, weak.clone());
+        for candidate in [weak.clone(), HeaderValue::from_str(strong).unwrap()] {
+            headers.insert(IF_MATCH, candidate);
+            for head in [false, true] {
+                let failed = super::admin_asset_http_response(
+                    "asset.js", content.clone(), None, &headers, head,
+                );
+                assert_eq!(failed.status(), StatusCode::PRECONDITION_FAILED);
+            }
+        }
+        headers.insert(IF_MATCH, HeaderValue::from_static("*"));
+        let revalidated =
+            super::admin_asset_http_response("asset.js", content, None, &headers, true);
+        assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+        for name in [CACHE_CONTROL, ETAG, VARY] {
+            assert_eq!(revalidated.headers().get(&name), initial.headers().get(&name));
+        }
     }
 
     #[cfg(feature = "embed-admin-assets")]
