@@ -641,6 +641,9 @@ impl PostService {
         // guarantee).
         crate::services::preview_token::delete_post_preview_tokens_in_tx(&txn, tenant_id, post_id)
             .await?;
+        BlogPostRouteOwner::new(self.event_bus.clone())
+            .remove_post_routes_in_tx(&txn, tenant_id, security.user_id, post_id, &post.slug)
+            .await?;
         let deleted = blog_post::Entity::delete_many()
             .filter(blog_post::Column::Id.eq(post_id))
             .filter(blog_post::Column::TenantId.eq(tenant_id))
@@ -653,9 +656,6 @@ impl PostService {
                 "Blog post changed concurrently before deletion",
             ));
         }
-        BlogPostRouteOwner::new(self.event_bus.clone())
-            .remove_post_routes_in_tx(&txn, tenant_id, security.user_id, post_id, &post.slug)
-            .await?;
 
         self.event_bus
             .publish_in_tx(

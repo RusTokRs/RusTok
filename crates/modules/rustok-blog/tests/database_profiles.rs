@@ -637,6 +637,10 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             vec![second.into(), tenant.into(), source_route.clone().into()],
         ),
         (
+            "DELETE FROM blog_posts WHERE id = $1 AND tenant_id = $2",
+            vec![first.into(), tenant.into()],
+        ),
+        (
             "INSERT INTO blog_post_routes (tenant_id, source_route, target_kind, target_id) \
              VALUES ($1, '/modules/blog?slug=foreign-target', 'blog_post', $2)",
             vec![tenant.into(), second.into()],
