@@ -254,6 +254,123 @@ async fn post_edit_persisted_state(
 }
 
 #[tokio::test]
+async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targets() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = PostService::new(db.clone(), event_bus.clone());
+    let route_owner = BlogPostRouteOwner::new(event_bus);
+    let tenant_id = Uuid::new_v4();
+    let foreign_tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+
+    let post_id = service
+        .create_post(
+            tenant_id,
+            admin.clone(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "Routed draft".into(),
+                content: crate::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("routed-draft".into()),
+                publish: false,
+                tags: vec![],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    let foreign_post_id = service
+        .create_post(
+            foreign_tenant_id,
+            admin.clone(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "Foreign draft".into(),
+                content: crate::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("foreign-draft".into()),
+                publish: false,
+                tags: vec![],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let txn = db.begin().await.unwrap();
+    let cross_tenant_target = route_owner
+        .redirect_source_route_in_tx(
+            &txn,
+            tenant_id,
+            admin.user_id,
+            "/modules/blog?slug=foreign-alias",
+            BLOG_POST_TARGET_TYPE,
+            foreign_post_id,
+            "/modules/blog?slug=foreign-draft",
+        )
+        .await;
+    assert!(matches!(cross_tenant_target, Err(BlogError::PostNotFound(_))));
+    txn.rollback().await.unwrap();
+
+    let txn = db.begin().await.unwrap();
+    route_owner
+        .redirect_retired_slug_in_tx(
+            &txn,
+            tenant_id,
+            admin.user_id,
+            post_id,
+            "retired-draft",
+            "routed-draft",
+        )
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+
+    let route_rows = crate::entities::blog_post_route::Entity::find()
+        .filter(crate::entities::blog_post_route::Column::TenantId.eq(tenant_id))
+        .filter(crate::entities::blog_post_route::Column::TargetId.eq(post_id))
+        .all(&db)
+        .await
+        .unwrap();
+    assert_eq!(route_rows.len(), 1);
+
+    service
+        .delete_post(tenant_id, post_id, admin.clone())
+        .await
+        .unwrap();
+
+    let remaining_routes = crate::entities::blog_post_route::Entity::find()
+        .filter(crate::entities::blog_post_route::Column::TenantId.eq(tenant_id))
+        .filter(crate::entities::blog_post_route::Column::TargetId.eq(post_id))
+        .all(&db)
+        .await
+        .unwrap();
+    assert!(remaining_routes.is_empty());
+    assert!(blog_post::Entity::find_by_id(post_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
 async fn post_lifecycle_uses_blog_owned_tables() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
