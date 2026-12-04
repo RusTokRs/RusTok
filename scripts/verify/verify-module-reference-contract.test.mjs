@@ -242,7 +242,7 @@ const regressions = [
     path: `${blog}/src/module.rs`,
     before: "BlogCommentProjectionHandler::new",
     after: "MissingProjectionHandler::new",
-    diagnostic: /register_event_listeners must inject the host-selected Events bus into the Blog projection handler/,
+    diagnostic: /register_event_listeners must inject the host-selected Events bus and optional CommentsThreadPort into the Blog projection handler/,
   },
   {
     name: "service facade exports an undefined symbol",
