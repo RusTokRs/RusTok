@@ -1674,6 +1674,8 @@ export type AppMessageKey =
   | 'register.badge'
   | 'register-emailLabel'
   | 'register.emailLabel'
+  | 'register-errorFailed'
+  | 'register.errorFailed'
   | 'register-errorRequired'
   | 'register.errorRequired'
   | 'register-heroListSubtitle'
@@ -4294,9 +4296,13 @@ export interface AppMessageArgs {
   'register-badge'?: Record<string, never>;
   'register.emailLabel'?: Record<string, never>;
   'register-emailLabel'?: Record<string, never>;
+  'register.errorFailed'?: Record<string, never>;
+  'register-errorFailed'?: Record<string, never>;
   'register.errorRequired'?: Record<string, never>;
   'register-errorRequired'?: Record<string, never>;
   'register.heroListSubtitle'?: Record<string, never>;
+  'register.sessionUnavailable'?: Record<string, never>;
+  'register-sessionUnavailable'?: Record<string, never>;
   'register-heroListSubtitle'?: Record<string, never>;
   'register.heroListTitle'?: Record<string, never>;
   'register-heroListTitle'?: Record<string, never>;
