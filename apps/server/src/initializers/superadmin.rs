@@ -116,10 +116,7 @@ async fn ensure_configured_superadmin_with_policy(
         return Ok(());
     }
 
-    if let Err(error) = crate::auth::validate_password_policy(
-        password,
-        min_password_length,
-    ) {
+    if let Err(error) = crate::auth::validate_password_policy(password, min_password_length) {
         // Another replica may have provisioned the exact identity after the
         // first lookup. Preserve bootstrap idempotence without creating a
         // tenant solely to discover that the configured password is invalid.
