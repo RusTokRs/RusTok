@@ -483,7 +483,6 @@ pub(crate) async fn resolve_tag_id_for_posts(
         .await
 }
 
-
 #[cfg(test)]
 mod tag_usage_count_tests {
     use super::checked_tag_usage_count;
