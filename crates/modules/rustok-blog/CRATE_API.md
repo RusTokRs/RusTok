@@ -209,6 +209,10 @@ must not be treated as a successful no-op write.
 Category reads without a provider are empty/not-found rather than invariant
 failures. Category hierarchy mutations also fail with the same 503 until the
 canonical Taxonomy provider is attached.
+Category deletion has a second required capability: the host-owned
+`BlogCategoryDeleteCleanupPort`. If it is missing or a Noop implementation is
+attached, deletion returns `BLOG_CATEGORY_CLEANUP_UNAVAILABLE` (HTTP 503) and
+leaves the canonical Category untouched.
 
 ## Post input length semantics
 
