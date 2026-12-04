@@ -332,8 +332,9 @@ for (const marker of [
 ]) requireMarker(snapshot, marker, files.snapshot);
 
 for (const marker of [
-  'The degraded-read decision is fail-closed',
-  'one-time reconciliation',
+  'degraded public-snapshot policy is fail-closed',
+  'one-time',
+  'reconciliation',
   'projection_revision',
   'comment_projection_postgres_test',
   'comment_projection_restart_postgres_test',
