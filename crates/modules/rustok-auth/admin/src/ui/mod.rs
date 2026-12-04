@@ -11,8 +11,9 @@ mod reset;
 mod security;
 mod user_details;
 mod users;
+mod verify_email;
 
 pub use leptos::{
     AcceptInvite, AuthAdmin, Login, OAuthAppsPage, Profile, Register, ResetPassword, Security,
-    UserDetails, Users,
+    UserDetails, Users, VerifyEmail,
 };
