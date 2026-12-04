@@ -27,7 +27,11 @@ publishes `UrlAliasPurged` before deleting the source row, then emits
 `BlogPostDeleted` and `TargetDeleted` in the same transaction. The
 orchestration bridge installs the canonical redirect to the destination only
 after that owner cleanup. PostgreSQL route writes and post deletion share a
-target-row lock; SQLite serializes writers.
+target-row lock; SQLite serializes writers. Blog-to-Forum demotion maps only
+`published` to `Open` and `archived` to `Archived`; draft (including scheduled)
+posts are rejected rather than silently becoming public Forum topics. Conversion
+with existing comments/replies remains blocked until the canonical richtext
+contract can be transferred losslessly.
 
 ## Public surface
 
