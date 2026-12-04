@@ -43,6 +43,23 @@ certification wording below where it implies executed or complete readiness.
 - The storefront Comments write guard now checks the current tenant and channel
   checks inside the native create endpoint before its owner call. Its negative
   case keeps the read-side tenant checks while removing the create-side check.
+- Blog Admin async busy-state ownership is now tied to the exact `EditorRequest`
+  UUID, not the visible action key. A stale completion cannot release a newer
+  same-post/same-action request. The regression is covered by the core editor
+  supersession test.
+- Blog comment moderation in the Leptos admin now uses a core request identity,
+  follows the Next admin's single-flight policy, disables every action and
+  pagination control while a command is pending, and ignores results after the
+  selected post changes.
+- Storefront active-filter copy now comes from the Fluent catalog, search
+  labels interpolate the query with the effective locale, and icon-only filter
+  removals have accessible names. The Russian composer and metadata copy no
+  longer falls back to English.
+- The accepted durable Comments revision ADR remains an explicit P0 blocker:
+  the current Blog projection still uses envelope IDs as its replay frontier.
+  Safe closure requires the Events schema admission, Comments producer revision,
+  Blog consumer cutover and authoritative count/frontier reconciliation as one
+  cross-owner rollout; this UI pass does not claim to solve it.
 
 On 2026-11-27 the corrected guard and all 15 fixtures passed. The Blog Next.js
 model and utility suites passed 33 tests across admin and storefront. These

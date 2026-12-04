@@ -1,6 +1,17 @@
 use rustok_comments_storefront_support::CommentComposerCopy;
 rustok_ui_i18n::declare_module_i18n!();
 
+pub fn filter_search_label(locale: Option<&str>, search_query: &str) -> String {
+    let mut args = rustok_ui_i18n::FluentArgs::new();
+    args.set("searchQuery", search_query.to_string());
+    format(
+        locale,
+        "blog.filter.searchLabel",
+        Some(&args),
+        "Search: \"{ $searchQuery }\"",
+    )
+}
+
 pub fn comment_composer_copy(locale: Option<&str>) -> CommentComposerCopy {
     CommentComposerCopy {
         title: t(
@@ -85,6 +96,18 @@ mod tests {
         assert_eq!(
             visible(super::search_results_message(Some("en"), 1, 1)),
             "Page 1 · Results: 1"
+        );
+    }
+
+    #[test]
+    fn active_search_filter_label_uses_the_effective_locale() {
+        assert_eq!(
+            visible(super::filter_search_label(Some("en"), "rust")),
+            "Search: \"rust\""
+        );
+        assert_eq!(
+            visible(super::filter_search_label(Some("ru"), "rust")),
+            "Поиск: «rust»"
         );
     }
 }

@@ -6,6 +6,7 @@ pub(super) struct LifecycleBindings {
     pub tenant: Signal<Option<String>>,
     pub busy_key: ReadSignal<Option<String>>,
     pub set_busy_key: WriteSignal<Option<String>>,
+    pub busy_request: RwSignal<Option<core::EditorRequest>>,
     pub editor_request: RwSignal<Option<core::EditorRequest>>,
     pub editing_post_id: Signal<Option<String>>,
     pub locale: ReadSignal<String>,
@@ -23,19 +24,17 @@ pub(super) struct LifecycleCallbacks {
     pub restore_post: Callback<(String, String)>,
 }
 
-/// Releases the shared busy key for an obsolete request without ever dropping the
-/// key of a newer request that is still in flight. Every stale completion path
-/// must call this before returning; otherwise the editor stays locked forever.
-pub(super) fn release_stale_busy_key(
-    busy_key: ReadSignal<Option<String>>,
+/// Releases the busy indicator only when the finishing request still owns it.
+/// The visible action key is not an identity: two requests for the same post and
+/// action can have the same key, so ownership is tracked by the unique request UUID.
+pub(super) fn release_busy_request(
+    busy_request: RwSignal<Option<core::EditorRequest>>,
     set_busy_key: WriteSignal<Option<String>>,
-    command_busy_key: &str,
+    request: &core::EditorRequest,
 ) {
-    if core::should_release_busy_key(
-        busy_key.try_get_untracked().flatten().as_deref(),
-        command_busy_key,
-    ) {
+    if request.is_current(busy_request.try_get_untracked().flatten().as_ref()) {
         set_busy_key.set(None);
+        busy_request.set(None);
     }
 }
 
@@ -46,6 +45,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
         tenant,
         busy_key,
         set_busy_key,
+        busy_request,
         editor_request,
         editing_post_id,
         locale,
@@ -71,6 +71,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
             editor_request.set(Some(request.clone()));
             set_submit_error.set(None);
             set_busy_key.set(Some(command.busy_key.clone()));
+            busy_request.set(Some(request.clone()));
 
             spawn_local(async move {
                 let result = match command.operation {
@@ -95,11 +96,11 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                 match result {
                     Ok(()) if !request.is_current(editor_request.get_untracked().as_ref()) => {
                         set_refresh_nonce.update(|value| *value += 1);
-                        release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                        release_busy_request(busy_request, set_busy_key, &request);
                         return;
                     }
                     _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                        release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                        release_busy_request(busy_request, set_busy_key, &request);
                         return;
                     }
                     Ok(()) => {
@@ -130,11 +131,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                                 _ if !request
                                     .is_current(editor_request.get_untracked().as_ref()) =>
                                 {
-                                    release_stale_busy_key(
-                                        busy_key,
-                                        set_busy_key,
-                                        command.busy_key.as_str(),
-                                    );
+                                    release_busy_request(busy_request, set_busy_key, &request);
                                     return;
                                 }
                                 Ok(Some(post))
@@ -165,7 +162,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                     }
                 }
 
-                set_busy_key.set(None);
+                release_busy_request(busy_request, set_busy_key, &request);
             });
         },
     );
@@ -184,6 +181,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
         editor_request.set(Some(request.clone()));
         set_submit_error.set(None);
         set_busy_key.set(Some(command.busy_key.clone()));
+        busy_request.set(Some(request.clone()));
 
         spawn_local(async move {
             let result = if command.pin {
@@ -205,11 +203,11 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
             match result {
                 Ok(()) if !request.is_current(editor_request.get_untracked().as_ref()) => {
                     set_refresh_nonce.update(|value| *value += 1);
-                    release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                    release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 Ok(()) => {
@@ -238,11 +236,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                         .await
                         {
                             _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                                release_stale_busy_key(
-                                    busy_key,
-                                    set_busy_key,
-                                    command.busy_key.as_str(),
-                                );
+                                release_busy_request(busy_request, set_busy_key, &request);
                                 return;
                             }
                             Ok(Some(post))
@@ -273,7 +267,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                 }
             }
 
-            set_busy_key.set(None);
+            release_busy_request(busy_request, set_busy_key, &request);
         });
     });
 
@@ -291,6 +285,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
         editor_request.set(Some(request.clone()));
         set_submit_error.set(None);
         set_busy_key.set(Some(command.busy_key.clone()));
+        busy_request.set(Some(request.clone()));
 
         spawn_local(async move {
             match transport::archive_post(
@@ -302,11 +297,11 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
             {
                 Ok(()) if !request.is_current(editor_request.get_untracked().as_ref()) => {
                     set_refresh_nonce.update(|value| *value += 1);
-                    release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                    release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 Ok(()) => {
@@ -335,11 +330,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                         .await
                         {
                             _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                                release_stale_busy_key(
-                                    busy_key,
-                                    set_busy_key,
-                                    command.busy_key.as_str(),
-                                );
+                                release_busy_request(busy_request, set_busy_key, &request);
                                 return;
                             }
                             Ok(Some(post))
@@ -370,7 +361,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                 }
             }
 
-            set_busy_key.set(None);
+            release_busy_request(busy_request, set_busy_key, &request);
         });
     });
 
@@ -388,6 +379,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
         editor_request.set(Some(request.clone()));
         set_submit_error.set(None);
         set_busy_key.set(Some(command.busy_key.clone()));
+        busy_request.set(Some(request.clone()));
 
         spawn_local(async move {
             match transport::restore_post(
@@ -399,11 +391,11 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
             {
                 Ok(()) if !request.is_current(editor_request.get_untracked().as_ref()) => {
                     set_refresh_nonce.update(|value| *value += 1);
-                    release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                    release_stale_busy_key(busy_key, set_busy_key, command.busy_key.as_str());
+                    release_busy_request(busy_request, set_busy_key, &request);
                     return;
                 }
                 Ok(()) => {
@@ -432,11 +424,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                         .await
                         {
                             _ if !request.is_current(editor_request.get_untracked().as_ref()) => {
-                                release_stale_busy_key(
-                                    busy_key,
-                                    set_busy_key,
-                                    command.busy_key.as_str(),
-                                );
+                                release_busy_request(busy_request, set_busy_key, &request);
                                 return;
                             }
                             Ok(Some(post))
@@ -467,7 +455,7 @@ pub(super) fn bind(state: LifecycleBindings) -> LifecycleCallbacks {
                 }
             }
 
-            set_busy_key.set(None);
+            release_busy_request(busy_request, set_busy_key, &request);
         });
     });
 

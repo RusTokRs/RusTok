@@ -1,4 +1,4 @@
-blog-badge = blog
+blog-badge = Блог
 blog-body-rawFormat =
     { $count ->
         [one] Материал хранится в формате `{ $format }`. Длина исходного тела: { $count } символ.
@@ -6,18 +6,18 @@ blog-body-rawFormat =
         [many] Материал хранится в формате `{ $format }`. Длина исходного тела: { $count } символов.
        *[other] Материал хранится в формате `{ $format }`. Длина исходного тела: { $count } символа.
     }
-blog-comments-composer-editorLabel = Comment
-blog-comments-composer-emptyError = Write a comment before submitting.
-blog-comments-composer-hint = Formatting is preserved with the shared richtext editor.
-blog-comments-composer-signInRequired = Sign in to join the discussion.
-blog-comments-composer-submit = Submit comment
-blog-comments-composer-submitting = Submitting...
-blog-comments-composer-success = Your comment was submitted for moderation.
-blog-comments-composer-title = Join the discussion
+blog-comments-composer-editorLabel = Комментарий
+blog-comments-composer-emptyError = Напишите комментарий перед отправкой.
+blog-comments-composer-hint = Форматирование сохраняется с помощью общего редактора форматированного текста.
+blog-comments-composer-signInRequired = Войдите, чтобы присоединиться к обсуждению.
+blog-comments-composer-submit = Отправить комментарий
+blog-comments-composer-submitting = Отправка...
+blog-comments-composer-success = Комментарий отправлен на модерацию.
+blog-comments-composer-title = Присоединиться к обсуждению
 blog-comments-createdLabel = создан
 blog-comments-empty = Одобренных комментариев пока нет.
 blog-comments-emptyPage = На этой странице нет одобренных комментариев.
-blog-comments-localeLabel = locale
+blog-comments-localeLabel = язык
 blog-comments-next = Вперёд
 blog-comments-page = Страница
 blog-comments-previous = Назад
@@ -27,7 +27,7 @@ blog-comments-title = Комментарии
 blog-comments-total = всего
 blog-error-load = Не удалось загрузить storefront-данные блога
 blog-list-empty = Для storefront пока нет опубликованных постов блога.
-blog-list-localeLabel = locale
+blog-list-localeLabel = язык
 blog-list-noExcerpt = Анонс пока не задан.
 blog-list-open = Открыть
 blog-list-title = Опубликованные посты
@@ -35,14 +35,14 @@ blog-list-total = всего
 blog-posts-firstPage = Вернуться на первую страницу
 blog-posts-nextPage = Вперёд
 blog-posts-previousPage = Назад
-blog-selected-emptyBody = Откройте пост из списка ниже через `?slug=` или опубликуйте его из blog admin package.
+blog-selected-emptyBody = Откройте публикацию из списка ниже, добавив `?slug=`, или опубликуйте её в разделе управления блогом.
 blog-selected-emptyTitle = Выберите опубликованный пост
-blog-selected-localeLabel = locale
+blog-selected-localeLabel = язык
 blog-selected-missingSlug = missing-slug
 blog-selected-noBody = Тело поста пока не заполнено.
 blog-selected-noExcerpt = Анонс пока не задан.
-blog-selected-publishedLabel = published
-blog-selected-slugLabel = slug
+blog-selected-publishedLabel = опубликовано
+blog-selected-slugLabel = URL-слаг
 blog-selected-unscheduled = Без расписания
 blog-subtitle = Эта storefront-поверхность читает blog-данные через GraphQL без blog-specific wiring в host.
 blog-title = Истории из модульного пакета
@@ -55,7 +55,12 @@ blog-list-unknownStatus = неизвестно
 blog-selected-unknownStatus = неизвестно
 blog-category-all = Все
 blog-filter-active = Активные фильтры:
+blog-filter-category = Рубрика
 blog-filter-clear = Очистить всё
+blog-filter-clearSearch = Сбросить поиск
+blog-filter-removeCategory = Убрать фильтр по рубрике
+blog-filter-removeTag = Убрать фильтр по тегу
+blog-filter-searchLabel = Поиск: «{ $searchQuery }»
 blog-related-title = Похожие статьи
 blog-scrollTop = Наверх
 blog-search-placeholder = Поиск по статьям и тегам...
@@ -64,7 +69,7 @@ blog-preview-badge = Предпросмотр черновика
 blog-preview-banner-body = Эта статья ещё не опубликована. Ссылка перестанет работать после публикации, архивации или истечения срока действия токена.
 blog-preview-title = Предпросмотр черновика
 blog-preview-subtitle = Вставьте токен предпросмотра или откройте ссылку с фрагментом #token=…
-blog-preview-token-placeholder = token
+blog-preview-token-placeholder = токен предпросмотра
 blog-preview-button-open = Открыть
 blog-preview-button-loading = Загрузка…
 blog-preview-error-not-found = Токен недействителен, истёк или был отозван.

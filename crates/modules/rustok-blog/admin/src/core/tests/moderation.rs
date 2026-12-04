@@ -1,4 +1,4 @@
-use crate::core::moderation_page_view;
+use crate::core::{moderation_page_view, ModerationRequest};
 
 #[test]
 fn moderation_pagination_bounds_empty_zero_and_extreme_owner_values() {
@@ -14,4 +14,27 @@ fn moderation_pagination_bounds_empty_zero_and_extreme_owner_values() {
     assert_eq!(second.current_page, 2);
     assert_eq!(second.total_pages, 2);
     assert!(second.can_previous && !second.can_next);
+}
+
+#[test]
+fn moderation_request_ownership_is_unique_even_for_the_same_comment() {
+    let previous = ModerationRequest::new(Some("post-1".into()), "comment-1".into());
+    let current = ModerationRequest::new(Some("post-1".into()), "comment-1".into());
+
+    assert!(!previous.is_current(Some(&current)));
+    assert!(current.is_current(Some(&current)));
+    assert_ne!(previous.command_id(), current.command_id());
+    assert!(ModerationRequest::can_start(None));
+    assert!(!ModerationRequest::can_start(Some(&current)));
+    assert!(current.matches_comment("comment-1"));
+    assert!(!current.matches_comment("comment-2"));
+}
+
+#[test]
+fn moderation_result_is_scoped_to_the_post_that_started_it() {
+    let request = ModerationRequest::new(Some("post-1".into()), "comment-1".into());
+
+    assert!(request.targets_post(Some("post-1")));
+    assert!(!request.targets_post(Some("post-2")));
+    assert!(!request.targets_post(None));
 }

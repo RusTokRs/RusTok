@@ -61,6 +61,9 @@ pub(super) fn BlogShowcase(
         None,
     );
     let clear_filters_href = core::filter_query_href(selected_slug, None, None, None);
+    let remove_category_label = t(locale.as_deref(), "blog.filter.removeCategory", "Remove category filter");
+    let remove_tag_label = t(locale.as_deref(), "blog.filter.removeTag", "Remove tag filter");
+    let clear_search_label = t(locale.as_deref(), "blog.filter.clearSearch", "Clear search");
     let all_categories_href = remove_category_href.clone();
     let tag_for_links = active_tag.clone();
     let search_for_links = active_search.clone();
@@ -81,22 +84,22 @@ pub(super) fn BlogShowcase(
                 <span class="font-medium text-muted-foreground">
                     {t(locale.as_deref(), "blog.filter.active", "Active filters:")}
                 </span>
-                {active_category.as_ref().map(|cat| view! {
+                {active_category.as_ref().map(|_| view! {
                     <span class="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground">
-                        {format!("Category: {cat}")}
-                        <a href=remove_category_href.clone() class="ml-1 font-bold text-muted-foreground hover:text-foreground">{"×"}</a>
+                        {t(locale.as_deref(), "blog.filter.category", "Category")}
+                        <a href=remove_category_href.clone() aria-label=remove_category_label.clone() title=remove_category_label.clone() class="ml-1 font-bold text-muted-foreground hover:text-foreground">{"×"}</a>
                     </span>
                 })}
                 {active_tag.map(|tag| view! {
                     <span class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
                         {format!("#{tag}")}
-                        <a href=remove_tag_href class="ml-1 font-bold text-muted-foreground hover:text-foreground">{"×"}</a>
+                        <a href=remove_tag_href aria-label=remove_tag_label.clone() title=remove_tag_label.clone() class="ml-1 font-bold text-muted-foreground hover:text-foreground">{"×"}</a>
                     </span>
                 })}
                 {active_search.as_ref().map(|q| view! {
                     <span class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
-                        {format!("Search: \"{q}\"")}
-                        <a href=remove_search_href class="ml-1 font-bold text-muted-foreground hover:text-foreground">{"×"}</a>
+                        {crate::i18n::filter_search_label(locale.as_deref(), q)}
+                        <a href=remove_search_href aria-label=clear_search_label.clone() title=clear_search_label.clone() class="ml-1 font-bold text-muted-foreground hover:text-foreground">{"×"}</a>
                     </span>
                 })}
                 <a href=clear_filters_href class="ml-auto text-xs text-muted-foreground hover:text-foreground underline">
