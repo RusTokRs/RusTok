@@ -412,7 +412,7 @@ fn oauth_token_http_response(
     path = "/api/oauth/token",
     tag = "oauth",
     params(
-        ("x-rustok-refresh-retry-key" = Option<String>, Header, description = "Secret 256-bit lowercase hex retry key; refresh_token grant only. Never log or reuse for another rotation.")
+        ("x-rustok-refresh-retry-key" = Option<String>, Header, description = "Optional per-operation secret: 32 CSPRNG bytes encoded as 64 lowercase nonzero hex characters. For an ambiguous refresh_token response, retry the same bearer, client authentication and scope with the same key within 30 seconds. Never log, echo or reuse it for another rotation.")
     ),
     request_body(
         description = "OAuth token request; supports HTTP Basic client_secret_basic and body client_secret_post authentication. JSON is retained for compatibility and form encoding is RFC-compliant",
