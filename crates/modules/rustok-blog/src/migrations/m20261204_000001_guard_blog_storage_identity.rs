@@ -13,21 +13,46 @@ pub struct Migration;
 // Only Blog-owned tables are touched. The final field is the existing-row
 // lookup for SQLite REPLACE, which otherwise bypasses UPDATE triggers.
 const IDENTITIES: &[(&str, &[&str], &str)] = &[
-    ("blog_posts", &["id", "tenant_id"], "existing.id = NEW.id"),
     (
-        "blog_categories",
+        "blog_posts",
         &["id", "tenant_id"],
-        "existing.id = NEW.id",
+        "existing.id = NEW.id OR (existing.tenant_id = NEW.tenant_id AND existing.slug = NEW.slug)",
     ),
+    ("blog_categories", &["id", "tenant_id"], "existing.id = NEW.id"),
     (
         "blog_post_translations",
-        &["id", "post_id"],
-        "existing.id = NEW.id",
+        &["id", "post_id", "locale"],
+        "existing.id = NEW.id OR (existing.post_id = NEW.post_id AND existing.locale = NEW.locale)",
     ),
     (
         "blog_preview_tokens",
         &["id", "tenant_id", "post_id", "token"],
         "existing.id = NEW.id OR existing.token = NEW.token",
+    ),
+    (
+        "blog_post_routes",
+        &["tenant_id", "source_route"],
+        "existing.tenant_id = NEW.tenant_id AND existing.source_route = NEW.source_route",
+    ),
+    (
+        "blog_post_channel_visibility",
+        &["id", "tenant_id", "post_id", "channel_slug"],
+        "existing.id = NEW.id OR (existing.tenant_id = NEW.tenant_id AND existing.post_id = NEW.post_id AND existing.channel_slug = NEW.channel_slug)",
+    ),
+    (
+        "blog_post_tags",
+        &["tenant_id", "post_id", "tag_id"],
+        "existing.post_id = NEW.post_id AND existing.tag_id = NEW.tag_id",
+    ),
+    (
+        "blog_tag_usage",
+        &["tenant_id", "tag_id"],
+        "existing.tenant_id = NEW.tenant_id AND existing.tag_id = NEW.tag_id",
+    ),
+    (
+        "blog_comment_projection_deliveries",
+        &["event_id", "tenant_id", "comment_id", "post_id", "delta", "projection_revision", "processed_at"],
+        "existing.event_id = NEW.event_id",
     ),
 ];
 

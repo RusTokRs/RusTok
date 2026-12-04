@@ -486,6 +486,43 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let posts = PostService::new(db.clone(), bus.clone());
+    for slug in ["web", "mobile"] {
+        rustok_channel::ChannelService::new(db.clone())
+            .create_channel(rustok_channel::CreateChannelInput {
+                tenant_id: tenant,
+                slug: slug.into(),
+                name: slug.into(),
+                settings: None,
+            })
+            .await
+            .unwrap();
+    }
+    let tags = TagService::new(db.clone(), bus.clone())
+        .with_taxonomy_port(in_process_blog_taxonomy_port(db.clone()));
+    let first_tag = tags
+        .create_tag(
+            tenant,
+            admin.clone(),
+            CreateTagInput {
+                locale: "en".into(),
+                name: "Identity tag A".into(),
+                slug: Some("identity-tag-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let second_tag = tags
+        .create_tag(
+            tenant,
+            admin.clone(),
+            CreateTagInput {
+                locale: "en".into(),
+                name: "Identity tag B".into(),
+                slug: Some("identity-tag-b".into()),
+            },
+        )
+        .await
+        .unwrap();
     let first = posts
         .create_post(tenant, admin.clone(), draft_post("Identity source"))
         .await
@@ -514,6 +551,54 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
     .await
     .unwrap();
 
+    let source_route = String::from("/modules/blog?slug=identity-source");
+    let visibility_id = Uuid::new_v4();
+    let projection_event_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "INSERT INTO blog_post_routes (tenant_id, source_route, target_kind, target_id) \
+         VALUES ($1, $2, 'blog_post', $3)",
+        [tenant.into(), source_route.clone().into(), first.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "INSERT INTO blog_post_channel_visibility (id, tenant_id, post_id, channel_slug) \
+         VALUES ($1, $2, $3, 'web')",
+        [visibility_id.into(), tenant.into(), first.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "INSERT INTO blog_post_tags (tenant_id, post_id, tag_id) VALUES ($1, $2, $3)",
+        [tenant.into(), first.into(), first_tag.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "DELETE FROM blog_tag_usage WHERE tenant_id = $1 AND tag_id = $2",
+        [tenant.into(), second_tag.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "INSERT INTO blog_comment_projection_deliveries \
+         (event_id, tenant_id, comment_id, post_id, delta, projection_revision) \
+         VALUES ($1, $2, $3, $4, 0, 1)",
+        [
+            projection_event_id.into(),
+            tenant.into(),
+            Uuid::new_v4().into(),
+            first.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
     for (sql, values) in [
         (
             "UPDATE blog_posts SET tenant_id = $1 WHERE id = $2",
@@ -535,6 +620,34 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
             "UPDATE blog_preview_tokens SET tenant_id = $1, post_id = $2 WHERE id = $3",
             vec![foreign_tenant.into(), second.into(), token.id.into()],
         ),
+        (
+            "UPDATE blog_post_translations SET locale = 'ru' WHERE post_id = $1 AND locale = 'en'",
+            vec![first.into()],
+        ),
+        (
+            "UPDATE blog_post_routes SET source_route = $1 WHERE tenant_id = $2 AND source_route = $3",
+            vec![
+                String::from("/modules/blog?slug=identity-renamed").into(),
+                tenant.into(),
+                source_route.clone().into(),
+            ],
+        ),
+        (
+            "UPDATE blog_post_channel_visibility SET channel_slug = 'mobile' WHERE id = $1",
+            vec![visibility_id.into()],
+        ),
+        (
+            "UPDATE blog_post_tags SET tag_id = $1 WHERE tenant_id = $2 AND post_id = $3 AND tag_id = $4",
+            vec![second_tag.into(), tenant.into(), first.into(), first_tag.into()],
+        ),
+        (
+            "UPDATE blog_tag_usage SET tag_id = $1 WHERE tenant_id = $2 AND tag_id = $3",
+            vec![second_tag.into(), tenant.into(), first_tag.into()],
+        ),
+        (
+            "UPDATE blog_comment_projection_deliveries SET projection_revision = 2 WHERE event_id = $1",
+            vec![projection_event_id.into()],
+        ),
     ] {
         let error = db
             .execute_raw(Statement::from_sql_and_values(backend, sql, values))
@@ -552,6 +665,29 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
                 "INSERT OR REPLACE INTO blog_posts (id, tenant_id, author_id, slug) \
                  SELECT id, $1, author_id, slug FROM blog_posts WHERE id = $2",
                 vec![foreign_tenant.into(), first.into()],
+            ),
+            (
+                "INSERT OR REPLACE INTO blog_posts (id, tenant_id, author_id, slug) \
+                 SELECT $1, tenant_id, author_id, slug FROM blog_posts WHERE id = $2",
+                vec![Uuid::new_v4().into(), first.into()],
+            ),
+            (
+                "INSERT OR REPLACE INTO blog_post_translations (id, post_id, locale, title, body) \
+                 SELECT $1, post_id, locale, title, body FROM blog_post_translations \
+                 WHERE post_id = $2 AND locale = 'en'",
+                vec![Uuid::new_v4().into(), first.into()],
+            ),
+            (
+                "INSERT OR REPLACE INTO blog_post_channel_visibility (id, tenant_id, post_id, channel_slug) \
+                 SELECT $1, tenant_id, post_id, channel_slug FROM blog_post_channel_visibility WHERE id = $2",
+                vec![Uuid::new_v4().into(), visibility_id.into()],
+            ),
+            (
+                "INSERT OR REPLACE INTO blog_comment_projection_deliveries \
+                 (event_id, tenant_id, comment_id, post_id, delta, projection_revision, processed_at) \
+                 SELECT event_id, tenant_id, comment_id, post_id, delta, projection_revision + 1, processed_at \
+                 FROM blog_comment_projection_deliveries WHERE event_id = $1",
+                vec![projection_event_id.into()],
             ),
             (
                 "INSERT OR REPLACE INTO blog_preview_tokens \
