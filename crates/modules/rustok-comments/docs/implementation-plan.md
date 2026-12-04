@@ -60,6 +60,16 @@ allocates a checked successor on body change, status transition and soft
 deletion while holding the comment row lock. No-op body/status operations
 do not advance it. The storage and service regressions are authored, unrun.
 
+The follow-up producer-boundary hardening closes an existing loss path: the
+native admin moderation endpoint now requires the host transactional event
+writer before invoking the owner. Low-level create/delete transaction commands
+publish their lifecycle facts directly when configured, so wrapper calls
+cannot omit or duplicate publication. Delete locks thread before comment and
+revalidates the live child under the lock, matching reply creation and target
+deletion. The first-thread conflict fallback also reacquires the thread lock.
+The authored regressions cover transactional publication and moderation rollback;
+source guards protect the native admin composition. Execution remains pending.
+
 The next slice must define the new owner state event without mutating a
 published event schema, regenerate the canonical event contract digests
 using the repository Rust generator, and integrate the producer and consumer.

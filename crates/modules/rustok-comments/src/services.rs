@@ -192,24 +192,9 @@ impl CommentsService {
         input: CreateCommentInput,
     ) -> CommentsResult<CommentRecord> {
         let locale = input.locale.clone();
-        let target_type = input.target_type.clone();
-        let target_id = input.target_id;
-        let author_id = self.enforce_create_scope(&security)?;
         let comment_id = self
-            .create_comment_in_tx(txn, tenant_id, security.clone(), input)
+            .create_comment_in_tx(txn, tenant_id, security, input)
             .await?;
-        self.publish_comment_created_in_tx(
-            txn,
-            CommentEventContext {
-                tenant_id,
-                actor_id: security.user_id,
-                comment_id,
-                target_type,
-                target_id,
-                author_id,
-            },
-        )
-        .await?;
         self.get_comment_record_in_tx(txn, tenant_id, comment_id, &locale, None)
             .await
     }
@@ -297,6 +282,18 @@ impl CommentsService {
         self.update_thread_counters_in_tx(txn, &thread, 1, Some(now.into()))
             .await?;
 
+        self.publish_comment_created_in_tx(
+            txn,
+            CommentEventContext {
+                tenant_id,
+                actor_id: security.user_id,
+                comment_id,
+                target_type: thread.target_type,
+                target_id: thread.target_id,
+                author_id,
+            },
+        )
+        .await?;
         Ok(comment_id)
     }
 
@@ -476,35 +473,8 @@ impl CommentsService {
         security: SecurityContext,
         comment_id: Uuid,
     ) -> CommentsResult<()> {
-        let existing = self
-            .find_comment_in_tx(txn, tenant_id, comment_id, false)
-            .await?;
-        let thread = comment_thread::Entity::find_by_id(existing.thread_id)
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
-            .one(txn)
-            .await?
-            .ok_or_else(|| CommentsError::CommentThreadNotFound {
-                target_type: "unknown".to_string(),
-                target_id: Uuid::nil(),
-            })?;
-        let target_type = thread.target_type;
-        let target_id = thread.target_id;
-        let author_id = existing.author_id;
-
-        self.delete_comment_in_tx(txn, tenant_id, security.clone(), comment_id)
-            .await?;
-        self.publish_comment_deleted_in_tx(
-            txn,
-            CommentEventContext {
-                tenant_id,
-                actor_id: security.user_id,
-                comment_id,
-                target_type,
-                target_id,
-                author_id,
-            },
-        )
-        .await
+        self.delete_comment_in_tx(txn, tenant_id, security, comment_id)
+            .await
     }
 
     #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
@@ -525,16 +495,12 @@ impl CommentsService {
                 "comment_id cannot be nil".to_string(),
             ));
         }
-        let existing = comment::Entity::find_by_id(comment_id)
-            .filter(comment::Column::TenantId.eq(tenant_id))
-            .filter(comment::Column::DeletedAt.is_null())
-            .lock_exclusive()
-            .one(txn)
-            .await?
-            .ok_or(CommentsError::CommentNotFound(comment_id))?;
-        self.enforce_owned_scope(&security, Action::Delete, existing.author_id)?;
-
-        let thread = comment_thread::Entity::find_by_id(existing.thread_id)
+        // Resolve identity without a child lock, then acquire the thread
+        // before the comment. Reply creation and target deletion already take
+        // the parent first; a child-first delete can deadlock on their FK locks.
+        let candidate = self.find_comment_in_tx(txn, tenant_id, comment_id, false).await?;
+        self.enforce_owned_scope(&security, Action::Delete, candidate.author_id)?;
+        let thread = comment_thread::Entity::find_by_id(candidate.thread_id)
             .filter(comment_thread::Column::TenantId.eq(tenant_id))
             .lock_exclusive()
             .one(txn)
@@ -543,8 +509,18 @@ impl CommentsService {
                 target_type: "unknown".to_string(),
                 target_id: Uuid::nil(),
             })?;
+        let existing = comment::Entity::find_by_id(comment_id)
+            .filter(comment::Column::TenantId.eq(tenant_id))
+            .filter(comment::Column::ThreadId.eq(thread.id))
+            .filter(comment::Column::DeletedAt.is_null())
+            .lock_exclusive()
+            .one(txn)
+            .await?
+            .ok_or(CommentsError::CommentNotFound(comment_id))?;
+        self.enforce_owned_scope(&security, Action::Delete, existing.author_id)?;
 
         let revision = next_comment_revision(existing.revision)?;
+        let author_id = existing.author_id;
         let mut active: comment::ActiveModel = existing.into();
         active.revision = Set(revision);
         active.deleted_at = Set(Some(Utc::now().into()));
@@ -552,7 +528,18 @@ impl CommentsService {
         active.update(txn).await?;
         self.update_thread_counters_in_tx(txn, &thread, -1, None)
             .await?;
-        Ok(())
+        self.publish_comment_deleted_in_tx(
+            txn,
+            CommentEventContext {
+                tenant_id,
+                actor_id: security.user_id,
+                comment_id,
+                target_type: thread.target_type,
+                target_id: thread.target_id,
+                author_id,
+            },
+        )
+        .await
     }
 
     async fn publish_comment_created_in_tx(
@@ -1226,6 +1213,7 @@ impl CommentsService {
                     .filter(comment_thread::Column::TenantId.eq(tenant_id))
                     .filter(comment_thread::Column::TargetType.eq(target_type))
                     .filter(comment_thread::Column::TargetId.eq(target_id))
+                    .lock_exclusive()
                     .one(txn)
                     .await?
                     .ok_or_else(|| CommentsError::CommentThreadNotFound {
@@ -1568,6 +1556,103 @@ mod richtext_validation_tests {
                 .expect("comments migration should apply");
         }
         CommentsService::new(db)
+    }
+
+    #[tokio::test]
+    async fn transactional_lifecycle_commands_publish_and_moderation_rolls_back() {
+        use crate::dto::CommentStatus;
+        use rustok_outbox::{OutboxTransport, SysEventsMigration};
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        use sea_orm_migration::MigrationTrait;
+        use std::sync::Arc;
+
+        let fixture = setup_comments_service().await;
+        let db = fixture.db;
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("outbox migration");
+        let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let service = CommentsService::with_event_bus(db.clone(), bus);
+        let tenant_id = Uuid::new_v4();
+        let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let target_id = Uuid::new_v4();
+
+        async fn count(db: &DatabaseConnection, event_type: &str) -> i64 {
+            db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM sys_events WHERE event_type = ?",
+                vec![event_type.to_string().into()],
+            ))
+            .await
+            .expect("outbox read")
+            .expect("outbox count")
+            .try_get("", "count")
+            .expect("count")
+        }
+
+        // Even callers of the lower-level transaction commands must publish
+        // the lifecycle fact once when a host writer is configured.
+        let txn = db.begin().await.expect("begin create");
+        let comment_id = service
+            .create_comment_in_tx(
+                &txn,
+                tenant_id,
+                author.clone(),
+                CreateCommentInput {
+                    target_type: "blog_post".into(),
+                    target_id,
+                    locale: "en".into(),
+                    body: test_document("moderation fixture"),
+                    parent_comment_id: None,
+                    status: CommentStatus::Pending,
+                },
+            )
+            .await
+            .expect("create");
+        txn.commit().await.expect("commit create");
+        assert_eq!(count(&db, "comment.created").await, 1);
+
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_comment_moderation BEFORE INSERT ON sys_events
+             WHEN NEW.event_type = 'comment.status_changed'
+             BEGIN SELECT RAISE(ABORT, 'moderation outbox rejected'); END;",
+        )
+        .await
+        .expect("install failure");
+        assert!(
+            service.set_comment_status(
+                tenant_id, author.clone(), comment_id, CommentStatus::Approved, "en", None,
+            ).await.is_err()
+        );
+        let row = comment::Entity::find_by_id(comment_id)
+            .one(&db).await.expect("comment read").expect("comment exists");
+        assert_eq!(row.status, CommentStatus::Pending);
+        assert_eq!(row.revision, 1);
+        assert_eq!(count(&db, "comment.status_changed").await, 0);
+
+        db.execute_unprepared("DROP TRIGGER reject_comment_moderation")
+            .await
+            .expect("remove failure");
+        for _ in 0..2 {
+            service.set_comment_status(
+                tenant_id, author.clone(), comment_id, CommentStatus::Approved, "en", None,
+            ).await.expect("moderation");
+        }
+        assert_eq!(count(&db, "comment.status_changed").await, 1);
+        let row = comment::Entity::find_by_id(comment_id)
+            .one(&db).await.expect("comment read").expect("comment exists");
+        assert_eq!(row.revision, 2);
+
+        let txn = db.begin().await.expect("begin delete");
+        service.delete_comment_in_tx(&txn, tenant_id, author, comment_id)
+            .await.expect("delete");
+        txn.commit().await.expect("commit delete");
+        assert_eq!(count(&db, "comment.deleted").await, 1);
+        let row = comment::Entity::find_by_id(comment_id)
+            .one(&db).await.expect("comment read").expect("comment exists");
+        assert_eq!(row.revision, 3);
+        assert!(row.deleted_at.is_some());
     }
 
     #[tokio::test]

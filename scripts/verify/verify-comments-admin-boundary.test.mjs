@@ -80,8 +80,8 @@ pub async fn comments_threads_native() -> Result<(), ServerFnError> {
 }
 #[server]
 pub async fn comments_set_comment_status_native() -> Result<(), ServerFnError> {
-    let _runtime = HostRuntimeContext;
-    let _ = CommentsService::new();
+    let runtime = HostRuntimeContext;
+    ${options.eventlessModeration ? "let _ = CommentsService::new();" : 'let event_bus = runtime.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(|| ServerFnError::new("Comments event writer unavailable"))?; let _ = CommentsService::with_event_bus(runtime.db_clone(), event_bus);'}
     Ok(())
 }
 pub async fn fetch_threads() { let _ = comments_threads_native; }
@@ -165,4 +165,8 @@ test("comments admin boundary verifier rejects package-local GraphQL fallback", 
 
 test("comments admin boundary verifier rejects server functions outside native adapter", () => {
   expectFailure({ serverInFacade: true }, /server-function endpoints belong in native_server_adapter.rs/);
+});
+
+test("comments admin boundary verifier rejects eventless moderation", () => {
+  expectFailure({ eventlessModeration: true }, /comment moderation must/);
 });

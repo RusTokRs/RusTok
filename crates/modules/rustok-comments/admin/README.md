@@ -11,7 +11,7 @@ Leptos admin UI package for the `rustok-comments` module.
 
 - Exposes the module-owned moderation/operator surface used by `apps/admin`.
 - Uses `src/transport/mod.rs` and `src/transport/native_server_adapter.rs` as the only internal data layer for comments moderation; the pre-FFA `src/api.rs` facade is intentionally absent.
-- Consumes host-provided `rustok_api::HostRuntimeContext` for native DB access and must not depend on host-wide `AppContext`.
+- Consumes host-provided `rustok_api::HostRuntimeContext` for native DB access and must not depend on host-wide `AppContext`. Comment status mutations require the host-composed `TransactionalEventBus`; an absent writer rejects moderation before any owner mutation. Read and thread-status operations do not publish comment lifecycle facts.
 - Does not introduce a new GraphQL or REST transport just for parity; `rustok-comments` has no legacy transport surface.
 - Preserves the typed server-derived comment projection and renders it through
   shared `rustok_ui_leptos::RichTextHtml` instead of a package-local HTML sink or a

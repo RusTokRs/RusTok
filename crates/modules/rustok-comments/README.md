@@ -46,6 +46,12 @@ An identical body or unchanged status is a no-op. Exhaustion aborts the
 mutation; existing rows receive revision 1 as a new baseline, not a
 reconstructed history.
 
+The native admin moderation endpoint requires the host-composed transactional
+writer; missing writer fails before mutation. The low-level transactional
+create/delete commands own publication when configured, rather than depending
+on their response wrappers. Delete acquires the tenant thread lock before the
+live comment lock and reads the event identity from the locked owner state.
+
 ## Known Limitations / Pending Implementation
 
 The revision is persisted by Comments, but the currently published lifecycle

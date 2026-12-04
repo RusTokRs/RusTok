@@ -69,6 +69,9 @@ Regression tests are authored, not executed.
 The accepted [owner revision ADR](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
 now governs the cutover. The initial storage slice implements positive
 Comments-owned revisions on create, body change, moderation and soft deletion.
+A producer-boundary review also found native admin moderation was eventless and
+lower-level transactional create/delete could bypass publication. These paths now
+use the host writer or publish within the owner transaction when configured.
 The published event shape is unchanged: the canonical digest generator cannot
 run in the current GitHub connector environment. The consumer, retention and
 count reconciliation below remain pending.
