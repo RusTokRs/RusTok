@@ -375,6 +375,9 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   current authenticated/request tenant, so a foreign tenant's token cannot
   leak its draft through a different tenant's GraphQL endpoint. A revoked,
   expired, foreign (in GraphQL), or module-disabled token reads as "not found".
+  After assembling the draft response, the owner rechecks the exact credential,
+  expiry and module admission before returning it, including when publication
+  and subsequent unpublication occurred while the read was in flight.
 - `revoke_token` reports a missing or foreign token as `PreviewTokenNotFound`
   (`PREVIEW_TOKEN_NOT_FOUND`), never as a missing post.
 - A token authorizes a read of a draft only, so leaving the draft state revokes the post's
@@ -382,6 +385,8 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   `blog_scheduled_publish`) and archiving both delete them. The accessor already refuses to
   serve a non-draft post, and revoking on the transition keeps a token row from coming back
   to life if the post returns to draft through `unpublish` or `restore`.
+  Post deletion acquires the post row before deleting preview-token and comment
+  projection children, matching the lock order of their writers.
 - Retention is tenant-scoped: `cleanup_expired(tenant_id, limit)` (limit clamped to
   `MAX_PREVIEW_TOKEN_CLEANUP_BATCH` = 500) is drained by the `blog_preview_token_cleanup`
   module-work registration of `src/services/scheduler.rs`, and deleting a post removes its tokens through
