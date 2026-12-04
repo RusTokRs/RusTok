@@ -4,7 +4,8 @@ use crate::models::{
     oauth_apps::{self, Entity as OAuthApps},
     oauth_consents::Entity as OAuthConsents,
     oauth_tokens::{self, Entity as OAuthTokens},
-    sessions::Entity as Sessions,
+    sessions::{self, Entity as Sessions},
+    tenants,
     users::{self, Entity as Users},
 };
 use crate::services::rbac_module_availability::RequestModulePolicyAuthority;
@@ -22,7 +23,10 @@ use rustok_api::{
     context::{restrict_permissions_to_scopes, scope_matches},
 };
 use rustok_core::{SecurityActorKind, UserRole};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{
+    AccessMode, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
+    IsolationLevel, QueryFilter, TransactionTrait,
+};
 use tracing::warn;
 
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
@@ -301,7 +305,7 @@ pub(crate) fn validate_oauth_token_scopes(
 }
 
 pub(crate) async fn validate_active_user_consent(
-    db: &impl sea_orm::ConnectionTrait,
+    db: &impl ConnectionTrait,
     app: &oauth_apps::Model,
     tenant_id: uuid::Uuid,
     user_id: uuid::Uuid,
@@ -399,7 +403,7 @@ async fn validate_oauth_access_token_registration(
 /// request-scope checks. The latter retains only the admitted digest.
 #[allow(clippy::too_many_arguments)]
 async fn read_live_oauth_registration(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     app_id: uuid::Uuid,
     tenant_id: uuid::Uuid,
     grant_type: &str,
@@ -431,6 +435,16 @@ async fn read_live_oauth_registration(
             "OAuth access token subject mismatch",
         ));
     }
+    // Service credentials are not derived from an end-user authorization
+    // code or consent. Apply this same invariant at admission and revalidation.
+    if grant_type == CLIENT_CREDENTIALS_GRANT_TYPE
+        && (row.authorization_code_id.is_some() || row.consent_granted_at.is_some())
+    {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "OAuth service registration has delegated authority",
+        ));
+    }
     let registered_scopes = row.decoded_scopes().map_err(|_| {
         (
             StatusCode::UNAUTHORIZED,
@@ -447,7 +461,7 @@ async fn read_live_oauth_registration(
 }
 
 async fn resolve_active_oauth_app(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     tenant_id: uuid::Uuid,
     client_id: uuid::Uuid,
     required_grant_type: &'static str,
@@ -1274,40 +1288,40 @@ async fn revalidate_admitted_authority(
         }
         current_policy
     } else {
-        let current_user = Users::find_by_id(original_user.id)
-            .filter(users::Column::TenantId.eq(tenant_id))
-            .one(db)
-            .await
-            .map_err(|_| database_error)?
-            .ok_or(changed)?;
-        if !current_user.is_active()
-            || current_user.recovery_revision != original_user.recovery_revision
-            || ((original_user.is_email_verified()
-                || ctx.runtime_ctx().settings().features.email_verification)
-                && !current_user.is_email_verified())
-        {
-            return Err(changed);
-        }
+        let require_verified = original_user.is_email_verified()
+            || ctx.runtime_ctx().settings().features.email_verification;
         match principal_kind {
             AuthPrincipalKind::DirectUser => {
-                let session = Sessions::find_by_id(claims.session_id)
-                    .filter(crate::models::sessions::Column::TenantId.eq(tenant_id))
-                    .one(db)
-                    .await
-                    .map_err(|_| database_error)?
-                    .ok_or(changed)?;
-                if session.user_id != original_user.id
-                    || !session.is_active_at(admitted_at)
-                    || session
-                        .expires_at
-                        .with_timezone(&chrono::Utc)
-                        .min(session.absolute_deadline())
-                        < durable_deadline
+                let session = read_live_direct_session(
+                    db,
+                    tenant_id,
+                    original_user.id,
+                    claims.session_id,
+                    original_user.recovery_revision,
+                    require_verified,
+                )
+                .await
+                .map_err(|_| database_error)?
+                .ok_or(changed)?;
+                if !session.is_active_at(admitted_at)
+                    || session.effective_expires_at() < durable_deadline
                 {
                     return Err(changed);
                 }
             }
             AuthPrincipalKind::DelegatedUser => {
+                let current_user = Users::find_by_id(original_user.id)
+                    .filter(users::Column::TenantId.eq(tenant_id))
+                    .one(db)
+                    .await
+                    .map_err(|_| database_error)?
+                    .ok_or(changed)?;
+                if !current_user.is_active()
+                    || current_user.recovery_revision != original_user.recovery_revision
+                    || (require_verified && !current_user.is_email_verified())
+                {
+                    return Err(changed);
+                }
                 let issued_at = delegated_issued_at.ok_or(changed)?;
                 if current_user.rejects_delegated_token_issued_at(issued_at) {
                     return Err(changed);
@@ -1390,6 +1404,33 @@ async fn revalidate_admitted_authority(
     Ok(current_policy)
 }
 
+/// Corroborate the tenant, account and session in a single owner read.
+async fn read_live_direct_session(
+    db: &DatabaseConnection,
+    tenant_id: uuid::Uuid,
+    actor_id: uuid::Uuid,
+    session_id: uuid::Uuid,
+    recovery_revision: i64,
+    require_verified: bool,
+) -> Result<Option<sessions::Model>, sea_orm::DbErr> {
+    if recovery_revision < 0 {
+        return Ok(None);
+    }
+    let mut query = Sessions::find_by_id(session_id)
+        .inner_join(Users)
+        .inner_join(tenants::Entity)
+        .filter(sessions::Column::TenantId.eq(tenant_id))
+        .filter(sessions::Column::UserId.eq(actor_id))
+        .filter(users::Column::TenantId.eq(tenant_id))
+        .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
+        .filter(users::Column::RecoveryRevision.eq(recovery_revision))
+        .filter(tenants::Column::IsActive.eq(true));
+    if require_verified {
+        query = query.filter(users::Column::EmailVerifiedAt.is_not_null());
+    }
+    query.one(db).await
+}
+
 /// Revalidate admitted credential evidence at an asynchronous request
 /// boundary without retaining the bearer token or expanding its grants.
 /// This is a storage observation, not a transaction/credential-key fence.
@@ -1407,17 +1448,90 @@ pub(crate) async fn revalidate_request_credential(
         "Request credential authority changed",
     );
     let database_error = (StatusCode::INTERNAL_SERVER_ERROR, "Database error");
-    let now = rustok_auth::application_clock::local_now().map_err(|_| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Application clock unavailable",
-        )
-    })?;
+    let local_now = || {
+        rustok_auth::application_clock::local_now().map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Application clock unavailable",
+            )
+        })
+    };
+    let now = local_now()?;
     if now >= credential.expires_at || credential.typed().is_none() {
         return Err(changed);
     }
 
-    let tenant = crate::models::tenants::Entity::find_by_id(tenant_id)
+    if credential.principal_kind == AuthPrincipalKind::DirectUser {
+        let session = read_live_direct_session(
+            db,
+            tenant_id,
+            actor_id,
+            credential.session_id,
+            credential.recovery_revision,
+            email_verified_at_admission,
+        )
+        .await
+        .map_err(|_| database_error)?
+        .ok_or(changed)?;
+        let now = local_now()?;
+        if now >= credential.expires_at
+            || !session.is_active_at(now)
+            || session.effective_expires_at() < credential.expires_at
+        {
+            return Err(changed);
+        }
+        return Ok(());
+    }
+
+    // Client policy, token registration, and delegated consent are one
+    // credential observation. No locks or writes span the downstream effect.
+    let tx = match db.get_database_backend() {
+        DatabaseBackend::Postgres => db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await,
+        DatabaseBackend::Sqlite => db.begin().await,
+        _ => return Err(database_error),
+    }
+    .map_err(|_| database_error)?;
+    let observed = revalidate_oauth_request_credential(
+        &tx,
+        tenant_id,
+        actor_id,
+        credential,
+        original_permissions,
+        email_verified_at_admission,
+        now,
+    )
+    .await;
+    tx.rollback().await.map_err(|_| database_error)?;
+    observed?;
+    if local_now()? >= credential.expires_at {
+        return Err(changed);
+    }
+    Ok(())
+}
+
+async fn revalidate_oauth_request_credential(
+    db: &impl ConnectionTrait,
+    tenant_id: uuid::Uuid,
+    actor_id: uuid::Uuid,
+    credential: &crate::services::rbac_request_scope::RequestCredentialAuthority,
+    original_permissions: &[Permission],
+    email_verified_at_admission: bool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), (StatusCode, &'static str)> {
+    let changed = (
+        StatusCode::UNAUTHORIZED,
+        "Request credential authority changed",
+    );
+    let database_error = (StatusCode::INTERNAL_SERVER_ERROR, "Database error");
+    if !credential.session_id.is_nil() {
+        return Err(changed);
+    }
+    let tenant = tenants::Entity::find_by_id(tenant_id)
         .one(db)
         .await
         .map_err(|_| database_error)?
@@ -1426,7 +1540,7 @@ pub(crate) async fn revalidate_request_credential(
         return Err(changed);
     }
 
-    let user = if credential.principal_kind.is_human_user() {
+    let user = if credential.principal_kind == AuthPrincipalKind::DelegatedUser {
         let user = Users::find_by_id(actor_id)
             .filter(users::Column::TenantId.eq(tenant_id))
             .one(db)
@@ -1445,29 +1559,6 @@ pub(crate) async fn revalidate_request_credential(
         None
     };
 
-    if credential.principal_kind == AuthPrincipalKind::DirectUser {
-        let session = Sessions::find_by_id(credential.session_id)
-            .filter(crate::models::sessions::Column::TenantId.eq(tenant_id))
-            .one(db)
-            .await
-            .map_err(|_| database_error)?
-            .ok_or(changed)?;
-        if session.user_id != actor_id
-            || !session.is_active_at(now)
-            || session
-                .expires_at
-                .with_timezone(&chrono::Utc)
-                .min(session.absolute_deadline())
-                < credential.expires_at
-        {
-            return Err(changed);
-        }
-        return Ok(());
-    }
-
-    if !credential.session_id.is_nil() {
-        return Err(changed);
-    }
     let evidence = credential.oauth.as_ref().ok_or(changed)?;
     let (grant_type, subject) = match credential.principal_kind {
         AuthPrincipalKind::DelegatedUser => (AUTHORIZATION_CODE_GRANT_TYPE, Some(actor_id)),
@@ -1518,9 +1609,6 @@ pub(crate) async fn revalidate_request_credential(
         )
         .await?;
     } else {
-        if row.consent_granted_at.is_some() || row.authorization_code_id.is_some() {
-            return Err(changed);
-        }
         let grants = app.parsed_granted_permissions().map_err(|_| changed)?;
         let effective = restrict_permissions_to_scopes(&grants, &evidence.scopes);
         if original_permissions

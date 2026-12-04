@@ -3122,6 +3122,15 @@ WebSocket revalidation compares the revision as well as effective grants.
 The original ceiling is never refreshed. Service OAuth, module availability,
 non-scope consumers and in-flight effects are separate; source regressions unrun.
 
+Direct-session rechecks observe the tenant, account and session with one
+joined read. OAuth request-scope rechecks observe client policy, registration
+and any delegated consent in one read transaction (PostgreSQL repeatable read
+or a SQLite read snapshot), then check the original deadline again. Initial
+and later OAuth checks both reject a service registration carrying delegated
+consent or authorization-code evidence. The credential observation does not
+include the subsequent RBAC/module-policy reads or fence downstream writes.
+Regression sources authored, not run.
+
 ### Continuous static module-policy observation
 
 Composed JWT admissions retain the owner-issued tenant policy identity,

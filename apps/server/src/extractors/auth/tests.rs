@@ -262,6 +262,7 @@ async fn registered_service_token(
         scopes,
         serde_json::json!(scopes),
         Utc::now(),
+        None,
     )
     .await
 }
@@ -275,6 +276,7 @@ async fn registered_service_token_with_registration(
     scopes: &[String],
     stored_scopes: serde_json::Value,
     created_at: chrono::DateTime<Utc>,
+    consent_granted_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 ) -> String {
     let token_id = Uuid::new_v4();
     let token = encode_oauth_access_token(
@@ -300,7 +302,7 @@ async fn registered_service_token_with_registration(
         authorization_code_id: Set(None),
         grant_type: Set("client_credentials".to_string()),
         token_kind: Set(oauth_tokens::TOKEN_KIND_ACCESS.to_string()),
-        consent_granted_at: Set(None),
+        consent_granted_at: Set(consent_granted_at),
         scopes: Set(stored_scopes),
         expires_at: Set((now + Duration::minutes(15)).into()),
         revoked_at: Set(None),
@@ -378,6 +380,7 @@ async fn oauth_service_token_rejects_future_registration() {
         &["forum:*".to_string()],
         serde_json::json!(["forum:*"]),
         Utc::now() + Duration::minutes(1),
+        None,
     )
     .await;
     let error = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
@@ -436,6 +439,7 @@ async fn oauth_service_token_rejects_corrupt_or_mismatched_registered_scopes() {
             &["forum:*".to_string()],
             stored,
             Utc::now(),
+            None,
         )
         .await;
         let error = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
@@ -443,6 +447,42 @@ async fn oauth_service_token_rejects_corrupt_or_mismatched_registered_scopes() {
             .expect_err("inconsistent registration must fail closed");
         assert_eq!(error, (axum::http::StatusCode::UNAUTHORIZED, message));
     }
+}
+
+#[tokio::test]
+async fn oauth_service_admission_rejects_a_registration_with_delegated_consent() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    ensure_oauth_apps_table(&db).await;
+    let tenant = tenants::ActiveModel::new(
+        "Service consent registration",
+        &format!("tenant-{}", Uuid::new_v4()),
+    )
+    .insert(&db)
+    .await
+    .unwrap();
+    let app = insert_oauth_app(&db, tenant.id, "service", &["client_credentials"], true).await;
+    let runtime = test_auth_runtime(db.clone());
+    let now = Utc::now();
+    let token = registered_service_token_with_registration(
+        &db,
+        runtime.require_auth_config().unwrap(),
+        &app,
+        &["forum:*".into()],
+        serde_json::json!(["forum:*"]),
+        now,
+        Some(now.fixed_offset()),
+    )
+    .await;
+
+    assert_eq!(
+        resolve_current_user_from_access_token(&runtime, tenant.id, &token)
+            .await
+            .unwrap_err(),
+        (
+            axum::http::StatusCode::UNAUTHORIZED,
+            "OAuth service registration has delegated authority"
+        )
+    );
 }
 
 #[tokio::test]
@@ -1938,6 +1978,71 @@ async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
         );
     })
     .await;
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn inactive_tenant_invalidates_an_admitted_direct_request() {
+    use crate::services::rbac_request_scope::{
+        RbacRequestScope, ensure_scope_authority, with_rbac_request_scope,
+    };
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let runtime = test_auth_runtime(db.clone());
+    let tenant = tenants::ActiveModel::new("Direct scope", &format!("tenant-{}", Uuid::new_v4()))
+        .insert(&db)
+        .await
+        .unwrap();
+    let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
+    rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Customer,
+    )
+    .await
+    .unwrap();
+    let token = encode_access_token(
+        runtime.require_auth_config().unwrap(),
+        user.id,
+        tenant.id,
+        UserRole::Customer,
+        session_id,
+    )
+    .unwrap();
+    let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
+        .await
+        .unwrap();
+    let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
+    with_rbac_request_scope(Some(scope), async {
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
+        for is_active in [false, true] {
+            tenants::ActiveModel {
+                id: Set(tenant.id),
+                is_active: Set(is_active),
+                ..Default::default()
+            }
+            .update(&db)
+            .await
+            .unwrap();
+            // Reactivation cannot resurrect a request that already observed denial.
+            assert!(
+                ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                    .await
+                    .is_err()
+            );
+        }
+    })
+    .await;
+    assert!(
+        resolve_current_user_from_access_token(&runtime, tenant.id, &token)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
