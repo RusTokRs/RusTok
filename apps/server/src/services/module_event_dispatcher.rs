@@ -1434,31 +1434,74 @@ mod lifecycle_tests {
     }
 
     #[cfg(feature = "mod-commerce")]
-    #[test]
-    fn unavailable_fulfillment_registry_does_not_poison_worker_admission() {
+    #[tokio::test]
+    async fn paid_order_label_readiness_follows_fulfillment_worker_election() {
+        use crate::services::paid_order_label_worker::PaidOrderCreateLabelWorkerHandle;
+        use rustok_fulfillment::providers::FulfillmentProviderRegistry;
+
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::Worker;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let snapshot = || {
+            crate::services::app_lifecycle::runtime_worker_snapshots(&ctx)
+                .into_iter()
+                .find(|worker| worker.name == "paid_order_create_label")
+                .expect("paid-order label worker inventory entry")
+        };
         spawn_paid_order_label_worker_if_enabled(&ctx)
             .expect("absent optional fulfillment registry permits retry");
         assert!(!ctx.shared_contains::<PaidOrderLabelWorkerReservation>());
-        assert!(!ctx.shared_contains::<
-            crate::services::paid_order_label_worker::PaidOrderCreateLabelWorkerHandle,
-        >());
+        assert!(!snapshot().required);
+        assert_eq!(snapshot().finished, None);
+
+        ctx.shared_insert(FulfillmentProviderRegistry::with_manual_provider());
+        spawn_paid_order_label_worker_if_enabled(&ctx)
+            .expect("fulfillment registry enables the worker");
+        assert!(ctx.shared_contains::<PaidOrderCreateLabelWorkerHandle>());
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, Some(false));
+
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("worker drains cleanly");
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, None);
     }
 
     #[cfg(feature = "commerce-marketplace-financial")]
-    #[test]
-    fn unavailable_financial_runtime_does_not_poison_worker_admission() {
+    #[tokio::test]
+    async fn financial_recovery_readiness_follows_marketplace_worker_election() {
+        use crate::services::marketplace_financial_worker::MarketplaceFinancialWorkerHandle;
+
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::Worker;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let snapshot = || {
+            crate::services::app_lifecycle::runtime_worker_snapshots(&ctx)
+                .into_iter()
+                .find(|worker| worker.name == "marketplace_financial_recovery")
+                .expect("marketplace recovery worker inventory entry")
+        };
         spawn_marketplace_financial_worker_if_enabled(&ctx)
             .expect("absent optional financial runtime permits retry");
         assert!(!ctx.shared_contains::<MarketplaceFinancialWorkerReservation>());
-        assert!(!ctx.shared_contains::<
-            crate::services::marketplace_financial_worker::MarketplaceFinancialWorkerHandle,
-        >());
+        assert!(!snapshot().required);
+        assert_eq!(snapshot().finished, None);
+
+        ctx.shared_insert(rustok_commerce::MarketplaceFinancialRuntime::in_process(
+            ctx.db_clone(),
+        ));
+        spawn_marketplace_financial_worker_if_enabled(&ctx)
+            .expect("financial runtime enables the worker");
+        assert!(ctx.shared_contains::<MarketplaceFinancialWorkerHandle>());
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, Some(false));
+
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("worker drains cleanly");
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, None);
     }
 
     #[cfg(feature = "mod-payment")]

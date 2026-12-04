@@ -749,7 +749,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "mod-commerce")]
         RuntimeWorkerSnapshot {
             name: "paid_order_create_label",
-            required: local,
+            required: local && ctx.runtime_worker_required::<PaidOrderCreateLabelWorkerHandle>(),
             finished: ctx.shared_map::<PaidOrderCreateLabelWorkerHandle, _>(
                 PaidOrderCreateLabelWorkerHandle::is_finished,
             ),
@@ -757,7 +757,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "commerce-marketplace-financial")]
         RuntimeWorkerSnapshot {
             name: "marketplace_financial_recovery",
-            required: local,
+            required: local && ctx.runtime_worker_required::<MarketplaceFinancialWorkerHandle>(),
             finished: ctx.shared_map::<MarketplaceFinancialWorkerHandle, _>(
                 MarketplaceFinancialWorkerHandle::is_finished,
             ),
@@ -3078,6 +3078,8 @@ mod tests {
                         | "notification_candidate"
                         | "comments_tcp_listener"
                         | "comments_schedule_audit_handoff"
+                        | "paid_order_create_label"
+                        | "marketplace_financial_recovery"
                         | "event_forwarder"
                 );
                 let required = match worker.name {

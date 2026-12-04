@@ -431,6 +431,11 @@ a missing or stopped elected task fails readiness and is reflected in the shared
 worker metrics. Disabled operations remain non-critical. The regressions model
 host profiles and task states without starting a TCP service.
 
+Paid-order label recovery and marketplace financial recovery are required only
+after their starters resolve the Fulfillment registry or Marketplace Financial
+runtime, respectively. Compiling the features alone does not make these workers
+mandatory. Once elected, their requirements survive removal of their handles.
+
 ## Concurrent runtime shutdown ownership
 
 The runtime owns the ordered shutdown task and its JoinHandle, independently
