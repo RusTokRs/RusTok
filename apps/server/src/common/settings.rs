@@ -1082,6 +1082,11 @@ impl RustokSettings {
             ));
         }
         validate_email_settings(&parsed.email, production_environment)?;
+        if parsed.features.email_verification && email_delivery_is_disabled(&parsed.email) {
+            return Err(settings_validation_error(
+                "rustok.features.email_verification=true requires rustok.email.enabled=true and rustok.email.provider=smtp",
+            ));
+        }
 
         let backpressure = &parsed.events.backpressure;
         if backpressure.enabled {
@@ -2119,6 +2124,55 @@ mod tests {
             err.to_string()
                 .contains("rustok.email is disabled in production")
         );
+    }
+
+    #[test]
+    fn email_verification_requires_an_enabled_smtp_delivery_provider() {
+        let _guard = env_lock().lock().expect("env lock poisoned");
+        let _email_env = clear_email_environment();
+        let _rustok_env = EnvVarGuard::set(RUSTOK_ENV_ENV, "development");
+        let _rust_env = EnvVarGuard::set(RUST_ENV_ENV, "development");
+        let _app_env = EnvVarGuard::set(APP_ENV_ENV, "development");
+        let _transport_guard = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
+        let _runtime_guard = EnvVarGuard::clear(RUNTIME_HOST_MODE_ENV);
+        let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
+        let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
+        let _override_guard = EnvVarGuard::clear(EMAIL_DISABLED_PROD_OVERRIDE_ENV);
+
+        for email in [
+            serde_json::json!({ "enabled": false, "provider": "smtp" }),
+            serde_json::json!({ "enabled": true, "provider": "none" }),
+        ] {
+            let raw = serde_json::json!({
+                "rustok": {
+                    "features": { "email_verification": true },
+                    "email": email
+                }
+            });
+            let error = RustokSettings::from_settings(&Some(raw))
+                .expect_err("email verification without a delivery provider must fail closed");
+            assert!(
+                error.to_string().contains(
+                    "rustok.features.email_verification=true requires rustok.email.enabled=true and rustok.email.provider=smtp"
+                ),
+                "{error}"
+            );
+        }
+
+        let enabled_smtp = serde_json::json!({
+            "rustok": {
+                "features": { "email_verification": true },
+                "email": {
+                    "enabled": true,
+                    "provider": "smtp",
+                    "from": "no-reply@dev.internal",
+                    "reset_base_url": "http://localhost:3000/reset-password",
+                    "smtp": { "host": "localhost", "port": 2525 }
+                }
+            }
+        });
+        RustokSettings::from_settings(&Some(enabled_smtp))
+            .expect("enabled SMTP must satisfy the email-verification dependency");
     }
 
     #[test]
