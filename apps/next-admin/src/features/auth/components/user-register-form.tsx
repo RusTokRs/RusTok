@@ -51,8 +51,8 @@ export default function UserRegisterForm() {
         session.user.emailVerificationRequired ? '/verify-email' : '/dashboard'
       );
       router.refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Registration failed');
+    } catch {
+      toast.error(t('errorFailed'));
     } finally {
       setIsLoading(false);
     }
