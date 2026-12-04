@@ -151,7 +151,7 @@ pub async fn fetch_bootstrap(
     let mut granted_permissions = user.permissions;
     granted_permissions.sort();
     granted_permissions.dedup();
-    let mut roles = response.roles.into_iter().map(Into::into).collect::<Vec<_>>();
+    let mut roles: Vec<RbacRoleInfo> = response.roles.into_iter().map(RbacRoleInfo::from).collect();
     roles.sort_by(|left, right| left.slug.cmp(&right.slug));
 
     Ok(RbacAdminBootstrap {
