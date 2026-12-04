@@ -200,6 +200,13 @@ without inheriting Blog's local length policy. Taxonomy invalidates tenant Searc
 in the same transaction when a shared global Tag is updated or deleted, including
 exact-locale Translation-target applies.
 
+When no Taxonomy provider is attached, the fallback reads tag labels only from
+Blog-owned `blog_tag_usage` rows. Such snapshots have `scope_type=unavailable`
+and are display-only; they cannot authorize Tag mutations. Tag creation, update,
+deletion, and attachment fail with `TAXONOMY_PROVIDER_UNAVAILABLE` (HTTP 503).
+Blog never reads or writes `taxonomy_terms` directly, and a missing provider
+must not be treated as a successful no-op write.
+
 ## Post input length semantics
 
 The Blog Post DTO length contracts use Unicode character counts for title,
