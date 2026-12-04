@@ -1,0 +1,165 @@
+import { clearLocalAuthAfterPasswordReset } from '@/auth';
+import { RUSTOK_API_BASE_URL } from '@/shared/api/gateway-server';
+import { isSameOriginRequest } from '@/shared/api/auth-session';
+import { readBoundedBody } from '@/shared/api/gateway-server';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+type LifecycleAction =
+  | 'request-verification'
+  | 'confirm-verification'
+  | 'request-password-reset'
+  | 'confirm-password-reset';
+
+type ParsedAction = {
+  action: LifecycleAction;
+  tenantSlug: string;
+  path: string;
+  payload: Record<string, string>;
+};
+
+function json(status: number, body: Record<string, string>): Response {
+  return Response.json(body, {
+    status,
+    headers: { 'cache-control': 'no-store' }
+  });
+}
+
+function parseAction(value: unknown): ParsedAction | null {
+  if (!value || typeof value !== 'object') return null;
+  const body = value as Record<string, unknown>;
+  const action = body.action;
+  const tenantSlug = typeof body.tenantSlug === 'string' ? body.tenantSlug.trim() : '';
+  if (!tenantSlug || tenantSlug.length > 128 || /\s/.test(tenantSlug)) return null;
+
+  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+
+  switch (action) {
+    case 'request-verification':
+      if (!email || email.length > 254) return null;
+      return {
+        action,
+        tenantSlug,
+        path: '/api/auth/verify/request',
+        payload: { email }
+      };
+    case 'confirm-verification':
+      if (!token || token.length > 8192) return null;
+      return {
+        action,
+        tenantSlug,
+        path: '/api/auth/verify/confirm',
+        payload: { token }
+      };
+    case 'request-password-reset':
+      if (!email || email.length > 254) return null;
+      return {
+        action,
+        tenantSlug,
+        path: '/api/auth/reset/request',
+        payload: { email }
+      };
+    case 'confirm-password-reset':
+      if (!token || token.length > 8192 || !password || password.length > 1024) {
+        return null;
+      }
+      return {
+        action,
+        tenantSlug,
+        path: '/api/auth/reset/confirm',
+        payload: { token, password }
+      };
+    default:
+      return null;
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  if (!isSameOriginRequest(
+    request.url,
+    request.headers.get('origin'),
+    request.headers.get('referer')
+  )) {
+    return json(403, { status: 'rejected', code: 'FORBIDDEN' });
+  }
+
+  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+    return json(415, { status: 'rejected', code: 'UNSUPPORTED_MEDIA_TYPE' });
+  }
+
+  const raw = await readBoundedBody(request);
+  if (raw === null || new TextEncoder().encode(raw).byteLength > 16_384) {
+    return json(413, { status: 'rejected', code: 'PAYLOAD_TOO_LARGE' });
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return json(400, { status: 'rejected', code: 'INVALID_JSON' });
+  }
+
+  const action = parseAction(parsed);
+  if (!action) {
+    return json(400, { status: 'rejected', code: 'INVALID_REQUEST' });
+  }
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(RUSTOK_API_BASE_URL + action.path, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-tenant-slug': action.tenantSlug
+      },
+      body: JSON.stringify(action.payload),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000)
+    });
+  } catch {
+    return json(503, { status: 'rejected', code: 'AUTH_SERVICE_UNAVAILABLE' });
+  }
+
+  if (!upstream.ok) {
+    const status = upstream.status >= 400 && upstream.status <= 599
+      ? upstream.status
+      : 502;
+    return json(status, {
+      status: 'rejected',
+      code: action.action.startsWith('confirm-')
+        ? 'TOKEN_REJECTED'
+        : 'AUTH_REQUEST_REJECTED'
+    });
+  }
+
+  let upstreamBody: unknown;
+  try {
+    upstreamBody = await upstream.json();
+  } catch {
+    return json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
+  }
+  if (
+    !upstreamBody ||
+    typeof upstreamBody !== 'object' ||
+    !('status' in upstreamBody) ||
+    upstreamBody.status !== 'ok'
+  ) {
+    return json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
+  }
+
+  if (action.action === 'confirm-password-reset') {
+    // The backend has already invalidated all sessions. A second revocation
+    // would be rejected, so clear the now-stale local Auth.js/Rustok cookies.
+    try {
+      await clearLocalAuthAfterPasswordReset();
+    } catch {
+      console.warn('Could not clear the local session after a confirmed password reset');
+    }
+  }
+
+  return json(200, { status: 'ok' });
+}
