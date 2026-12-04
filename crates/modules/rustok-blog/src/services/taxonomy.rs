@@ -20,8 +20,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, QuerySelect,
 };
 use crate::entities::blog_tag_usage;
 use uuid::Uuid;
@@ -332,8 +332,8 @@ pub trait BlogTaxonomyPort: Send + Sync {
     ) -> Result<(), BlogError>;
 }
 
-/// Default no-op taxonomy implementation used when running Blog in standalone microservice mode
-/// or in tests without an attached taxonomy provider.
+/// Fallback for hosts without an attached Taxonomy provider. Reads use Blog-owned
+/// projections only; tag writes fail closed because Blog cannot attest Taxonomy ownership.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopBlogTaxonomyPort;
 
@@ -609,4 +609,103 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         Err(BlogError::TaxonomyUnavailable)
     }
 
+}
+
+
+#[cfg(test)]
+mod noop_taxonomy_tests {
+    use super::*;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, TransactionTrait};
+
+    #[tokio::test]
+    async fn noop_tag_fallback_reads_only_blog_projection_and_rejects_writes() {
+        // Deliberately create no taxonomy_terms table. The fallback must work
+        // using Blog-owned state alone and must never poison a PostgreSQL-style
+        // transaction by probing an absent owner table.
+        let db = rustok_test_utils::setup_test_db().await;
+        db.execute_unprepared(
+            "CREATE TABLE blog_tag_usage (
+                tenant_id TEXT NOT NULL,
+                tag_id TEXT NOT NULL,
+                canonical_key TEXT NOT NULL,
+                use_count INTEGER NOT NULL,
+                PRIMARY KEY (tenant_id, tag_id)
+            )",
+        )
+        .await
+        .expect("Blog usage projection table should be created");
+
+        let tenant_id = Uuid::new_v4();
+        let tag_id = Uuid::new_v4();
+        blog_tag_usage::ActiveModel {
+            tenant_id: Set(tenant_id),
+            tag_id: Set(tag_id),
+            canonical_key: Set("visible-tag".to_string()),
+            use_count: Set(2),
+        }
+        .insert(&db)
+        .await
+        .expect("Blog usage projection row should be inserted");
+
+        let port = NoopBlogTaxonomyPort;
+        let tags = port
+            .load_tags_by_ids((&db).into(), tenant_id, &[tag_id], "en", None)
+            .await
+            .expect("fallback reads should not depend on Taxonomy tables");
+        let snapshot = tags.get(&tag_id).expect("the local tag projection is visible");
+        assert_eq!(snapshot.canonical_key, "visible-tag");
+        assert_eq!(snapshot.name, "visible-tag");
+        assert_eq!(snapshot.scope_type, "unavailable");
+        assert!(snapshot.scope_value.is_none());
+
+        assert_eq!(
+            port.resolve_tag_id_for_module((&db).into(), tenant_id, "Visible Tag", "en", None)
+                .await
+                .expect("local canonical key should resolve"),
+            Some(tag_id)
+        );
+        assert!(
+            port.find_all_valid_tag_ids((&db).into(), tenant_id)
+                .await
+                .expect("local tag ids should be enumerable")
+                .contains(&tag_id)
+        );
+
+        let txn = db.begin().await.expect("transaction should open");
+        assert!(
+            port.ensure_module_tags_in_tx(&txn, tenant_id, "en", &[], true)
+                .await
+                .expect("an empty tag list needs no Taxonomy capability")
+                .is_empty()
+        );
+        let error = port
+            .ensure_module_tags_in_tx(
+                &txn,
+                tenant_id,
+                "en",
+                &["new-tag".to_string()],
+                true,
+            )
+            .await
+            .expect_err("tag writes must fail closed without the owner provider");
+        assert!(matches!(error, BlogError::TaxonomyUnavailable));
+
+        let error = port
+            .create_tag_in_tx(
+                &txn,
+                tenant_id,
+                BlogTaxonomyCreateTagInput {
+                    name: "New tag".to_string(),
+                    slug: None,
+                    locale: "en".to_string(),
+                },
+            )
+            .await
+            .expect_err("tag creation must require the owner provider");
+        let public = crate::error::BlogPublicError::from(error);
+        assert_eq!(public.status, 503);
+        assert_eq!(public.code, "TAXONOMY_PROVIDER_UNAVAILABLE");
+
+        txn.rollback().await.expect("read-only transaction should roll back");
+    }
 }
