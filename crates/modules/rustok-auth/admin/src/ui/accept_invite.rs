@@ -124,11 +124,10 @@ where
         Callback::new(move |_| {
             let tenant_value = tenant.get();
             let email_value = accepted_email.get();
-            let query = serde_urlencoded::to_string([
-                ("tenant", tenant_value.as_str()),
-                ("email", email_value.as_str()),
-            ])
-            .unwrap_or_default();
+            let mut query_values = std::collections::BTreeMap::new();
+            query_values.insert("tenant", tenant_value);
+            query_values.insert("email", email_value);
+            let query = serde_urlencoded::to_string(query_values).unwrap_or_default();
             if query.is_empty() {
                 navigate("/verify-email", Default::default());
             } else {
