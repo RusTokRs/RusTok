@@ -306,22 +306,24 @@ pub(super) async fn verify_recovery_user_settlement(
         .filter(users::Column::TenantId.eq(expected.tenant_id))
         .one(tx)
         .await?;
-    if !stored.is_some_and(|user| {
-        user.matches_recovery_identity(
-            expected.tenant_id, expected.id, &expected.email, expected.recovery_revision,
-        )
-            && user.status == expected.status
-            && user.password_hash == expected.password_hash
-            && user.password_changed_at == expected.password_changed_at
-            && user.email_verified_at == expected.email_verified_at
-            && user.failed_login_count == expected.failed_login_count
-            && user.locked_until == expected.locked_until
-    }) {
-        return Err(AuthLifecycleError::Internal(Error::Message(
-            "Account recovery settlement did not retain the expected authority".into(),
-        )));
-    }
-    Ok(())
+    let stored = stored
+        .filter(|user| {
+            user.matches_recovery_identity(
+                expected.tenant_id, expected.id, &expected.email, expected.recovery_revision,
+            )
+                && user.status == expected.status
+                && user.password_hash == expected.password_hash
+                && user.password_changed_at == expected.password_changed_at
+                && user.email_verified_at == expected.email_verified_at
+                && user.failed_login_count == expected.failed_login_count
+                && user.locked_until == expected.locked_until
+        })
+        .ok_or_else(|| {
+            AuthLifecycleError::Internal(Error::Message(
+                "Account recovery settlement did not retain the expected authority".into(),
+            ))
+        })?;
+    Ok(stored)
 }
 
 /// The existing target/role fences must already be held. This read-only
