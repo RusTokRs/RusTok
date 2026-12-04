@@ -301,7 +301,7 @@ impl std::fmt::Display for AuthLifecycleError {
 pub(super) async fn verify_recovery_user_settlement(
     tx: &DatabaseTransaction,
     expected: &users::Model,
-) -> Result<(), AuthLifecycleError> {
+) -> Result<users::Model, AuthLifecycleError> {
     let stored = users::Entity::find_by_id(expected.id)
         .filter(users::Column::TenantId.eq(expected.tenant_id))
         .one(tx)
