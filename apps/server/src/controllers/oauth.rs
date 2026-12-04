@@ -36,6 +36,8 @@ use crate::services::oauth_token_service::{
 };
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 
+pub(crate) const USERINFO_PATH: &str = "/api/oauth/userinfo";
+
 const OAUTH_BROWSER_SESSION_COOKIE: &str = "rustok_oauth_browser_session";
 const OAUTH_BROWSER_SESSION_TTL_SECS: u64 = 10 * 60;
 
@@ -1610,6 +1612,55 @@ async fn revoke_handler_inner(
     Ok(axum::http::StatusCode::OK)
 }
 
+/// UserInfo is a bearer resource, not a client-authentication endpoint.
+pub(crate) fn userinfo_admission_error(
+    status: StatusCode,
+    presented_credentials: bool,
+) -> axum::response::Response {
+    let (error, description, challenge) = match status {
+        StatusCode::UNAUTHORIZED if !presented_credentials => {
+            let mut response = StatusCode::UNAUTHORIZED.into_response();
+            set_userinfo_rejection_headers(&mut response, Some("Bearer realm=\"oauth\""));
+            return response;
+        }
+        StatusCode::UNAUTHORIZED => (
+            "invalid_token",
+            "The bearer access token is invalid or expired",
+            Some("Bearer realm=\"oauth\", error=\"invalid_token\""),
+        ),
+        StatusCode::BAD_REQUEST => (
+            "invalid_request",
+            "Malformed UserInfo authentication request",
+            Some("Bearer realm=\"oauth\", error=\"invalid_request\""),
+        ),
+        StatusCode::FORBIDDEN => ("access_denied", "UserInfo access denied", None),
+        _ => ("server_error", "UserInfo is temporarily unavailable", None),
+    };
+    let mut response = (
+        status,
+        Json(TokenErrorResponse {
+            error: error.to_string(),
+            error_description: description.to_string(),
+        }),
+    )
+        .into_response();
+    set_userinfo_rejection_headers(&mut response, challenge);
+    response
+}
+
+fn set_userinfo_rejection_headers(
+    response: &mut axum::response::Response,
+    challenge: Option<&'static str>,
+) {
+    let headers = response.headers_mut();
+    use axum::http::HeaderValue;
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    if let Some(challenge) = challenge {
+        headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
+    }
+}
+
 /// OpenID Connect Core 1.0 UserInfo Endpoint (§5.3).
 /// Requires `openid`; standard profile and email claims are gated by their scopes.
 #[utoipa::path(
@@ -1625,12 +1676,23 @@ async fn revoke_handler_inner(
     )
 )]
 pub(crate) async fn userinfo_handler(
-    current_user: CurrentUser, // Automatically extracts and validates Bearer token
+    headers: HeaderMap,
+    admission: Result<CurrentUser, (StatusCode, &'static str)>,
 ) -> axum::response::Response {
     tracing::debug!("oauth::userinfo_handler entry");
-    match userinfo_handler_inner(current_user).await {
+    let user = match admission {
+        Ok(user) => user,
+        Err((status, _)) => {
+            return userinfo_admission_error(status, headers.contains_key(AUTHORIZATION));
+        }
+    };
+    match userinfo_handler_inner(user) {
         Ok(response) => response.into_response(),
-        Err(error) => oauth_error_response(error),
+        Err((error, challenge)) => {
+            let mut response = oauth_error_response(error);
+            set_userinfo_rejection_headers(&mut response, Some(challenge));
+            response
+        }
     }
 }
 
@@ -1648,28 +1710,36 @@ pub(crate) async fn userinfo_handler(
         (status = 401, description = "Authentication required", body = TokenErrorResponse)
     )
 )]
-pub(crate) async fn userinfo_post_handler(current_user: CurrentUser) -> axum::response::Response {
-    userinfo_handler(current_user).await
+pub(crate) async fn userinfo_post_handler(
+    headers: HeaderMap,
+    admission: Result<CurrentUser, (StatusCode, &'static str)>,
+) -> axum::response::Response {
+    userinfo_handler(headers, admission).await
 }
 
-async fn userinfo_handler_inner(
+fn userinfo_handler_inner(
     current_user: CurrentUser,
-) -> Result<Json<serde_json::Value>, TokenErrorResponse> {
-    if matches!(
-        current_user.principal_kind,
-        rustok_api::AuthPrincipalKind::Service
-    ) {
-        return Err(TokenErrorResponse {
-            error: "insufficient_scope".to_string(),
-            error_description: "UserInfo requires an end-user access token".to_string(),
-        });
+) -> Result<Json<serde_json::Value>, (TokenErrorResponse, &'static str)> {
+    let challenge = "Bearer realm=\"oauth\", error=\"insufficient_scope\"";
+    if current_user.principal_kind != AuthPrincipalKind::DelegatedUser {
+        return Err((
+            TokenErrorResponse {
+                error: "insufficient_scope".to_string(),
+                error_description: "UserInfo requires a delegated end-user access token"
+                    .to_string(),
+            },
+            challenge,
+        ));
     }
 
     if !oauth_scope_contains(&current_user.scopes, "openid") {
-        return Err(TokenErrorResponse {
-            error: "insufficient_scope".to_string(),
-            error_description: "openid scope is required for UserInfo".to_string(),
-        });
+        return Err((
+            TokenErrorResponse {
+                error: "insufficient_scope".to_string(),
+                error_description: "openid scope is required for UserInfo".to_string(),
+            },
+            "Bearer realm=\"oauth\", error=\"insufficient_scope\", scope=\"openid\"",
+        ));
     }
 
     let user = current_user.user;
@@ -1680,8 +1750,10 @@ async fn userinfo_handler_inner(
         "tenant_id": user.tenant_id.to_string(),
     });
 
-    if oauth_scope_contains(&current_user.scopes, "profile") {
-        userinfo["name"] = serde_json::Value::String(user.name.unwrap_or_default());
+    if oauth_scope_contains(&current_user.scopes, "profile")
+        && let Some(name) = user.name
+    {
+        userinfo["name"] = serde_json::Value::String(name);
     }
 
     if oauth_scope_contains(&current_user.scopes, "email") {
@@ -1726,7 +1798,7 @@ pub fn router() -> crate::routes::ServerRouter {
         .route("/api/oauth/consent", post(consent_handler))
         .route("/api/oauth/token", post(token_handler))
         .route(
-            "/api/oauth/userinfo",
+            USERINFO_PATH,
             get(userinfo_handler).post(userinfo_post_handler),
         )
         .route("/api/oauth/revoke", post(revoke_handler))

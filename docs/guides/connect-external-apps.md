@@ -143,7 +143,10 @@ For `client_credentials`:
 Related endpoints:
 
 - `POST /api/oauth/revoke`
-- `GET /api/oauth/userinfo`
+- `GET /api/oauth/userinfo` and `POST /api/oauth/userinfo`: send the delegated
+  access token in the `Authorization: Bearer` header. `openid` is required;
+  `profile` and `email` control disclosure of the corresponding claims.
+  Authentication and scope errors use a Bearer `WWW-Authenticate` challenge.
 - `GET /.well-known/oauth-authorization-server`
 - `GET /.well-known/openid-configuration`
 
