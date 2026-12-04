@@ -34,6 +34,8 @@ struct CookieUserInfo {
     status: String,
     #[serde(default)]
     permissions: Vec<String>,
+    #[serde(default)]
+    email_verification_required: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +57,7 @@ fn to_user_session(payload: CookieSessionResponse, tenant: String) -> (AuthUser,
         email: payload.user.email,
         name: payload.user.name,
         role: payload.user.role,
+        email_verification_required: payload.user.email_verification_required,
         permissions: payload.user.permissions,
     };
     let session = AuthSession {
