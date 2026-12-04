@@ -94,7 +94,13 @@ async fn duplicate_delivery_updates_counter_and_outbox_once() -> TestResult<()> 
 
     let envelope = comment_created_envelope(tenant_id, actor_id, comment_id, post_id);
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
-    let handler = BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus);
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 0);
+    let handler = BlogCommentProjectionHandler::new(
+        test_db.db.clone(),
+        event_bus,
+        Some(comments_port),
+    );
     handler.handle(&envelope).await?;
     handler.handle(&envelope).await?;
 
@@ -120,6 +126,7 @@ async fn duplicate_delivery_updates_counter_and_outbox_once() -> TestResult<()> 
             new_status: "approved".to_string(),
         },
     );
+    comments_state.set_count(tenant_id, post_id, 1);
     handler.handle(&approved).await?;
     handler.handle(&approved).await?;
 
@@ -148,6 +155,9 @@ async fn event_dispatcher_routes_registered_handler_and_commits_projection() -> 
     extensions.insert(rustok_core::events::TransactionalEventBus::new(
         std::sync::Arc::new(rustok_outbox::OutboxTransport::new(test_db.db.clone())),
     ));
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 1);
+    extensions.insert(comments_port);
     let context = ModuleEventListenerContext {
         db: test_db.db.clone(),
         extensions: &extensions,
@@ -230,15 +240,18 @@ async fn concurrent_created_events_converge_without_lost_updates() -> TestResult
         })
         .collect::<Vec<_>>();
     let barrier = Arc::new(Barrier::new(envelopes.len()));
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, CONCURRENT_PROJECTION_DELIVERIES as u64);
     let mut tasks = Vec::with_capacity(envelopes.len());
 
     for envelope in &envelopes {
         let db = test_db.isolated_connection().await?;
         let barrier = Arc::clone(&barrier);
         let envelope = envelope.clone();
+        let comments_port = comments_port.clone();
         tasks.push(tokio::spawn(async move {
             let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-            let handler = BlogCommentProjectionHandler::new(db, event_bus);
+            let handler = BlogCommentProjectionHandler::new(db, event_bus, Some(comments_port));
             barrier.wait().await;
             handler.handle(&envelope).await
         }));
@@ -259,10 +272,9 @@ async fn concurrent_created_events_converge_without_lost_updates() -> TestResult
         count_all_deliveries(&test_db.db).await?,
         CONCURRENT_PROJECTION_DELIVERIES as i64
     );
-    assert_eq!(
-        count_outbox_events(&test_db.db).await?,
-        CONCURRENT_PROJECTION_DELIVERIES as i64
-    );
+    // All workers observe the same absolute owner count; only the first
+    // transition changes the Search document and emits a reindex request.
+    assert_eq!(count_outbox_events(&test_db.db).await?, 1);
 
     test_db.cleanup().await
 }
@@ -279,7 +291,13 @@ async fn approval_counts_once_and_update_events_preserve_the_count() -> TestResu
     insert_post(&test_db.db, tenant_id, post_id, actor_id, 0, 1).await?;
 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
-    let handler = BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus);
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 0);
+    let handler = BlogCommentProjectionHandler::new(
+        test_db.db.clone(),
+        event_bus,
+        Some(comments_port),
+    );
     let created = comment_created_envelope(tenant_id, actor_id, comment_id, post_id);
     handler.handle(&created).await?;
 
@@ -307,6 +325,7 @@ async fn approval_counts_once_and_update_events_preserve_the_count() -> TestResu
             new_status: "approved".to_string(),
         },
     );
+    comments_state.set_count(tenant_id, post_id, 1);
     handler.handle(&status_changed).await?;
 
     assert_eq!(
@@ -335,7 +354,13 @@ async fn delete_before_create_stays_non_negative_and_replays_in_order() -> TestR
     insert_post(&test_db.db, tenant_id, post_id, actor_id, 0, 1).await?;
 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
-    let handler = BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus);
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 0);
+    let handler = BlogCommentProjectionHandler::new(
+        test_db.db.clone(),
+        event_bus,
+        Some(comments_port),
+    );
     let deleted = EventEnvelope::new(
         tenant_id,
         Some(actor_id),
@@ -355,8 +380,8 @@ async fn delete_before_create_stays_non_negative_and_replays_in_order() -> TestR
     let created = comment_created_envelope(tenant_id, actor_id, comment_id, post_id);
     handler.handle(&created).await?;
 
-    // The replayed create is newer than the delete, so it is recorded, but a
-    // pending comment never enters the public counter.
+    // The create event is stale relative to the current deleted owner state.
+    // Re-reading Comments must not resurrect the comment regardless of ULID order.
     assert_eq!(
         load_post_state(&test_db.db, tenant_id, post_id).await?,
         (0, 1)
@@ -389,7 +414,12 @@ async fn missing_post_delivery_is_terminal_without_cross_tenant_effects() -> Tes
         },
     );
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
-    let handler = BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus);
+    let (comments_port, _) = support::comments::comments_port();
+    let handler = BlogCommentProjectionHandler::new(
+        test_db.db.clone(),
+        event_bus,
+        Some(comments_port),
+    );
 
     // Comments can deliver a previously committed event after Blog deletion.
     // A terminal missing target must acknowledge the obsolete event; retrying
@@ -435,7 +465,13 @@ async fn outbox_failure_rolls_back_counter_and_delivery_before_retry() -> TestRe
         },
     );
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(test_db.db.clone())));
-    let handler = BlogCommentProjectionHandler::new(test_db.db.clone(), event_bus);
+    let (comments_port, comments_state) = support::comments::comments_port();
+    comments_state.set_count(tenant_id, post_id, 1);
+    let handler = BlogCommentProjectionHandler::new(
+        test_db.db.clone(),
+        event_bus,
+        Some(comments_port),
+    );
 
     test_db
         .db
@@ -610,7 +646,7 @@ async fn latest_delivery_event_id(
             SELECT event_id
             FROM blog_comment_projection_deliveries
             WHERE tenant_id = $1 AND post_id = $2
-            ORDER BY event_id DESC
+            ORDER BY projection_revision DESC
             LIMIT 1
             "#,
             vec![tenant_id.into(), post_id.into()],

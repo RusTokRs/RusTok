@@ -4,6 +4,8 @@
 
 mod schema;
 
+pub mod comments;
+
 use std::{error::Error, io};
 
 use rustok_blog::BlogModule;
