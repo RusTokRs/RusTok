@@ -23,7 +23,7 @@
       "fallback_profiles": [],
       "degraded_modes": [
         "hide_comment_form",
-        "show_cached_thread_snapshot"
+        "suppress_cached_thread_items"
       ],
       "context": "rustok_api::ports::PortContext",
       "error": "rustok_api::ports::PortError"
@@ -186,7 +186,7 @@
     ],
     "handler": "BlogCommentProjectionHandler",
     "delivery_ledger": "blog_comment_projection_deliveries",
-    "publication": "Consumes transactional Comments lifecycle events; publishes ReindexRequested through rustok_outbox::TransactionalEventBus::publish_in_tx only when comment_count changes",
+    "publication": "Consumes transactional Comments lifecycle events as invalidations, reads the authoritative public total from Comments, and publishes ReindexRequested through rustok_outbox::TransactionalEventBus::publish_in_tx only when comment_count changes",
     "status": "implemented_static_only",
     "runtime_status": "pending",
     "source_harness": {
@@ -230,7 +230,11 @@
       "cursor": "latest committed projection_revision for the tenant/post",
       "keying": "public snapshot identity includes projection_revision",
       "redis_enumeration": false
-    }
+    },
+    "authority": "comments_owner_public_total",
+    "event_semantics": "invalidation_only",
+    "concurrency": "per_post_projection_revision_optimistic_retry",
+    "reconciliation": "one_time_persisted_comment_count_reconciliation_pending"
   },
   "contract_tests": {
     "status": "source_verified_no_compile",
@@ -335,7 +339,7 @@
       "profiles": [],
       "degraded_modes": [
         "hide_comment_form",
-        "show_cached_thread_snapshot"
+        "suppress_cached_thread_items"
       ],
       "runtime_evidence": "pending"
     }
