@@ -1,5 +1,5 @@
 //! Direct browser authentication against the server's HttpOnly cookie
-//! session endpoints (`/api/auth/session/*`).
+//! session endpoints and same-origin public token lifecycle endpoints.
 //!
 //! The refresh token is held by the server in an HttpOnly cookie and
 //! never enters JavaScript-readable memory: responses contain only
@@ -41,7 +41,7 @@ struct StatusResponse {
     status: String,
 }
 
-fn confirmed_logout(response: StatusResponse) -> Result<(), AuthError> {
+fn require_ok_status(response: StatusResponse) -> Result<(), AuthError> {
     if response.status == "ok" {
         Ok(())
     } else {
@@ -380,7 +380,7 @@ pub(super) async fn confirm_password_reset_direct(
         json!({ "token": token, "password": password }),
     )
     .await?;
-    confirmed_logout(response)
+    require_ok_status(response)
 }
 
 pub(super) async fn request_email_verification_direct(
@@ -393,7 +393,7 @@ pub(super) async fn request_email_verification_direct(
         json!({ "email": email }),
     )
     .await?;
-    confirmed_logout(response)
+    require_ok_status(response)
 }
 
 pub(super) async fn confirm_email_verification_direct(
@@ -406,7 +406,7 @@ pub(super) async fn confirm_email_verification_direct(
         json!({ "token": token }),
     )
     .await?;
-    confirmed_logout(response)
+    require_ok_status(response)
 }
 
 pub(super) async fn sign_out_cookie(
