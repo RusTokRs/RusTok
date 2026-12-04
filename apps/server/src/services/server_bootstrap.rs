@@ -168,7 +168,8 @@ pub async fn initialize_server_context(
         ));
     }
     if should_initialize_default_superadmin(runtime_ctx) {
-        crate::initializers::superadmin::ensure_default_superadmin(runtime_ctx, auth_config).await?;
+        crate::initializers::superadmin::ensure_default_superadmin(runtime_ctx, auth_config)
+            .await?;
     } else {
         tracing::info!(
             host_mode = ?runtime_ctx.settings().runtime.host_mode,
@@ -686,8 +687,7 @@ mod tests {
         let _held = initialization.lock().await;
         let auth_config =
             crate::auth::test_auth_config("context-initialization-test-secret".to_string());
-        let mut startup =
-            Box::pin(super::initialize_server_context(&ctx, &auth_config, "", ""));
+        let mut startup = Box::pin(super::initialize_server_context(&ctx, &auth_config, "", ""));
         assert!(futures_util::poll!(&mut startup).is_pending());
 
         super::StopHandle::ensure(&ctx).stop().await;
