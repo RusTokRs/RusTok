@@ -14,7 +14,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct SharedSmtpEmailService(pub Arc<rustok_email::SmtpEmailSender>);
 
-use crate::models::{tenants, users};
+use crate::models::{_entities::tenants as tenant_rows, users};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_email::{EmailError, RenderedEmail};
@@ -700,8 +700,8 @@ async fn recovery_email_admitted(
                 return false;
             };
             let Ok(Some(user)) = users::Entity::find_by_id(claims.user_id)
-                .inner_join(tenants::Entity)
-                .filter(tenants::Column::IsActive.eq(true))
+                .inner_join(tenant_rows::Entity)
+                .filter(tenant_rows::Column::IsActive.eq(true))
                 .filter(users::Column::TenantId.eq(claims.tenant_id))
                 .one(db)
                 .await
@@ -735,8 +735,8 @@ async fn recovery_email_admitted(
                 return false;
             };
             let Ok(Some(user)) = users::Entity::find_by_id(claims.user_id)
-                .inner_join(tenants::Entity)
-                .filter(tenants::Column::IsActive.eq(true))
+                .inner_join(tenant_rows::Entity)
+                .filter(tenant_rows::Column::IsActive.eq(true))
                 .filter(users::Column::TenantId.eq(claims.tenant_id))
                 .one(db)
                 .await
@@ -1109,6 +1109,7 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::tenants;
 
     #[test]
     fn email_verification_url_uses_configured_origin_and_tenant_slug() {

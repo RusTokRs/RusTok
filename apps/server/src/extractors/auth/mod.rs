@@ -1,6 +1,7 @@
 use crate::auth::decode_access_token;
 use crate::context::{TenantContextExt, infer_user_role_from_permissions};
 use crate::models::{
+    _entities::tenants as tenant_rows,
     oauth_apps::{self, Entity as OAuthApps},
     oauth_consents::Entity as OAuthConsents,
     oauth_tokens::{self, Entity as OAuthTokens},
@@ -1418,13 +1419,13 @@ async fn read_live_direct_session(
     }
     let mut query = Sessions::find_by_id(session_id)
         .inner_join(Users)
-        .inner_join(tenants::Entity)
+        .inner_join(tenant_rows::Entity)
         .filter(sessions::Column::TenantId.eq(tenant_id))
         .filter(sessions::Column::UserId.eq(actor_id))
         .filter(users::Column::TenantId.eq(tenant_id))
         .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
         .filter(users::Column::RecoveryRevision.eq(recovery_revision))
-        .filter(tenants::Column::IsActive.eq(true));
+        .filter(tenant_rows::Column::IsActive.eq(true));
     if require_verified {
         query = query.filter(users::Column::EmailVerifiedAt.is_not_null());
     }

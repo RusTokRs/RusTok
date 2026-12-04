@@ -11,8 +11,8 @@ use crate::auth::{
     generate_refresh_token, hash_refresh_token, normalize_email, verify_password_async,
 };
 use crate::models::{
+    _entities::tenants as tenant_rows,
     auth_email_change_requests::{self, Entity as AuthEmailChangeRequests},
-    tenants,
     users::{self, Entity as Users},
 };
 use crate::services::email::{
@@ -588,8 +588,8 @@ pub(super) async fn pending_email_change_window(
     token_hash: &str,
 ) -> Result<Option<(chrono::DateTime<Utc>, chrono::DateTime<Utc>)>, sea_orm::DbErr> {
     let record = AuthEmailChangeRequests::find()
-        .inner_join(tenants::Entity)
-        .filter(tenants::Column::IsActive.eq(true))
+        .inner_join(tenant_rows::Entity)
+        .filter(tenant_rows::Column::IsActive.eq(true))
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(user_id))
         .filter(auth_email_change_requests::Column::NewEmail.eq(recipient))
