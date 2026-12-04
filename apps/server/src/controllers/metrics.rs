@@ -633,7 +633,7 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
 
     match ctx.db().query_one_raw(stmt).await {
         Ok(Some(row)) => {
-            let values = [
+            let mut values = [
                 row.try_get::<i64>("", "total_documents")
                     .ok()
                     .map(|value| value.max(0)),
@@ -656,9 +656,17 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
                     .ok()
                     .map(|value| value.max(0)),
             ];
+            let timing_complete = matches!(row.try_get::<i64>("", "invalid_timestamps"), Ok(0));
+            if !timing_complete {
+                // Preserve counts independent of time. A partially measured
+                // maximum or stale count must not look authoritative.
+                for index in [2, 4, 6] {
+                    values[index] = None;
+                }
+            }
             let complete = values.iter().all(Option::is_some);
             if !complete {
-                warn!("failed to decode one or more search metrics");
+                warn!("failed to collect one or more search metrics");
             }
 
             format!(
@@ -701,6 +709,9 @@ fn search_metrics_snapshot_query(backend: DbBackend) -> &'static str {
             )
             SELECT
                 CAST(COUNT(*) AS INTEGER) AS total_documents,
+                COUNT(CASE
+                    WHEN julianday(indexed_at) IS NULL OR julianday(updated_at) IS NULL THEN 1
+                END) AS invalid_timestamps,
                 CAST(COALESCE(SUM(CASE WHEN is_public THEN 1 ELSE 0 END), 0) AS INTEGER) AS public_documents,
                 CAST(COALESCE(SUM(CASE WHEN julianday(indexed_at) < julianday(updated_at) THEN 1 ELSE 0 END), 0) AS INTEGER) AS stale_documents,
                 CAST(COUNT(DISTINCT tenant_id) AS INTEGER) AS tenants_with_documents,
@@ -742,6 +753,7 @@ fn search_metrics_snapshot_query(backend: DbBackend) -> &'static str {
             )
             SELECT
                 COUNT(*)::bigint AS total_documents,
+                0::bigint AS invalid_timestamps,
                 COUNT(*) FILTER (WHERE is_public)::bigint AS public_documents,
                 COUNT(*) FILTER (WHERE indexed_at < updated_at)::bigint AS stale_documents,
                 COUNT(DISTINCT tenant_id)::bigint AS tenants_with_documents,
@@ -1420,6 +1432,32 @@ mod tests {
             assert!(payload.contains(expected), "{payload}");
         }
         assert!(!payload.contains("NaN"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_search_metrics_with_invalid_timestamps_mark_only_timing_unknown() {
+        use sea_orm::ConnectionTrait;
+
+        let ctx = sqlite_search_metrics_fixture().await;
+        ctx.db()
+            .execute_unprepared(
+                "INSERT INTO search_documents VALUES
+                 ('tenant', 1, '2024-01-01 00:00:00', '2024-01-01 00:00:10'),
+                 ('tenant', 0, 'invalid', '2024-01-01 00:00:10')",
+            )
+            .await
+            .unwrap();
+        let payload = super::render_search_metrics(&ctx).await;
+        for sample in [
+            "rustok_search_metrics_collection_status 0\n",
+            "rustok_search_documents_total 2\n",
+            "rustok_search_public_documents_total 1\n",
+            "rustok_search_stale_documents_total NaN\n",
+            "rustok_search_lagging_tenants_total NaN\n",
+            "rustok_search_max_lag_seconds NaN\n",
+        ] {
+            assert!(payload.contains(sample), "{payload}");
+        }
     }
 
     #[tokio::test]

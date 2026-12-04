@@ -106,7 +106,10 @@ stale counts compare parsed instants, including their time-zone offsets, rather
 than timestamp text. They compare timestamps in already-indexed rows only. A zero result does **not** prove that the index is
 fresh or complete: an empty index, missing documents, or source changes not yet
 projected can also yield zero. `rustok_search_metrics_collection_status` reports
-query/decoding success, not freshness. `rustok_search_bootstrap_pending_tenants`
+query/decoding success, not freshness. If SQLite cannot parse either
+timestamp on any indexed row, readiness degrades and the scrape marks only
+the time-derived signals as unknown (`NaN`); document and tenant coverage
+counts remain available. `rustok_search_bootstrap_pending_tenants`
 can identify tenants with source rows but no indexed rows; it does not detect a
 partially indexed tenant. Use owner search consistency diagnostics and indexing
 error/queue monitoring as additional signals. An authoritative freshness check

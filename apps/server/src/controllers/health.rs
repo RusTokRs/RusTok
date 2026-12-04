@@ -880,9 +880,9 @@ async fn check_search_index_lag(
 
     let (status, reason) = match ctx.db().query_one_raw(stmt).await {
         Ok(Some(row)) => {
-            let lag_seconds = match row.try_get::<i64>("", "max_lag_seconds") {
-                Ok(value) => value.max(0),
-                Err(_) => {
+            let lag_seconds = match row.try_get::<Option<i64>>("", "max_lag_seconds") {
+                Ok(Some(value)) => value.max(0),
+                Ok(None) | Err(_) => {
                     return ReadinessCheck {
                         name: "search_index_lag".to_string(),
                         kind: "lag",
@@ -932,7 +932,9 @@ fn search_index_lag_query(backend: DbBackend) -> &'static str {
             // milliseconds avoid julianday floating-point errors at half seconds.
             r#"
             SELECT
-                CAST(
+                CASE WHEN COUNT(CASE
+                    WHEN julianday(indexed_at) IS NULL OR julianday(updated_at) IS NULL THEN 1
+                END) > 0 THEN NULL ELSE CAST(
                     COALESCE(
                         MAX(
                             CASE
@@ -947,7 +949,7 @@ fn search_index_lag_query(backend: DbBackend) -> &'static str {
                         ),
                         0
                     ) AS INTEGER
-                ) AS max_lag_seconds
+                ) END AS max_lag_seconds
             FROM search_documents
             "#
         }
@@ -1848,6 +1850,24 @@ mod tests {
         settings.readiness.search_max_lag_seconds = u64::MAX;
         let large_threshold = check_search_index_lag(&ctx, &settings).await;
         assert_eq!(large_threshold.status, ReadinessStatus::Ok);
+    }
+
+    #[tokio::test]
+    async fn sqlite_search_lag_with_invalid_timestamp_degrades_readiness() {
+        use sea_orm::ConnectionTrait;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE search_documents (indexed_at TEXT, updated_at TEXT)")
+            .await
+            .unwrap();
+        db.execute_unprepared("INSERT INTO search_documents VALUES ('invalid', '2024-01-01')")
+            .await
+            .unwrap();
+        let settings = RustokSettings::default();
+        let ctx = ServerRuntimeContext::new(db, settings.clone());
+        let lag = check_search_index_lag(&ctx, &settings).await;
+        assert_eq!(lag.status, ReadinessStatus::Degraded);
+        assert_eq!(lag.reason.as_deref(), Some("search lag check failed"));
     }
 
     #[tokio::test]
