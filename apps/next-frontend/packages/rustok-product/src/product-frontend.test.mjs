@@ -11,6 +11,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  fetchCatalogSearchOptions,
+  fetchStorefrontCatalogFacets,
   fetchStorefrontProducts,
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
@@ -51,6 +53,41 @@ test("available search options do not turn a catalog read failure into an empty 
   assert.equal(result.products.status, "rejected");
   assert.equal(result.products.reason.message, "Product catalog provider unavailable");
   assert.deepEqual(result.searchOptions, { status: "fulfilled", value: options });
+});
+
+test("malformed catalog envelopes do not become authoritative empty results", async () => {
+  const graphql = async () => ({ data: {} });
+  await assert.rejects(fetchStorefrontProducts(graphql, "en"), /catalog response is unavailable/);
+  await assert.rejects(
+    fetchStorefrontProducts(async () => ({ data: { storefrontProductCatalog: {} } }), "en"),
+    /catalog response is unavailable/,
+  );
+  await assert.rejects(fetchStorefrontProduct(graphql, { handle: "cup" }), /catalog response is unavailable/);
+  await assert.rejects(fetchCatalogSearchOptions(graphql, "en"), /options response is unavailable/);
+  await assert.rejects(
+    fetchCatalogSearchOptions(async () => ({
+      data: { storefrontCatalogSearchOptions: { categoryOptions: [] } },
+    }), "en"),
+    /options response is unavailable/,
+  );
+  await assert.rejects(fetchStorefrontCatalogFacets(graphql, "en", undefined, ["color"]), /facets response is unavailable/);
+});
+
+test("explicit empty owner results still load successfully", async () => {
+  const catalog = { items: [], total: 0, page: 1, perPage: 12, hasNext: false };
+  const options = { categoryOptions: [], attributeOptions: [] };
+  const graphql = async () => ({
+    data: {
+      storefrontProduct: null,
+      storefrontProductCatalog: catalog,
+      storefrontCatalogSearchOptions: options,
+      storefrontProductCatalogFacets: [],
+    },
+  });
+  assert.equal(await fetchStorefrontProduct(graphql, { handle: "cup" }), null);
+  assert.deepEqual(await fetchStorefrontProducts(graphql, "en"), catalog);
+  assert.deepEqual(await fetchCatalogSearchOptions(graphql, "en"), options);
+  assert.deepEqual(await fetchStorefrontCatalogFacets(graphql, "en", undefined, ["color"]), []);
 });
 
 test("specifications localizes boolean values and formats attributes correctly", () => {

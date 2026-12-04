@@ -3,8 +3,8 @@
 use super::native_server_adapter::ApiError;
 use crate::catalog_controls::CatalogListInput;
 use crate::model::{
-    ProductCatalogFacet, ProductCatalogSearchOptions, ProductDetail, ProductList,
-    ProductPricingDetail,
+    ProductCatalogFacet, ProductCatalogSearchOption, ProductCatalogSearchOptions, ProductDetail,
+    ProductList, ProductPricingDetail,
 };
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,11 @@ struct StorefrontProductsResponse {
 
 #[derive(Debug, Deserialize)]
 struct StorefrontProductResponse {
-    #[serde(rename = "storefrontProduct")]
+    // GraphQL must include the requested field, even when the product is absent.
+    #[serde(
+        rename = "storefrontProduct",
+        deserialize_with = "Deserialize::deserialize"
+    )]
     storefront_product: Option<ProductDetail>,
 }
 
@@ -110,7 +114,14 @@ struct CatalogSearchOptionsVariables {
 #[derive(Deserialize)]
 struct CatalogSearchOptionsResponse {
     #[serde(rename = "storefrontCatalogSearchOptions")]
-    options: ProductCatalogSearchOptions,
+    options: GraphqlCatalogSearchOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphqlCatalogSearchOptions {
+    category_options: Vec<ProductCatalogSearchOption>,
+    attribute_options: Vec<ProductCatalogSearchOption>,
 }
 
 async fn request<V, T>(query: &str, variables: V) -> Result<T, ApiError>
@@ -137,7 +148,10 @@ pub async fn fetch_catalog_search_options(
         CatalogSearchOptionsVariables { locale },
     )
     .await?;
-    Ok(response.options)
+    Ok(ProductCatalogSearchOptions {
+        category_options: response.options.category_options,
+        attribute_options: response.options.attribute_options,
+    })
 }
 
 /// Facet counting shares the catalog filter set but never paginates: buckets are aggregated over
@@ -233,4 +247,37 @@ pub(super) async fn fetch_buyer_quote(
     response
         .storefront_pricing_product
         .ok_or_else(|| ApiError::Graphql("The selected product quote is not available".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CatalogSearchOptionsResponse, StorefrontProductResponse};
+
+    #[test]
+    fn missing_product_field_is_a_decode_error_not_an_authoritative_miss() {
+        assert!(serde_json::from_str::<StorefrontProductResponse>(r#"{}"#).is_err());
+        let response =
+            serde_json::from_str::<StorefrontProductResponse>(r#"{"storefrontProduct":null}"#)
+                .expect("explicit null is a valid storefront Product response");
+        assert!(response.storefront_product.is_none());
+    }
+
+    #[test]
+    fn search_option_projection_reads_graphql_camel_case() {
+        let response = serde_json::from_str::<CatalogSearchOptionsResponse>(
+            r#"{"storefrontCatalogSearchOptions":{
+                "categoryOptions":[{"value":"category","label":"Category"}],
+                "attributeOptions":[{"value":"color","label":"Color"}]
+            }}"#,
+        )
+        .expect("Commerce search option envelope should decode");
+        assert_eq!(response.options.category_options[0].value, "category");
+        assert_eq!(response.options.attribute_options[0].value, "color");
+        assert!(
+            serde_json::from_str::<CatalogSearchOptionsResponse>(
+                r#"{"storefrontCatalogSearchOptions":{"categoryOptions":[]}}"#
+            )
+            .is_err()
+        );
+    }
 }

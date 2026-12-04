@@ -102,10 +102,15 @@ export default async function ProductsCatalogPage({
   // the same controls the grid uses — minus pagination. Counting is optional: an owner without the
   // facet capability must not take the catalog page down with it.
   let facets: ProductCatalogFacet[] = [];
+  let filtersUnavailable = searchOptions.status === "rejected";
   if (products.status === "fulfilled" && options) {
-    facets = await fetchStorefrontCatalogFacets(
-      storefrontGraphql, locale, filter, buildCatalogFacetCodes(options), tenantSlug,
-    ).catch(() => []);
+    try {
+      facets = await fetchStorefrontCatalogFacets(
+        storefrontGraphql, locale, filter, buildCatalogFacetCodes(options), tenantSlug,
+      );
+    } catch {
+      filtersUnavailable = true;
+    }
   }
 
   return (
@@ -124,22 +129,29 @@ export default async function ProductsCatalogPage({
         </div>
 
         {products.status === "fulfilled" ? (
-          <ProductGrid
-            products={products.value.items}
-            total={products.value.total}
-            currentPage={products.value.page}
-            perPage={products.value.perPage}
-            hasNext={products.value.hasNext}
-            locale={locale}
-            categoryOptions={options?.categoryOptions}
-            currentSearch={search}
-            currentCategory={categoryId}
-            currentSortBy={sortBy}
-            currentSortDirection={sortDirection}
-            currentAttributeFilters={attributeFilters}
-            facets={facets}
-            currencyCode={currencyCode}
-          />
+          <>
+            {filtersUnavailable && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {catalogText("filtersUnavailable")}
+              </p>
+            )}
+            <ProductGrid
+              products={products.value.items}
+              total={products.value.total}
+              currentPage={products.value.page}
+              perPage={products.value.perPage}
+              hasNext={products.value.hasNext}
+              locale={locale}
+              categoryOptions={options?.categoryOptions}
+              currentSearch={search}
+              currentCategory={categoryId}
+              currentSortBy={sortBy}
+              currentSortDirection={sortDirection}
+              currentAttributeFilters={attributeFilters}
+              facets={facets}
+              currencyCode={currencyCode}
+            />
+          </>
         ) : (
           <p role="alert">{catalogText("unavailable")}</p>
         )}

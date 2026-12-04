@@ -287,7 +287,7 @@ export async function fetchCatalogSearchOptions(
 
   const normLocale = locale.trim();
   if (!normLocale) {
-    return { categoryOptions: [], attributeOptions: [] };
+    throw new Error("Catalog search options require a locale");
   }
 
   const response = await graphql<
@@ -307,12 +307,10 @@ export async function fetchCatalogSearchOptions(
     throw new Error(response.errors[0]?.message ?? "Catalog search options query failed");
   }
 
-  return (
-    response.data?.storefrontCatalogSearchOptions ?? {
-      categoryOptions: [],
-      attributeOptions: [],
-    }
-  );
+  const options = response.data?.storefrontCatalogSearchOptions;
+  if (!options || !Array.isArray(options.categoryOptions) || !Array.isArray(options.attributeOptions))
+    throw new Error("Catalog search options response is unavailable");
+  return options;
 }
 
 export async function fetchStorefrontProducts(
@@ -341,9 +339,16 @@ export async function fetchStorefrontProducts(
   if (response.errors?.length) {
     throw new Error(response.errors[0]?.message ?? "Product catalog query failed");
   }
-  if (!response.data?.storefrontProductCatalog)
-    throw new Error("Product catalog response is unavailable");
-  return response.data.storefrontProductCatalog;
+  const catalog = response.data?.storefrontProductCatalog;
+  if (
+    !catalog ||
+    !Array.isArray(catalog.items) ||
+    !Number.isSafeInteger(catalog.total) || catalog.total < 0 ||
+    !Number.isSafeInteger(catalog.page) || catalog.page < 1 ||
+    !Number.isSafeInteger(catalog.perPage) || catalog.perPage < 1 ||
+    typeof catalog.hasNext !== "boolean"
+  ) throw new Error("Product catalog response is unavailable");
+  return catalog;
 }
 
 export async function loadStorefrontCatalog(
@@ -400,7 +405,10 @@ export async function fetchStorefrontCatalogFacets(
     throw new Error(response.errors[0]?.message ?? "Catalog facets query failed");
   }
 
-  return response.data?.storefrontProductCatalogFacets ?? [];
+  const facets = response.data?.storefrontProductCatalogFacets;
+  if (!Array.isArray(facets))
+    throw new Error("Catalog facets response is unavailable");
+  return facets;
 }
 
 export async function fetchStorefrontProduct(
@@ -439,7 +447,10 @@ export async function fetchStorefrontProduct(
   if (!response.data || response.data.storefrontProduct === undefined)
     throw new Error("Product catalog response is unavailable");
   const product = response.data.storefrontProduct;
-  if (product && "id" in selector && product.id !== selector.id)
+  if (product === null) return null;
+  if (typeof product !== "object" || typeof product.id !== "string" || !product.id)
+    throw new Error("Product catalog response is unavailable");
+  if ("id" in selector && product.id !== selector.id)
     throw new Error("Product response does not match the selected identifier");
   return product;
 }

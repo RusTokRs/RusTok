@@ -67,6 +67,7 @@ Catalog-sortOldest = Сначала старые
 Catalog-sortCreated = Недавно созданные
 Catalog-empty = Товары по заданным критериям не найдены.
 Catalog-unavailable = Каталог временно недоступен. Попробуйте позже.
+Catalog-filtersUnavailable = Некоторые фильтры каталога или счётчики товаров временно недоступны.
 Catalog-resetFilters = Сбросить фильтры
 Catalog-inStock = В наличии
 Catalog-outOfStock = Нет в наличии

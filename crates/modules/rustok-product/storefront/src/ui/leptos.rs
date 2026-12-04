@@ -60,17 +60,26 @@ pub fn ProductView() -> impl IntoView {
     let facet_labels = build_catalog_facet_labels(route_input.locale.as_deref());
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
-    let catalog_support_resource = Resource::new_blocking(
+    let catalog_options_resource = Resource::new_blocking(
+        {
+            let options_locale = options_locale.clone();
+            move || options_locale.clone()
+        },
+        transport::fetch_catalog_search_options,
+    );
+    let catalog_facets_resource = Resource::new_blocking(
         move || (options_locale.clone(), support_controls.clone()),
         move |(locale, controls)| async move {
-            let options = transport::fetch_catalog_search_options(locale.clone()).await?;
-            let facets = transport::fetch_catalog_facets(
-                locale,
-                controls,
-                build_catalog_facet_codes(&options),
-            )
-            .await?;
-            Ok::<_, transport::ProductTransportError>((options, facets))
+            // The category control shows its own options error. Facets have no codes
+            // to request in that case; avoid showing the same error twice.
+            let Ok(options) = catalog_options_resource.await else {
+                return None;
+            };
+            let facet_codes = build_catalog_facet_codes(&options);
+            if facet_codes.is_empty() {
+                return None;
+            }
+            Some(transport::fetch_catalog_facets(locale, controls, facet_codes).await)
         },
     );
     let search_label = control_labels.search_label;
@@ -142,14 +151,16 @@ pub fn ProductView() -> impl IntoView {
                         </select>
                     }>
                         {move || {
-                            let catalog_support_resource = catalog_support_resource;
                             let selected_category_id = category_options_selected.clone();
                             let all_categories = category_options_all_label.clone();
                             let load_error = category_load_error.clone();
                             Suspend::new(async move {
-                                let (options, _facets) = match catalog_support_resource.await {
-                                    Ok(support) => support,
-                                    Err(error) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                                let options = match catalog_options_resource.await {
+                                    Ok(options) => options,
+                                    Err(error) => return view! {
+                                        <input type="hidden" name="category_id" value=selected_category_id />
+                                        <ProductTransportErrorMessage context=load_error error />
+                                    }.into_any(),
                                 };
                                 view! {
                                     <select
@@ -225,15 +236,15 @@ pub fn ProductView() -> impl IntoView {
             </form>
             <Suspense fallback=move || view! { <div class="mt-6 h-24 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
-                    let catalog_support_resource = catalog_support_resource;
                     let facet_route_base = facet_route_base.clone();
                     let facet_controls = facet_controls.clone();
                     let facet_labels = facet_labels.clone();
                     let load_error = facets_load_error.clone();
                     Suspend::new(async move {
-                        let (_options, facets) = match catalog_support_resource.await {
-                            Ok(support) => support,
-                            Err(error) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                        let facets = match catalog_facets_resource.await {
+                            Some(Ok(facets)) => facets,
+                            Some(Err(error)) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                            None => return ().into_any(),
                         };
                         let view_model = build_catalog_facet_filters_view_model(
                             facet_route_base.as_str(),

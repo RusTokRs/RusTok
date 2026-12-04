@@ -17,6 +17,9 @@ published catalog discovery.
 - Render the public catalog rail and selected product detail for the current
   tenant. A selected-product read failure is shown in the detail pane while the
   catalog rail continues to show the published results from the selected transport.
+  The GraphQL adapter distinguishes a missing response field from an explicit null
+  product. It decodes camelCase search options separately from the native payload.
+  Facet failures leave the already loaded category options usable.
 - Keep storefront route/query state normalization, selected-product view-model
   composition, pricing/seller formatting, pricing-context sanitization/defaulting,
   and pricing deep-link construction in framework-agnostic `src/core.rs`, so
