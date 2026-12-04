@@ -250,6 +250,12 @@ Therefore, context-bound modules like `rustok-email`, `rustok-outbox` and `rusto
 
 ## Runtime guardrails
 
+A GraphQL WebSocket that cannot confirm its inbound task stopped within the
+join grace leaves failure evidence for runtime shutdown, even if the peer
+disconnected before shutdown began. A task error that was already joined
+during ordinary connection teardown is logged but does not mark the later
+runtime shutdown incomplete.
+
 The HTTP rate-limit runtime owns its periodic in-memory counter cleanup tasks.
 Explicit shutdown closes registration, cancels the tasks and waits for their
 completion within the drain budget. Dropping the last registry owner without
