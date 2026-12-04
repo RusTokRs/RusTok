@@ -173,6 +173,12 @@ impl BlogCategoryDeleteCleanupPort for NoopBlogCategoryDeleteCleanupPort {
 /// Transactional and projection port for Blog taxonomy operations (categories and tags).
 #[async_trait]
 pub trait BlogTaxonomyPort: Send + Sync {
+    /// Whether a real Taxonomy owner provider is attached. The default keeps
+    /// existing providers source-compatible; the fallback explicitly returns false.
+    fn is_available(&self) -> bool {
+        true
+    }
+
     // --- Category methods ---
 
     /// Locks category hierarchy writer within the transaction to serialize structural modifications.
@@ -332,7 +338,8 @@ pub trait BlogTaxonomyPort: Send + Sync {
 }
 
 /// Fallback for hosts without an attached Taxonomy provider. Reads use Blog-owned
-/// projections only; tag writes fail closed because Blog cannot attest Taxonomy ownership.
+/// projections only; Category and Tag writes fail closed because Blog cannot attest
+/// canonical Taxonomy ownership.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopBlogTaxonomyPort;
 
@@ -347,12 +354,16 @@ pub fn blog_taxonomy_from_runtime(
 
 #[async_trait]
 impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
+    fn is_available(&self) -> bool {
+        false
+    }
+
     async fn lock_category_hierarchy_writer_in_tx(
         &self,
         _txn: &DatabaseTransaction,
         _tenant_id: Uuid,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn load_scoped_categories(
@@ -382,22 +393,18 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _tenant_id: Uuid,
         _input: BlogTaxonomySyncCategoryInput,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn move_category_in_tx(
         &self,
         _txn: &DatabaseTransaction,
         _tenant_id: Uuid,
-        category_id: Uuid,
-        new_parent_id: Option<Uuid>,
-        position: Option<i32>,
+        _category_id: Uuid,
+        _new_parent_id: Option<Uuid>,
+        _position: Option<i32>,
     ) -> Result<Vec<BlogTaxonomyPlacement>, BlogError> {
-        Ok(vec![BlogTaxonomyPlacement {
-            category_id,
-            parent_id: new_parent_id,
-            position: position.unwrap_or(0),
-        }])
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn reorder_category_siblings_in_tx(
@@ -407,7 +414,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _parent_id: Option<Uuid>,
         _ordered_category_ids: &[Uuid],
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn delete_category_placement_and_compact_in_tx(
@@ -416,7 +423,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _tenant_id: Uuid,
         _category_id: Uuid,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn delete_module_category_with_cleanup(
@@ -427,7 +434,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _security: &SecurityContext,
         _cleanup: Arc<dyn BlogCategoryDeleteCleanupPort>,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn load_tags_by_ids(
