@@ -347,9 +347,12 @@ including HTTP/1 upgrades. The first-request deadline covers protocol
 detection and the first complete request. After expiry the host does not poll
 Hyper for another first request, even if the socket woke the task before the
 timer. Requests already dispatched are not dropped by this first-request
-deadline. Hyper's HTTP/1 header timer still covers subsequent requests. Transport shutdown stops accepting, closes the
-listener, requests graceful shutdown on existing connections and waits for
-one configured drain budget shared by connections and Hyper executor tasks.
+deadline. Hyper's HTTP/1 header timer still covers subsequent requests.
+Transport shutdown stops accepting and closes the listener. Connections
+that have not dispatched a first request are closed without waiting for
+protocol negotiation. Connections that have already dispatched work receive
+graceful shutdown, with one configured drain budget shared by connections and
+Hyper executor tasks.
 The serving future continuously reaps both task sets, including when no new
 stream is submitted. A socket accept error delays only the next accept attempt
 by 250 ms; shutdown and task completions remain observable during that delay.
