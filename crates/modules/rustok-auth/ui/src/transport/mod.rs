@@ -110,6 +110,8 @@ struct RestUserInfo {
     status: String,
     #[serde(default)]
     permissions: Vec<String>,
+    #[serde(default)]
+    email_verification_required: bool,
 }
 
 #[cfg(feature = "ssr")]
@@ -188,6 +190,7 @@ fn rest_payload_to_native(payload: RestAuthResponse, tenant: String) -> NativeAu
             email: payload.user.email,
             name: payload.user.name,
             role: payload.user.role,
+            email_verification_required: payload.user.email_verification_required,
             permissions: payload.user.permissions,
         },
         session: AuthSession {
