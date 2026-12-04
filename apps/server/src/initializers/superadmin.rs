@@ -75,6 +75,7 @@ pub async fn ensure_default_superadmin(
     .await
 }
 
+#[cfg(test)]
 async fn ensure_configured_superadmin(
     ctx: &ServerRuntimeContext,
     email: &str,
