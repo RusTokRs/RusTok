@@ -2,7 +2,10 @@ use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Durable idempotency record for Comments lifecycle events projected by Blog.
+/// Exact-delivery receipt and per-post projection-generation witness for
+/// Comments lifecycle invalidations processed by Blog. `delta` is the
+/// difference between the authoritative public count before and after this
+/// delivery; it is diagnostic only and never a causal frontier.
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "blog_comment_projection_deliveries")]
 pub struct Model {

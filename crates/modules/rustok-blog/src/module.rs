@@ -121,9 +121,14 @@ impl RusToKModule for BlogModule {
             tracing::error!("Blog listeners require the Events publisher");
             return;
         };
+        let comments_thread_port = ctx
+            .extensions
+            .get::<std::sync::Arc<dyn rustok_comments::CommentsThreadPort>>()
+            .cloned();
         registry.register(services::BlogCommentProjectionHandler::new(
             ctx.db.clone(),
             event_bus.clone(),
+            comments_thread_port,
         ));
         // A post deleted outside the Blog delete path still must not leave a route
         // that redirects to nothing.

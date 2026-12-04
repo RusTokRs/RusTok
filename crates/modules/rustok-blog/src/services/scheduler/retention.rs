@@ -28,8 +28,9 @@ const COMMENT_PROJECTION_DELIVERY_RETENTION_DAYS: i64 = 30;
 /// Upper bound of ledger rows one retention iteration removes for one tenant.
 const COMMENT_PROJECTION_RETENTION_BATCH: u64 = 200;
 
-/// A delivery is eligible only when it is old and a strictly newer delivery
-/// exists in the same tenant, post and comment scope. Apply this predicate
+/// A delivery is eligible only when it is old and a strictly newer post
+/// projection revision exists in the same tenant/post scope. Event IDs are
+/// opaque identities and never participate in ordering. Apply this predicate
 /// before limiting either discovery or the cleanup batch.
 fn compactable_deliveries(
     cutoff: chrono::DateTime<chrono::FixedOffset>,
@@ -37,8 +38,8 @@ fn compactable_deliveries(
     use blog_comment_projection_delivery::{Column, Entity};
 
     let newer = Alias::new("newer_delivery");
-    let newer_events = Query::select()
-        .column((newer.clone(), Column::CommentId))
+    let newer_posts = Query::select()
+        .column((newer.clone(), Column::PostId))
         .from_as(Entity, newer.clone())
         .and_where(
             Expr::col((newer.clone(), Column::TenantId))
@@ -49,30 +50,24 @@ fn compactable_deliveries(
                 .eq(Expr::col((Entity, Column::PostId))),
         )
         .and_where(
-            Expr::col((newer.clone(), Column::CommentId))
-                .eq(Expr::col((Entity, Column::CommentId))),
-        )
-        .and_where(
-            Expr::col((newer, Column::EventId)).gt(Expr::col((Entity, Column::EventId))),
+            Expr::col((newer, Column::ProjectionRevision))
+                .gt(Expr::col((Entity, Column::ProjectionRevision))),
         )
         .to_owned();
 
     Entity::find()
         .filter(Column::ProcessedAt.lt(cutoff))
-        .filter(Expr::col((Entity, Column::CommentId)).in_subquery(newer_events))
+        .filter(Expr::col((Entity, Column::PostId)).in_subquery(newer_posts))
 }
 
 /// Tenant-rotating cleanup of the Comments projection delivery ledger.
 ///
-/// The projection reads the latest delivery for each comment and the maximum
-/// `projection_revision` for each post. The latest delivery carries the ULID
-/// replay frontier, counted state, and revision. Retention removes older rows
-/// after the configured retention window. The frontier still rejects replay of
-/// each purged delivery through the `latest.event_id >= envelope.id` guard.
-/// The latest delivery within each tenant/post/comment scope also has that
-/// scope's highest projection revision. Keeping all such frontiers therefore
-/// preserves the post's maximum revision. Concurrent compaction can remove
-/// intermediate witnesses, but never the newest one.
+/// The delivery ledger is an exact-event receipt plus a per-post projection
+/// generation. The handler re-reads the authoritative public count from the
+/// Comments owner, so replay after the retention window is still idempotent:
+/// it converges to the same absolute count. Keep the highest projection
+/// revision per tenant/post; retaining one row per comment would grow with
+/// comment history and event IDs do not define a causal frontier.
 pub struct BlogCommentProjectionRetentionWorkAdapter {
     database: DatabaseConnection,
     // Fairness hint only, like the scheduled-publish cursor: the stale-delivery
@@ -141,7 +136,7 @@ impl BlogCommentProjectionRetentionWorkAdapter {
     }
 
     /// Compact up to [`COMMENT_PROJECTION_RETENTION_BATCH`] stale ledger rows of one
-    /// tenant, always keeping each comment's frontier row.
+    /// tenant, always keeping the highest projection revision for each post.
     async fn compact_tenant(&self, tenant_id: Uuid) -> Result<u64, ModuleWorkError> {
         let cutoff = (Utc::now() - Duration::days(COMMENT_PROJECTION_DELIVERY_RETENTION_DAYS))
             .fixed_offset();
@@ -248,8 +243,8 @@ mod tests {
         let now = Utc::now();
         let mut rows = Vec::new();
 
-        // These old single-delivery comments are permanent frontiers. They
-        // filled the previous worker's entire first batch and starved cleanup.
+        // These old single-delivery rows are superseded by later revisions
+        // for the same post and must not become permanent per-comment frontiers.
         for index in 1..=COMMENT_PROJECTION_RETENTION_BATCH {
             rows.push(blog_comment_projection_delivery::ActiveModel {
                 event_id: Set(Uuid::from_u128(u128::from(index))),
@@ -314,7 +309,12 @@ mod tests {
             COMMENT_PROJECTION_RETENTION_BATCH
         );
         assert_eq!(adapter.next_due_tenant().await.expect("claim"), Some(tenant_id));
-        assert_eq!(adapter.compact_tenant(tenant_id).await.expect("last batch"), 1);
+        assert_eq!(
+            adapter.compact_tenant(tenant_id).await.expect("second batch"),
+            COMMENT_PROJECTION_RETENTION_BATCH
+        );
+        assert_eq!(adapter.next_due_tenant().await.expect("claim"), Some(tenant_id));
+        assert_eq!(adapter.compact_tenant(tenant_id).await.expect("last row"), 1);
         assert_eq!(adapter.next_due_tenant().await.expect("idle claim"), None);
         assert_eq!(adapter.compact_tenant(tenant_id).await.expect("repeat"), 0);
 
@@ -322,12 +322,10 @@ mod tests {
             .all(&db)
             .await
             .expect("remaining deliveries");
-        assert_eq!(remaining.len(), COMMENT_PROJECTION_RETENTION_BATCH as usize + 2);
+        assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().any(|row| row.event_id == foreign_frontier));
         assert!(remaining.iter().all(|row| {
-            row.event_id.as_u128() <= u128::from(COMMENT_PROJECTION_RETENTION_BATCH)
-                || row.event_id == frontier_id
-                || row.event_id == foreign_frontier
+            row.event_id == frontier_id || row.event_id == foreign_frontier
         }));
         let frontier = remaining.iter().find(|row| row.event_id == frontier_id)
             .expect("latest delivery must survive");
