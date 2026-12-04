@@ -528,9 +528,13 @@ impl PostService {
 
         let post_ids = posts.iter().map(|post| post.id).collect::<Vec<_>>();
         let translations_map = self.load_translations_map(tenant_id, &post_ids).await?;
+        let versions = published_post_versions(&self.db, tenant_id, &post_ids).await?;
 
         let mut items = Vec::with_capacity(posts.len());
         for post in posts {
+            if versions.get(&post.id) != Some(&post.version) {
+                continue;
+            }
             // `published_at` is stamped by every path that enters the published
             // state and is never reset, so a published row without it can only
             // be pre-existing corruption. Such a row has no publication date to

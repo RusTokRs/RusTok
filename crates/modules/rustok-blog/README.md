@@ -245,6 +245,12 @@ copy must use the canonical Taxonomy owner contract.
   allowlist and Channel's active Blog-module binding rather than trusting the
   potentially stale search payload. Channel/tenant module disable and
   publication changes therefore hide results before the index catches up.
+  Publication and channel membership are checked together in SQL. Search
+  projection pages bound localized documents (not just post rows), resume
+  within multilingual posts, and reject mixed-revision builds so a failed
+  refresh is not mistaken for an empty replacement. SEO public target loads
+  use the same public Blog read authority as slug resolution; authoring
+  retains its separate system-authorized path.
 - Public Blog reads honor channel module bindings and typed post visibility
   allowlists. **Authentication alone does not bypass** that gate: only a
   tenant-wide editor may read posts independently of storefront channels.
