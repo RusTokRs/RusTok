@@ -55,11 +55,15 @@ certification wording below where it implies executed or complete readiness.
   labels interpolate the query with the effective locale, and icon-only filter
   removals have accessible names. The Russian composer and metadata copy no
   longer falls back to English.
-- The accepted durable Comments revision ADR remains an explicit P0 blocker:
-  the current Blog projection still uses envelope IDs as its replay frontier.
-  Safe closure requires the Events schema admission, Comments producer revision,
-  Blog consumer cutover and authoritative count/frontier reconciliation as one
-  cross-owner rollout; this UI pass does not claim to solve it.
+- The accepted durable Comments revision ADR has its Comments owner revision
+  and Blog consumer cutover implemented in source. Lifecycle events are
+  invalidation hints; Blog reads the authoritative public total through
+  CommentsThreadPort and fences concurrent absolute-count writes with a
+  per-post projection revision. Event ULIDs are exact-delivery identities only,
+  never causal order. Remaining P0 acceptance: one-time reconciliation of
+  persisted counts, an explicit degraded public-snapshot policy, and PostgreSQL
+  replay/concurrency/retention/rollback evidence. The ADR is not complete until
+  those gates pass.
 
 On 2026-11-27 the corrected guard and all 15 fixtures passed. The Blog Next.js
 model and utility suites passed 33 tests across admin and storefront. These
