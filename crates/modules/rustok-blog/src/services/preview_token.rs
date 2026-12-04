@@ -538,11 +538,25 @@ mod tests {
         assert!(service.preview_token_is_live(&admitted).await.expect("live"));
 
         let posts = post_service(&db, &events);
-        posts.publish_post(tenant_id, post_id, admin()).await.expect("publish");
-        posts.unpublish_post(tenant_id, post_id, admin()).await.expect("unpublish");
-        service.create_token(tenant_id, post_id, admin(), None).await.expect("new token");
+        posts
+            .publish_post(tenant_id, post_id, admin())
+            .await
+            .expect("publish");
+        posts
+            .unpublish_post(tenant_id, post_id, admin())
+            .await
+            .expect("unpublish");
+        service
+            .create_token(tenant_id, post_id, admin(), None)
+            .await
+            .expect("new token");
 
-        assert!(!service.preview_token_is_live(&admitted).await.expect("recheck"));
+        assert!(
+            !service
+                .preview_token_is_live(&admitted)
+                .await
+                .expect("recheck")
+        );
     }
 
     /// Both directions of the cleanup bound are pinned here, because only a pure unit

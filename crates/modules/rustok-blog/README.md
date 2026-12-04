@@ -387,6 +387,9 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   to life if the post returns to draft through `unpublish` or `restore`.
   Post deletion acquires the post row before deleting preview-token and comment
   projection children, matching the lock order of their writers.
+  The Blog-to-Forum demotion owner locks the same source post before reading its
+  translations and keeps the lock through source deletion, so the destination
+  cannot copy one revision and then delete a newer source revision.
 - Retention is tenant-scoped: `cleanup_expired(tenant_id, limit)` (limit clamped to
   `MAX_PREVIEW_TOKEN_CLEANUP_BATCH` = 500) is drained by the `blog_preview_token_cleanup`
   module-work registration of `src/services/scheduler.rs`, and deleting a post removes its tokens through
