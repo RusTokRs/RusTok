@@ -52,8 +52,21 @@ function storefrontBaseUrl(): string | null {
   // Client component: only NEXT_PUBLIC_* variables are inlined into the
   // browser bundle, so the storefront origin must come from the public
   // variable (documented in env.example.txt).
-  const url = process.env.NEXT_PUBLIC_STOREFRONT_URL ?? null;
-  return url ? url.replace(/\/+$/, '') : null;
+  const configured = process.env.NEXT_PUBLIC_STOREFRONT_URL?.trim();
+  if (!configured) return null;
+  try {
+    const url = new URL(configured);
+    if (
+      (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) return null;
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
 }
 
 async function copyToClipboard(
