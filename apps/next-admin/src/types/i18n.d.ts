@@ -1712,6 +1712,8 @@ export type AppMessageKey =
   | 'register.passwordLabel'
   | 'register-resetLink'
   | 'register.resetLink'
+  | 'register-sessionUnavailable'
+  | 'register.sessionUnavailable'
   | 'register-submit'
   | 'register.submit'
   | 'register-subtitle'
