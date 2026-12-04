@@ -2026,7 +2026,9 @@ async fn drain_runtime_workers(
     // handlers may enqueue final events while they finish, so only after
     // their join may the forwarder observe an empty queue and exit.
     event_forwarder_drain.await;
-    if let Some(iggy) = runtime_ctx.shared_take::<std::sync::Arc<rustok_iggy::IggyTransport>>() {
+    if let Some(iggy) =
+        take_direct_worker_for_shutdown::<std::sync::Arc<rustok_iggy::IggyTransport>>(runtime_ctx)
+    {
         match tokio::time::timeout(timeout_duration, iggy.shutdown()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {

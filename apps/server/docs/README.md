@@ -1637,7 +1637,12 @@ tests for long chains and context-sensitive cycles are present but unrun.
   configuration work before it adds tenant-generation or Redis-status listener
   tasks. The RBAC invalidation listener may already be started by early server
   initialization; it remains registered in the shared runtime and is drained if
-  later event-runtime validation fails.
+  later event-runtime validation fails. The read-only check for pending Iggy
+  delivery when resuming local Outbox can be interrupted by stop. After durable
+  execution-policy admission returns, a stopped host does not start a transport.
+  Final publication shares a registration gate with shutdown's Iggy take, even
+  if the async startup barrier expired. An unpublished Iggy connector gets up
+  to five seconds for compensating shutdown. Delivery profiles are unchanged.
 - The HTTP server bootstrap is serialized per `ServerRuntimeContext` and shares
   its initialization fence with shutdown. Shutdown signals workers first, then
   gives bootstrap and direct worker initializers one shared five-second
