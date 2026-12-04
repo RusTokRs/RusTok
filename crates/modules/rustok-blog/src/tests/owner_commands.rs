@@ -476,6 +476,15 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be pinnable");
     let pinned = post_row(&db, post_id).await;
     assert!(pinned.is_pinned, "the pin flag is written");
+    let pinned_at = pinned.pinned_at;
+    let pinned_updated_at = pinned.updated_at;
+    service
+        .pin_post(tenant_id, post_id, admin())
+        .await
+        .expect("repeating a pin must be an idempotent no-op");
+    let repeated_pin = post_row(&db, post_id).await;
+    assert_eq!(repeated_pin.pinned_at, pinned_at);
+    assert_eq!(repeated_pin.updated_at, pinned_updated_at);
     assert_eq!(
         pinned.status, published.status,
         "pin state must not be written through the lifecycle column"
@@ -503,6 +512,13 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be releasable");
     let released = post_row(&db, post_id).await;
     assert!(!released.is_pinned, "unpin clears the flag");
+    let released_updated_at = released.updated_at;
+    service
+        .unpin_post(tenant_id, post_id, admin())
+        .await
+        .expect("repeating an unpin must be an idempotent no-op");
+    let repeated_unpin = post_row(&db, post_id).await;
+    assert_eq!(repeated_unpin.updated_at, released_updated_at);
     assert_eq!(
         released.status, published.status,
         "unpin must not be written through the lifecycle column either"

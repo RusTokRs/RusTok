@@ -76,6 +76,13 @@ impl PostService {
             Action::Update,
             post.author_id,
         )?;
+        // Repeating the same pin command must not move the post to the top
+        // again or churn updated_at. This also makes a retry after a lost
+        // response naturally idempotent, including for an archived pinned post.
+        if post.is_pinned == pinned {
+            txn.commit().await.map_err(BlogError::from)?;
+            return Ok(());
+        }
         if pinned {
             validate_pin_target(storage_to_status(&post.status)?)?;
         }
