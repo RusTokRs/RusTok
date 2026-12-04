@@ -4,6 +4,7 @@
 
 use axum::{
     Json,
+    body::Bytes,
     extract::{ConnectInfo, Extension, Form, FromRequest, Query, Request, State},
     http::{
         HeaderMap, StatusCode,
@@ -27,6 +28,7 @@ use uuid::Uuid;
 
 use crate::common::RustokSettings;
 use crate::context::TenantContext;
+use crate::controllers::oauth_metadata::authorization_response_issuer;
 use crate::extractors::auth::{CurrentUser, resolve_current_user_from_access_token};
 use crate::services::oauth_app::{
     AuthorizationSession, OAuthAppService, redirect_response_query_is_unambiguous,
@@ -35,6 +37,8 @@ use crate::services::oauth_token_service::{
     OAuthTokenProtocolError, OAuthTokenService, authenticate_revocation_client,
 };
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
+
+pub(crate) const USERINFO_PATH: &str = "/api/oauth/userinfo";
 
 const OAUTH_BROWSER_SESSION_COOKIE: &str = "rustok_oauth_browser_session";
 const OAUTH_BROWSER_SESSION_TTL_SECS: u64 = 10 * 60;
@@ -105,6 +109,7 @@ fn consent_csrf_mac(
     tenant_id: Uuid,
     user_id: Uuid,
     session_id: Uuid,
+    recovery_revision: i64,
     client_id: &str,
     redirect_uri: &str,
     scope: Option<&str>,
@@ -114,10 +119,11 @@ fn consent_csrf_mac(
     expires_at: i64,
 ) -> Option<String> {
     let mut payload = Vec::new();
-    payload.extend_from_slice(b"rustok:oauth:consent-csrf");
+    payload.extend_from_slice(b"rustok:oauth:consent-csrf:v2");
     append_csrf_mac_field(&mut payload, &tenant_id.to_string());
     append_csrf_mac_field(&mut payload, &user_id.to_string());
     append_csrf_mac_field(&mut payload, &session_id.to_string());
+    payload.extend_from_slice(&recovery_revision.to_be_bytes());
     append_csrf_mac_field(&mut payload, client_id);
     append_csrf_mac_field(&mut payload, redirect_uri);
     append_optional_csrf_mac_field(&mut payload, scope);
@@ -153,6 +159,7 @@ fn issue_consent_csrf(
     tenant_id: Uuid,
     user_id: Uuid,
     session_id: Uuid,
+    recovery_revision: i64,
     client_id: &str,
     redirect_uri: &str,
     scope: Option<&str>,
@@ -160,7 +167,7 @@ fn issue_consent_csrf(
     state: Option<&str>,
     code_challenge: &str,
 ) -> Option<String> {
-    if tenant_id.is_nil() || user_id.is_nil() || session_id.is_nil() {
+    if tenant_id.is_nil() || user_id.is_nil() || session_id.is_nil() || recovery_revision < 0 {
         return None;
     }
     let expires_at = config
@@ -173,6 +180,7 @@ fn issue_consent_csrf(
         tenant_id,
         user_id,
         session_id,
+        recovery_revision,
         client_id,
         redirect_uri,
         scope,
@@ -193,6 +201,7 @@ fn verify_consent_csrf(
     tenant_id: Uuid,
     user_id: Uuid,
     session_id: Uuid,
+    recovery_revision: i64,
     client_id: &str,
     redirect_uri: &str,
     scope: Option<&str>,
@@ -226,6 +235,7 @@ fn verify_consent_csrf(
     if tenant_id.is_nil()
         || user_id.is_nil()
         || session_id.is_nil()
+        || recovery_revision < 0
         || expires_at <= now
         || expires_at > now.saturating_add(CONSENT_CSRF_TTL_SECS)
     {
@@ -236,6 +246,7 @@ fn verify_consent_csrf(
         tenant_id,
         user_id,
         session_id,
+        recovery_revision,
         client_id,
         redirect_uri,
         scope,
@@ -262,32 +273,29 @@ struct ValidatedAuthorizeRequest {
     code_challenge: String,
 }
 
-/// Decode one application/x-www-form-urlencoded credential component after
-/// the HTTP Basic payload has been Base64-decoded.
-fn decode_basic_form_component(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            if index + 2 >= bytes.len()
-                || !bytes[index + 1].is_ascii_hexdigit()
-                || !bytes[index + 2].is_ascii_hexdigit()
-            {
-                return None;
+/// Decode without replacing invalid UTF-8 or preserving malformed escapes.
+fn decode_oauth_form_component(bytes: &[u8]) -> Option<String> {
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut input = bytes.iter().copied();
+    while let Some(byte) = input.next() {
+        decoded.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let high = char::from(input.next()?).to_digit(16)?;
+                let low = char::from(input.next()?).to_digit(16)?;
+                ((high << 4) | low) as u8
             }
-            index += 3;
-        } else {
-            index += 1;
-        }
+            byte => byte,
+        });
     }
+    String::from_utf8(decoded).ok()
+}
 
-    let query = format!("value={value}");
-    let mut pairs = url::form_urlencoded::parse(query.as_bytes());
-    let (key, value) = pairs.next()?;
-    if key != "value" || pairs.next().is_some() {
+fn decode_basic_form_component(value: &str) -> Option<String> {
+    if value.contains('&') {
         return None;
     }
-    Some(value.into_owned())
+    decode_oauth_form_component(value.as_bytes())
 }
 
 fn oauth_invalid_client_error(description: &str) -> TokenErrorResponse {
@@ -365,22 +373,22 @@ fn parse_basic_client_credentials(
 
 fn apply_basic_client_credentials(
     headers: &HeaderMap,
-    client_id: &mut Option<String>,
-    client_secret: &mut Option<String>,
+    fields: &mut serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), TokenErrorResponse> {
-    let Some((basic_client_id, basic_client_secret)) = parse_basic_client_credentials(headers)?
-    else {
+    let Some((client_id, client_secret)) = parse_basic_client_credentials(headers)? else {
         return Ok(());
     };
 
-    if client_id.is_some() || client_secret.is_some() {
+    // Check presence before deserializing Option<String>: JSON null must not
+    // erase the fact that a body authentication field was sent.
+    if fields.contains_key("client_id") || fields.contains_key("client_secret") {
         return Err(oauth_invalid_request_error(
             "Use only one OAuth client authentication method per request",
         ));
     }
 
-    *client_id = Some(basic_client_id);
-    *client_secret = Some(basic_client_secret);
+    fields.insert("client_id".into(), client_id.into());
+    fields.insert("client_secret".into(), client_secret.into());
     Ok(())
 }
 
@@ -441,7 +449,7 @@ pub(crate) async fn token_handler(
         Ok(key) => key,
         Err(error) => return oauth_error_response(error),
     };
-    let req = match parse_token_request(request, &ctx).await {
+    let req = match parse_oauth_client_request::<TokenRequest>(request).await {
         Ok(request) => request,
         Err(error) => return add_basic_auth_challenge(oauth_error_response(error)),
     };
@@ -470,32 +478,84 @@ fn parse_oauth_refresh_retry_key(
     .map_err(|_| oauth_invalid_request_error("Invalid refresh retry key"))
 }
 
-async fn parse_token_request(
-    request: Request,
-    state: &ServerAuthRuntime,
-) -> Result<TokenRequest, TokenErrorResponse> {
-    let headers = request.headers().clone();
-    let is_form = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(is_form_encoded_content_type)
-        .unwrap_or(false);
+/// A single top-level parameter object whose keys stay distinct through
+/// decoding. A normal JSON value would silently keep the last duplicate.
+struct UniqueOAuthParameters(serde_json::Map<String, serde_json::Value>);
 
-    let invalid_request = || oauth_invalid_request_error("Invalid OAuth token request");
-    let mut parsed = if is_form {
-        Form::<TokenRequest>::from_request(request, state)
+impl<'de> serde::Deserialize<'de> for UniqueOAuthParameters {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ParameterVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ParameterVisitor {
+            type Value = UniqueOAuthParameters;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an OAuth request object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut fields = serde_json::Map::new();
+                while let Some((key, value)) = map.next_entry()? {
+                    if fields.insert(key, value).is_some() {
+                        return Err(serde::de::Error::custom("duplicate OAuth parameter"));
+                    }
+                }
+                Ok(UniqueOAuthParameters(fields))
+            }
+        }
+
+        deserializer.deserialize_map(ParameterVisitor)
+    }
+}
+
+fn decode_oauth_form_body(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let mut fields = serde_json::Map::new();
+    for parameter in bytes.split(|byte| *byte == b'&').filter(|part| !part.is_empty()) {
+        let mut pair = parameter.splitn(2, |byte| *byte == b'=');
+        let name = decode_oauth_form_component(pair.next()?)?;
+        let value = decode_oauth_form_component(pair.next().unwrap_or_default())?;
+        if name.is_empty() || fields.insert(name, value.into()).is_some() {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
+async fn parse_oauth_client_request<T: serde::de::DeserializeOwned>(
+    request: Request,
+) -> Result<T, TokenErrorResponse> {
+    let invalid_request = || oauth_invalid_request_error("Invalid OAuth client request body");
+    let headers = request.headers().clone();
+    let mut content_types = headers.get_all(CONTENT_TYPE).iter();
+    let content_type = content_types
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(invalid_request)?;
+    if content_types.next().is_some() || content_type.contains(',') {
+        return Err(invalid_request());
+    }
+
+    let mut fields = if is_form_encoded_content_type(content_type) {
+        let bytes = Bytes::from_request(request, &())
             .await
-            .map(|Form(request)| request)
-            .map_err(|_| invalid_request())?
+            .map_err(|_| invalid_request())?;
+        decode_oauth_form_body(&bytes).ok_or_else(invalid_request)?
     } else {
-        Json::<TokenRequest>::from_request(request, state)
-            .await
-            .map(|Json(request)| request)
-            .map_err(|_| invalid_request())?
+        let Json(UniqueOAuthParameters(fields)) =
+            Json::<UniqueOAuthParameters>::from_request(request, &())
+                .await
+                .map_err(|_| invalid_request())?;
+        fields
     };
 
-    apply_basic_client_credentials(&headers, &mut parsed.client_id, &mut parsed.client_secret)?;
-    Ok(parsed)
+    apply_basic_client_credentials(&headers, &mut fields)?;
+    serde_json::from_value(serde_json::Value::Object(fields)).map_err(|_| invalid_request())
 }
 
 fn is_form_encoded_content_type(value: &str) -> bool {
@@ -514,8 +574,7 @@ fn is_form_encoded_content_type(value: &str) -> bool {
     security(("bearer_auth" = [])),
     request_body = AuthorizeRequest,
     responses(
-        (status = 200, description = "Authorization code response"),
-        (status = 302, description = "OAuth redirect"),
+        (status = 200, description = "JSON authorization code response"),
         (status = 400, description = "Invalid authorization request", body = TokenErrorResponse),
         (status = 401, description = "Authentication required", body = TokenErrorResponse),
         (status = 403, description = "Authorization denied", body = TokenErrorResponse)
@@ -593,6 +652,13 @@ async fn authorize_handler_inner(
 
     if let Some(state) = validated.state {
         response["state"] = serde_json::json!(state);
+    }
+
+    if let Some(issuer) = ctx
+        .auth_config()
+        .and_then(|config| authorization_response_issuer(config.issuer()))
+    {
+        response["iss"] = serde_json::json!(issuer);
     }
 
     Ok(Json(response))
@@ -723,6 +789,8 @@ pub(crate) async fn authorize_browser_handler(
                 &validated.redirect_uri,
                 &code,
                 validated.state.as_deref(),
+                ctx.auth_config()
+                    .and_then(|config| authorization_response_issuer(config.issuer())),
                 &headers,
                 addr.ip(),
                 runtime_ctx.settings(),
@@ -743,6 +811,7 @@ pub(crate) async fn authorize_browser_handler(
         tenant_ctx.id,
         current_user.user.id,
         current_user.session_id,
+        current_user.user.recovery_revision,
         &req.client_id,
         &req.redirect_uri,
         req.scope.as_deref(),
@@ -842,6 +911,7 @@ pub(crate) async fn consent_handler(
             tenant_ctx.id,
             current_user.user.id,
             current_user.session_id,
+            current_user.user.recovery_revision,
             &req.client_id,
             &req.redirect_uri,
             req.scope.as_deref(),
@@ -866,6 +936,8 @@ pub(crate) async fn consent_handler(
             "access_denied",
             "The user denied the authorization request",
             validated.state.as_deref(),
+            ctx.auth_config()
+                .and_then(|config| authorization_response_issuer(config.issuer())),
             &headers,
             addr.ip(),
             runtime_ctx.settings(),
@@ -895,6 +967,8 @@ pub(crate) async fn consent_handler(
             &validated.redirect_uri,
             &code,
             validated.state.as_deref(),
+            ctx.auth_config()
+                .and_then(|config| authorization_response_issuer(config.issuer())),
             &headers,
             addr.ip(),
             runtime_ctx.settings(),
@@ -1162,6 +1236,7 @@ async fn issue_authorization_code(
             user_id: current_user.user.id,
             session_id: current_user.session_id,
             access_expires_at: current_user.access_token_expires_at,
+            recovery_revision: current_user.user.recovery_revision,
             require_email_verification: ctx.runtime_ctx().settings().features.email_verification,
             confirmation_deadline,
         },
@@ -1287,6 +1362,7 @@ fn redirect_with_code(
     redirect_uri: &str,
     code: &str,
     state: Option<&str>,
+    issuer: Option<&str>,
     headers: &HeaderMap,
     peer_ip: std::net::IpAddr,
     settings: &RustokSettings,
@@ -1317,6 +1393,9 @@ fn redirect_with_code(
         if let Some(state) = state {
             query.append_pair("state", state);
         }
+        if let Some(issuer) = issuer {
+            query.append_pair("iss", issuer);
+        }
     }
     (
         StatusCode::FOUND,
@@ -1330,11 +1409,13 @@ fn redirect_with_code(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn redirect_with_error(
     redirect_uri: &str,
     error: &str,
     description: &str,
     state: Option<&str>,
+    issuer: Option<&str>,
     headers: &HeaderMap,
     peer_ip: std::net::IpAddr,
     settings: &RustokSettings,
@@ -1365,6 +1446,9 @@ fn redirect_with_error(
         query.append_pair("error_description", description);
         if let Some(state) = state {
             query.append_pair("state", state);
+        }
+        if let Some(issuer) = issuer {
+            query.append_pair("iss", issuer);
         }
     }
     (
@@ -1503,7 +1587,7 @@ pub(crate) async fn revoke_handler(
     request: Request,
 ) -> axum::response::Response {
     tracing::debug!("oauth::revoke_handler entry");
-    let req = match parse_revoke_request(request, &ctx).await {
+    let req = match parse_oauth_client_request::<RevokeRequest>(request).await {
         Ok(request) => request,
         Err(error) => return add_basic_auth_challenge(oauth_error_response(error)),
     };
@@ -1512,34 +1596,6 @@ pub(crate) async fn revoke_handler(
         Ok(status) => status.into_response(),
         Err(error) => add_basic_auth_challenge(oauth_error_response(error)),
     }
-}
-
-async fn parse_revoke_request(
-    request: Request,
-    state: &ServerRuntimeContext,
-) -> Result<RevokeRequest, TokenErrorResponse> {
-    let headers = request.headers().clone();
-    let is_form = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(is_form_encoded_content_type)
-        .unwrap_or(false);
-
-    let invalid_request = || oauth_invalid_request_error("Invalid OAuth revocation request");
-    let mut parsed = if is_form {
-        Form::<RevokeRequest>::from_request(request, state)
-            .await
-            .map(|Form(request)| request)
-            .map_err(|_| invalid_request())?
-    } else {
-        Json::<RevokeRequest>::from_request(request, state)
-            .await
-            .map(|Json(request)| request)
-            .map_err(|_| invalid_request())?
-    };
-
-    apply_basic_client_credentials(&headers, &mut parsed.client_id, &mut parsed.client_secret)?;
-    Ok(parsed)
 }
 
 async fn revoke_handler_inner(
@@ -1600,6 +1656,55 @@ async fn revoke_handler_inner(
     Ok(axum::http::StatusCode::OK)
 }
 
+/// UserInfo is a bearer resource, not a client-authentication endpoint.
+pub(crate) fn userinfo_admission_error(
+    status: StatusCode,
+    presented_credentials: bool,
+) -> axum::response::Response {
+    let (error, description, challenge) = match status {
+        StatusCode::UNAUTHORIZED if !presented_credentials => {
+            let mut response = StatusCode::UNAUTHORIZED.into_response();
+            set_userinfo_rejection_headers(&mut response, Some("Bearer realm=\"oauth\""));
+            return response;
+        }
+        StatusCode::UNAUTHORIZED => (
+            "invalid_token",
+            "The bearer access token is invalid or expired",
+            Some("Bearer realm=\"oauth\", error=\"invalid_token\""),
+        ),
+        StatusCode::BAD_REQUEST => (
+            "invalid_request",
+            "Malformed UserInfo authentication request",
+            Some("Bearer realm=\"oauth\", error=\"invalid_request\""),
+        ),
+        StatusCode::FORBIDDEN => ("access_denied", "UserInfo access denied", None),
+        _ => ("server_error", "UserInfo is temporarily unavailable", None),
+    };
+    let mut response = (
+        status,
+        Json(TokenErrorResponse {
+            error: error.to_string(),
+            error_description: description.to_string(),
+        }),
+    )
+        .into_response();
+    set_userinfo_rejection_headers(&mut response, challenge);
+    response
+}
+
+fn set_userinfo_rejection_headers(
+    response: &mut axum::response::Response,
+    challenge: Option<&'static str>,
+) {
+    let headers = response.headers_mut();
+    use axum::http::HeaderValue;
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    if let Some(challenge) = challenge {
+        headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
+    }
+}
+
 /// OpenID Connect Core 1.0 UserInfo Endpoint (§5.3).
 /// Requires `openid`; standard profile and email claims are gated by their scopes.
 #[utoipa::path(
@@ -1615,12 +1720,23 @@ async fn revoke_handler_inner(
     )
 )]
 pub(crate) async fn userinfo_handler(
-    current_user: CurrentUser, // Automatically extracts and validates Bearer token
+    headers: HeaderMap,
+    admission: Result<CurrentUser, (StatusCode, &'static str)>,
 ) -> axum::response::Response {
     tracing::debug!("oauth::userinfo_handler entry");
-    match userinfo_handler_inner(current_user).await {
+    let user = match admission {
+        Ok(user) => user,
+        Err((status, _)) => {
+            return userinfo_admission_error(status, headers.contains_key(AUTHORIZATION));
+        }
+    };
+    match userinfo_handler_inner(user) {
         Ok(response) => response.into_response(),
-        Err(error) => oauth_error_response(error),
+        Err((error, challenge)) => {
+            let mut response = oauth_error_response(error);
+            set_userinfo_rejection_headers(&mut response, Some(challenge));
+            response
+        }
     }
 }
 
@@ -1638,28 +1754,36 @@ pub(crate) async fn userinfo_handler(
         (status = 401, description = "Authentication required", body = TokenErrorResponse)
     )
 )]
-pub(crate) async fn userinfo_post_handler(current_user: CurrentUser) -> axum::response::Response {
-    userinfo_handler(current_user).await
+pub(crate) async fn userinfo_post_handler(
+    headers: HeaderMap,
+    admission: Result<CurrentUser, (StatusCode, &'static str)>,
+) -> axum::response::Response {
+    userinfo_handler(headers, admission).await
 }
 
-async fn userinfo_handler_inner(
+fn userinfo_handler_inner(
     current_user: CurrentUser,
-) -> Result<Json<serde_json::Value>, TokenErrorResponse> {
-    if matches!(
-        current_user.principal_kind,
-        rustok_api::AuthPrincipalKind::Service
-    ) {
-        return Err(TokenErrorResponse {
-            error: "insufficient_scope".to_string(),
-            error_description: "UserInfo requires an end-user access token".to_string(),
-        });
+) -> Result<Json<serde_json::Value>, (TokenErrorResponse, &'static str)> {
+    let challenge = "Bearer realm=\"oauth\", error=\"insufficient_scope\"";
+    if current_user.principal_kind != AuthPrincipalKind::DelegatedUser {
+        return Err((
+            TokenErrorResponse {
+                error: "insufficient_scope".to_string(),
+                error_description: "UserInfo requires a delegated end-user access token"
+                    .to_string(),
+            },
+            challenge,
+        ));
     }
 
     if !oauth_scope_contains(&current_user.scopes, "openid") {
-        return Err(TokenErrorResponse {
-            error: "insufficient_scope".to_string(),
-            error_description: "openid scope is required for UserInfo".to_string(),
-        });
+        return Err((
+            TokenErrorResponse {
+                error: "insufficient_scope".to_string(),
+                error_description: "openid scope is required for UserInfo".to_string(),
+            },
+            "Bearer realm=\"oauth\", error=\"insufficient_scope\", scope=\"openid\"",
+        ));
     }
 
     let user = current_user.user;
@@ -1670,8 +1794,10 @@ async fn userinfo_handler_inner(
         "tenant_id": user.tenant_id.to_string(),
     });
 
-    if oauth_scope_contains(&current_user.scopes, "profile") {
-        userinfo["name"] = serde_json::Value::String(user.name.unwrap_or_default());
+    if oauth_scope_contains(&current_user.scopes, "profile")
+        && let Some(name) = user.name
+    {
+        userinfo["name"] = serde_json::Value::String(name);
     }
 
     if oauth_scope_contains(&current_user.scopes, "email") {
@@ -1716,7 +1842,7 @@ pub fn router() -> crate::routes::ServerRouter {
         .route("/api/oauth/consent", post(consent_handler))
         .route("/api/oauth/token", post(token_handler))
         .route(
-            "/api/oauth/userinfo",
+            USERINFO_PATH,
             get(userinfo_handler).post(userinfo_post_handler),
         )
         .route("/api/oauth/revoke", post(revoke_handler))
@@ -1762,21 +1888,24 @@ mod tests {
         let tenant = Uuid::new_v4();
         let user = Uuid::new_v4();
         let session = Uuid::new_v4();
+        let revision = 17;
         let client = Uuid::new_v4().to_string();
         let redirect = "https://example.com/callback";
         let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
         let allowed = vec!["profile".to_string(), "catalog:read".to_string()];
         let displayed = validate_authorization_scopes(None, &allowed).unwrap();
         let token = issue_consent_csrf(
-            &config, tenant, user, session, &client, redirect, None, &displayed, None, challenge,
+            &config, tenant, user, session, revision, &client, redirect, None, &displayed, None,
+            challenge,
         )
         .unwrap();
-        let verify = |effective: &[String]| {
+        let verify = |effective: &[String], revision| {
             verify_consent_csrf(
                 &config,
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 None,
@@ -1787,13 +1916,18 @@ mod tests {
             )
             .is_some()
         };
-        assert!(verify(&displayed));
+        assert!(verify(&displayed, revision));
+        assert!(
+            !verify(&displayed, revision + 1),
+            "a preserved session cannot carry confirmation across account recovery revisions"
+        );
         let (expiry, tag) = token.split_once('.').unwrap();
         let verified_deadline = verify_consent_csrf(
             &config,
             tenant,
             user,
             session,
+            revision,
             &client,
             redirect,
             None,
@@ -1818,6 +1952,7 @@ mod tests {
                     tenant,
                     user,
                     session,
+                    revision,
                     &client,
                     redirect,
                     None,
@@ -1836,7 +1971,7 @@ mod tests {
         ] {
             assert!(
                 issue_consent_csrf(
-                    &config, t, u, s, &client, redirect, None, &displayed, None, challenge,
+                    &config, t, u, s, revision, &client, redirect, None, &displayed, None, challenge,
                 )
                 .is_none()
             );
@@ -1846,6 +1981,7 @@ mod tests {
                     t,
                     u,
                     s,
+                    revision,
                     &client,
                     redirect,
                     None,
@@ -1875,6 +2011,7 @@ mod tests {
                 tenant,
                 user,
                 Uuid::new_v4(),
+                revision,
                 &client,
                 redirect,
                 None,
@@ -1890,7 +2027,7 @@ mod tests {
         let future_token = format!(
             "{future}.{}",
             consent_csrf_mac(
-                &config, tenant, user, session, &client, redirect, None, &displayed, None,
+                &config, tenant, user, session, revision, &client, redirect, None, &displayed, None,
                 challenge, future,
             )
             .unwrap()
@@ -1901,6 +2038,7 @@ mod tests {
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 None,
@@ -1919,11 +2057,11 @@ mod tests {
             "catalog:write".to_string(),
         ];
         let expanded = validate_authorization_scopes(None, &expanded).unwrap();
-        assert!(!verify(&expanded), "new scopes require a new confirmation");
+        assert!(!verify(&expanded, revision), "new scopes require a new confirmation");
 
         let narrowed = validate_authorization_scopes(None, &allowed[..1]).unwrap();
         assert!(
-            !verify(&narrowed),
+            !verify(&narrowed, revision),
             "a changed scope set requires a new confirmation"
         );
 
@@ -1933,7 +2071,7 @@ mod tests {
             "profile".to_string(),
         ];
         assert!(
-            verify(&reordered),
+            verify(&reordered, revision),
             "equivalent scope sets have the same binding"
         );
 
@@ -1945,6 +2083,7 @@ mod tests {
             tenant,
             user,
             session,
+            revision,
             &client,
             redirect,
             Some("profile"),
@@ -1960,6 +2099,7 @@ mod tests {
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 Some("profile"),
@@ -1976,6 +2116,7 @@ mod tests {
                 tenant,
                 user,
                 session,
+                revision,
                 &client,
                 redirect,
                 None,
@@ -2301,6 +2442,7 @@ mod tests {
             "https://client.example.com/callback",
             "auth-code",
             Some("state-123"),
+            Some("https://api.example.com/"),
             &request_headers,
             peer_ip,
             &settings,
@@ -2308,7 +2450,7 @@ mod tests {
         assert_eq!(status, StatusCode::FOUND);
         assert_eq!(
             headers[0].1,
-            "https://client.example.com/callback?code=auth-code&state=state-123"
+            "https://client.example.com/callback?code=auth-code&state=state-123&iss=https%3A%2F%2Fapi.example.com%2F"
         );
         assert!(headers[1].1.contains("Max-Age=0"));
         assert!(headers[1].1.contains("Secure"));
@@ -2317,17 +2459,20 @@ mod tests {
             "http://127.0.0.1/callback",
             "auth-code",
             None,
+            None,
             &request_headers,
             peer_ip,
             &settings,
         );
         assert!(loopback_headers[1].1.contains("Secure"));
+        assert!(!loopback_headers[0].1.contains("iss="));
 
         let (status, headers) = redirect_with_error(
             "https://client.example.com/callback",
             "access_denied",
             "The user denied access",
             Some("state-123"),
+            Some("https://api.example.com/"),
             &request_headers,
             peer_ip,
             &settings,
@@ -2335,6 +2480,12 @@ mod tests {
         assert_eq!(status, StatusCode::FOUND);
         assert!(headers[0].1.contains("error=access_denied"));
         assert!(headers[0].1.contains("state=state-123"));
+        let callback = Url::parse(&headers[0].1).expect("valid callback");
+        let issuers: Vec<_> = callback
+            .query_pairs()
+            .filter_map(|(name, value)| (name == "iss").then_some(value))
+            .collect();
+        assert_eq!(issuers, vec!["https://api.example.com/"]);
         assert!(headers[1].1.contains("Max-Age=0"));
     }
 
@@ -2348,6 +2499,7 @@ mod tests {
             uri,
             "code-value",
             Some("state-value"),
+            None,
             &headers,
             peer_ip,
             &settings,
@@ -2362,6 +2514,7 @@ mod tests {
             "access_denied",
             "Denied",
             Some("state-value"),
+            None,
             &headers,
             peer_ip,
             &settings,
@@ -2616,12 +2769,10 @@ mod tests {
             Some((client_id.to_string(), client_secret.to_string())),
         );
 
-        let mut parsed_client_id = None;
-        let mut parsed_client_secret = None;
-        apply_basic_client_credentials(&headers, &mut parsed_client_id, &mut parsed_client_secret)
-            .unwrap();
-        assert_eq!(parsed_client_id.as_deref(), Some(client_id));
-        assert_eq!(parsed_client_secret.as_deref(), Some(client_secret));
+        let mut fields = serde_json::Map::new();
+        apply_basic_client_credentials(&headers, &mut fields).unwrap();
+        assert_eq!(fields["client_id"].as_str(), Some(client_id));
+        assert_eq!(fields["client_secret"].as_str(), Some(client_secret));
     }
 
     #[test]
@@ -2647,18 +2798,81 @@ mod tests {
             AUTHORIZATION,
             basic_authorization_header("client", "secret"),
         );
-        let mut body_client_id = Some("body-client".to_string());
-        let mut body_client_secret = None;
-        assert_eq!(
-            apply_basic_client_credentials(
-                &basic_headers,
-                &mut body_client_id,
-                &mut body_client_secret,
-            )
-            .unwrap_err()
-            .error,
-            "invalid_request",
+        for field_value in [serde_json::json!("body-client"), serde_json::Value::Null] {
+            let mut fields = serde_json::Map::from_iter([("client_id".to_string(), field_value)]);
+            assert_eq!(
+                apply_basic_client_credentials(&basic_headers, &mut fields)
+                    .unwrap_err()
+                    .error,
+                "invalid_request",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn oauth_client_endpoints_require_one_unambiguous_parameter_object() {
+        use axum::body::Body;
+
+        let form = "application/x-www-form-urlencoded";
+        let json = "application/json";
+        let request = |content_type: &str, body: &'static str| {
+            Request::builder()
+                .method("POST")
+                .header(CONTENT_TYPE, content_type)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let token = parse_oauth_client_request::<TokenRequest>(request(
+            form,
+            "grant_type=client_credentials&client_id=fixture&scope=profile+email",
+        ))
+        .await
+        .unwrap();
+        assert_eq!(token.scope.as_deref(), Some("profile email"));
+        let revocation = parse_oauth_client_request::<RevokeRequest>(request(
+            json,
+            r#"{"token":"test","client_secret":null,"extension":{"v":1}}"#,
+        ))
+        .await
+        .unwrap();
+        assert_eq!(revocation.token, "test");
+        assert!(revocation.client_secret.is_none());
+
+        for (content_type, body) in [
+            (form, "grant_type=client_credentials&scope=one&sc%6fpe=two"),
+            (form, "grant_type=client_credentials&extension=%FF"),
+            (form, "grant_type=client_credentials&extension=%"),
+            (
+                json,
+                r#"{"grant_type":"client_credentials","extension":1,"extension":2}"#,
+            ),
+            (json, r#"["client_credentials"]"#),
+        ] {
+            let error =
+                parse_oauth_client_request::<TokenRequest>(request(content_type, body))
+                    .await
+                    .unwrap_err();
+            assert_eq!(error.error, "invalid_request");
+        }
+
+        let mut duplicate_type = request(form, "token=test");
+        duplicate_type
+            .headers_mut()
+            .append(CONTENT_TYPE, HeaderValue::from_static(json));
+        let error = parse_oauth_client_request::<RevokeRequest>(duplicate_type)
+            .await
+            .unwrap_err();
+        assert_eq!(error.error, "invalid_request");
+
+        let mut mixed = request(json, r#"{"token":"test","client_secret":null}"#);
+        mixed.headers_mut().insert(
+            AUTHORIZATION,
+            basic_authorization_header("test-client", "test-secret"),
         );
+        let error = parse_oauth_client_request::<RevokeRequest>(mixed)
+            .await
+            .unwrap_err();
+        assert_eq!(error.error, "invalid_request");
     }
 
     #[test]

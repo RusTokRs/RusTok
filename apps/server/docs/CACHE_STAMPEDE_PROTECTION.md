@@ -129,6 +129,11 @@ curl http://localhost:3000/metrics | grep rustok_tenant_cache
 # - rustok_tenant_active_total / rustok_tenant_inactive_total: Active tenant signals
 ```
 
+The tenant activity gauges count active and inactive tenants from one database
+statement snapshot, so a status transition cannot affect the two counts
+differently. An unavailable snapshot still reports collection status 0 and
+unknown counts (`NaN`), not misleading zeroes.
+
 ### Grafana Dashboard Query
 
 ```promql

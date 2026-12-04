@@ -30,6 +30,15 @@ database or task-drain operations.
 
 - Compose platform modules into the live runtime.
 - Expose GraphQL, HTTP, and Leptos server-function surfaces.
+- Serve embedded admin release assets directly from the bundle without copying
+  their contents for each request. HTML nonce rewriting still uses a separate
+  response buffer. Conditional GET and HEAD handle repeated If-None-Match
+  fields and weak comparison of opaque entity tags without assuming UTF-8.
+  A HEAD request that supplies Accept-Encoding omits Content-Length rather
+  than reporting the uncompressed size of a potentially encoded GET.
+  A failed If-Match precondition returns 412 before If-None-Match can return
+  304. The asset's weak ETag cannot satisfy a strong If-Match comparison;
+  If-Match: * still matches an existing asset.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points

@@ -21,7 +21,10 @@ use super::{
         CATEGORY_DESCRIPTION_MAX_CHARS, CATEGORY_NAME_MAX_CHARS, CATEGORY_SLUG_MAX_CHARS,
         record_category_copy_change_in_tx,
     },
-    post::{MAX_TAG_NAME_CHARS, status_to_storage, storage_to_status, validate_tags},
+    post::{
+        BLOG_POST_TARGET_TYPE, BlogPostRouteOwner, MAX_TAG_NAME_CHARS, status_to_storage,
+        storage_to_status, validate_tags,
+    },
     rbac::enforce_scope,
     tag::{
         TAG_SLUG_MAX_CHARS, lock_tag_attachments_writer_in_tx, publish_blog_reindex_in_tx,
@@ -434,9 +437,9 @@ pub async fn load_post_for_demotion_in_tx(
     })
 }
 
-/// Deletes a demoted blog post, its translations, and cleans up its tag usage within the transaction.
-/// Emits the Blog-owned deletion fact and a targeted reindex so search/feed
-/// consumers drop the demoted post instead of serving a stale document.
+/// Deletes a demoted blog post, its routes, translations, and tag usage within the transaction.
+/// Emits both the Blog-owned deletion fact and generic target-deletion fact, then
+/// requests a targeted reindex so dependent projections drop the demoted post.
 #[instrument(skip(events, txn, taxonomy), fields(tenant_id = %tenant_id, post_id = %post_id))]
 pub async fn delete_demoted_post_in_tx(
     events: &TransactionalEventBus,
@@ -493,6 +496,12 @@ pub async fn delete_demoted_post_in_tx(
         .await
         .map_err(BlogError::from)?;
 
+    // Retire Blog-owned aliases in this owner transaction before the row disappears.
+    // The database delete guard enforces this order for every writer.
+    BlogPostRouteOwner::new((*events).clone())
+        .remove_post_routes_in_tx(txn, tenant_id, actor_id, post_id, &post.slug)
+        .await?;
+
     // Delete post with optimistic concurrency verification
     let deleted = blog_post::Entity::delete_many()
         .filter(blog_post::Column::TenantId.eq(tenant_id))
@@ -514,6 +523,17 @@ pub async fn delete_demoted_post_in_tx(
             tenant_id,
             actor_id,
             DomainEvent::BlogPostDeleted { post_id },
+        )
+        .await?;
+    events
+        .publish_in_tx(
+            txn,
+            tenant_id,
+            actor_id,
+            DomainEvent::TargetDeleted {
+                target_type: BLOG_POST_TARGET_TYPE.to_string(),
+                target_id: post_id,
+            },
         )
         .await?;
     events

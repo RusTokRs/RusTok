@@ -189,6 +189,12 @@ async fn validate_post_tag_terms_in_tx(
     Ok(())
 }
 
+fn checked_tag_usage_count(count: u64) -> BlogResult<i32> {
+    i32::try_from(count).map_err(|_| {
+        BlogError::invariant("Blog tag usage count exceeds the supported storage range")
+    })
+}
+
 /// Recomputes the `blog_tag_usage` projection of `tag_ids` from the relation
 /// table inside the caller's transaction.
 pub(super) async fn refresh_tag_usage_in_tx(
@@ -240,7 +246,7 @@ pub(super) async fn refresh_tag_usage_in_tx(
             .filter(blog_post_tag::Column::TagId.eq(tag_id))
             .count(txn)
             .await?;
-        let use_count = i32::try_from(use_count).unwrap_or(i32::MAX);
+        let use_count = checked_tag_usage_count(use_count)?;
 
         let is_global = term.map(|t| t.scope_type == "global").unwrap_or(false);
         if use_count == 0 && is_global {
@@ -475,4 +481,20 @@ pub(crate) async fn resolve_tag_id_for_posts(
 ) -> BlogResult<Option<Uuid>> {
     port.resolve_tag_id_for_module(db.into(), tenant_id, tag, locale, fallback_locale)
         .await
+}
+
+
+#[cfg(test)]
+mod tag_usage_count_tests {
+    use super::checked_tag_usage_count;
+
+    #[test]
+    fn tag_usage_count_accepts_the_storage_limit() {
+        assert_eq!(checked_tag_usage_count(i32::MAX as u64).unwrap(), i32::MAX);
+    }
+
+    #[test]
+    fn tag_usage_count_rejects_overflow_instead_of_saturating() {
+        assert!(checked_tag_usage_count(i32::MAX as u64 + 1).is_err());
+    }
 }

@@ -75,6 +75,8 @@ private Comments tables.
 - Deriving public visibility from partial event payloads.
 - Treating an unavailable Comments read as zero or acknowledging a failed
   authoritative count update.
+- Serving cached comment bodies or moderation state when the Comments owner is
+  unavailable or times out.
 - Querying Comments-owned tables directly from Blog.
 - Removing the highest per-post projection revision or regressing the cache generation.
 
@@ -114,9 +116,14 @@ Blog obtains the current approved/non-deleted total from CommentsThreadPort
 and does not order events by ULID, timestamp or delivery time. A provider
 failure leaves the projection uncommitted and the event retryable; it is never
 interpreted as zero. Public snapshots keep the separate Blog projection
-revision and existing before/after live-read fence. The degraded snapshot
-moderation-freshness policy remains a separate product decision. Search refresh
-remains a neutral Blog-owned event only when the absolute count changes.
+revision and existing before/after live-read fence, but are never served when
+Comments is unavailable or times out: Blog cannot prove that cached moderation
+state is current. Degraded responses contain no items and set
+`cachedSnapshot=false`; both storefronts suppress stale items and replies.
+The bounded cache writer remains transition-only until count reconciliation,
+then its cache-specific machinery can be removed while retaining the per-post
+revision needed for projection concurrency. Search refresh remains a neutral
+Blog-owned event only when the absolute count changes.
 
 ## Failure semantics
 
@@ -139,9 +146,11 @@ The existing Blog delivery ledger remains an exact-event receipt and
 per-post projection-generation witness. Historical delivery deltas and event
 IDs are not source-of-truth evidence. Reconcile persisted Blog counts from
 authoritative Comments state through a bounded/batch owner read before declaring
-the projection fully reconciled. Preserve canonical comment data and the
-existing cache-generation contract until the degraded snapshot safety decision
-is completed.
+the projection fully reconciled. The degraded snapshot decision is fail-closed:
+the existing cache writer/generation remains transition-only for post-cutover
+observation, and no cached items are returned during owner failure. Remove
+cache-specific machinery after reconciliation and external-consumer review,
+while preserving the projection revision used by concurrent handler writes.
 
 ## Alternatives considered
 
@@ -158,9 +167,10 @@ Run the Comments owner migration and mutation tests on SQLite and PostgreSQL,
 including concurrent body/status/delete operations, no-ops, overflow and
 transactional event publication rollback. Exercise out-of-order invalidations,
 same-millisecond IDs, duplicates, concurrent deliveries, cross-post identity
-collisions, restart, retention, authoritative count reconciliation and
-snapshot invalidation through the Blog consumer. The projection changes have
-authored tests only; no Rust test execution or end-to-end acceptance is claimed.
+collisions, restart, retention, authoritative count reconciliation, and
+fail-closed behavior when a cached snapshot exists during a Comments outage.
+The projection changes have authored tests only; no Rust test execution or
+end-to-end acceptance is claimed.
 
 ## Consequences
 
@@ -169,6 +179,6 @@ is distinct from thread position and Blog's post projection generation, but is
 not exposed by the current Comments DTO/port contract and is not consumed by
 Blog. Audit for any other owner-local consumer; if none exists, remove this
 unused state in a forward migration rather than retaining it for a superseded
-event design. The Blog consumer cutover is implemented; the decision remains
-in progress until persisted-count reconciliation, degraded-snapshot policy and
+event design. The Blog consumer cutover and fail-closed degraded-read policy are implemented;
+the decision remains in progress until persisted-count reconciliation and
 PostgreSQL acceptance are complete.

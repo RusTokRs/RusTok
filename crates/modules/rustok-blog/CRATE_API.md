@@ -22,7 +22,12 @@ that publish events. The host injects the same publisher into Blog listeners.
 Promotion resolves tags through the same Blog policy as post creation and
 requires `tags:create` when a label needs a new Blog term. Demotion reads and
 removes tags through the Blog provider and refreshes usage in the owner
-transaction.
+transaction. The Blog delete command also removes every Blog-owned alias and
+publishes `UrlAliasPurged` before deleting the source row, then emits
+`BlogPostDeleted` and `TargetDeleted` in the same transaction. The
+orchestration bridge installs the canonical redirect to the destination only
+after that owner cleanup. PostgreSQL route writes and post deletion share a
+target-row lock; SQLite serializes writers.
 
 ## Public surface
 

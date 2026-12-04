@@ -77,6 +77,14 @@ This prints a one-time `client_secret`.
 
 ## 4. Browser Authorization Flow
 
+With an HTTPS issuer, discovery advertises
+`authorization_response_iss_parameter_supported`. The browser callback includes
+`iss` on success and denial. Compare its decoded value exactly with the
+`issuer` from discovery before using the response, as specified by
+[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html). Keep `iss` out of registered
+redirect URI query parameters. Local HTTP development issuers omit this feature.
+
+
 Browser install/login flow uses `GET /api/oauth/authorize`.
 
 Required query parameters:
@@ -143,9 +151,17 @@ For `client_credentials`:
 Related endpoints:
 
 - `POST /api/oauth/revoke`
-- `GET /api/oauth/userinfo`
+- `GET /api/oauth/userinfo` and `POST /api/oauth/userinfo`: send the delegated
+  access token in the `Authorization: Bearer` header. `openid` is required;
+  `profile` and `email` control disclosure of the corresponding claims.
+  Authentication and scope errors use a Bearer `WWW-Authenticate` challenge.
 - `GET /.well-known/oauth-authorization-server`
 - `GET /.well-known/openid-configuration`
+
+Token exchange and revocation require a single `Content-Type` and reject
+duplicate parameters and malformed form encoding. When using HTTP Basic,
+omit both `client_id` and `client_secret` from the body, including JSON
+properties set to `null`.
 
 Revoking a service token requires confidential client authentication with the
 current secret. For a first-party app that has both browser and SSR flows, a

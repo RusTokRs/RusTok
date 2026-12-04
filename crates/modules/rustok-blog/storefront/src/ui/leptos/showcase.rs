@@ -13,6 +13,8 @@ pub(super) fn BlogShowcase(
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let posts_query_writer = use_route_query_writer();
+    let canonical_slug_writer = posts_query_writer.clone();
+    let selected_slug_query = use_route_query_value(core::SELECTED_POST_QUERY_KEY);
     let first_page_writer = posts_query_writer.clone();
     let next_page_writer = posts_query_writer.clone();
     let search_previous_writer = posts_query_writer.clone();
@@ -27,6 +29,16 @@ pub(super) fn BlogShowcase(
     let is_post_selected = data.selected_post.is_some();
     let (selected_post_slug, categories_map, other_posts) =
         core::showcase_posts(&data, search_total.is_some());
+    let canonical_slug = selected_post_slug.clone();
+    Effect::new(move |_| {
+        let requested_slug = selected_slug_query.get();
+        if let Some(intent) = core::canonical_selected_post_slug_intent(
+            requested_slug.as_deref(),
+            canonical_slug.as_deref(),
+        ) {
+            canonical_slug_writer.apply_query_intent(intent);
+        }
+    });
 
     let related_title = t(locale.as_deref(), "blog.related.title", "Related articles");
     let next_page_label = t(locale.as_deref(), "blog.posts.nextPage", "Next page");

@@ -26,7 +26,7 @@ pub fn PublicCommentsList(
         .degraded_message
         .map(|(key, fallback)| t(locale.as_deref(), key, fallback));
 
-    if !state.show_snapshot {
+    if !state.show_comments {
         let message = degraded_message.unwrap_or_else(|| {
             t(
                 locale.as_deref(),

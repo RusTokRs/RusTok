@@ -30,7 +30,7 @@ use std::time::Instant;
 
 use crate::middleware::locale::{TenantLocaleCacheStats, tenant_locale_cache_stats};
 use crate::middleware::rate_limit::{
-    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter,
+    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter,
 };
 use crate::middleware::tenant::{TenantCacheStats, tenant_cache_stats};
 use crate::services::auth_lifecycle::AuthLifecycleService;
@@ -43,7 +43,6 @@ use crate::services::runtime_guardrails::{
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_cache::CacheService;
 use rustok_telemetry::metrics::update_queue_depth;
-use rustok_tenant::entities::tenant::{Column as TenantsColumn, Entity as TenantsEntity};
 use tracing::warn;
 
 static RBAC_CONSISTENCY_QUERY_FAILURES_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -130,23 +129,34 @@ async fn render_jwt_operational_metrics(ctx: &ServerRuntimeContext) -> String {
 }
 
 async fn sync_rate_limit_metrics(ctx: &ServerRuntimeContext) {
-    if let Some(shared) = ctx.shared_get::<SharedApiRateLimiter>()
-        && shared.0.sync_runtime_metrics().await.is_err()
-    {
-        warn!(namespace = "api", "failed to sync rate-limit metrics");
-    }
-
-    if let Some(shared) = ctx.shared_get::<SharedAuthRateLimiter>()
-        && shared.0.sync_runtime_metrics().await.is_err()
-    {
-        warn!(namespace = "auth", "failed to sync rate-limit metrics");
-    }
-
-    if let Some(shared) = ctx.shared_get::<SharedOAuthRateLimiter>()
-        && shared.0.sync_runtime_metrics().await.is_err()
-    {
-        warn!(namespace = "oauth", "failed to sync rate-limit metrics");
-    }
+    let limiters = [
+        (
+            "api",
+            ctx.shared_get::<SharedApiRateLimiter>().map(|shared| shared.0),
+        ),
+        (
+            "auth",
+            ctx.shared_get::<SharedAuthRateLimiter>().map(|shared| shared.0),
+        ),
+        (
+            "oauth",
+            ctx.shared_get::<SharedOAuthRateLimiter>().map(|shared| shared.0),
+        ),
+        (
+            "search",
+            ctx.shared_get::<SharedSearchRateLimiter>().map(|shared| shared.0),
+        ),
+    ];
+    // A slow backend observation for one namespace must not prevent the
+    // scrape from starting other independently configured observations.
+    futures_util::future::join_all(limiters.into_iter().map(|(namespace, limiter)| async move {
+        if let Some(limiter) = limiter
+            && limiter.sync_runtime_metrics().await.is_err()
+        {
+            warn!(namespace, "failed to sync rate-limit metrics");
+        }
+    }))
+    .await;
 }
 
 async fn render_cache_service_metrics(ctx: &ServerRuntimeContext) -> String {
@@ -212,25 +222,29 @@ rustok_tenant_locale_cache_entries {entries}\n",
 }
 
 async fn render_tenant_activity_metrics(ctx: &ServerRuntimeContext) -> String {
-    let active_total = TenantsEntity::find()
-        .filter(TenantsColumn::IsActive.eq(true))
-        .count(ctx.db())
-        .await;
-
-    let inactive_total = TenantsEntity::find()
-        .filter(TenantsColumn::IsActive.eq(false))
-        .count(ctx.db())
-        .await;
-
-    match (active_total, inactive_total) {
-        (Ok(active_total), Ok(inactive_total)) => {
-            format_tenant_activity_metrics(active_total, inactive_total)
-        }
-        _ => {
-            warn!("failed to collect tenant activity metrics");
-            "rustok_tenant_activity_metrics_collection_status 0\nrustok_tenant_active_total NaN\nrustok_tenant_inactive_total NaN\nrustok_tenant_total NaN\n".to_string()
-        }
-    }
+    // A tenant can change state between two independent count statements.
+    // Sample both counters in the same database statement snapshot.
+    let stmt = Statement::from_string(
+        ctx.db().get_database_backend(),
+        "SELECT COUNT(CASE WHEN is_active = TRUE THEN 1 END) AS active_total, \
+         COUNT(CASE WHEN is_active = FALSE THEN 1 END) AS inactive_total FROM tenants",
+    );
+    let counts = ctx
+        .db()
+        .query_one_raw(stmt)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|row| {
+            let active = row.try_get::<i64>("", "active_total").ok()?;
+            let inactive = row.try_get::<i64>("", "inactive_total").ok()?;
+            Some((u64::try_from(active).ok()?, u64::try_from(inactive).ok()?))
+        });
+    let Some((active_total, inactive_total)) = counts else {
+        warn!("failed to collect tenant activity metrics");
+        return "rustok_tenant_activity_metrics_collection_status 0\nrustok_tenant_active_total NaN\nrustok_tenant_inactive_total NaN\nrustok_tenant_total NaN\n".to_string();
+    };
+    format_tenant_activity_metrics(active_total, inactive_total)
 }
 
 fn format_tenant_activity_metrics(active_total: u64, inactive_total: u64) -> String {
@@ -619,7 +633,7 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
 
     match ctx.db().query_one_raw(stmt).await {
         Ok(Some(row)) => {
-            let values = [
+            let mut values = [
                 row.try_get::<i64>("", "total_documents")
                     .ok()
                     .map(|value| value.max(0)),
@@ -642,9 +656,17 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
                     .ok()
                     .map(|value| value.max(0)),
             ];
+            let timing_complete = matches!(row.try_get::<i64>("", "invalid_timestamps"), Ok(0));
+            if !timing_complete {
+                // Preserve counts independent of time. A partially measured
+                // maximum or stale count must not look authoritative.
+                for index in [2, 4, 6] {
+                    values[index] = None;
+                }
+            }
             let complete = values.iter().all(Option::is_some);
             if !complete {
-                warn!("failed to decode one or more search metrics");
+                warn!("failed to collect one or more search metrics");
             }
 
             format!(
@@ -687,6 +709,9 @@ fn search_metrics_snapshot_query(backend: DbBackend) -> &'static str {
             )
             SELECT
                 CAST(COUNT(*) AS INTEGER) AS total_documents,
+                COUNT(CASE
+                    WHEN julianday(indexed_at) IS NULL OR julianday(updated_at) IS NULL THEN 1
+                END) AS invalid_timestamps,
                 CAST(COALESCE(SUM(CASE WHEN is_public THEN 1 ELSE 0 END), 0) AS INTEGER) AS public_documents,
                 CAST(COALESCE(SUM(CASE WHEN julianday(indexed_at) < julianday(updated_at) THEN 1 ELSE 0 END), 0) AS INTEGER) AS stale_documents,
                 CAST(COUNT(DISTINCT tenant_id) AS INTEGER) AS tenants_with_documents,
@@ -728,6 +753,7 @@ fn search_metrics_snapshot_query(backend: DbBackend) -> &'static str {
             )
             SELECT
                 COUNT(*)::bigint AS total_documents,
+                0::bigint AS invalid_timestamps,
                 COUNT(*) FILTER (WHERE is_public)::bigint AS public_documents,
                 COUNT(*) FILTER (WHERE indexed_at < updated_at)::bigint AS stale_documents,
                 COUNT(DISTINCT tenant_id)::bigint AS tenants_with_documents,
@@ -861,6 +887,27 @@ mod tests {
     };
     use rustok_cache::CacheService;
     use rustok_outbox::RelayMetricsSnapshot;
+
+    #[tokio::test]
+    async fn scrape_refreshes_the_search_rate_limiter_when_it_is_the_only_one_installed() {
+        use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter, SharedSearchRateLimiter};
+        use rustok_telemetry::metrics::RATE_LIMIT_BACKEND_STATUS;
+        use std::sync::Arc;
+
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let namespace = "search_rate_limit_scrape_regression";
+        let limiter = RateLimiter::new_with_namespace(RateLimitConfig::default(), namespace);
+        let health = RATE_LIMIT_BACKEND_STATUS.with_label_values(&[namespace, "memory"]);
+        health.set(0);
+        ctx.shared_insert(SharedSearchRateLimiter(Arc::new(limiter)));
+
+        super::sync_rate_limit_metrics(&ctx).await;
+
+        assert_eq!(health.get(), 1);
+    }
 
     fn assert_metric_line(payload: &str, metric_name: &str) {
         let has_exact_line = payload.lines().any(|line| {
@@ -1388,6 +1435,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_search_metrics_with_invalid_timestamps_mark_only_timing_unknown() {
+        use sea_orm::ConnectionTrait;
+
+        let ctx = sqlite_search_metrics_fixture().await;
+        ctx.db()
+            .execute_unprepared(
+                "INSERT INTO search_documents VALUES
+                 ('tenant', 1, '2024-01-01 00:00:00', '2024-01-01 00:00:10'),
+                 ('tenant', 0, 'invalid', '2024-01-01 00:00:10')",
+            )
+            .await
+            .unwrap();
+        let payload = super::render_search_metrics(&ctx).await;
+        for sample in [
+            "rustok_search_metrics_collection_status 0\n",
+            "rustok_search_documents_total 2\n",
+            "rustok_search_public_documents_total 1\n",
+            "rustok_search_stale_documents_total NaN\n",
+            "rustok_search_lagging_tenants_total NaN\n",
+            "rustok_search_max_lag_seconds NaN\n",
+        ] {
+            assert!(payload.contains(sample), "{payload}");
+        }
+    }
+
+    #[tokio::test]
     async fn sqlite_search_metrics_round_half_second_boundaries() {
         use sea_orm::ConnectionTrait;
 
@@ -1454,6 +1527,34 @@ mod tests {
         assert!(payload.contains("rustok_search_metrics_collection_status 0"));
         assert!(payload.contains("rustok_search_documents_total NaN"));
         assert!(payload.contains("rustok_search_max_lag_seconds NaN"));
+    }
+
+    #[tokio::test]
+    async fn tenant_activity_metrics_count_one_snapshot_and_report_unavailable_data() {
+        use sea_orm::{ConnectionTrait, Database};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let ctx = ServerRuntimeContext::new(db, Default::default());
+        let unavailable = super::render_tenant_activity_metrics(&ctx).await;
+        assert!(unavailable.contains("rustok_tenant_activity_metrics_collection_status 0\n"));
+        assert!(unavailable.contains("rustok_tenant_total NaN\n"));
+
+        ctx.db()
+            .execute_unprepared("CREATE TABLE tenants (is_active BOOLEAN NOT NULL)")
+            .await
+            .unwrap();
+        let empty = super::render_tenant_activity_metrics(&ctx).await;
+        assert!(empty.contains("rustok_tenant_activity_metrics_collection_status 1\n"));
+        assert!(empty.contains("rustok_tenant_total 0\n"));
+
+        ctx.db()
+            .execute_unprepared("INSERT INTO tenants (is_active) VALUES (TRUE), (TRUE), (FALSE)")
+            .await
+            .unwrap();
+        let observed = super::render_tenant_activity_metrics(&ctx).await;
+        assert!(observed.contains("rustok_tenant_active_total 2\n"));
+        assert!(observed.contains("rustok_tenant_inactive_total 1\n"));
+        assert!(observed.contains("rustok_tenant_total 3\n"));
     }
 
     #[test]

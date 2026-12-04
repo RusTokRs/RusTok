@@ -14,8 +14,9 @@ use crate::auth::{self, AuthConfig};
 use crate::context::infer_user_role_from_permissions;
 use crate::models::{
     oauth_apps, oauth_authorization_codes as oauth_codes,
-    oauth_consents::Entity as OAuthConsents,
+    oauth_consents::{self, Entity as OAuthConsents},
     oauth_tokens::{self, Entity as OAuthTokens},
+    tenants,
     users::{self, Entity as Users},
 };
 use crate::services::oauth_app::{OAuthAppService, lock_oauth_app_for_mutation};
@@ -203,7 +204,7 @@ impl OAuthTokenService {
                 validate_prepared_deadlines(&prepared, now, None)?;
                 let expected_app = record_exchange_usage(&tx, &current_app, now).await?;
                 persist_prepared_tokens(&tx, &prepared).await?;
-                verify_exchange_app_settlement(&tx, &expected_app).await?;
+                verify_exchange_app_and_tenant_settlement(&tx, &expected_app).await?;
                 let now = verify_application_clock(&tx, &clock).await?;
                 validate_prepared_deadlines(&prepared, now, None)?;
                 commit_oauth_transaction(tx, "oauth_client_credentials").await?;
@@ -1619,7 +1620,7 @@ async fn validate_locked_oauth_consent<C>(
     user_id: Uuid,
     scopes: &[String],
     expected_granted_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
-) -> Result<Option<Uuid>, OAuthTokenProtocolError>
+) -> Result<Option<oauth_consents::Model>, OAuthTokenProtocolError>
 where
     C: ConnectionTrait,
 {
@@ -1650,7 +1651,56 @@ where
         ));
     }
 
-    Ok(Some(consent.id))
+    Ok(Some(consent))
+}
+
+struct ExchangeSubject {
+    user: users::Model,
+    consent: Option<oauth_consents::Model>,
+}
+
+impl ExchangeSubject {
+    /// The locks exclude concurrent owner writes, not side effects of our
+    /// own token inserts. Check that the admitting account and grant survived.
+    async fn verify(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        app: &oauth_apps::Model,
+        predecessor: Option<&oauth_tokens::Model>,
+    ) -> Result<(), OAuthTokenProtocolError> {
+        let mismatch = || {
+            OAuthTokenProtocolError::server_error(
+                "Persisted OAuth subject or consent differs from expected settlement",
+            )
+        };
+        let user = Users::find_by_id(self.user.id)
+            .filter(users::Column::TenantId.eq(app.tenant_id))
+            .one(tx)
+            .await
+            .map_err(|_| mismatch())?;
+        if user.as_ref() != Some(&self.user) {
+            return Err(mismatch());
+        }
+        if app.requires_user_consent() {
+            let consent =
+                OAuthConsents::find_active_consent(tx, app.id, self.user.id, app.tenant_id)
+                    .await
+                    .map_err(|_| mismatch())?;
+            if consent.as_ref() != self.consent.as_ref() {
+                return Err(mismatch());
+            }
+            if let Some(predecessor) = predecessor {
+                validate_token_consent_generation(
+                    tx,
+                    predecessor,
+                    self.consent.as_ref().map(|row| row.id),
+                )
+                .await
+                .map_err(|_| mismatch())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Credential birth/rotation must fence the active tenant before the client.
@@ -1974,7 +2024,7 @@ async fn record_exchange_usage(
 // The app lock rules out concurrent writers, not side effects of a later
 // token write in this transaction. Do not consume a code or refresh token
 // if the same transaction changed its app outside the intended usage update.
-async fn verify_exchange_app_settlement(
+async fn verify_exchange_app_and_tenant_settlement(
     tx: &sea_orm::DatabaseTransaction,
     expected: &oauth_apps::Model,
 ) -> Result<(), OAuthTokenProtocolError> {
@@ -1988,6 +2038,21 @@ async fn verify_exchange_app_settlement(
     if stored.as_ref() != Some(expected) {
         return Err(OAuthTokenProtocolError::server_error(
             "Persisted OAuth app differs from expected settlement",
+        ));
+    }
+    let tenant = tenants::Entity::find_by_id(expected.tenant_id)
+        .filter(tenants::Column::IsActive.eq(true))
+        .select_only()
+        .column(tenants::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("Failed to verify OAuth tenant settlement")
+        })?;
+    if tenant.is_none() {
+        return Err(OAuthTokenProtocolError::server_error(
+            "Persisted OAuth tenant differs from expected settlement",
         ));
     }
     Ok(())
@@ -2049,7 +2114,7 @@ async fn commit_authorization_code_exchange(
         OAuthTokenProtocolError::invalid_grant("Authorization code scopes are invalid")
     })?;
     validate_scope_subset(&current_app.scopes_list(), &code_scopes)?;
-    lock_active_oauth_subject(
+    let user = lock_active_oauth_subject(
         &tx,
         code.tenant_id,
         code.user_id,
@@ -2057,7 +2122,7 @@ async fn commit_authorization_code_exchange(
         require_email_verification,
     )
     .await?;
-    let consent_id = validate_locked_oauth_consent(
+    let consent = validate_locked_oauth_consent(
         &tx,
         &current_app,
         code.tenant_id,
@@ -2066,7 +2131,12 @@ async fn commit_authorization_code_exchange(
         prepared.consent_granted_at.clone(),
     )
     .await?;
-    validate_code_consent_epoch(code, prepared.consent_granted_at.as_ref(), consent_id)?;
+    validate_code_consent_epoch(
+        code,
+        prepared.consent_granted_at.as_ref(),
+        consent.as_ref().map(|row| row.id),
+    )?;
+    let subject = ExchangeSubject { user, consent };
     validate_prepared_consent_lineage(prepared, Some(code.id))?;
 
     let now = verify_application_clock(&tx, clock).await?;
@@ -2102,7 +2172,8 @@ async fn commit_authorization_code_exchange(
     let expected_app = record_exchange_usage(&tx, &current_app, now).await?;
     persist_prepared_tokens(&tx, prepared).await?;
     verify_consumed_authorization_code(&tx, code, now).await?;
-    verify_exchange_app_settlement(&tx, &expected_app).await?;
+    verify_exchange_app_and_tenant_settlement(&tx, &expected_app).await?;
+    subject.verify(&tx, &expected_app, None).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(prepared, now, None)?;
 
@@ -2137,6 +2208,7 @@ async fn recover_refresh_in_tx(
     stale: &oauth_tokens::Model,
     family: &RefreshTokenFamily,
     prepared: &PreparedOAuthTokens,
+    subject: &ExchangeSubject,
     clock: &OAuthClock<'_>,
 ) -> Result<OAuthRecoveryWindow, OAuthTokenProtocolError> {
     let invalid = || OAuthTokenProtocolError::invalid_grant("OAuth refresh recovery unavailable");
@@ -2215,7 +2287,8 @@ async fn recover_refresh_in_tx(
     ensure_single_unrevoked_refresh(db, &successor, family.family_id).await?;
     verify_prepared_token_row(db, &prepared.access_model).await?;
     verify_oauth_token_row(db, stale).await?;
-    verify_exchange_app_settlement(db, app).await?;
+    verify_exchange_app_and_tenant_settlement(db, app).await?;
+    subject.verify(db, app, Some(stale)).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -2279,7 +2352,7 @@ async fn commit_refresh_rotation(
     let user_id = current.user_id.ok_or_else(|| {
         OAuthTokenProtocolError::invalid_grant("Refresh token has no associated user")
     })?;
-    lock_active_oauth_subject(
+    let user = lock_active_oauth_subject(
         &tx,
         current.tenant_id,
         user_id,
@@ -2287,7 +2360,7 @@ async fn commit_refresh_rotation(
         require_email_verification,
     )
     .await?;
-    let consent_id = validate_locked_oauth_consent(
+    let consent = validate_locked_oauth_consent(
         &tx,
         &current_app,
         current.tenant_id,
@@ -2296,7 +2369,8 @@ async fn commit_refresh_rotation(
         current.consent_granted_at.clone(),
     )
     .await?;
-    validate_token_consent_generation(&tx, current, consent_id).await?;
+    validate_token_consent_generation(&tx, current, consent.as_ref().map(|row| row.id)).await?;
+    let subject = ExchangeSubject { user, consent };
     validate_prepared_consent_lineage(prepared, current.authorization_code_id)?;
 
     if prepared.consent_granted_at != current.consent_granted_at {
@@ -2340,8 +2414,10 @@ async fn commit_refresh_rotation(
         // If the request ages out while waiting, refuse recovery without
         // converting the admitted request into theft evidence. New post-grace
         // presentations are handled by validate_refresh_token at admission.
-        let window =
-            recover_refresh_in_tx(&tx, &current_app, &stored, &family, prepared, clock).await?;
+        let window = recover_refresh_in_tx(
+            &tx, &current_app, &stored, &family, prepared, &subject, clock,
+        )
+        .await?;
         commit_oauth_transaction(tx, "oauth_refresh_recovery").await?;
         window.ensure_live(clock()?)?;
         return Ok(Some(window));
@@ -2400,7 +2476,8 @@ async fn commit_refresh_rotation(
     consumed.last_used_at = Some(consumed_at);
     consumed.updated_at = consumed_at;
     verify_oauth_token_row(&tx, &consumed).await?;
-    verify_exchange_app_settlement(&tx, &expected_app).await?;
+    verify_exchange_app_and_tenant_settlement(&tx, &expected_app).await?;
+    subject.verify(&tx, &expected_app, Some(&consumed)).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(
         prepared,
@@ -2583,7 +2660,7 @@ async fn revalidate_oauth_publication(
             }
             // The same consent scope/epoch and consumed-code checks used
             // under issuance locks also apply inside this coherent snapshot.
-            let consent_id = validate_locked_oauth_consent(
+            let consent = validate_locked_oauth_consent(
                 &tx,
                 &app,
                 tenant.id,
@@ -2592,7 +2669,7 @@ async fn revalidate_oauth_publication(
                 access.consent_granted_at,
             )
             .await?;
-            validate_token_consent_generation(&tx, &access, consent_id).await?;
+            validate_token_consent_generation(&tx, &access, consent.map(|row| row.id)).await?;
         }
         None => {
             require_grant(&app, CLIENT_CREDENTIALS_GRANT)?;
@@ -3223,6 +3300,14 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite database");
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)",
+        )
+        .await
+        .expect("application clock table");
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .expect("application clock floor");
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
         db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
@@ -3253,6 +3338,7 @@ mod tests {
             serde_json::json!(["authorization_code", "refresh_token"]),
         );
         client.tenant_id = tenant.id;
+        client.redirect_uris = serde_json::json!(["https://example.com/callback"]);
         let active_app: crate::models::_entities::oauth_apps::ActiveModel = client.clone().into();
         active_app.insert(&db).await.expect("OAuth app");
         let user = users::ActiveModel::new(
@@ -3375,6 +3461,65 @@ mod tests {
                 .await
                 .is_err()
         );
+        // A successful token insert can still disturb the grant that admitted
+        // it. Neither the one-use code nor the refresh credential may be lost.
+        let mut unused = original_code.clone();
+        unused.id = Uuid::new_v4();
+        unused.code_hash = "unused-consent-bound-code".to_string();
+        unused.used_at = None;
+        let unused_row: oauth_codes::ActiveModel = unused.clone().into();
+        unused_row.insert(&db).await.expect("unused code");
+        let mut exchange_access = prepared.access_model.clone();
+        let exchange_id = Uuid::new_v4();
+        exchange_access.id = Set(exchange_id);
+        exchange_access.family_id = Set(exchange_id);
+        exchange_access.authorization_code_id = Set(Some(unused.id));
+        let exchange = PreparedOAuthTokens {
+            access_token: prepared.access_token.clone(),
+            access_model: exchange_access,
+            refresh_token: None,
+            refresh_model: None,
+            consent_granted_at: Some(granted_at.clone()),
+            expires_in: 900,
+        };
+        db.execute_unprepared(
+            "CREATE TRIGGER revoke_consent_on_token_write AFTER INSERT ON oauth_tokens
+             WHEN NEW.token_kind = 'access'
+             BEGIN UPDATE oauth_consents SET revoked_at = NEW.created_at
+             WHERE app_id = NEW.app_id AND user_id = NEW.user_id AND tenant_id = NEW.tenant_id;
+             END;",
+        )
+        .await
+        .expect("inject a storage fault");
+        for error in [
+            super::commit_authorization_code_exchange(
+                &db, &client, &unused, &exchange, false, &test_clock,
+            )
+            .await
+            .expect_err("code exchange must roll back"),
+            super::commit_refresh_rotation(
+                &db, &client, &current, &prepared, false, false, &test_clock,
+            )
+            .await
+            .expect_err("refresh must roll back"),
+        ] {
+            assert_eq!(error.error, "server_error");
+            assert!(error.description.contains("subject or consent"));
+        }
+        let stored_code = oauth_codes::Entity::find_by_id(unused.id)
+            .one(&db)
+            .await
+            .unwrap();
+        assert!(stored_code.as_ref() == Some(&unused));
+        assert_eq!(
+            oauth_consents::Entity::find_by_id(consent.id).one(&db).await.unwrap(),
+            Some(consent.clone())
+        );
+        assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 1);
+        db.execute_unprepared("DROP TRIGGER revoke_consent_on_token_write")
+            .await
+            .expect("remove fault");
+
         let mut retired: oauth_consents::ActiveModel = consent.clone().into();
         retired.revoked_at = Set(Some(now.into()));
         retired.update(&db).await.expect("retire old grant");
@@ -3391,7 +3536,7 @@ mod tests {
             .insert(&db)
             .await
             .expect("same-timestamp replacement");
-        let live_id = super::validate_locked_oauth_consent(
+        let live_consent = super::validate_locked_oauth_consent(
             &db,
             &client,
             tenant.id,
@@ -3401,6 +3546,7 @@ mod tests {
         )
         .await
         .expect("timestamp alone cannot distinguish grants");
+        let live_id = live_consent.map(|row| row.id);
         assert_eq!(live_id, Some(changed_consent.id));
         let stale_epoch = super::validate_token_consent_generation(&db, &current, live_id)
             .await
@@ -5349,6 +5495,8 @@ mod tests {
             "UPDATE oauth_tokens SET last_used_at = NULL WHERE token_hash = 'current-hash'",
             "UPDATE oauth_apps SET is_active = FALSE WHERE id = NEW.app_id",
             "UPDATE oauth_apps SET last_used_at = NULL WHERE id = NEW.app_id",
+            "UPDATE tenants SET is_active = FALSE WHERE id = NEW.tenant_id",
+            "UPDATE users SET password_hash = 'different-fixture-hash' WHERE id = NEW.user_id",
         ] {
             db.execute_unprepared(&format!(
                 "CREATE TRIGGER alter_rotation_settlement AFTER INSERT ON oauth_tokens

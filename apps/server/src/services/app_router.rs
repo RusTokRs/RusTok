@@ -35,7 +35,10 @@ pub(crate) mod routes_codegen {
 
 #[cfg(feature = "embed-admin-assets")]
 use axum::{
-    http::header::{ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
+    http::header::{
+        ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_MATCH,
+        IF_NONE_MATCH, VARY,
+    },
     response::Response as AxumResponse,
 };
 #[cfg(feature = "embed-admin-assets")]
@@ -97,29 +100,28 @@ pub fn build_admin_router() -> AxumRouter {
         }
 
         let is_head = request.method() == axum::http::Method::HEAD;
-        let if_none_match = admin_if_none_match(request.headers());
 
         let path = request.uri().path().trim_start_matches('/');
         let path = if path.is_empty() { "index.html" } else { path };
         let csp_nonce = request.extensions().get::<CspNonce>().cloned();
 
         match AdminAssets::get(path) {
-            Some(content) => admin_asset_response(
+            Some(content) => admin_asset_http_response(
                 path,
                 content.data,
                 csp_nonce.as_ref(),
-                if_none_match.as_deref(),
+                request.headers(),
                 is_head,
             ),
             None if is_admin_static_asset_path(path) => {
                 (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
             }
             None => match AdminAssets::get("index.html") {
-                Some(content) => admin_asset_response(
+                Some(content) => admin_asset_http_response(
                     "index.html",
                     content.data,
                     csp_nonce.as_ref(),
-                    if_none_match.as_deref(),
+                    request.headers(),
                     is_head,
                 ),
                 None => (axum::http::StatusCode::NOT_FOUND, "Admin UI not bundled").into_response(),
@@ -129,15 +131,104 @@ pub fn build_admin_router() -> AxumRouter {
 }
 
 #[cfg(feature = "embed-admin")]
-fn admin_if_none_match(headers: &axum::http::HeaderMap) -> Option<String> {
-    // If-None-Match is a list-valued field: repeated field lines form one list.
-    let values = headers
-        .get_all(IF_NONE_MATCH)
-        .iter()
-        .map(|value| value.to_str())
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .ok()?;
-    (!values.is_empty()).then(|| values.join(","))
+fn admin_entity_tag_field(
+    headers: &axum::http::HeaderMap,
+    name: axum::http::HeaderName,
+) -> Option<std::borrow::Cow<'_, [u8]>> {
+    // Repeated field lines form one list. Entity tags are opaque bytes, not
+    // text: a valid tag can contain obs-text alongside a matching ASCII tag.
+    let values = headers.get_all(name);
+    let mut values = values.iter();
+    let mut combined = std::borrow::Cow::Borrowed(values.next()?.as_bytes());
+    for value in values {
+        let combined = combined.to_mut();
+        combined.push(b',');
+        combined.extend_from_slice(value.as_bytes());
+    }
+    Some(combined)
+}
+
+#[cfg(feature = "embed-admin")]
+fn admin_asset_http_response(
+    path: &str,
+    bytes: std::borrow::Cow<'static, [u8]>,
+    csp_nonce: Option<&CspNonce>,
+    request_headers: &axum::http::HeaderMap,
+    is_head: bool,
+) -> AxumResponse {
+    // If-Match is evaluated first and requires a strong validator. Admin
+    // assets only expose weak validators, so only "*" can match an existing
+    // representation. A malformed field is ignored rather than matched.
+    let if_match_failed = admin_entity_tag_field(request_headers, IF_MATCH)
+        .and_then(|value| admin_entity_tag_condition_matches(&value, None))
+        == Some(false);
+    let condition = if if_match_failed {
+        None
+    } else {
+        admin_entity_tag_field(request_headers, IF_NONE_MATCH)
+    };
+    let mut response = admin_asset_response(path, bytes, csp_nonce, condition.as_deref(), is_head);
+    if if_match_failed && response.status().is_success() {
+        return axum::http::StatusCode::PRECONDITION_FAILED.into_response();
+    }
+    if is_head && response.status() == axum::http::StatusCode::OK {
+        // The compression layer sees an empty HEAD body, so it cannot
+        // determine the same metadata it would for a dynamically encoded GET.
+        // Never send the identity length when encoding can be negotiated.
+        if request_headers.contains_key(ACCEPT_ENCODING) {
+            response.headers_mut().remove(CONTENT_LENGTH);
+        }
+        if !response.headers().contains_key(VARY) {
+            response.headers_mut().insert(
+                VARY,
+                axum::http::HeaderValue::from_static("Accept-Encoding"),
+            );
+        }
+    }
+    response
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn admin_if_none_match_matches(value: &[u8], opaque_tag: &[u8]) -> bool {
+    admin_entity_tag_condition_matches(value, Some(opaque_tag)).unwrap_or(false)
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn admin_entity_tag_condition_matches(value: &[u8], opaque_tag: Option<&[u8]>) -> Option<bool> {
+    let mut remaining = value.trim_ascii();
+    if remaining == b"*" {
+        return Some(true);
+    }
+
+    let mut matched = false;
+    while !remaining.is_empty() {
+        if let Some(rest) = remaining.strip_prefix(b",") {
+            // Ignore empty list entries as required by HTTP list parsing.
+            remaining = rest.trim_ascii_start();
+            continue;
+        }
+
+        let quoted = remaining.strip_prefix(b"W/").unwrap_or(remaining);
+        let Some(content) = quoted.strip_prefix(b"\"") else {
+            return None;
+        };
+        let Some(closing) = content.iter().position(|byte| *byte == b'"') else {
+            return None;
+        };
+        if !content[..closing]
+            .iter()
+            .all(|byte| matches!(*byte, 0x21 | 0x23..=0x7e | 0x80..=0xff))
+        {
+            return None;
+        }
+        matched |= opaque_tag.is_some_and(|tag| &quoted[..closing + 2] == tag);
+
+        remaining = content[closing + 1..].trim_ascii_start();
+        if !remaining.is_empty() && !remaining.starts_with(b",") {
+            return None;
+        }
+    }
+    Some(matched)
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -168,33 +259,30 @@ fn admin_asset_response(
     path: &str,
     bytes: std::borrow::Cow<'static, [u8]>,
     csp_nonce: Option<&CspNonce>,
-    if_none_match: Option<&str>,
+    if_none_match: Option<&[u8]>,
     is_head: bool,
 ) -> AxumResponse {
     let is_document = path.ends_with("index.html");
-    let raw_bytes = bytes.into_owned();
-    let response_bytes = if is_document {
-        if let Some(nonce) = csp_nonce {
-            match std::str::from_utf8(raw_bytes.as_slice()) {
-                Ok(html) => nonce_trusted_admin_elements(html, nonce).into_bytes(),
-                Err(error) => {
-                    tracing::error!(
-                        %error,
-                        path_group = crate::middleware::http_stack::trace_path_family(path),
-                        "Embedded admin document is not valid UTF-8"
-                    );
-                    return (
-                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                        "Admin UI document is invalid",
-                    )
-                        .into_response();
-                }
+    let response_bytes = if is_document && let Some(nonce) = csp_nonce {
+        match std::str::from_utf8(bytes.as_ref()) {
+            Ok(html) => {
+                std::borrow::Cow::Owned(nonce_trusted_admin_elements(html, nonce).into_bytes())
             }
-        } else {
-            raw_bytes
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    path_group = crate::middleware::http_stack::trace_path_family(path),
+                    "Embedded admin document is not valid UTF-8"
+                );
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    "Admin UI document is invalid",
+                )
+                    .into_response();
+            }
         }
     } else {
-        raw_bytes
+        bytes
     };
 
     // Serving a static asset must never panic on a malformed header value.
@@ -212,40 +300,31 @@ fn admin_asset_response(
     let content_length = response_bytes.len().to_string();
 
     if !is_document {
-        let digest = hex::encode(Sha256::digest(response_bytes.as_slice()));
+        let digest = hex::encode(Sha256::digest(response_bytes.as_ref()));
         let opaque_tag = format!("\"{digest}\"");
         // The outer HTTP stack can encode the same asset differently. This
         // validator identifies the decoded content, not the wire bytes.
         let etag = format!("W/{opaque_tag}");
 
-        if let Some(inm) = if_none_match {
-            let matches = inm.trim() == "*"
-                || inm.split(',').map(str::trim).any(|candidate| {
-                    candidate.strip_prefix("W/").unwrap_or(candidate) == opaque_tag.as_str()
-                });
-            if matches {
-                let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
-                let headers = response.headers_mut();
-                headers.insert(
-                    CONTENT_TYPE,
-                    header_value(mime.as_ref(), "application/octet-stream"),
-                );
-                headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
-                headers.insert(ETAG, header_value(&etag, "W/\"0\""));
-                headers.insert(
-                    VARY,
-                    axum::http::HeaderValue::from_static("Accept-Encoding"),
-                );
-                return response;
-            }
+        if if_none_match
+            .is_some_and(|value| admin_if_none_match_matches(value, opaque_tag.as_bytes()))
+        {
+            let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                CONTENT_TYPE,
+                header_value(mime.as_ref(), "application/octet-stream"),
+            );
+            headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
+            headers.insert(ETAG, header_value(&etag, "W/\"0\""));
+            headers.insert(
+                VARY,
+                axum::http::HeaderValue::from_static("Accept-Encoding"),
+            );
+            return response;
         }
 
-        let body = if is_head {
-            axum::body::Body::empty()
-        } else {
-            axum::body::Body::from(response_bytes)
-        };
-        let mut response = body.into_response();
+        let mut response = admin_asset_body(response_bytes, is_head).into_response();
         let headers = response.headers_mut();
         headers.insert(
             CONTENT_TYPE,
@@ -261,12 +340,7 @@ fn admin_asset_response(
         return response;
     }
 
-    let body = if is_head {
-        axum::body::Body::empty()
-    } else {
-        axum::body::Body::from(response_bytes)
-    };
-    let mut response = body.into_response();
+    let mut response = admin_asset_body(response_bytes, is_head).into_response();
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,
@@ -275,6 +349,20 @@ fn admin_asset_response(
     headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
     headers.insert(CONTENT_LENGTH, header_value(&content_length, "0"));
     response
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn admin_asset_body(bytes: std::borrow::Cow<'static, [u8]>, is_head: bool) -> axum::body::Body {
+    if is_head {
+        return axum::body::Body::empty();
+    }
+    // Keep bytes from the release bundle borrowed. HEAD and revalidation
+    // responses never need an owned copy, and GET can reference the bundle.
+    let bytes = match bytes {
+        std::borrow::Cow::Borrowed(bytes) => bytes::Bytes::from_static(bytes),
+        std::borrow::Cow::Owned(bytes) => bytes::Bytes::from(bytes),
+    };
+    axum::body::Body::from(bytes)
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -1362,7 +1450,7 @@ mod tests {
             "pkg/app-0123456789abcdef.js",
             std::borrow::Cow::Borrowed(content),
             None,
-            Some(etag),
+            Some(etag.as_bytes()),
             false,
         );
         assert_eq!(not_modified_res.status(), StatusCode::NOT_MODIFIED);
@@ -1387,13 +1475,82 @@ mod tests {
         use axum::http::{HeaderMap, HeaderValue, header::IF_NONE_MATCH};
 
         let mut headers = HeaderMap::new();
-        assert!(super::admin_if_none_match(&headers).is_none());
+        assert!(super::admin_entity_tag_field(&headers, IF_NONE_MATCH).is_none());
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"current\""));
         assert_eq!(
-            super::admin_if_none_match(&headers).as_deref(),
-            Some("\"old\",W/\"current\"")
+            super::admin_entity_tag_field(&headers, IF_NONE_MATCH).as_deref(),
+            Some(b"\"old\",W/\"current\"".as_slice())
         );
+    }
+
+    #[cfg(feature = "embed-admin")]
+    #[test]
+    fn admin_asset_revalidates_mixed_opaque_byte_tags_across_field_lines() {
+        use axum::http::{
+            HeaderMap, HeaderValue,
+            header::{ETAG, IF_NONE_MATCH},
+        };
+
+        let content = std::borrow::Cow::Borrowed(b"cached asset".as_slice());
+        let current = super::admin_asset_response("asset.js", content.clone(), None, None, false);
+        let mut headers = HeaderMap::new();
+        headers.append(
+            IF_NONE_MATCH,
+            HeaderValue::from_bytes(b"\"\xff,other\"").unwrap(),
+        );
+        headers.append(IF_NONE_MATCH, current.headers()[ETAG].clone());
+        let condition = super::admin_entity_tag_field(&headers, IF_NONE_MATCH);
+
+        let response =
+            super::admin_asset_response("asset.js", content, None, condition.as_deref(), false);
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[test]
+    fn admin_asset_condition_respects_opaque_tag_boundaries() {
+        use super::admin_if_none_match_matches as matches;
+
+        assert!(matches(b" \t* \t", b"\"current\""));
+        assert!(matches(b", \"other,tag\", W/\"current\",", b"\"current\""));
+        assert!(!matches(b"\"other,current\"", b"\"current\""));
+        assert!(!matches(b"\"current\", *", b"\"current\""));
+        assert!(!matches(b"\"current\" \"bad\"", b"\"current\""));
+    }
+
+    #[cfg(feature = "embed-admin")]
+    #[test]
+    fn admin_asset_if_match_has_precedence_over_cache_revalidation() {
+        use axum::http::{
+            HeaderMap, HeaderValue,
+            header::{CACHE_CONTROL, ETAG, IF_MATCH, IF_NONE_MATCH, VARY},
+        };
+        use std::borrow::Cow;
+
+        let content = Cow::Borrowed(b"cached admin asset".as_slice());
+        let mut headers = HeaderMap::new();
+        let initial =
+            super::admin_asset_http_response("asset.js", content.clone(), None, &headers, false);
+        let weak = &initial.headers()[ETAG];
+        let strong = weak.to_str().unwrap().strip_prefix("W/").unwrap();
+        headers.insert(IF_NONE_MATCH, weak.clone());
+        for candidate in [weak.clone(), HeaderValue::from_str(strong).unwrap()] {
+            headers.insert(IF_MATCH, candidate);
+            for head in [false, true] {
+                let failed = super::admin_asset_http_response(
+                    "asset.js", content.clone(), None, &headers, head,
+                );
+                assert_eq!(failed.status(), StatusCode::PRECONDITION_FAILED);
+            }
+        }
+        headers.insert(IF_MATCH, HeaderValue::from_static("*"));
+        let revalidated =
+            super::admin_asset_http_response("asset.js", content, None, &headers, true);
+        assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+        for name in [CACHE_CONTROL, ETAG, VARY] {
+            assert_eq!(revalidated.headers().get(&name), initial.headers().get(&name));
+        }
     }
 
     #[cfg(feature = "embed-admin-assets")]
@@ -1407,7 +1564,7 @@ mod tests {
                 "output.css",
                 std::borrow::Cow::Borrowed(b"body { color: red; }"),
                 None,
-                condition,
+                condition.map(str::as_bytes),
                 is_head,
             )
         };
@@ -1432,7 +1589,7 @@ mod tests {
             "output.css",
             std::borrow::Cow::Borrowed(b"body { color: blue; }"),
             None,
-            Some(tag),
+            Some(tag.as_bytes()),
             false,
         );
         assert_eq!(updated.status(), StatusCode::OK);
@@ -1469,7 +1626,7 @@ mod tests {
                 path,
                 std::borrow::Cow::Borrowed(content),
                 None,
-                Some(etag),
+                Some(etag.as_bytes()),
                 false,
             );
             assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED, "{path}");
@@ -1482,6 +1639,80 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[tokio::test]
+    async fn embedded_admin_get_reuses_borrowed_asset_bytes() {
+        use http_body::Body as _;
+        use std::{borrow::Cow, future::poll_fn, pin::Pin};
+
+        static BUNDLE_BYTES: &[u8] = b"embedded JavaScript bundle";
+        let response = super::admin_asset_response(
+            "pkg/admin-1234abcd.js",
+            Cow::Borrowed(BUNDLE_BYTES),
+            None,
+            None,
+            false,
+        );
+        let mut body = response.into_body();
+        let data = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx))
+            .await
+            .expect("asset frame")
+            .expect("asset body succeeds")
+            .into_data()
+            .expect("asset data");
+        assert_eq!(data.as_ref(), BUNDLE_BYTES);
+        assert_eq!(data.as_ptr(), BUNDLE_BYTES.as_ptr());
+    }
+
+    #[cfg(feature = "embed-admin")]
+    #[tokio::test]
+    async fn embedded_admin_head_with_encoding_does_not_advertise_the_identity_length() {
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            extract::Request,
+            http::{
+                Method,
+                header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, ETAG, VARY},
+            },
+        };
+        use std::borrow::Cow;
+        use tower::ServiceExt;
+
+        static ASSET: [u8; 1024] = [b'a'; 1024];
+        let router = Router::new()
+            .route("/unused", axum::routing::get(|| async {}))
+            .fallback(|request: Request| async move {
+                super::admin_asset_http_response(
+                    "app.js",
+                    Cow::Borrowed(&ASSET),
+                    None,
+                    request.headers(),
+                    request.method() == Method::HEAD,
+                )
+            });
+        let router = crate::middleware::http_stack::apply_http_edge_stack(router, false, None, 10);
+        let request = |method, encoded| {
+            let mut builder = Request::builder().method(method).uri("/app.js");
+            if encoded {
+                builder = builder.header(ACCEPT_ENCODING, "gzip");
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+        let get = router.clone().oneshot(request(Method::GET, true)).await.unwrap();
+        let head = router.clone().oneshot(request(Method::HEAD, true)).await.unwrap();
+        let identity = router.oneshot(request(Method::HEAD, false)).await.unwrap();
+
+        assert_eq!(get.headers()[CONTENT_ENCODING], "gzip");
+        assert!(!head.headers().contains_key(CONTENT_LENGTH));
+        assert_eq!(head.headers()[ETAG], get.headers()[ETAG]);
+        assert!(head.headers().get_all(VARY).iter().any(|value| {
+            value.as_bytes().eq_ignore_ascii_case(b"accept-encoding")
+        }));
+        assert_eq!(identity.headers()[CONTENT_LENGTH], "1024");
+        assert!(to_bytes(head.into_body(), 32).await.unwrap().is_empty());
     }
 
     #[cfg(feature = "embed-admin-assets")]

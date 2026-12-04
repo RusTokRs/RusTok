@@ -497,9 +497,12 @@ The following limitations are tracked in the module backlog:
   preserves the maximum per-post projection revision. Existing persisted counts
   still require one-time reconciliation from authoritative Comments state.
   PostgreSQL execution evidence for the new concurrency/replay/retention behavior
-  is also pending. The optional degraded public snapshot path can retain stale
-  comment bodies or moderation state during an owner outage; its safety policy
-  remains unresolved and it must not be treated as authoritative. The [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
+  is also pending. A previous degraded snapshot fallback could expose stale comment
+  bodies or moderation state during an owner outage. Blog now fails closed: degraded
+  responses contain no items, set `cachedSnapshot=false`, and both storefronts
+  suppress comment items and writes. The cache writer remains temporarily for
+  cutover verification; remove it after persisted-count reconciliation. The
+  [owner plan](docs/implementation-plan.md#comment-projection-causal-ordering)
   tracks the remaining acceptance work.
 
 - No server-side text search or facets for the post list.
@@ -524,7 +527,7 @@ The following limitations are tracked in the module backlog:
   unprocessed; a queue-based bulk command that resumes is not implemented. The fan-out is bounded by the [100-id cap and the per-root rate limit](#bulk-post-operations).
 - A route row whose post disappeared stays in the database until `blog_route_reconciliation` sweeps
   it, so the window is bounded by the host scheduler rather than by a cross-module transaction.
-- The Leptos storefront does not redirect retired slugs.
+- The Leptos storefront now replaces a resolved retired `slug` query with the canonical slug after owner lookup. A permanent HTTP redirect still requires host-level route preflight.
 - Blog Tag mutations are authorized by this module, not by the Taxonomy owner: the owner's
   `update_module_term_in_tx`/`delete_module_term_in_tx` accept a `SecurityContext` they do not
   read (`crates/modules/rustok-taxonomy/src/module_term_mutation.rs`), so

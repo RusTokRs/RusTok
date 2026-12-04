@@ -16,6 +16,7 @@ use rustok_api::{HOST_AUTHORITY_REQUIRED, Permission, has_effective_permission};
 use rustok_core::SecurityActorKind;
 
 use crate::auth::decode_access_token;
+use crate::controllers::oauth::{USERINFO_PATH, userinfo_admission_error};
 use crate::extractors::auth::{
     HttpUserAdmission, resolve_current_user, resolve_current_user_from_access_token,
 };
@@ -48,8 +49,13 @@ pub async fn resolve_optional(
     let pages_inline_authoring = pages_inline_authoring_surface
         || is_pages_inline_authoring_server_fn(request_path.as_str());
 
+    let is_userinfo = request_path == USERINFO_PATH
+        && (parts.method == Method::GET || parts.method == Method::POST);
     if parts.headers.get_all(AUTHORIZATION).iter().count() > 1 {
         tracing::warn!("Multiple Authorization headers detected; failing closed");
+        if is_userinfo {
+            return userinfo_admission_error(StatusCode::BAD_REQUEST, true);
+        }
         return pages_inline_authoring_response(
             auth_error_response(
                 StatusCode::BAD_REQUEST,
@@ -209,6 +215,9 @@ pub async fn resolve_optional(
             );
             let Some(admission) = HttpUserAdmission::authenticated(&parts, current_user.clone())
             else {
+                if is_userinfo {
+                    return userinfo_admission_error(StatusCode::UNAUTHORIZED, presented_credentials);
+                }
                 return pages_inline_authoring_response(
                     auth_error_response(StatusCode::UNAUTHORIZED, "Missing or invalid token"),
                     pages_inline_authoring,
@@ -233,6 +242,9 @@ pub async fn resolve_optional(
                 scopes: current_user.scopes,
                 grant_type: current_user.grant_type,
             }));
+        }
+        Err((status, _)) if is_userinfo => {
+            return userinfo_admission_error(status, presented_credentials);
         }
         Err((status, message)) if presented_credentials || pages_inline_authoring => {
             return pages_inline_authoring_response(
@@ -483,7 +495,7 @@ fn service_forum_boundary_violation(
 #[cfg(test)]
 mod tests {
     use super::{
-        PAGES_AUTHORING_CACHE_CONTROL, PAGES_AUTHORING_ROBOTS_POLICY,
+        PAGES_AUTHORING_CACHE_CONTROL, PAGES_AUTHORING_ROBOTS_POLICY, USERINFO_PATH,
         auth_can_resolve_without_tenant_context, auth_error_response, forum_path_segment_is_uuid,
         is_direct_user_self_service_path, is_direct_user_self_service_principal,
         is_human_user_self_service_path, is_oauth_client_auth_request, is_observability_auth_path,
@@ -630,6 +642,75 @@ mod tests {
             app.oneshot(request).await.expect("response").status(),
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn userinfo_auth_errors_keep_the_bearer_challenge_through_middleware() {
+        use axum::{Router, body::Body, http::Request, middleware, routing::get};
+        use axum::http::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
+        use tower::ServiceExt;
+
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let state = crate::services::server_runtime_context::ServerAuthRuntime::without_auth(ctx);
+        let tenant = crate::context::TenantContextExtension(crate::context::TenantContext {
+            id: Uuid::new_v4(),
+            name: "UserInfo tenant".to_string(),
+            slug: "userinfo-tenant".to_string(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".to_string(),
+            is_active: true,
+        });
+        let app = Router::new()
+            .route(
+                USERINFO_PATH,
+                get(crate::controllers::oauth::userinfo_handler)
+                    .post(crate::controllers::oauth::userinfo_post_handler),
+            )
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                super::resolve_optional,
+            ))
+            .with_state(state);
+
+        for method in [Method::GET, Method::POST] {
+            for (credentials, status, challenge) in [
+                (
+                    &[][..],
+                    StatusCode::UNAUTHORIZED,
+                    "Bearer realm=\"oauth\"",
+                ),
+                (
+                    &["Basic dGVzdDp0ZXN0"][..],
+                    StatusCode::UNAUTHORIZED,
+                    "Bearer realm=\"oauth\", error=\"invalid_token\"",
+                ),
+                (
+                    &["Bearer fixture", "Bearer fixture"][..],
+                    StatusCode::BAD_REQUEST,
+                    "Bearer realm=\"oauth\", error=\"invalid_request\"",
+                ),
+            ] {
+                let mut request = Request::builder()
+                    .method(method.clone())
+                    .uri(USERINFO_PATH)
+                    .extension(tenant.clone());
+                for credential in credentials {
+                    request = request.header(AUTHORIZATION, *credential);
+                }
+                let response = app
+                    .clone()
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), status);
+                assert_eq!(response.headers()[WWW_AUTHENTICATE], challenge);
+                assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+            }
+        }
     }
 
     #[test]

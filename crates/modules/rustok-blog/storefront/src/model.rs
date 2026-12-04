@@ -46,10 +46,10 @@ pub struct BlogPostListItem {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum BlogCommentsAvailability {
     #[default]
+    Unavailable,
     Available,
     Disabled,
     ReadOnly,
-    Unavailable,
     Timeout,
 }
 

@@ -938,8 +938,12 @@ OAuth code issuance, standalone consent grants and token issuance/rotation/recov
 also reserve the active tenant before app and subject locks, retaining that fence
 through commit. Both standalone consent entrypoints use the same strict grant
 path. Protective replay revocation can still invalidate an inactive tenant's
-credentials. Browser confirmation issuance and verification use the same clock; the
-verified MAC expiry is retained as an exclusive deadline through locked
+credentials. Browser confirmation binds the original account recovery revision
+as well as the direct session. Account credential changes require a fresh
+confirmation even when the same session is preserved, and code issuance checks
+the admitted revision under the user lock. Open confirmation forms issued
+before this binding was added must be reopened. Issuance and verification use
+the same clock; the verified MAC expiry remains an exclusive deadline through locked
 session/consent checks and code persistence. New consent uses the sampled
 admission time. The code's own expiry is checked before commit and after its
 acknowledgement; no code is published if the gate closes after commit (the
@@ -951,8 +955,11 @@ binds it from the common extractor; the GraphQL lifecycle provider binds it
 from the exact authenticated request scope. The profile transaction fences
 active tenant, user and current session in that order, rejects stale or
 expired evidence, and rechecks the deadline after the transactional event.
-Omitted and unchanged names cause no profile update or event; a supplied
-blank name clears the name. Password changes share that same direct-session binding and deadline check.
+After publishing the transactional event, the service rereads the persisted
+name and verifies that account authority and the proving session are unchanged.
+A mismatch rolls back the update. Omitted and unchanged names cause no profile
+update or event; a supplied blank name clears the name. Password changes share
+that same direct-session binding and deadline check.
 Password verification/hashing occurs before the independently persisted clock
 admission and tenant -> user -> session locks. The locked hash and original
 recovery revision must both still match. The original access ceiling is
@@ -966,6 +973,13 @@ challenge issuance need only ROW SHARE NOWAIT: they do not upgrade the
 session relation for bulk revocation. This is a self-service effect fence,
 not global cancellation of admitted requests. Source regressions for relation
 admission and contention are authored, unrun.
+
+REST and GraphQL active-session listings, and the REST retained login
+history, use the exact admitted direct-session evidence as well. They check
+active tenant, active account, account revision and the proving session in
+the same read snapshot as the returned rows, then check the deadline before
+returning. This does not acquire session write locks or cancel a response
+when revocation happens after the snapshot.
 
 Bearer-authorized single-session and all-other-session revocation now share
 the exact admitted direct-session evidence, recovery revision and original
@@ -1583,6 +1597,12 @@ See the [recovery ADR](../../../../DECISIONS/2026-11-26-session-refresh-retry-pr
 Mounted Auth.js route/cookie behavior and late or partial response recovery
 remain unverified; this is not distributed atomic cookie delivery.
 
+OAuth token writes verify the active tenant before committing. Code exchange,
+refresh rotation, and refresh recovery also reread the locked account and
+consent after writing tokens. If a write changes that authority, the
+transaction rolls back rather than consuming the original credential and
+only discovering the change during response publication.
+
 ## Witnessed authority clock floor
 
 The existing authenticated rollback-witness checkpoint now includes a
@@ -1651,6 +1671,13 @@ regression authored; compilation, real contention and cache-bypass evidence
 remain pending.
 
 ## Transactional user administration authority (source only)
+
+Administrative updates and deletions check the actor's live permission before
+revealing that a target user or destination role is missing. Updates rely on
+the tenant's email uniqueness constraint only after authorizing the target,
+not on a preliminary email availability lookup. Role-only and profile-only
+administrative updates also verify that credential authority was preserved
+after all writes. Regression sources authored, unrun.
 
 User creation (built-in and custom), update and deletion now lock the persisted
 actor and any existing target in ascending UUID order, resolve current module

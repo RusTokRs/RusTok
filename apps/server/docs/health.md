@@ -85,7 +85,11 @@ their selected surface.
   endpoint URLs or remote error content.
 - `tenant_cache_invalidation` — non-critical check of the durable tenant-cache generation listener for cross-instance invalidation;
 - `event_transport` — critical check of event transport initialization;
-- `search_backend` — non-critical check of search connectivity;
+- `search_backend` — non-critical TCP connectivity check for an enabled
+  remote search backend. Disabled search and local drivers omit this check.
+  An enabled remote backend without a valid endpoint degrades readiness.
+  Local index lag and its metrics still follow `rustok.features.search_indexing`
+  independently.
 - `storage` — non-critical object-store check in Media-enabled runtimes.
   HTTP readiness and GraphQL `systemHealth` share the same serialized probe.
   The probe task publishes `rustok_media_storage_health` before releasing its
@@ -106,7 +110,10 @@ stale counts compare parsed instants, including their time-zone offsets, rather
 than timestamp text. They compare timestamps in already-indexed rows only. A zero result does **not** prove that the index is
 fresh or complete: an empty index, missing documents, or source changes not yet
 projected can also yield zero. `rustok_search_metrics_collection_status` reports
-query/decoding success, not freshness. `rustok_search_bootstrap_pending_tenants`
+query/decoding success, not freshness. If SQLite cannot parse either
+timestamp on any indexed row, readiness degrades and the scrape marks only
+the time-derived signals as unknown (`NaN`); document and tenant coverage
+counts remain available. `rustok_search_bootstrap_pending_tenants`
 can identify tenants with source rows but no indexed rows; it does not detect a
 partially indexed tenant. Use owner search consistency diagnostics and indexing
 error/queue monitoring as additional signals. An authoritative freshness check
@@ -123,6 +130,11 @@ readiness:
 
 Exceeding the threshold moves `/health/ready` to `degraded`, but not to `unhealthy`: lag requires operator action,
 but by itself does not mean the process should be removed from service discovery as hard failure.
+
+A metrics scrape refreshes health and counters for the same four configured
+rate-limit namespaces as readiness: API, Auth, OAuth and Search. These
+observations run concurrently, so a slow namespace does not defer the others.
+Scrapes do not replace readiness's circuit or report missing limiters as healthy.
 
 ### Dependency circuit recovery
 
@@ -256,6 +268,11 @@ handler, even if its wake arrives before the timer wake. Expiry returns the
 usual HTTP 504 without polling the handler again. The budget does not preempt
 a synchronous poll, time out subsequent response streaming, or roll back
 already completed side effects.
+
+A request matched by Axum retains its route-template metrics label even if it
+times out while waiting for admission or middleware returns before the handler.
+Unmatched requests still use the fixed fallback labels; raw URL segments are
+never used as metric labels.
 
 A GraphQL WebSocket that cannot confirm its inbound task stopped within the
 join grace leaves failure evidence for runtime shutdown, even if the peer

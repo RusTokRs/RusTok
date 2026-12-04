@@ -1,11 +1,42 @@
 use chrono::{DateTime, Duration, Utc};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use rustok_core::generate_id;
 
+use super::_entities::tenants as tenant_rows;
+use super::users;
+
 pub use super::_entities::sessions::{ActiveModel, Column, Entity, Model};
 
 pub use rustok_auth::SESSION_ABSOLUTE_LIFETIME_DAYS;
+
+/// Corroborate the tenant, account and session in a single owner read.
+pub(crate) async fn read_live_direct_session(
+    db: &impl ConnectionTrait,
+    tenant_id: uuid::Uuid,
+    actor_id: uuid::Uuid,
+    session_id: uuid::Uuid,
+    recovery_revision: i64,
+    require_verified: bool,
+) -> Result<Option<Model>, sea_orm::DbErr> {
+    if recovery_revision < 0 {
+        return Ok(None);
+    }
+    let mut query = Entity::find_by_id(session_id)
+        .inner_join(users::Entity)
+        .inner_join(tenant_rows::Entity)
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::UserId.eq(actor_id))
+        .filter(users::Column::TenantId.eq(tenant_id))
+        .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
+        .filter(users::Column::RecoveryRevision.eq(recovery_revision))
+        .filter(tenant_rows::Column::IsActive.eq(true));
+    if require_verified {
+        query = query.filter(users::Column::EmailVerifiedAt.is_not_null());
+    }
+    query.one(db).await
+}
 
 impl Model {
     /// Absolute expiry is a second authority fence, not just a refresh-rotation

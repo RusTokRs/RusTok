@@ -267,12 +267,13 @@ where
 }
 
 /// Previously authenticated direct-session facts, revalidated under the
-/// app -> user -> session locks before any user delegation is persisted.
+/// tenant -> app -> user -> session locks before any delegation is persisted.
 #[derive(Clone, Copy)]
 pub(crate) struct AuthorizationSession {
     pub user_id: Uuid,
     pub session_id: Uuid,
     pub access_expires_at: chrono::DateTime<Utc>,
+    pub recovery_revision: i64,
     pub require_email_verification: bool,
     pub confirmation_deadline: Option<chrono::DateTime<Utc>>,
 }
@@ -1015,6 +1016,11 @@ impl OAuthAppService {
                     "OAuth authorization subject is missing or inactive".to_string(),
                 )
             })?;
+        if subject.recovery_revision < 0 || user.recovery_revision != subject.recovery_revision {
+            return Err(Error::Unauthorized(
+                "OAuth authorization account credentials changed".to_string(),
+            ));
+        }
         if subject.require_email_verification && !user.is_email_verified() {
             return Err(Error::Unauthorized(
                 "Email verification required".to_string(),
@@ -2765,7 +2771,7 @@ pub(crate) fn redirect_response_query_is_unambiguous(url: &Url) -> bool {
         && !url.query_pairs().any(|(name, _)| {
             matches!(
                 name.as_ref(),
-                "code" | "state" | "error" | "error_description" | "error_uri"
+                "code" | "state" | "error" | "error_description" | "error_uri" | "iss"
             )
         })
 }
@@ -3191,6 +3197,8 @@ mod tests {
             "error_uri",
             "%63ode",
             "st%61te",
+            "iss",
+            "i%73s",
         ] {
             let uri = format!("https://client.example.com/callback?locale=en&{name}=stale");
             assert!(validate_redirect_uri("third_party", &uri, false).is_err());
@@ -3822,6 +3830,7 @@ mod tests {
             user_id: user.id,
             session_id: session.id,
             access_expires_at: expires_at,
+            recovery_revision: user.recovery_revision,
             require_email_verification: false,
             confirmation_deadline: None,
         }
@@ -4110,6 +4119,57 @@ mod tests {
                 .expect("codes"),
             0
         );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn a_preserved_session_cannot_authorize_with_stale_account_credentials() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let app = insert_revocation_app(&db, tenant.id, "stale-authorization-account").await;
+        let user = users::ActiveModel::new(tenant.id, "stale-auth@example.com", "old-hash")
+            .insert(&db)
+            .await
+            .expect("user");
+        let subject = authorization_subject(&db, &user).await;
+        let mut active: users::ActiveModel = user.clone().into();
+        active.set_replacement_password("new-hash".to_string(), Utc::now());
+        active.update(&db).await.expect("replace password");
+        let current = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .expect("read user")
+            .expect("user");
+        assert!(current.recovery_revision > subject.recovery_revision);
+
+        let issue = |recovery_revision| {
+            OAuthAppService::generate_authorization_code(
+                &db,
+                app.id,
+                AuthorizationSession {
+                    recovery_revision,
+                    confirmation_deadline: Some(subject.access_expires_at),
+                    ..subject
+                },
+                tenant.id,
+                "https://partner.example.com/callback".to_string(),
+                vec!["openid".to_string()],
+                "challenge".to_string(),
+                &authorization_test_clock,
+            )
+        };
+        assert!(matches!(
+            issue(subject.recovery_revision).await,
+            Err(Error::Unauthorized(_))
+        ));
+        assert_eq!(OAuthConsents::find().count(&db).await.expect("consents"), 0);
+        assert_eq!(
+            oauth_authorization_codes::Entity::find()
+                .count(&db)
+                .await
+                .expect("codes"),
+            0
+        );
+        assert!(issue(current.recovery_revision).await.is_ok());
     }
 
     #[tokio::test]

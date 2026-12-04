@@ -170,6 +170,7 @@ impl PreviewTokenService {
             .filter(blog_preview_token::Column::PostId.eq(post_id))
             .filter(blog_preview_token::Column::ExpiresAt.gt(now))
             .order_by_asc(blog_preview_token::Column::CreatedAt)
+            .order_by_asc(blog_preview_token::Column::Id)
             .all(&txn)
             .await
             .map_err(BlogError::from)?;
@@ -375,7 +376,9 @@ impl PreviewTokenService {
             post.author_id,
         )?;
 
-        blog_preview_token::Entity::delete_by_id(token_id)
+        blog_preview_token::Entity::delete_many()
+            .filter(blog_preview_token::Column::Id.eq(token_id))
+            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
             .exec(&self.db)
             .await
             .map_err(BlogError::from)?;

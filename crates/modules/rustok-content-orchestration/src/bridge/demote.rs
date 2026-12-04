@@ -162,14 +162,9 @@ pub(crate) async fn demote_post_to_topic(
     .await
     .map_err(crate::errors::blog_error_to_content_error)?;
 
-    // Routes move from Blog to Forum. The post's canonical route and every
-    // redirect that pointed at the post leave Blog and Forum. The retired Blog
-    // route then redirects to the new topic.
-    routes
-        .blog
-        .remove_post_routes_in_tx(txn, tenant_id, actor_id, post.id, &post.slug)
-        .await
-        .map_err(crate::errors::blog_error_to_content_error)?;
+    // Blog's typed delete command has already purged its aliases before removing
+    // the source row. Remove Forum aliases to the former Blog target, then claim
+    // the canonical Blog route for the newly-created Forum topic.
     routes
         .forum
         .remove_redirects_to_target_in_tx(txn, tenant_id, actor_id, "blog_post", post.id)

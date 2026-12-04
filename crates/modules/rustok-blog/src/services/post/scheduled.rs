@@ -163,17 +163,18 @@ impl PostService {
     /// List all distinct tenants with due scheduled drafts.
     pub async fn list_tenants_with_due_scheduled_posts(&self) -> BlogResult<Vec<Uuid>> {
         let now = chrono::Utc::now();
-        let posts = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.is_not_null())
+        blog_post::Entity::find()
+            .select_only()
+            .column(blog_post::Column::TenantId)
+            .distinct()
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
             .filter(blog_post::Column::ScheduledAt.is_not_null())
             .filter(blog_post::Column::ScheduledAt.lte(now))
+            .order_by_asc(blog_post::Column::TenantId)
+            .into_tuple::<(Uuid,)>()
             .all(&self.db)
             .await
-            .map_err(BlogError::from)?;
-        let mut tenants: Vec<Uuid> = posts.into_iter().map(|p| p.tenant_id).collect();
-        tenants.sort_unstable();
-        tenants.dedup();
-        Ok(tenants)
+            .map(|rows| rows.into_iter().map(|(tenant_id,)| tenant_id).collect())
+            .map_err(BlogError::from)
     }
 }

@@ -513,9 +513,7 @@ impl MatchedRouteSlot {
     }
 }
 
-/// Runs as a route layer, i.e. after Axum selected the route and attached
-/// `MatchedPath`. The outer metrics middleware wraps the router before routing,
-/// so it cannot observe that extension directly.
+/// Refresh the telemetry slot with the route template at handler admission.
 async fn capture_matched_path(request: Request, next: Next) -> Response {
     if let (Some(slot), Some(matched)) = (
         request.extensions().get::<MatchedRouteSlot>(),
@@ -534,6 +532,11 @@ pub async fn record_http_metrics(mut request: Request, next: Next) -> Response {
     let method = method_str(request.method());
     let raw_path = request.uri().path().to_string();
     let slot = MatchedRouteSlot::default();
+    // Axum's router layers run after matching. Capture the template before
+    // middleware can return early without reaching the inner route layer.
+    if let Some(matched) = request.extensions().get::<MatchedPath>() {
+        slot.set(matched.as_str());
+    }
     request.extensions_mut().insert(slot.clone());
 
     let response = next.run(request).await;
@@ -972,6 +975,11 @@ mod tests {
 
     #[tokio::test]
     async fn streaming_response_retains_permit_until_body_is_dropped() {
+        const TEMPLATE: &str = "/stream-permit-next/{id}";
+        const NEXT_PATH: &str = "/stream-permit-next/example";
+        let timeout_count = rustok_telemetry::HTTP_REQUESTS_TOTAL
+            .with_label_values(&["GET", TEMPLATE, "504"]);
+        let before = timeout_count.get();
         let router = Router::new()
             .route(
                 "/stream",
@@ -981,7 +989,7 @@ mod tests {
                     >())
                 }),
             )
-            .route("/next", get(|| async { "next" }));
+            .route(TEMPLATE, get(|| async { "next" }));
         let app = apply_http_edge_stack_with_concurrency_limit(router, false, None, 1, 1);
         let request = |path| Request::builder().uri(path).body(Body::empty()).unwrap();
         let stream = app.clone().oneshot(request("/stream")).await.unwrap();
@@ -989,15 +997,16 @@ mod tests {
 
         let blocked = tokio::time::timeout(
             Duration::from_secs(3),
-            app.clone().oneshot(request("/next")),
+            app.clone().oneshot(request(NEXT_PATH)),
         )
         .await
         .expect("admission wait uses the request timeout")
         .unwrap();
         assert_eq!(blocked.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(timeout_count.get(), before + 1.0);
 
         drop(stream);
-        let next = tokio::time::timeout(Duration::from_secs(1), app.oneshot(request("/next")))
+        let next = tokio::time::timeout(Duration::from_secs(1), app.oneshot(request(NEXT_PATH)))
             .await
             .expect("dropping stream releases permit")
             .unwrap();

@@ -2,6 +2,10 @@ pub mod m20261029_000001_create_blog_schema;
 pub mod m20261030_000001_widen_blog_translation_columns;
 pub mod m20261030_000002_add_blog_list_indexes;
 pub mod m20261204_000001_guard_blog_storage_identity;
+pub mod m20261204_000002_guard_blog_route_target_tenant;
+pub mod m20261204_000003_guard_blog_post_route_delete_order;
+pub mod m20261204_000004_lock_blog_route_targets;
+pub mod m20261204_000005_guard_sqlite_parent_replacements;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -12,6 +16,10 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261030_000001_widen_blog_translation_columns::Migration),
         Box::new(m20261030_000002_add_blog_list_indexes::Migration),
         Box::new(m20261204_000001_guard_blog_storage_identity::Migration),
+        Box::new(m20261204_000002_guard_blog_route_target_tenant::Migration),
+        Box::new(m20261204_000003_guard_blog_post_route_delete_order::Migration),
+        Box::new(m20261204_000004_lock_blog_route_targets::Migration),
+        Box::new(m20261204_000005_guard_sqlite_parent_replacements::Migration),
     ]
 }
 
@@ -35,6 +43,22 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261204_000001_guard_blog_storage_identity",
             vec!["m20261030_000002_add_blog_list_indexes"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261204_000002_guard_blog_route_target_tenant",
+            vec!["m20261204_000001_guard_blog_storage_identity"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261204_000003_guard_blog_post_route_delete_order",
+            vec!["m20261204_000002_guard_blog_route_target_tenant"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261204_000004_lock_blog_route_targets",
+            vec!["m20261204_000003_guard_blog_post_route_delete_order"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261204_000005_guard_sqlite_parent_replacements",
+            vec!["m20261204_000004_lock_blog_route_targets"],
         ),
     ]
 }

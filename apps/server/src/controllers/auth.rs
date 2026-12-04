@@ -944,10 +944,12 @@ async fn list_sessions(
     let requested_limit = params.limit;
     let limit = clamp_session_limit(params.limit);
 
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let rows = AuthLifecycleService::list_sessions_runtime(
         ctx.runtime_ctx(),
         tenant.id,
         current.user.id,
+        authority,
         limit,
     )
     .await
@@ -1086,10 +1088,12 @@ async fn login_history(
     let requested_limit = params.limit;
     let limit = clamp_session_limit(params.limit);
 
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let rows = AuthLifecycleService::login_history_runtime(
         ctx.runtime_ctx(),
         tenant.id,
         current.user.id,
+        authority,
         limit,
     )
     .await

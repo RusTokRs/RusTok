@@ -60,10 +60,10 @@ certification wording below where it implies executed or complete readiness.
   invalidation hints; Blog reads the authoritative public total through
   CommentsThreadPort and fences concurrent absolute-count writes with a
   per-post projection revision. Event ULIDs are exact-delivery identities only,
-  never causal order. Remaining P0 acceptance: one-time reconciliation of
-  persisted counts, an explicit degraded public-snapshot policy, and PostgreSQL
-  replay/concurrency/retention/rollback evidence. The ADR is not complete until
-  those gates pass.
+  never causal order. The degraded public-snapshot policy is fail-closed and
+  implemented in both storefronts. Remaining P0 acceptance: one-time
+  reconciliation of persisted counts and PostgreSQL replay/concurrency/
+  retention/rollback evidence. The ADR is not complete until those gates pass.
 
 On 2026-11-27 the corrected guard and all 15 fixtures passed. The Blog Next.js
 model and utility suites passed 33 tests across admin and storefront. These
@@ -121,9 +121,11 @@ Required remaining cross-owner work:
    and clock-skewed IDs, duplicates, concurrent deliveries, cross-post
    identity collisions, restart, retention, snapshot invalidation and
    transactional reindex rollback on PostgreSQL.
-3. Decide the degraded public snapshot contract separately. A cached body or
-   moderation state must not be served merely to avoid an unavailable response
-   unless the cache can prove moderation freshness.
+3. Degraded public snapshot policy: fail closed. A cached body or moderation
+   state is never served during Comments unavailability/timeout because the
+   projection revision cannot prove current moderation freshness. Both storefronts
+   hide comment items and writes; the bounded cache remains transition-only until
+   persisted-count reconciliation and post-cutover observation are complete.
 
 ### Projection simplification and infrastructure budget (2026-12-04)
 
@@ -196,13 +198,14 @@ Step 1 is complete for the current code paths:
   document changes, while draft creation is excluded by the related
   [Search ingestion change](https://github.com/RusTokRs/RusTok/pull/4849).
 
-The remaining product decision is whether the bounded stale snapshot during
-Comments unavailability is worth retaining. If it is retained, the cursor and
-causal invalidation contract remain real consumers. If it is removed, cut over
-the storefront/API behavior first and only then remove snapshot-specific
-generation/cache machinery. The REST count and generic Search payload also
-remain contracts until external consumers are ruled out or a deliberate
-versioned removal is approved.
+The degraded-read decision is fail-closed: no cached comment body or moderation
+state is served when Comments is unavailable or times out. Both storefronts hide
+comment items and reply controls in those states. The bounded cache writer and
+projection cursor remain temporarily for post-cutover verification; remove
+snapshot-specific cache machinery after persisted-count reconciliation and an
+external-consumer review. The REST count and generic Search payload remain
+contracts until external consumers are ruled out or a deliberate versioned
+removal is approved.
 
 #### Required simplification sequence
 
@@ -270,7 +273,7 @@ written.
 | P1 | Both editors construct typed partial updates from the loaded locale/revision snapshot; core and native HTTP acknowledgement tests pass, including a write-only actor whose independent read is denied | Exercise fallback, stale-write, navigation and reload-failure behavior in both mounted clients. |
 | P1 | Post creation requires stable command identity. Both editors now persist the frozen command in tab storage | Verify response loss and recovery through both mounted clients, including storage failure, actor/tenant switch and a rejected detail reload after acknowledgement. |
 | P2 | Blog controls, form/grid composition and core policies have been refactored; shared grid messages include en/ru/fr and exact reaction counts remain decimal strings | Retain scoped Rust checks and third-locale/parameter/plural scenarios, then verify actual localized and accessible controls in both mounted clients. |
-| P2 | Both storefronts now compose reaction/comment surfaces; category-load failures are explicit, with the current category retained | Verify critical interactions through both actual client entrypoints, including uncertain reaction writes and reply identity across article/locale changes. Decide whether the degraded public Comments snapshot may be served during owner outages; its moderation/body freshness is not currently proven. |
+| P2 | Both storefronts now compose reaction/comment surfaces; category-load failures are explicit, with the current category retained | Verify critical interactions through both actual client entrypoints, including uncertain reaction writes and reply identity across article/locale changes. Verify that no cached comment is rendered during owner outages and both storefronts suppress reply controls. |
 | P2 | Next behavior/API tests and selected SSR/native HTTP scenarios pass; default builds still omit production feature combinations | Verify remaining production features, browser accessibility and client parity through the actual entrypoints. |
 
 The historical slice log below records earlier implementation stages and may
@@ -866,8 +869,10 @@ owner GraphQL resolver, GraphQL client, native SSR adapter, shared DTO, and Lept
 UI. Only `ExternalService` and `Timeout` become empty `UNAVAILABLE` or `TIMEOUT`
 comment payloads; every other `BlogError` remains fail-closed. The in-process
 source profile and transport-neutral injection seam are source-locked. The remote
-transport remains pending; degraded UI modes remain planned. Cached snapshot and
-comment-form fallback remain planned, and runtime evidence is pending.
+transport remains pending. Stale snapshot rendering is intentionally disabled in
+both storefronts during owner outages; the bounded cache writer remains
+transition-only until reconciliation. Comment-form fallback remains planned,
+and runtime evidence is pending.
 
 HTTP moderation composition is retained separately. `BlogHttpRuntime::from_host`
 reads an optional `Arc<dyn CommentsThreadPort>` through
@@ -1631,8 +1636,9 @@ existing first-class Comments port leaf rather than a parallel duplicate leaf.
   four composition guards and their focused fixtures are retained inside the
   registered Comments port gate. Dedicated parallel composition leaves remain
   intentionally absent. The remote network transport, remote adapter runtime
-  parity, cached snapshot, comment-form fallback, browser/runtime evidence, and
-  broader degraded UI modes remain planned or pending.
+  parity, snapshot-cache cleanup, comment-form fallback, and browser/runtime
+  evidence remain planned or pending. Cached comment items are not served during
+  Comments owner outages.
 - Comments event projection: Blog-owned `source_verified_no_compile`; evidence
   schema v4, shared classifier/counter/retry-decision helpers, `executable_no_run`
   source harness, deterministic PostgreSQL delivery limit target, module-registration,
@@ -2184,10 +2190,37 @@ Runtime, build, browser, gatekeeper, and automated tests remain maintainer-owned
 - Blog FBA registry schema v16 and Comments projection evidence schema v7 are consistent with derived Comments counters that preserve Blog business logic at the architecture/source level. Runtime/remote evidence is still pending.
 - `storefront_comment_form_active_source_verified`: Blog owns the public comment write surface; `hide_comment_form` when provider is unavailable.
 - `comment_form_policy = source_verified_hide_on_provider_absence`; active storefront writes only when Comments is available, while unavailable/timeout states preserve explicit read availability and the active storefront hides the comment write surface.
-- `storefront_cached_public_comments_snapshot_source_ready_maintainer_execution_pending`: one Blog snapshot policy for both storefront transports (`comments_owner_only`, TTL 900 seconds, maximum 10,000 keys, `cachedSnapshot`).
-- `fallback_vocabulary_for_active_storefront_write_surface`: `comment_form_fallback = planned`, cached public read snapshot, comment-form fallback is still a separate unfinished result. No tests, Cargo commands, Node verifiers were run.
+- `storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending`: both storefront transports suppress cached items on Comments unavailability/timeout; `cachedSnapshot=false` in degraded responses. Cache cleanup follows persisted-count reconciliation.
+- `fallback_vocabulary_for_active_storefront_write_surface`: `comment_form_fallback = planned`; stale cached public reads are disabled, while comment-form fallback remains a separate unfinished result. No tests, Cargo commands, or Node verifiers were run.
 
 
 - Nested moderation queue authority: host-bound live read guard before/after,
   Blog availability, actual actor and effective moderate/list grants; no
   system escalation. Source regression authored, maintainer execution pending.
+
+
+## 2026-12-04 Blog route deletion and demotion lifecycle
+
+- Route-target guard migrations now lock `blog_posts` and then
+  `blog_post_routes` in a stable order while preflighting and installing the
+  target/delete guards. The PostgreSQL row-lock trigger upgrade repeats the
+  preflight so a concurrent delete in the migration gap is detected before the
+  stronger `FOR KEY SHARE` guard becomes active.
+- `delete_demoted_post_in_tx` now purges Blog-owned route aliases before
+  deleting the post and emits both `BlogPostDeleted` and `TargetDeleted`
+  in the same transaction. The latter is required by consumers such as
+  Reactions to retire target-bound state. Content orchestration no longer
+  performs Blog route cleanup after deletion; it installs the canonical
+  Blog-to-Forum redirect after the owner command completes.
+- Regression source added/updated: route-target and delete-guard error
+  contracts, SQLite `INSERT OR REPLACE` error contracts, owner-level alias
+  cleanup and `TargetDeleted` publication, end-to-end demotion redirect
+  transfer, and an ignored PostgreSQL two-order row-lock concurrency test.
+  **These tests were not executed by the agent**; the repository was edited
+  through GitHub only.
+- Maintainer verification:
+  - `cargo test -p rustok-blog --lib services::orchestration_tests::test_orchestration_promote_and_demote_lifecycle -- --exact`
+  - `cargo test -p rustok-content-orchestration --lib tests::demote_tests::demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum -- --exact`
+  - `cargo test -p rustok-blog --test database_profiles sqlite_blog_storage_identity_is_immutable -- --exact`
+  - `RUSTOK_BLOG_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-blog --test database_profiles postgres_blog_storage_identity_is_immutable -- --ignored --exact`
+  - `RUSTOK_BLOG_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-blog --test database_profiles postgres_blog_route_target_insert_and_delete_are_serialized -- --ignored --exact`
