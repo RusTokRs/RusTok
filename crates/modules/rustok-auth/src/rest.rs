@@ -151,6 +151,9 @@ pub struct UserInfo {
     pub name: Option<String>,
     pub role: rustok_core::UserRole,
     pub status: rustok_core::UserStatus,
+    /// This is a per-account admission requirement, not a disclosure of
+    /// whether email verification is globally enabled for the tenant.
+    pub email_verification_required: bool,
     /// Effective RBAC permission snapshot (`"{resource}:{action}"` strings)
     /// resolved at authentication time. UI capability decisions read this
     /// list instead of the role string; server-side enforcement stays
