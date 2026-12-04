@@ -45,6 +45,9 @@ database or task-drain operations.
 - Keep `/api` and `/graphql` reserved for the server. Requests not handled by
   any server path return the JSON 404 rather than being treated as a
   localized storefront route.
+  Nested `/admin` paths also stay out of storefront locale routes: they use
+  the mounted admin shell or return the JSON 404 if it is disabled.
+  Explicit server routes continue to take precedence.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
 
 ## Entry points

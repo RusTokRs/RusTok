@@ -470,6 +470,7 @@ pub fn mount_application_shell(
     admin_router: Option<axum::Router>,
     storefront_router: Option<AxumRouter>,
 ) -> AxumRouter {
+    let storefront_admin = admin_router.clone();
     let router = if let Some(admin_router) = admin_router {
         let admin_for_root = admin_router.clone();
         let router = router
@@ -517,21 +518,29 @@ pub fn mount_application_shell(
     };
 
     if let Some(storefront_router) = storefront_router {
-        router.merge(storefront_router.layer(axum_middleware::from_fn(reserve_server_api_paths)))
+        router.merge(storefront_router.layer(axum_middleware::from_fn_with_state(
+            storefront_admin,
+            reserve_server_shell_paths,
+        )))
     } else {
         router
     }
 }
 
-async fn reserve_server_api_paths(
+async fn reserve_server_shell_paths(
+    axum::extract::State(admin_router): axum::extract::State<Option<AxumRouter>>,
     request: axum::extract::Request,
     next: axum_middleware::Next,
 ) -> Response {
-    // The storefront's locale routes also match literals such as `api` when
-    // the server has no explicit route. Respond with the canonical API miss
-    // before entering storefront SSR, without wrapping real server routes.
+    // Locale routes can also match a reserved first segment. Handle them
+    // before storefront SSR, without wrapping explicit server routes.
     let first_segment = request.uri().path().split('/').nth(1);
-    if matches!(first_segment, Some("api" | "graphql")) {
+    if first_segment == Some("admin")
+        && let Some(admin_router) = admin_router
+    {
+        return dispatch_embedded_admin_fallback(admin_router, request).await;
+    }
+    if matches!(first_segment, Some("api" | "graphql" | "admin")) {
         return crate::routes::not_found_fallback(request.uri().clone())
             .await
             .into_response();
@@ -1527,6 +1536,40 @@ mod tests {
                 .unwrap(),
             "storefront-en"
         );
+    }
+
+    #[tokio::test]
+    async fn storefront_locale_routes_do_not_consume_nested_admin_paths() {
+        let server = AxumRouter::new().route("/admin/blog/server", get(|| async { "server" }));
+        let storefront = AxumRouter::new().route(
+            "/{locale}/blog/{slug}",
+            get(|| async { "storefront" }),
+        );
+        let admin = AxumRouter::new().fallback(|uri: axum::http::Uri| async move {
+            uri.path_and_query().unwrap().as_str().to_owned()
+        });
+        let enabled =
+            mount_application_shell(server.clone(), Some(admin), Some(storefront.clone()));
+        let request = |path| Request::builder().uri(path).body(Body::empty()).unwrap();
+        for (path, expected) in [
+            ("/admin/blog/article?tab=edit", "/blog/article?tab=edit"),
+            ("/admin/blog/server", "server"),
+            ("/en/blog/article", "storefront"),
+        ] {
+            let response = enabled.clone().oneshot(request(path)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                to_bytes(response.into_body(), 4096).await.unwrap(),
+                expected
+            );
+        }
+
+        let disabled = mount_application_shell(server, None, Some(storefront));
+        let response = disabled.oneshot(request("/admin/blog/article")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let error: rustok_web::ErrorBody = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(error.code, "not_found");
     }
 
     #[tokio::test]
