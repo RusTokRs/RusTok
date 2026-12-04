@@ -14,7 +14,7 @@ function commentsPortArgument() {
 
 function restartHandlerWiring(connection, handler, prefix = '') {
   const construction = String.raw`BlogCommentProjectionHandler::new\(${connection},\k<bus>(?:\.clone\(\))?,${commentsPortArgument()},?\);`;
-  return new RegExp(`${prefix}${outboxBusFor(connection)}\\s*let ${handler}=${construction}`);
+  return new RegExp(`${prefix}${outboxBusFor(connection)}[\\s\\S]*?let ${handler}=${construction}`);
 }
 
 const moduleConnection = String.raw`ctx\.db\.clone\(\)`;
