@@ -581,6 +581,32 @@ Find candidates with `rg -n '\.offset\(' crates/modules -g '*.rs'` and inspect
 queries that do not also set a limit. See the
 [Pages owner regression](../../crates/modules/rustok-pages/tests/page_body_draft_and_history_sqlite.rs).
 
+### P-RETENTION-ELIGIBILITY-BEFORE-LIMIT — do not schedule retained frontiers
+
+This persistence pattern covers branch completeness and algorithmic correctness.
+Blog comment projection retention selected old rows before checking whether a
+newer delivery existed. A full batch of permanent frontiers prevented every
+later eligible row from being compacted. Tenant discovery also claimed work
+forever when only retained rows remained. Aggregating UUID event IDs with
+`MAX` is not portable across PostgreSQL and SQLite.
+
+Use the same eligibility predicate for discovery and batch selection. Express
+the strictly newer witness using the full tenant and aggregate scope, compare
+event IDs directly, and apply a deterministic limit only to eligible rows.
+
+```rust
+let candidates = compactable_deliveries(cutoff);
+let batch = candidates
+    .filter(Column::TenantId.eq(tenant_id))
+    .order_by_asc(Column::ProcessedAt)
+    .order_by_asc(Column::EventId)
+    .limit(batch_size);
+```
+
+Find candidates with `rg -n 'retention|compact|cleanup' crates/modules -g '*.rs'`
+and inspect whether eligibility is applied before the batch limit. See the
+[Blog retention regression](../../crates/modules/rustok-blog/src/services/scheduler/retention.rs).
+
 ### P-DUPLICATE-LEDGER-INSERT — share the operation reservation
 
 Persistence owns the effect of reserving the idempotency key. Copying the

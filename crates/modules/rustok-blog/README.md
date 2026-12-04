@@ -368,11 +368,13 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
 - `blog_comment_projection_retention` compacts the Comments projection delivery ledger
   (`blog_comment_projection_deliveries`): for each comment it deletes the deliveries that
   are at least 30 days old **and** sit strictly below that comment's newest delivery, at
-  most 200 rows per tenant iteration. The newest delivery is the only row the projection
-  ever reads — the ULID idempotency frontier and the carried delta state — and a post's
-  maximum `projection_revision` always lives on one of those frontier rows, so compacting
-  everything below them is exactly lossless, and deleting a whole post still cascades its
-  ledger rows away.
+  most 200 rows per tenant iteration. Discovery and batch selection both require a
+  newer delivery in the same tenant/post/comment scope before applying any limit.
+  Tenants with only retained frontiers are idle, and older frontiers cannot starve
+  later compactable rows. The newest delivery carries the ULID idempotency frontier
+  and counted state; a post's maximum `projection_revision` always lives on one of
+  those frontier rows. Compaction preserves all three, and deleting a whole post
+  still cascades its ledger rows away.
 
 ## Preview tokens
 
