@@ -158,6 +158,11 @@ Related endpoints:
 - `GET /.well-known/oauth-authorization-server`
 - `GET /.well-known/openid-configuration`
 
+Token exchange and revocation require a single `Content-Type` and reject
+duplicate parameters and malformed form encoding. When using HTTP Basic,
+omit both `client_id` and `client_secret` from the body, including JSON
+properties set to `null`.
+
 Revoking a service token requires confidential client authentication with the
 current secret. For a first-party app that has both browser and SSR flows, a
 secretless revocation is limited to the browser's delegated user tokens.

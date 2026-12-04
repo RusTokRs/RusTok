@@ -4,6 +4,7 @@
 
 use axum::{
     Json,
+    body::Bytes,
     extract::{ConnectInfo, Extension, Form, FromRequest, Query, Request, State},
     http::{
         HeaderMap, StatusCode,
@@ -272,32 +273,29 @@ struct ValidatedAuthorizeRequest {
     code_challenge: String,
 }
 
-/// Decode one application/x-www-form-urlencoded credential component after
-/// the HTTP Basic payload has been Base64-decoded.
-fn decode_basic_form_component(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            if index + 2 >= bytes.len()
-                || !bytes[index + 1].is_ascii_hexdigit()
-                || !bytes[index + 2].is_ascii_hexdigit()
-            {
-                return None;
+/// Decode without replacing invalid UTF-8 or preserving malformed escapes.
+fn decode_oauth_form_component(bytes: &[u8]) -> Option<String> {
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut input = bytes.iter().copied();
+    while let Some(byte) = input.next() {
+        decoded.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let high = char::from(input.next()?).to_digit(16)?;
+                let low = char::from(input.next()?).to_digit(16)?;
+                ((high << 4) | low) as u8
             }
-            index += 3;
-        } else {
-            index += 1;
-        }
+            byte => byte,
+        });
     }
+    String::from_utf8(decoded).ok()
+}
 
-    let query = format!("value={value}");
-    let mut pairs = url::form_urlencoded::parse(query.as_bytes());
-    let (key, value) = pairs.next()?;
-    if key != "value" || pairs.next().is_some() {
+fn decode_basic_form_component(value: &str) -> Option<String> {
+    if value.contains('&') {
         return None;
     }
-    Some(value.into_owned())
+    decode_oauth_form_component(value.as_bytes())
 }
 
 fn oauth_invalid_client_error(description: &str) -> TokenErrorResponse {
@@ -375,22 +373,22 @@ fn parse_basic_client_credentials(
 
 fn apply_basic_client_credentials(
     headers: &HeaderMap,
-    client_id: &mut Option<String>,
-    client_secret: &mut Option<String>,
+    fields: &mut serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), TokenErrorResponse> {
-    let Some((basic_client_id, basic_client_secret)) = parse_basic_client_credentials(headers)?
-    else {
+    let Some((client_id, client_secret)) = parse_basic_client_credentials(headers)? else {
         return Ok(());
     };
 
-    if client_id.is_some() || client_secret.is_some() {
+    // Check presence before deserializing Option<String>: JSON null must not
+    // erase the fact that a body authentication field was sent.
+    if fields.contains_key("client_id") || fields.contains_key("client_secret") {
         return Err(oauth_invalid_request_error(
             "Use only one OAuth client authentication method per request",
         ));
     }
 
-    *client_id = Some(basic_client_id);
-    *client_secret = Some(basic_client_secret);
+    fields.insert("client_id".into(), client_id.into());
+    fields.insert("client_secret".into(), client_secret.into());
     Ok(())
 }
 
@@ -451,7 +449,7 @@ pub(crate) async fn token_handler(
         Ok(key) => key,
         Err(error) => return oauth_error_response(error),
     };
-    let req = match parse_token_request(request, &ctx).await {
+    let req = match parse_oauth_client_request::<TokenRequest>(request).await {
         Ok(request) => request,
         Err(error) => return add_basic_auth_challenge(oauth_error_response(error)),
     };
@@ -480,32 +478,84 @@ fn parse_oauth_refresh_retry_key(
     .map_err(|_| oauth_invalid_request_error("Invalid refresh retry key"))
 }
 
-async fn parse_token_request(
-    request: Request,
-    state: &ServerAuthRuntime,
-) -> Result<TokenRequest, TokenErrorResponse> {
-    let headers = request.headers().clone();
-    let is_form = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(is_form_encoded_content_type)
-        .unwrap_or(false);
+/// A single top-level parameter object whose keys stay distinct through
+/// decoding. A normal JSON value would silently keep the last duplicate.
+struct UniqueOAuthParameters(serde_json::Map<String, serde_json::Value>);
 
-    let invalid_request = || oauth_invalid_request_error("Invalid OAuth token request");
-    let mut parsed = if is_form {
-        Form::<TokenRequest>::from_request(request, state)
+impl<'de> serde::Deserialize<'de> for UniqueOAuthParameters {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ParameterVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ParameterVisitor {
+            type Value = UniqueOAuthParameters;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an OAuth request object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut fields = serde_json::Map::new();
+                while let Some((key, value)) = map.next_entry()? {
+                    if fields.insert(key, value).is_some() {
+                        return Err(serde::de::Error::custom("duplicate OAuth parameter"));
+                    }
+                }
+                Ok(UniqueOAuthParameters(fields))
+            }
+        }
+
+        deserializer.deserialize_map(ParameterVisitor)
+    }
+}
+
+fn decode_oauth_form_body(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let mut fields = serde_json::Map::new();
+    for parameter in bytes.split(|byte| *byte == b'&').filter(|part| !part.is_empty()) {
+        let mut pair = parameter.splitn(2, |byte| *byte == b'=');
+        let name = decode_oauth_form_component(pair.next()?)?;
+        let value = decode_oauth_form_component(pair.next().unwrap_or_default())?;
+        if name.is_empty() || fields.insert(name, value.into()).is_some() {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
+async fn parse_oauth_client_request<T: serde::de::DeserializeOwned>(
+    request: Request,
+) -> Result<T, TokenErrorResponse> {
+    let invalid_request = || oauth_invalid_request_error("Invalid OAuth client request body");
+    let headers = request.headers().clone();
+    let mut content_types = headers.get_all(CONTENT_TYPE).iter();
+    let content_type = content_types
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(invalid_request)?;
+    if content_types.next().is_some() || content_type.contains(',') {
+        return Err(invalid_request());
+    }
+
+    let mut fields = if is_form_encoded_content_type(content_type) {
+        let bytes = Bytes::from_request(request, &())
             .await
-            .map(|Form(request)| request)
-            .map_err(|_| invalid_request())?
+            .map_err(|_| invalid_request())?;
+        decode_oauth_form_body(&bytes).ok_or_else(invalid_request)?
     } else {
-        Json::<TokenRequest>::from_request(request, state)
-            .await
-            .map(|Json(request)| request)
-            .map_err(|_| invalid_request())?
+        let Json(UniqueOAuthParameters(fields)) =
+            Json::<UniqueOAuthParameters>::from_request(request, &())
+                .await
+                .map_err(|_| invalid_request())?;
+        fields
     };
 
-    apply_basic_client_credentials(&headers, &mut parsed.client_id, &mut parsed.client_secret)?;
-    Ok(parsed)
+    apply_basic_client_credentials(&headers, &mut fields)?;
+    serde_json::from_value(serde_json::Value::Object(fields)).map_err(|_| invalid_request())
 }
 
 fn is_form_encoded_content_type(value: &str) -> bool {
@@ -1537,7 +1587,7 @@ pub(crate) async fn revoke_handler(
     request: Request,
 ) -> axum::response::Response {
     tracing::debug!("oauth::revoke_handler entry");
-    let req = match parse_revoke_request(request, &ctx).await {
+    let req = match parse_oauth_client_request::<RevokeRequest>(request).await {
         Ok(request) => request,
         Err(error) => return add_basic_auth_challenge(oauth_error_response(error)),
     };
@@ -1546,34 +1596,6 @@ pub(crate) async fn revoke_handler(
         Ok(status) => status.into_response(),
         Err(error) => add_basic_auth_challenge(oauth_error_response(error)),
     }
-}
-
-async fn parse_revoke_request(
-    request: Request,
-    state: &ServerRuntimeContext,
-) -> Result<RevokeRequest, TokenErrorResponse> {
-    let headers = request.headers().clone();
-    let is_form = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(is_form_encoded_content_type)
-        .unwrap_or(false);
-
-    let invalid_request = || oauth_invalid_request_error("Invalid OAuth revocation request");
-    let mut parsed = if is_form {
-        Form::<RevokeRequest>::from_request(request, state)
-            .await
-            .map(|Form(request)| request)
-            .map_err(|_| invalid_request())?
-    } else {
-        Json::<RevokeRequest>::from_request(request, state)
-            .await
-            .map(|Json(request)| request)
-            .map_err(|_| invalid_request())?
-    };
-
-    apply_basic_client_credentials(&headers, &mut parsed.client_id, &mut parsed.client_secret)?;
-    Ok(parsed)
 }
 
 async fn revoke_handler_inner(
@@ -2747,12 +2769,10 @@ mod tests {
             Some((client_id.to_string(), client_secret.to_string())),
         );
 
-        let mut parsed_client_id = None;
-        let mut parsed_client_secret = None;
-        apply_basic_client_credentials(&headers, &mut parsed_client_id, &mut parsed_client_secret)
-            .unwrap();
-        assert_eq!(parsed_client_id.as_deref(), Some(client_id));
-        assert_eq!(parsed_client_secret.as_deref(), Some(client_secret));
+        let mut fields = serde_json::Map::new();
+        apply_basic_client_credentials(&headers, &mut fields).unwrap();
+        assert_eq!(fields["client_id"].as_str(), Some(client_id));
+        assert_eq!(fields["client_secret"].as_str(), Some(client_secret));
     }
 
     #[test]
@@ -2778,18 +2798,81 @@ mod tests {
             AUTHORIZATION,
             basic_authorization_header("client", "secret"),
         );
-        let mut body_client_id = Some("body-client".to_string());
-        let mut body_client_secret = None;
-        assert_eq!(
-            apply_basic_client_credentials(
-                &basic_headers,
-                &mut body_client_id,
-                &mut body_client_secret,
-            )
-            .unwrap_err()
-            .error,
-            "invalid_request",
+        for field_value in [serde_json::json!("body-client"), serde_json::Value::Null] {
+            let mut fields = serde_json::Map::from_iter([("client_id".to_string(), field_value)]);
+            assert_eq!(
+                apply_basic_client_credentials(&basic_headers, &mut fields)
+                    .unwrap_err()
+                    .error,
+                "invalid_request",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn oauth_client_endpoints_require_one_unambiguous_parameter_object() {
+        use axum::body::Body;
+
+        let form = "application/x-www-form-urlencoded";
+        let json = "application/json";
+        let request = |content_type: &str, body: &'static str| {
+            Request::builder()
+                .method("POST")
+                .header(CONTENT_TYPE, content_type)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let token = parse_oauth_client_request::<TokenRequest>(request(
+            form,
+            "grant_type=client_credentials&client_id=fixture&scope=profile+email",
+        ))
+        .await
+        .unwrap();
+        assert_eq!(token.scope.as_deref(), Some("profile email"));
+        let revocation = parse_oauth_client_request::<RevokeRequest>(request(
+            json,
+            r#"{"token":"test","client_secret":null,"extension":{"v":1}}"#,
+        ))
+        .await
+        .unwrap();
+        assert_eq!(revocation.token, "test");
+        assert!(revocation.client_secret.is_none());
+
+        for (content_type, body) in [
+            (form, "grant_type=client_credentials&scope=one&sc%6fpe=two"),
+            (form, "grant_type=client_credentials&extension=%FF"),
+            (form, "grant_type=client_credentials&extension=%"),
+            (
+                json,
+                r#"{"grant_type":"client_credentials","extension":1,"extension":2}"#,
+            ),
+            (json, r#"["client_credentials"]"#),
+        ] {
+            let error =
+                parse_oauth_client_request::<TokenRequest>(request(content_type, body))
+                    .await
+                    .unwrap_err();
+            assert_eq!(error.error, "invalid_request");
+        }
+
+        let mut duplicate_type = request(form, "token=test");
+        duplicate_type
+            .headers_mut()
+            .append(CONTENT_TYPE, HeaderValue::from_static(json));
+        let error = parse_oauth_client_request::<RevokeRequest>(duplicate_type)
+            .await
+            .unwrap_err();
+        assert_eq!(error.error, "invalid_request");
+
+        let mut mixed = request(json, r#"{"token":"test","client_secret":null}"#);
+        mixed.headers_mut().insert(
+            AUTHORIZATION,
+            basic_authorization_header("test-client", "test-secret"),
         );
+        let error = parse_oauth_client_request::<RevokeRequest>(mixed)
+            .await
+            .unwrap_err();
+        assert_eq!(error.error, "invalid_request");
     }
 
     #[test]
