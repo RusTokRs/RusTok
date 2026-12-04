@@ -346,3 +346,32 @@ async fn create_rejects_preexisting_hierarchy_coverage_drift() {
         "category create must fail closed when existing Taxonomy hierarchy coverage is incomplete"
     );
 }
+
+
+#[tokio::test]
+async fn delete_category_fails_closed_when_cleanup_port_is_missing() {
+    let db = setup().await;
+    let service = CategoryService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
+        db.clone(),
+    ));
+    let tenant_id = Uuid::new_v4();
+    let category_id = service
+        .create(tenant_id, admin(), create_input("Cleanup required", 0))
+        .await
+        .expect("Category creation should use the attached Taxonomy owner");
+
+    let error = service
+        .delete(tenant_id, category_id, admin())
+        .await
+        .expect_err("Category deletion must fail without its cleanup capability");
+    assert!(matches!(error, BlogError::CategoryCleanupUnavailable));
+
+    service
+        .get(tenant_id, admin(), category_id, "en")
+        .await
+        .expect("the Category remains intact after a rejected delete");
+}
