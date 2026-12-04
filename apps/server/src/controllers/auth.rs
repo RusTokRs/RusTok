@@ -892,6 +892,7 @@ async fn request_verification(
             email_service,
             recipient,
             verification_token,
+            tenant.id,
             &config,
         );
     }
