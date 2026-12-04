@@ -265,6 +265,15 @@ copy must use the canonical Taxonomy owner contract.
   `blog_categories:*`. Catalog `categories:*` and `blog_posts:*` do not
   authorize Blog Category operations.
 - Blog services re-validate RBAC locally.
+- Storage identity is immutable: the tenant and UUID of a post/category, a
+  translation's parent post and a preview credential's identity/binding cannot
+  be reassigned with SQL UPDATE. PostgreSQL uses owner-table triggers in
+  addition to its composite foreign keys; SQLite also rejects identity-changing
+  REPLACE operations on those identities. The migration
+  `m20261204_000001_guard_blog_storage_identity` checks existing SQLite
+  tenant links before installing guards and fails without guessing ownership
+  if inconsistent rows already exist. Legitimate edits, lifecycle commands,
+  revocation and deletion remain supported.
 - `CategoryService::new(db, event_bus)` is the Category service constructor; the
   required `TransactionalEventBus` keeps owner mutation and Search reindex
   publication in the same transaction.

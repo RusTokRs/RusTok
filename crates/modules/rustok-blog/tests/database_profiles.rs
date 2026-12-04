@@ -476,3 +476,115 @@ fn tag_aware_posts(db: DatabaseConnection) -> PostService {
     )
     .with_taxonomy_port(taxonomy)
 }
+
+
+// A valid destination tenant/post is not permission to move an existing
+// identity. Exercise the shipped DDL rather than relying on service checks.
+async fn blog_storage_identity_contract(db: DatabaseConnection) {
+    support::apply_blog_schema(&db).await.unwrap();
+    let tenant = insert_tenant(&db).await;
+    let foreign_tenant = insert_tenant(&db).await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let posts = PostService::new(db.clone(), bus.clone());
+    let first = posts
+        .create_post(tenant, admin.clone(), draft_post("Identity source"))
+        .await
+        .unwrap();
+    let second = posts
+        .create_post(foreign_tenant, admin.clone(), draft_post("Identity destination"))
+        .await
+        .unwrap();
+    let tokens = rustok_blog::PreviewTokenService::new(db.clone(), bus);
+    let token = tokens
+        .create_token(tenant, first, admin.clone(), None)
+        .await
+        .unwrap();
+    let category = Uuid::new_v4();
+    let backend = db.get_database_backend();
+
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "INSERT INTO blog_categories (id, tenant_id) VALUES ($1, $2)",
+        [category.into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+
+    for (sql, values) in [
+        (
+            "UPDATE blog_posts SET tenant_id = $1 WHERE id = $2",
+            vec![foreign_tenant.into(), first.into()],
+        ),
+        (
+            "UPDATE blog_posts SET id = $1 WHERE id = $2",
+            vec![Uuid::new_v4().into(), first.into()],
+        ),
+        (
+            "UPDATE blog_categories SET tenant_id = $1 WHERE id = $2",
+            vec![foreign_tenant.into(), category.into()],
+        ),
+        (
+            "UPDATE blog_post_translations SET post_id = $1 WHERE post_id = $2",
+            vec![second.into(), first.into()],
+        ),
+        (
+            "UPDATE blog_preview_tokens SET tenant_id = $1, post_id = $2 WHERE id = $3",
+            vec![foreign_tenant.into(), second.into(), token.id.into()],
+        ),
+    ] {
+        let error = db
+            .execute_raw(Statement::from_sql_and_values(backend, sql, values))
+            .await
+            .expect_err("stored identity must not be transferable");
+        assert!(error.to_string().contains("Blog identity is immutable"), "{error}");
+    }
+
+    if backend == DbBackend::Sqlite {
+        for (sql, values) in [
+            (
+                "INSERT OR REPLACE INTO blog_posts (id, tenant_id, author_id, slug) \
+                 SELECT id, $1, author_id, slug FROM blog_posts WHERE id = $2",
+                vec![foreign_tenant.into(), first.into()],
+            ),
+            (
+                "INSERT OR REPLACE INTO blog_preview_tokens \
+                 (id, tenant_id, post_id, token, created_by, expires_at, created_at) \
+                 SELECT id, $1, $2, token, created_by, expires_at, created_at \
+                 FROM blog_preview_tokens WHERE id = $3",
+                vec![foreign_tenant.into(), second.into(), token.id.into()],
+            ),
+        ] {
+            let error = db
+                .execute_raw(Statement::from_sql_and_values(backend, sql, values))
+                .await
+                .expect_err("REPLACE must not bypass the identity guard");
+            assert!(error.to_string().contains("Blog identity is immutable"), "{error}");
+        }
+    }
+
+    // Ordinary lifecycle writes and credential deletion remain permitted.
+    let original = posts.get_post(tenant, admin.clone(), first, "en").await.unwrap();
+    assert_eq!(original.title, "Identity source");
+    assert!(matches!(
+        posts.get_post(foreign_tenant, admin.clone(), first, "en").await,
+        Err(BlogError::PostNotFound(_))
+    ));
+    assert_eq!(tokens.list_tokens(tenant, first, admin.clone()).await.unwrap().len(), 1);
+    tokens.revoke_token(tenant, token.id, admin.clone()).await.unwrap();
+    posts.publish_post(tenant, first, admin).await.unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_blog_storage_identity_is_immutable() {
+    blog_storage_identity_contract(rustok_test_utils::setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
+async fn postgres_blog_storage_identity_is_immutable() {
+    with_postgres_database("blog_storage_identity", |db, _| {
+        blog_storage_identity_contract(db)
+    })
+    .await;
+}
