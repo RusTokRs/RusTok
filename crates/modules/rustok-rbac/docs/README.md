@@ -199,6 +199,12 @@ a late role conflict fails via NOWAIT. Lazy missing-role creation and bulk
 repair remain outside a complete cross-owner ordering proof. PostgreSQL
 regression evidence is authored but unrun.
 
+The host's committed replacement path retires the user's delegated OAuth tokens
+and unused authorization codes on the same transaction, before generation
+settlement, without revoking direct sessions. An exact same-role replay leaves
+credentials unchanged. PostgreSQL uses Read Committed so the revoker sees an
+OAuth issuance that finished before releasing the target user lock.
+
 ## Integration
 
 - `SeaOrmRelationPermissionStore` owns persisted relation reads for both cached
