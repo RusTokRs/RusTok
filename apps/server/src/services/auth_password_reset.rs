@@ -8,7 +8,7 @@ use crate::auth::{
     AuthConfig, decode_password_reset_token, encode_password_reset_token, hash_password_async,
     mask_auth_lookup_timing, password_reset_credential_matches, validate_password_policy,
 };
-use crate::models::users;
+use crate::models::{tenants, users};
 use crate::services::email::{
     PASSWORD_RESET_TOKEN_TTL_SECS, email_service_from_ctx, password_reset_url,
     spawn_password_reset_email,
@@ -29,6 +29,14 @@ impl AuthLifecycleService {
         locale: &str,
     ) -> Result<(), AuthLifecycleError> {
         rustok_auth::application_clock::admit_now(ctx.db()).await?;
+        let tenant_slug = tenants::Entity::find_by_id(tenant_id)
+            .one(ctx.db())
+            .await
+            .map_err(AuthLifecycleError::from)?
+            .map(|tenant| tenant.slug);
+        let Some(tenant_slug) = tenant_slug else {
+            return Ok(());
+        };
         let user = users::Entity::find_by_email(ctx.db(), tenant_id, email.trim())
             .await
             .map_err(AuthLifecycleError::from)?;
@@ -42,7 +50,7 @@ impl AuthLifecycleService {
         let prepared = (|| {
             let token = encode_password_reset_token(config, &user, PASSWORD_RESET_TOKEN_TTL_SECS)?;
             let service = email_service_from_ctx(ctx, locale)?;
-            let url = password_reset_url(ctx, &token)?;
+            let url = password_reset_url(ctx, &token, &tenant_slug)?;
             Ok::<_, crate::error::Error>((service, url, token))
         })();
         match prepared {
