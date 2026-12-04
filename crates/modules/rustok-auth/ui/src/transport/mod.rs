@@ -442,10 +442,7 @@ pub async fn confirm_password_reset(
     }
 }
 
-pub async fn request_email_verification(
-    email: String,
-    tenant: String,
-) -> Result<(), AuthError> {
+pub async fn request_email_verification(email: String, tenant: String) -> Result<(), AuthError> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::request_email_verification_native(email, tenant)
@@ -458,10 +455,7 @@ pub async fn request_email_verification(
     }
 }
 
-pub async fn confirm_email_verification(
-    token: String,
-    tenant: String,
-) -> Result<(), AuthError> {
+pub async fn confirm_email_verification(token: String, tenant: String) -> Result<(), AuthError> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::confirm_email_verification_native(token, tenant)
