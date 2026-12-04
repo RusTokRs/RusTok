@@ -224,6 +224,12 @@ export type AppMessageKey =
   | 'auth.registerLink'
   | 'auth-resetLink'
   | 'auth.resetLink'
+  | 'auth-resumeAction'
+  | 'auth.resumeAction'
+  | 'auth-resumeDescription'
+  | 'auth.resumeDescription'
+  | 'auth-resumeTitle'
+  | 'auth.resumeTitle'
   | 'auth-submit'
   | 'auth.submit'
   | 'auth-subtitle'
@@ -2916,6 +2922,12 @@ export interface AppMessageArgs {
   'auth.registerLink'?: Record<string, never>;
   'auth-resetLink'?: Record<string, never>;
   'auth.resetLink'?: Record<string, never>;
+  'auth-resumeAction'?: Record<string, never>;
+  'auth.resumeAction'?: Record<string, never>;
+  'auth-resumeDescription'?: Record<string, never>;
+  'auth.resumeDescription'?: Record<string, never>;
+  'auth-resumeTitle'?: Record<string, never>;
+  'auth.resumeTitle'?: Record<string, never>;
   'auth-submit'?: Record<string, never>;
   'auth.submit'?: Record<string, never>;
   'auth-subtitle'?: Record<string, never>;
@@ -5609,6 +5621,12 @@ export interface AppMessages {
   'auth.registerLink': Record<string, never>;
   'auth-resetLink': Record<string, never>;
   'auth.resetLink': Record<string, never>;
+  'auth-resumeAction': Record<string, never>;
+  'auth.resumeAction': Record<string, never>;
+  'auth-resumeDescription': Record<string, never>;
+  'auth.resumeDescription': Record<string, never>;
+  'auth-resumeTitle': Record<string, never>;
+  'auth.resumeTitle': Record<string, never>;
   'auth-submit': Record<string, never>;
   'auth.submit': Record<string, never>;
   'auth-subtitle': Record<string, never>;

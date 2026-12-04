@@ -68,7 +68,7 @@ test('dashboard module policy is loaded through cookie BFF and cannot reuse a pr
   assert.match(wrapper, /observationKey=\{crypto.randomUUID\(\)\}/);
   assert.match(source, /expectedSessionId: request.scope.sessionId/);
   assert.match(source, /observation\?\.request !== request/);
-  assert.match(source, /if \(!request\) return <ModulePolicyError/);
+  assert.match(source, /if \(!request\) return <DashboardSignInRequired/);
   assert.match(source, /if \(observation.failed\) return <ModulePolicyError/);
   assert.doesNotMatch(source, /initialModules=\{\[\]\}/);
 });

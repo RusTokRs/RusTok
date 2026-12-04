@@ -5,6 +5,7 @@ import { fetchEnabledModules } from '@/shared/api/modules';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { EnabledModulesClientProvider } from '@/shared/lib/enabled-modules-context';
 import { DataTableSkeleton } from '@/widgets/data-table';
+import { DashboardSignInRequired } from './dashboard-sign-in-required';
 import { ModulePolicyError } from './module-policy-error';
 
 export function EnabledModulesLoader({ observationKey, children }: {
@@ -38,7 +39,7 @@ export function EnabledModulesLoader({ observationKey, children }: {
   }, [request]);
 
   if (loading) return <DataTableSkeleton columnCount={3} rowCount={4} />;
-  if (!request) return <ModulePolicyError onRetry={retry} />;
+  if (!request) return <DashboardSignInRequired />;
   if (observation?.request !== request) return <DataTableSkeleton columnCount={3} rowCount={4} />;
   if (observation.failed) return <ModulePolicyError onRetry={retry} />;
   if (!observation.modules) return <ModulePolicyError onRetry={retry} />;

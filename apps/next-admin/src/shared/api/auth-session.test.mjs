@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adminSignInDestination, isRustokAccessTokenExpiring, isSameOriginRequest, parseRustokSessionCookie, encodeRustokRefreshCredential, parseRustokRefreshCredential, parseRustokHostCookies, retryAmbiguousRefresh, isCanonicalSessionId, rustokDirectSessionClaims, matchesRustokDirectSession, matchesExpectedRustokSession, authRouteAction, handleConfirmedLogout, requestConfirmedLogout } from './auth-session.ts';
+import { adminSignInDestination, adminSignInHref, isRustokAccessTokenExpiring, isSameOriginRequest, parseRustokSessionCookie, encodeRustokRefreshCredential, parseRustokRefreshCredential, parseRustokHostCookies, retryAmbiguousRefresh, isCanonicalSessionId, rustokDirectSessionClaims, matchesRustokDirectSession, matchesExpectedRustokSession, authRouteAction, handleConfirmedLogout, requestConfirmedLogout } from './auth-session.ts';
 
 const refreshToken = '0123456789abcdef'.repeat(4);
 const retrySeed = 'b1'.repeat(32);
@@ -28,9 +28,10 @@ test('refresh threshold treats malformed and near-expiry JWTs as expiring', () =
 });
 
 test('sign-in resumes the local dashboard route with its query intact', () => {
-  const destination = '/dashboard/products?status=draft&filter=summer%20sale';
-  const signIn = new URL('/auth/sign-in', 'https://admin.example.test');
-  signIn.searchParams.set('callbackUrl', destination);
+  const destination = '/dashboard/products?status=draft&filter=summer%20sale#details';
+  const signIn = new URL(adminSignInHref(destination), 'https://admin.example.test');
+  assert.equal(signIn.pathname, '/auth/sign-in');
+  assert.equal(signIn.searchParams.get('callbackUrl'), destination);
   assert.equal(adminSignInDestination(signIn.searchParams.get('callbackUrl')), destination);
   assert.equal(adminSignInDestination('/dashboard/orders#details'), '/dashboard/orders#details');
 });

@@ -210,6 +210,14 @@ export function adminSignInDestination(value: string | null): string {
   return fallback;
 }
 
+/** Build the same local sign-in URL for the route guard and the open dashboard. */
+export function adminSignInHref(destination: string): string {
+  const query = new URLSearchParams({
+    callbackUrl: adminSignInDestination(destination)
+  });
+  return '/auth/sign-in?' + query.toString();
+}
+
 export function isSameOriginRequest(
   requestUrl: string,
   origin: string | null,

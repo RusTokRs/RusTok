@@ -58,6 +58,8 @@ async function readAuthenticatedUser(page: Page, lineage: string) {
   }, lineage);
 }
 
+const AUTH_JS_SESSION_COOKIE =
+  /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/;
 const AUTH_COOKIE_NAMES = [
   RUSTOK_ACCESS_COOKIE_NAME,
   RUSTOK_SESSION_COOKIE_NAME
@@ -69,17 +71,22 @@ async function browserAuthCookies(context: BrowserContext) {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-async function signIn(page: Page) {
+async function submitSignIn(page: Page) {
   const tenant = requiredEnvironment('RUSTOK_AUTH_E2E_TENANT');
   const email = requiredEnvironment('RUSTOK_AUTH_E2E_EMAIL');
   const password = requiredEnvironment('RUSTOK_AUTH_E2E_PASSWORD');
-  await page.goto('/auth/sign-in?locale=en');
   await page.locator('#tenant').fill(tenant);
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(password);
   await page.locator('button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/dashboard(?:[/?]|$)/);
   return email.trim().toLowerCase();
+}
+
+async function signIn(page: Page) {
+  await page.goto('/auth/sign-in?locale=en');
+  const email = await submitSignIn(page);
+  await expect(page).toHaveURL(/\/dashboard(?:[/?]|$)/);
+  return email;
 }
 
 async function signOut(page: Page, email: string) {
@@ -109,11 +116,9 @@ async function expectCleanupResponse(response: Response) {
     .map((cookie) => cookie.slice(0, cookie.indexOf('=')));
   expect(expiredNames).toContain(RUSTOK_ACCESS_COOKIE_NAME);
   expect(expiredNames).toContain(RUSTOK_SESSION_COOKIE_NAME);
-  expect(
-    expiredNames.some((name) =>
-      /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/.test(name)
-    )
-  ).toBe(true);
+  expect(expiredNames.some((name) => AUTH_JS_SESSION_COOKIE.test(name))).toBe(
+    true
+  );
 }
 
 async function expectSignedOut(page: Page, context: BrowserContext) {
@@ -250,5 +255,66 @@ test('an explicit logout retry recovers a lost owner confirmation', async ({
     logoutStatuses: [200, 200],
     dropped: 1
   });
+  await expectSignedOut(page, context);
+});
+
+test('an open dashboard resumes its exact location after signing in again', async ({
+  page,
+  context,
+  faultProxy
+}) => {
+  const email = await signIn(page);
+  const target = '/dashboard?locale=en&view=overview#overview';
+  await page.goto(target);
+
+  const userMenu = page
+    .locator('header')
+    .getByRole('button', { name: 'User', exact: true });
+  await expect(userMenu).toBeVisible();
+  const first = await currentIdentity(page);
+  if (!first?.subject || !isCanonicalSessionId(first.lineage)) {
+    throw new Error('Sign-in did not establish a direct session');
+  }
+  expect((await browserAuthCookies(context)).map(({ name }) => name)).toEqual(
+    AUTH_COOKIE_NAMES
+  );
+
+  // Model losing only the browser identity while the dashboard is still open.
+  // Ask the real Auth.js provider to recheck, as it would on returning to the tab.
+  await context.clearCookies({ name: AUTH_JS_SESSION_COOKIE });
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange'))
+  );
+  const resume = page.getByRole('button', {
+    name: 'Sign in again',
+    exact: true
+  });
+  await expect(resume).toBeVisible();
+  await expect(userMenu).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Retry availability check' })
+  ).toHaveCount(0);
+  expect((await browserAuthCookies(context)).map(({ name }) => name)).toEqual(
+    AUTH_COOKIE_NAMES
+  );
+  expect(faultProxy.snapshot().logoutStatuses).toEqual([]);
+
+  await resume.click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === '/auth/sign-in' &&
+      url.searchParams.get('callbackUrl') === target
+  );
+  await submitSignIn(page);
+  await expect(page).toHaveURL(
+    (url) => url.pathname + url.search + url.hash === target
+  );
+  await expect(userMenu).toBeVisible();
+  const next = await currentIdentity(page);
+  expect(next?.subject).toBe(first.subject);
+  expect(isCanonicalSessionId(next?.lineage)).toBe(true);
+  expect(next?.lineage).not.toBe(first.lineage);
+
+  await expectCleanupResponse(await signOut(page, email));
   await expectSignedOut(page, context);
 });
