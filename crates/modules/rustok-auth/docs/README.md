@@ -107,8 +107,11 @@ These are fixed admission ceilings, not recommended issuance settings or a
 measured CPU-time guarantee. The current Argon2id defaults remain unchanged;
 a compile-time assertion keeps their cost inside the verifier budget.
 Supported legacy Argon2 variants and versions remain verifiable within the
-budget, with existing successful-login rehash behavior. The same parser
-feeds the login rehash/timing-mask decision: rejected hashes fail verification
+budget. Successful login also upgrades hashes whose decoded salt or digest
+is shorter than the issuance defaults (16 and 32 bytes respectively), even
+when their cost parameters already meet the target. Verification admission is
+unchanged; OAuth client secrets retain their explicit rotation lifecycle.
+The same parser feeds the login rehash/timing-mask decision: rejected hashes fail verification
 without Argon2 work and are eligible for the existing fixed-cost dummy check.
 This does not make all accepted legacy costs constant-time.
 

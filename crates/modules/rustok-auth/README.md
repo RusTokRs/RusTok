@@ -17,8 +17,10 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
   and OAuth client secrets: at most 512 encoded bytes, 64 MiB memory, six
   iterations, four lanes and 256 MiB-passes of cumulative memory cost. The
   same admission gate classifies malformed/over-budget hashes for existing
-  login timing equalization. Issuance defaults and admitted legacy rehash
-  behavior are unchanged. Over-budget stored credentials require reset or
+  login timing equalization. Issuance defaults and legacy verification remain
+  unchanged; successful login upgrades hashes with a salt shorter than 16
+  bytes or a digest shorter than 32 bytes as well as weak costs/versions.
+  Over-budget stored credentials require reset or
   secret rotation; do not lower their PHC parameters in storage. Source
   regressions authored, unrun.
 - Serialize failed-login bookkeeping under the tenant/user fences and verify the exact persisted failure count and lockout deadline before commit. Suppressed or rewritten database updates abort rather than silently weakening lockout; expired lockout markers are cleared on the next failed attempt.
