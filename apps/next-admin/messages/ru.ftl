@@ -1177,6 +1177,8 @@ blog-preview-expiresLabel = Действует до
 blog-preview-done = Готово
 blog-preview-post = Черновик:
 blog-preview-lifetime = Срок действия ссылки
+blog-preview-generateLink = Создать ссылку
+blog-preview-generating = Создание ссылки…
 
 blog-grid-title = Заголовок
 blog-grid-slug = Слаг
