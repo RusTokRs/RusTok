@@ -230,7 +230,7 @@ and [source handoff](../rustok-commerce/docs/implementation-plan.md#shipment-sto
 ## Native stock outbox (2026-11-01; source only)
 
 Private `stock_events` constructs the existing registered `InventoryUpdated` root event and
-calls `OutboxEventWriter::publish_root_in_tx` on the physical mutation transaction.
+calls `TransactionalEventBus::publish_in_tx` on the physical mutation transaction.
 Shipment, cancellation restoration and reopening reconsumption use F's caller transaction;
 `restock_returned_items` uses its existing I transaction. Required publication failure rolls
 back local level/reservation/proof/receipt/counter writes; it does not roll back a carrier,
@@ -251,24 +251,28 @@ proved items. Missing/foreign contributing location ownership or global availabi
 representability restriction does not redefine backorder policy. Unrelated archived locations
 are not silently excluded from the established global quantity semantics.
 
-Preparation checks representability but never writes the outbox. Exact return receipt replay,
+Preparation checks representability without publishing. Exact return receipt replay,
 explicit SKU-less and no physical counter change have no new event-storage dependency. Only
 actually inserted fresh return receipts contribute to new movement events. A human actor is
 the current `PortContext` user's non-nil UUID; service/system actors use `None`. Stock events
 contain no provider result, reason, role or claims. Unconditional root/typed outbox publication
 requires one inserted row; zero-row suppression is not durable success. Exact write-once
-conflict admission remains the separate canonical Outbox contract.
+conflict admission belongs to the selected Events transport.
 
 Typed failures: `inventory.stock_event_scope_unverified` and
 `inventory.stock_event_quantity_unrepresentable` are nonretryable `InvariantViolation`;
-`inventory.stock_event_actor_invalid` is validation; unsupported backend and required outbox
-storage failures use `inventory.stock_event_backend_unsupported` /
+`inventory.stock_event_actor_invalid` is validation; unsupported backend and required event
+publication failures use `inventory.stock_event_backend_unsupported` /
 `inventory.stock_event_persistence_unavailable`. Retain the original mutation identity and
 reconcile owner state; never acknowledge event-less stock or rotate an immutable key.
 
 Search already handles `InventoryUpdated` by Product upsert and reads live stock in its
 projector; no consumer change or delta replay was added. This source trace does not certify
 relay delivery, consumer durability/restart, generic Index or reservation-write convergence.
+The SQLite owner fixture verified equal-availability movement through both real Outbox
+storage and a recording transport with no Outbox tables. An injected publication failure
+rolled back updated counters, the source revision and the preceding event write.
+
 The [source evidence](contracts/evidence/native-stock-outbox-source.json) records 16 Rust and
 10 Node definitions, all unrun. Compilation, SQL/locking/rollback and runtime remain unverified;
 [owner plan](docs/implementation-plan.md#native-stock-outbox-continuation-2026-11-01-source-only).
@@ -344,10 +348,9 @@ are admission metadata, not an idempotency receipt or verified wall-clock cancel
   Its event type is `inventory.reservation.changed`, schema version 1; the payload contains only
   non-nil `product_id` and `variant_id`. Current human actor UUID remains envelope metadata;
   malformed/nil human identity refuses, while Service/System uses no fabricated human actor.
-- The canonical `OutboxEventWriter::publish_contract_direct_in_tx` helper writes on the
-  existing owner transaction. Publication/insert-count failure aborts local effects, including
-  receipt changes. There is no host/Commerce publisher, separate queue, raw `sys_events` pipeline,
-  Product refresh/revision impersonation or reservation fallback to root `InventoryUpdated`.
+- The host supplies `TransactionalEventBus`. Inventory records the sealed fact through
+  `publish_contract_in_tx` on the owner transaction. Publication failure aborts local effects,
+  including receipt changes. Consumers receive `inventory.reservation.changed` with the same payload.
 - Exact identity replay, released replay, zero quantity and binding-only adoption emit nothing
   and acquire no event-publication dependency. Anonymous quantity commands remain non-idempotent
   even when their transport requires a key. Stored actor-like metadata never becomes the actor.
@@ -533,7 +536,7 @@ replacement level is unverified; it is not silently retired as the original iden
 
 ## Inventory source canonical delivery (2026-11-02; source continuation)
 
-Two additive sealed Inventory facts use the existing canonical `sys_events`/OutboxRelay path:
+Two sealed Inventory facts use write-once publication through the selected Events transport.
 `inventory.source.changed` carries only the exact baseline UUID, Variant UUID and positive
 committed Inventory source version; `inventory.source.baseline_activated` carries the explicit
 baseline UUID. Neither widens `InventoryUpdated` v1 or the UUID-only reservation fact, borrows

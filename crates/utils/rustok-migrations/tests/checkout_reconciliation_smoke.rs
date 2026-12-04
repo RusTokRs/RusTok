@@ -269,8 +269,8 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
 
     let sweep = CheckoutCompensationSweepService::new(
         db.clone(),
-        event_bus,
-        rustok_inventory::in_process_inventory_reservation_identity_port(db.clone()),
+        event_bus.clone(),
+        rustok_inventory::in_process_inventory_reservation_identity_port(db.clone(), event_bus),
         in_process_cart_checkout_port(db),
     )
     .run(tenant_id, actor_id, "reconciliation-smoke", Some(10))

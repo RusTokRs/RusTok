@@ -355,7 +355,7 @@ async fn nil_uuid_validation_guards_reject_invalid_identifiers() {
     let (db, event_bus) = setup_hardening_schema().await;
     let post_service = PostService::new(db.clone(), event_bus.clone());
     let category_service = crate::services::CategoryService::new(db.clone(), event_bus.clone());
-    let tag_service = crate::services::TagService::new(db.clone());
+    let tag_service = crate::services::TagService::new(db.clone(), event_bus.clone());
     let preview_service = crate::services::PreviewTokenService::new(db.clone(), event_bus.clone());
 
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));

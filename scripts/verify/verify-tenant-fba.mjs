@@ -67,7 +67,8 @@ if ((ports.match(/Err\(crate::TenantError::LocalePolicyConflict \{ \.\. \}\) =>/
 
 for (const marker of [
   'pub struct TenantService {',
-  'OutboxEventWriter::publish_root_in_tx(txn, tenant_id, None, event)',
+  '.publish_in_tx(txn, tenant_id, None, event)',
+  'transactional Events publisher is unavailable',
   'DomainEvent::TenantCreated',
   'DomainEvent::TenantUpdated',
 ]) {
@@ -87,9 +88,8 @@ for (const marker of [
   if (!containsMarker(tenantService, marker)) fail(`tenant ensure concurrency replay missing ${marker}`);
 }
 for (const forbidden of [
-  'event_bus: Option<TransactionalEventBus>',
-  'pub fn with_event_bus',
-  'if let Some(event_bus)',
+  'OutboxEventWriter',
+  'OutboxTransport',
   'pub async fn toggle_module(',
   'ToggleModuleInput',
   'TenantModuleActiveModel',
@@ -102,7 +102,7 @@ if (lib.includes('ToggleModuleInput')) fail('tenant crate root must not export T
 for (const forbidden of ['module_toggle_flow_legacy', '.toggle_module(', 'tenant.module.toggled']) {
   if (integrationTests.includes(forbidden)) fail(`tenant integration evidence preserves removed lifecycle bypass ${forbidden}`);
 }
-if (!installerPersistence.includes('TenantService::new(self.db.clone())') || !installerPersistence.includes('.ensure_tenant(CreateTenantInput')) {
+if (!installerPersistence.includes('TenantService::with_event_bus(self.db.clone(), events)') || !installerPersistence.includes('.ensure_tenant(CreateTenantInput')) {
   fail('installer seed path must delegate tenant creation to TenantService');
 }
 
@@ -234,7 +234,9 @@ for (const marker of ['TenantReadPort', 'TenantService::new(db.clone())', 'read_
 for (const marker of ['tenant_read_port_requires_deadline_and_valid_slug', 'tenant_read_port_preserves_projection_and_inactive_degraded_mode', 'tenant_read_port_resolves_domain_and_validates_blank_domain', 'tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently', 'tenant_mutations_always_publish_outbox_events', 'PortErrorKind::Timeout', 'PortErrorKind::Validation', 'PortErrorKind::NotFound', 'include_inactive: true', 'TenantReadSelector::Domain', 'tenant.domain_empty']) {
   if (!integrationTests.includes(marker)) fail(`integration tests missing ${marker}`);
 }
-if (integrationTests.includes('TenantService::with_event_bus')) fail('integration evidence must exercise ordinary TenantService::new publication');
+for (const marker of ['TenantService::with_event_bus', 'tenant_locale_changes_and_receipt_roll_back_with_selected_publisher_without_outbox']) {
+  if (!integrationTests.includes(marker)) fail(`tenant Events integration evidence missing ${marker}`);
+}
 for (const marker of [
   'RUSTOK_TENANT_TEST_DATABASE_URL',
   'postgres_concurrent_locale_policy_requests_replay_one_durable_receipt',
@@ -253,4 +255,4 @@ for (const marker of [
   if (!localeConcurrencyPostgres.includes(marker)) fail(`PostgreSQL tenant locale-policy race evidence missing ${marker}`);
 }
 
-console.log('[verify-tenant-fba] Tenant FBA metadata, concurrent ensure replay, removed lifecycle bypass, effective tenant-admin module policy, trusted storefront tenant scope, explicit OAuth tenant selection, cross-backend locale migration guards, PostgreSQL locale-policy race evidence, mandatory lifecycle outbox and static evidence are consistent');
+console.log('[verify-tenant-fba] Tenant FBA metadata, concurrent ensure replay, removed lifecycle bypass, effective tenant-admin module policy, trusted storefront tenant scope, explicit OAuth tenant selection, cross-backend locale migration guards, PostgreSQL locale-policy race evidence, mandatory transactional lifecycle publication and static evidence are consistent');

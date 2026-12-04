@@ -1,5 +1,10 @@
 # rustok-inventory
 
+Inventory publishes stock, reservation and source-history facts in the owner transaction
+through the Events publisher selected by the host. Product quantity/bootstrap and
+Commerce shipment/return adapters receive that same publisher. Stock-location
+translation keeps its shared SQL operation receipt for command replay.
+
 ## Known Limitations / Pending Implementation
 
 - `InventoryProductPort` currently has a local database adapter. Quantity changes and

@@ -216,8 +216,8 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     let categories = CategoryService::new(db.clone(), bus.clone())
         .with_taxonomy_port(port.clone())
         .with_category_delete_cleanup(Arc::new(RejectAttachedCleanup));
-    let posts = PostService::new(db.clone(), bus).with_taxonomy_port(port.clone());
-    let tags = TagService::new(db.clone()).with_taxonomy_port(port);
+    let posts = PostService::new(db.clone(), bus.clone()).with_taxonomy_port(port.clone());
+    let tags = TagService::new(db.clone(), bus).with_taxonomy_port(port);
     let taxonomy = TaxonomyService::new(db);
 
     let category_id = categories
@@ -359,8 +359,11 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
     support::apply_blog_schema(&db).await.unwrap();
     let tenant = insert_tenant(&db).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let tags =
-        TagService::new(db.clone()).with_taxonomy_port(in_process_blog_taxonomy_port(db.clone()));
+    let tags = TagService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_taxonomy_port(in_process_blog_taxonomy_port(db.clone()));
     let tag_id = tags
         .create_tag(
             tenant,

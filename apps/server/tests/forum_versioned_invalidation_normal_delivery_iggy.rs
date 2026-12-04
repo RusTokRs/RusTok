@@ -596,6 +596,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     .await?;
 
     let category = CategoryService::new(db.clone())
+        .with_event_bus(event_bus(db.clone()))
         .create(
             tenant_id,
             SecurityContext::new(UserRole::Admin, Some(admin_id)),

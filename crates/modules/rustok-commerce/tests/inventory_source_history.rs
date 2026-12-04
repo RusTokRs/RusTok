@@ -14,7 +14,6 @@ use rustok_product::{
     CatalogService,
     dto::{UpdateVariantInput, VariantAxisInput, VariantAxisValueInput},
 };
-use rustok_test_utils::mock_transactional_event_bus;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
     Statement,
@@ -68,7 +67,7 @@ fn history(f: &Fixture) -> InventorySourceHistory {
     InventorySourceHistory::new(f.db.clone())
 }
 fn inventory(f: &Fixture) -> InventoryService {
-    InventoryService::new(f.db.clone(), mock_transactional_event_bus())
+    InventoryService::new(f.db.clone(), super::support::outbox_event_bus(&f.db))
 }
 fn page(f: &Fixture) -> Page {
     Page {
@@ -85,7 +84,11 @@ async fn activate(f: &Fixture) {
         .unwrap();
     assert!(
         history(f)
-            .advance_baseline(&f.context, page(f))
+            .advance_baseline(
+                &f.context,
+                &super::support::outbox_event_bus(&f.db),
+                page(f)
+            )
             .await
             .unwrap()
             .active
@@ -157,7 +160,11 @@ async fn source_history_paged_baseline_fences_changes_and_replays_original_page_
         ..page(&f)
     };
     let first_result = history(&f)
-        .advance_baseline(&f.context, first.clone())
+        .advance_baseline(
+            &f.context,
+            &super::support::outbox_event_bus(&f.db),
+            first.clone(),
+        )
         .await
         .unwrap();
     assert!(!first_result.active);
@@ -183,7 +190,7 @@ async fn source_history_paged_baseline_fences_changes_and_replays_original_page_
         ..page(&f)
     };
     let completed = history(&f)
-        .advance_baseline(&f.context, second)
+        .advance_baseline(&f.context, &super::support::outbox_event_bus(&f.db), second)
         .await
         .unwrap();
     assert!(completed.active);
@@ -191,7 +198,11 @@ async fn source_history_paged_baseline_fences_changes_and_replays_original_page_
     let n = count(&f, "inventory_source_changes").await;
     assert_eq!(
         history(&f)
-            .advance_baseline(&f.context, first.clone())
+            .advance_baseline(
+                &f.context,
+                &super::support::outbox_event_bus(&f.db),
+                first.clone()
+            )
             .await
             .unwrap(),
         first_result
@@ -203,7 +214,11 @@ async fn source_history_paged_baseline_fences_changes_and_replays_original_page_
     };
     assert!(matches!(
         history(&f)
-            .advance_baseline(&f.context, changed_request)
+            .advance_baseline(
+                &f.context,
+                &super::support::outbox_event_bus(&f.db),
+                changed_request
+            )
             .await,
         Err(E::Conflict)
     ));
@@ -213,6 +228,7 @@ async fn source_history_paged_baseline_fences_changes_and_replays_original_page_
 #[tokio::test]
 async fn source_history_empty_baseline_is_explicit_and_unknown_load_is_never_tombstone() {
     let (db, _) = setup().await;
+    let events = super::support::outbox_event_bus(&db);
     let h = InventorySourceHistory::new(db);
     let c = context(Uuid::new_v4(), Uuid::new_v4());
     let id = Uuid::new_v4();
@@ -221,6 +237,7 @@ async fn source_history_empty_baseline_is_explicit_and_unknown_load_is_never_tom
     let p = h
         .advance_baseline(
             &c,
+            &events,
             Page {
                 baseline_id: id,
                 page_id: Uuid::new_v4(),
@@ -449,7 +466,11 @@ async fn source_history_ignored_page_checkpoint_or_receipt_keeps_building_withou
         sql(&f, trigger).await;
         assert!(
             history(&f)
-                .advance_baseline(&f.context, page(&f))
+                .advance_baseline(
+                    &f.context,
+                    &super::support::outbox_event_bus(&f.db),
+                    page(&f)
+                )
                 .await
                 .is_err()
         );
@@ -568,7 +589,11 @@ async fn source_delivery_baseline_pages_publish_only_one_atomic_final_activation
         ..page(&f)
     };
     let progress = history(&f)
-        .advance_baseline(&f.context, first.clone())
+        .advance_baseline(
+            &f.context,
+            &super::support::outbox_event_bus(&f.db),
+            first.clone(),
+        )
         .await
         .unwrap();
     assert!(!progress.active);
@@ -579,7 +604,11 @@ async fn source_delivery_baseline_pages_publish_only_one_atomic_final_activation
     };
     assert!(
         history(&f)
-            .advance_baseline(&f.context, last.clone())
+            .advance_baseline(
+                &f.context,
+                &super::support::outbox_event_bus(&f.db),
+                last.clone()
+            )
             .await
             .unwrap()
             .active
@@ -595,11 +624,11 @@ async fn source_delivery_baseline_pages_publish_only_one_atomic_final_activation
         })
     );
     history(&f)
-        .advance_baseline(&f.context, first)
+        .advance_baseline(&f.context, &super::support::outbox_event_bus(&f.db), first)
         .await
         .unwrap();
     history(&f)
-        .advance_baseline(&f.context, last)
+        .advance_baseline(&f.context, &super::support::outbox_event_bus(&f.db), last)
         .await
         .unwrap();
     assert_eq!(source_facts(&f).await, facts);
@@ -618,7 +647,11 @@ async fn source_delivery_empty_target_tenant_still_has_one_explicit_activation_w
         .await
         .unwrap();
     let result = history(&f)
-        .advance_baseline(&f.context, page(&f))
+        .advance_baseline(
+            &f.context,
+            &super::support::outbox_event_bus(&f.db),
+            page(&f),
+        )
         .await
         .unwrap();
     assert!(result.active);
@@ -710,7 +743,11 @@ async fn source_delivery_activation_publication_failure_keeps_original_building_
     sql(&f, "CREATE TRIGGER ignore_inventory_activation BEFORE INSERT ON sys_events WHEN NEW.event_type = 'inventory.source.baseline_activated' BEGIN SELECT RAISE(IGNORE); END").await;
     assert!(matches!(
         history(&f)
-            .advance_baseline(&f.context, request.clone())
+            .advance_baseline(
+                &f.context,
+                &super::support::outbox_event_bus(&f.db),
+                request.clone()
+            )
             .await,
         Err(E::PublicationUnavailable)
     ));
@@ -733,7 +770,11 @@ async fn source_delivery_activation_publication_failure_keeps_original_building_
     // Native owner returned after an awaited successful rollback; continue the original page.
     assert!(
         history(&f)
-            .advance_baseline(&f.context, request)
+            .advance_baseline(
+                &f.context,
+                &super::support::outbox_event_bus(&f.db),
+                request
+            )
             .await
             .unwrap()
             .active
@@ -880,7 +921,11 @@ async fn source_delivery_diagnostics_never_fabricate_missing_prior_activation_hi
         .unwrap();
     let request = page(&f);
     history(&f)
-        .advance_baseline(&f.context, request.clone())
+        .advance_baseline(
+            &f.context,
+            &super::support::outbox_event_bus(&f.db),
+            request.clone(),
+        )
         .await
         .unwrap();
     // Deliberately simulate an earlier binary that activated source state without publication.
@@ -908,7 +953,11 @@ async fn source_delivery_diagnostics_never_fabricate_missing_prior_activation_hi
     );
     assert!(
         history(&f)
-            .advance_baseline(&f.context, request)
+            .advance_baseline(
+                &f.context,
+                &super::support::outbox_event_bus(&f.db),
+                request
+            )
             .await
             .unwrap()
             .active

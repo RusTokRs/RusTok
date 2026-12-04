@@ -20,7 +20,7 @@ use rustok_core::SecurityContext;
 use crate::dto::{MAX_FORUM_CATEGORY_TREE_DEPTH, MAX_FORUM_CATEGORY_TREE_NODES};
 use crate::entities::{forum_category, forum_category_policy};
 use crate::error::{ForumError, ForumResult};
-use crate::services::projection_invalidation::publish_forum_projection_scope_direct_in_tx;
+use crate::services::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx;
 use crate::services::rbac::enforce_scope;
 use crate::visibility::ForumCategoryVisibility;
 
@@ -44,6 +44,7 @@ pub struct SetForumCategoryVisibilityPolicyInput {
 /// allowed only when the effective parent remains public, so a child can never
 /// broaden an authenticated ancestor.
 pub struct ForumCategoryVisibilityPolicyService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     db: DatabaseConnection,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
 }
@@ -51,9 +52,15 @@ pub struct ForumCategoryVisibilityPolicyService {
 impl ForumCategoryVisibilityPolicyService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             db,
             taxonomy_port: Arc::new(NoopForumTaxonomyPort),
         }
+    }
+
+    pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub fn with_taxonomy_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
@@ -151,7 +158,13 @@ impl ForumCategoryVisibilityPolicyService {
         )
         .await?
         .policy(category_id)?;
-        publish_forum_projection_scope_direct_in_tx(&txn, tenant_id, security.user_id).await?;
+        publish_forum_projection_scope_on_postgres_in_tx(
+            self.event_bus.as_ref(),
+            &txn,
+            tenant_id,
+            security.user_id,
+        )
+        .await?;
         txn.commit().await?;
         Ok(result)
     }

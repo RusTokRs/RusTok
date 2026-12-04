@@ -28,7 +28,7 @@ fn module_contract_metadata_matches() {
     assert_eq!(module.slug(), "inventory");
     assert_eq!(module.name(), "Inventory");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["product"]);
+    assert_eq!(module.dependencies(), &["events", "product"]);
 }
 
 #[test]
@@ -57,18 +57,19 @@ async fn identity_adoption_public_boundary_rejects_bad_admission_before_persiste
     };
     use rustok_api::{PortActor, PortContext};
     use std::time::Duration;
+    let db = sea_orm::DatabaseConnection::default();
+    let events = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+        rustok_outbox_storage::OutboxTransport::new(db.clone()),
+    ));
     let ports: [std::sync::Arc<dyn crate::InventoryReservationIdentityPort>; 4] = [
-        in_process_inventory_reservation_identity_port(sea_orm::DatabaseConnection::default()),
-        crate::ports::in_process_inventory_reservation_identity_port(
-            sea_orm::DatabaseConnection::default(),
-        ),
+        in_process_inventory_reservation_identity_port(db.clone(), events.clone()),
+        crate::ports::in_process_inventory_reservation_identity_port(db.clone(), events.clone()),
         std::sync::Arc::new(crate::PersistentInventoryReservationIdentityPort::new(
-            sea_orm::DatabaseConnection::default(),
+            db.clone(),
+            events.clone(),
         )),
         std::sync::Arc::new(
-            crate::ports::PersistentInventoryReservationIdentityPort::new(
-                sea_orm::DatabaseConnection::default(),
-            ),
+            crate::ports::PersistentInventoryReservationIdentityPort::new(db, events),
         ),
     ];
     let request = InventoryIdentityReservationAdoptionRequest {

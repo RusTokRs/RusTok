@@ -78,6 +78,7 @@ mod m20261109_000044_allow_pending_topic_snapshots;
 mod m20261110_000045_reconcile_archived_counters;
 mod m20261126_000046_reconcile_reply_publication_counters;
 mod m20261126_000047_allow_topic_solution_snapshot_replay;
+mod m20261203_000048_retire_forum_outbox_reply_guard;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -164,6 +165,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261110_000045_reconcile_archived_counters::Migration),
         Box::new(m20261126_000046_reconcile_reply_publication_counters::Migration),
         Box::new(m20261126_000047_allow_topic_solution_snapshot_replay::Migration),
+        Box::new(m20261203_000048_retire_forum_outbox_reply_guard::Migration),
     ]
 }
 
@@ -177,6 +179,10 @@ pub(crate) fn relation_migrations() -> Vec<Box<dyn MigrationTrait>> {
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261203_000048_retire_forum_outbox_reply_guard",
+            vec!["m20261126_000047_allow_topic_solution_snapshot_replay"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20260329_000005_create_forum_topic_tags",
             vec!["m20260329_000001_create_taxonomy_tables"],

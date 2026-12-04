@@ -144,7 +144,10 @@ async fn event_dispatcher_routes_registered_handler_and_commits_projection() -> 
     let comment_id = Uuid::new_v4();
     insert_post(&test_db.db, tenant_id, post_id, actor_id, 0, 1).await?;
 
-    let extensions = ModuleRuntimeExtensions::default();
+    let mut extensions = ModuleRuntimeExtensions::default();
+    extensions.insert(rustok_core::events::TransactionalEventBus::new(
+        std::sync::Arc::new(rustok_outbox::OutboxTransport::new(test_db.db.clone())),
+    ));
     let context = ModuleEventListenerContext {
         db: test_db.db.clone(),
         extensions: &extensions,
@@ -436,12 +439,24 @@ async fn outbox_failure_rolls_back_counter_and_delivery_before_retry() -> TestRe
 
     test_db
         .db
-        .execute_unprepared("DROP TABLE sys_events")
+        .execute_unprepared(
+            "CREATE FUNCTION reject_projection_publication() RETURNS trigger
+             LANGUAGE plpgsql AS $$ BEGIN
+                 RAISE EXCEPTION 'injected projection publication failure';
+             END; $$;
+             CREATE TRIGGER reject_projection_publication BEFORE INSERT ON sys_events
+             FOR EACH STATEMENT EXECUTE FUNCTION reject_projection_publication();",
+        )
         .await?;
-    handler
+    let error = handler
         .handle(&envelope)
         .await
-        .expect_err("missing outbox table must fail the projection transaction");
+        .expect_err("rejected publication must fail the projection transaction");
+    assert!(
+        error
+            .to_string()
+            .contains("injected projection publication failure")
+    );
 
     assert_eq!(
         load_post_state(&test_db.db, tenant_id, post_id).await?,
@@ -449,7 +464,13 @@ async fn outbox_failure_rolls_back_counter_and_delivery_before_retry() -> TestRe
     );
     assert_eq!(count_delivery(&test_db.db, envelope.id).await?, 0);
 
-    create_outbox_table(&test_db.db).await?;
+    test_db
+        .db
+        .execute_unprepared(
+            "DROP TRIGGER reject_projection_publication ON sys_events;
+         DROP FUNCTION reject_projection_publication();",
+        )
+        .await?;
     handler.handle(&envelope).await?;
 
     assert_eq!(
@@ -501,14 +522,6 @@ async fn wait_for_dispatch_commit(db: &DatabaseConnection, event_id: Uuid) -> Te
 
 async fn create_projection_tables(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
     support::apply_blog_schema(db).await
-}
-
-async fn create_outbox_table(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
-    sea_orm_migration::MigrationTrait::up(
-        &rustok_outbox::SysEventsMigration,
-        &sea_orm_migration::SchemaManager::new(db),
-    )
-    .await
 }
 
 async fn insert_post(

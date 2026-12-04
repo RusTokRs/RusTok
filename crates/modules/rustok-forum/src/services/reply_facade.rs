@@ -33,6 +33,10 @@ pub struct ReplyService {
 }
 
 impl ReplyService {
+    pub(super) fn event_bus(&self) -> &TransactionalEventBus {
+        self.inner.event_bus()
+    }
+
     pub const MAX_FORUM_REPLY_LOCALE_ENUMERATION_IDS: usize =
         reply_owner::ReplyService::MAX_FORUM_REPLY_LOCALE_ENUMERATION_IDS;
 

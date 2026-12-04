@@ -58,7 +58,7 @@ reactions = { crate = "rustok-reactions", source = "path", path = "crates/module
 groups = { crate = "rustok-groups", source = "path", path = "crates/modules/rustok-groups" }
 region = { crate = "rustok-region", source = "path", path = "crates/modules/rustok-region" }
 pricing = { crate = "rustok-pricing", source = "path", path = "crates/modules/rustok-pricing", depends_on = ["product", "region"] }
-inventory = { crate = "rustok-inventory", source = "path", path = "crates/modules/rustok-inventory", depends_on = ["product"] }
+inventory = { crate = "rustok-inventory", source = "path", path = "crates/modules/rustok-inventory", depends_on = ["events", "product"] }
 order = { crate = "rustok-order", source = "path", path = "crates/modules/rustok-order" }
 payment = { crate = "rustok-payment", source = "path", path = "crates/modules/rustok-payment" }
 fulfillment = { crate = "rustok-fulfillment", source = "path", path = "crates/modules/rustok-fulfillment" }
@@ -72,8 +72,8 @@ marketplace_payout = { crate = "rustok-marketplace-payout", source = "path", pat
 marketplace = { crate = "rustok-marketplace", source = "path", path = "crates/modules/rustok-marketplace", depends_on = ["marketplace_seller", "marketplace_listing", "marketplace_allocation", "marketplace_commission", "marketplace_balance", "marketplace_payout"] }
 accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting", depends_on = ["outbox"] }
 moderation = { crate = "rustok-moderation", source = "path", path = "crates/modules/rustok-moderation" }
-blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "outbox", "taxonomy", "channel"] }
-forum = { crate = "rustok-forum", source = "path", path = "crates/modules/rustok-forum", depends_on = ["content", "media", "taxonomy"] }
+blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "events", "taxonomy", "channel"] }
+forum = { crate = "rustok-forum", source = "path", path = "crates/modules/rustok-forum", depends_on = ["content", "events", "media", "taxonomy"] }
 notifications = { crate = "rustok-notifications", source = "path", path = "crates/modules/rustok-notifications" }
 newsletter = { crate = "rustok-newsletter", source = "path", path = "crates/modules/rustok-newsletter", depends_on = ["email", "outbox"] }
 comments = { crate = "rustok-comments", source = "path", path = "crates/modules/rustok-comments" }

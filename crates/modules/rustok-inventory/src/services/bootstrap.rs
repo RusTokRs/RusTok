@@ -118,9 +118,10 @@ impl BootstrapService {
         Ok(location)
     }
 
-    #[instrument(skip(conn, location, input))]
+    #[instrument(skip(conn, events, location, input))]
     pub async fn create_initial_records_in_tx(
         conn: &sea_orm::DatabaseTransaction,
+        events: &rustok_core::events::TransactionalEventBus,
         location: &entities::stock_location::Model,
         actor_id: Uuid,
         input: InitialInventory,
@@ -213,6 +214,7 @@ impl BootstrapService {
 
         crate::source_history::record_created(
             conn,
+            events,
             location.tenant_id,
             input.variant_id,
             Some(actor_id),
@@ -262,9 +264,10 @@ impl BootstrapService {
     }
 
     /// Caller owns commit/rollback, including canonical stock notification and Product effects.
-    #[instrument(skip(txn))]
+    #[instrument(skip(txn, events))]
     pub async fn update_initial_quantity_in_tx(
         txn: &sea_orm::DatabaseTransaction,
+        events: &rustok_core::events::TransactionalEventBus,
         tenant_id: Uuid,
         actor_id: Uuid,
         variant_id: Uuid,
@@ -276,6 +279,7 @@ impl BootstrapService {
         }
         super::quantity::write_quantity_with_expected(
             txn,
+            events,
             tenant_id,
             actor_id,
             variant_id,
@@ -331,14 +335,15 @@ impl BootstrapService {
 
     /// Remove only proved empty bookkeeping; never purge stock or retained history.
     /// The caller must propagate errors and roll back the enclosing transaction.
-    #[instrument(skip(txn))]
+    #[instrument(skip(txn, events))]
     pub async fn delete_records_for_variants_in_tx(
         txn: &sea_orm::DatabaseTransaction,
+        events: &rustok_core::events::TransactionalEventBus,
         tenant_id: Uuid,
         actor_id: Uuid,
         variant_ids: &[Uuid],
     ) -> Result<(), CatalogDeletionError> {
-        deletion::delete_records(txn, tenant_id, actor_id, variant_ids).await
+        deletion::delete_records(txn, events, tenant_id, actor_id, variant_ids).await
     }
 }
 
@@ -346,6 +351,12 @@ impl BootstrapService {
 mod tests {
     use super::*;
     use sea_orm::{Database, TransactionTrait};
+
+    fn test_events(db: &sea_orm::DatabaseConnection) -> rustok_core::events::TransactionalEventBus {
+        rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+            rustok_outbox_storage::OutboxTransport::new(db.clone()),
+        ))
+    }
 
     #[test]
     fn initial_inventory_sku_snapshot_must_match_canonical_product_sku() {
@@ -404,6 +415,7 @@ mod tests {
         };
         let err = BootstrapService::create_initial_records_in_tx(
             &db.begin().await.unwrap(),
+            &test_events(&db),
             &loc,
             Uuid::new_v4(),
             input,
@@ -439,6 +451,7 @@ mod tests {
         };
         let err = BootstrapService::create_initial_records_in_tx(
             &db.begin().await.unwrap(),
+            &test_events(&db),
             &loc,
             Uuid::new_v4(),
             nil_variant_input,
@@ -454,6 +467,7 @@ mod tests {
         };
         let err = BootstrapService::create_initial_records_in_tx(
             &db.begin().await.unwrap(),
+            &test_events(&db),
             &loc,
             Uuid::new_v4(),
             negative_qty_input,
@@ -486,8 +500,10 @@ mod tests {
             deleted_at: None,
         };
         let txn = db.begin().await.unwrap();
+        let events = test_events(&db);
         let error = BootstrapService::create_initial_records_in_tx(
             &txn,
+            &events,
             &location,
             Uuid::nil(),
             InitialInventory {
@@ -506,11 +522,12 @@ mod tests {
     async fn test_bootstrap_service_update_initial_quantity_guards() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let txn = db.begin().await.unwrap();
+        let events = test_events(&db);
         let tenant = Uuid::new_v4();
         let actor = Uuid::new_v4();
         for (variant, quantity) in [(Uuid::nil(), 5), (Uuid::new_v4(), -1)] {
             let error = BootstrapService::update_initial_quantity_in_tx(
-                &txn, tenant, actor, variant, quantity, 0,
+                &txn, &events, tenant, actor, variant, quantity, 0,
             )
             .await
             .expect_err("invalid quantity input must fail before querying missing tables");
@@ -545,8 +562,10 @@ mod tests {
         );
 
         let txn = db.begin().await.unwrap();
+        let events = test_events(&db);
         let err = BootstrapService::delete_records_for_variants_in_tx(
             &txn,
+            &events,
             Uuid::new_v4(),
             Uuid::new_v4(),
             &[Uuid::new_v4(), Uuid::nil()],

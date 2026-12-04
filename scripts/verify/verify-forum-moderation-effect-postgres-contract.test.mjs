@@ -17,8 +17,8 @@ test("trusted effects guard accepts the current adapter and shared owner", () =>
 });
 for (const [name, helper, before, after, error] of [
   ["separate counter path", "apply_reply_non_public_status_effect_in_tx", "apply_publication_change_in_tx", "old_counter_path", "hide/reject effects"],
-  ["missing topic invalidation", "apply_reply_non_public_status_effect_in_tx", "publish_forum_topic_projection_direct_in_tx", "missing_projection", "hide/reject effects"],
-  ["missing removal invalidation", "apply_reply_removed_effect_in_tx", "publish_forum_topic_projection_direct_in_tx", "missing_projection", "removed effects"],
+  ["missing topic invalidation", "apply_reply_non_public_status_effect_in_tx", "publish_forum_topic_projection_on_postgres_in_tx", "missing_projection", "hide/reject effects"],
+  ["missing removal invalidation", "apply_reply_removed_effect_in_tx", "publish_forum_topic_projection_on_postgres_in_tx", "missing_projection", "removed effects"],
   ["missing category fence", "lock_active_subject_and_revision", "lock_category_tree_in_tx", "missing_fence", "adapter admission"],
   ["missing SQLite writer reservation", "lock_active_subject_and_revision", "SET revision = revision", "SET other = other", "adapter admission"],
   ["missing moved-parent check", "lock_active_subject_and_revision", "reply.topic_id != parent_topic_id", "false", "adapter admission"],

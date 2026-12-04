@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MemoryTransport, SecurityContext, UserRole};
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use uuid::Uuid;

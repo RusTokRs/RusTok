@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use chrono::Utc;
 use rustok_api::{PortError, PortErrorKind};
 use rustok_core::error::Error as CoreError;
+use rustok_core::events::TransactionalEventBus;
+use rustok_events::{DomainEvent, ValidateEvent};
 use rustok_product::services::catalog_references::{
     VariantLockLookup, lock_variant_reference_with_parent_proof_in_tx,
 };
-use rustok_events::{DomainEvent, ValidateEvent};
-use rustok_outbox::OutboxEventWriter;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement,
@@ -222,6 +222,7 @@ struct QuantityPlan {
 
 pub(super) async fn write_quantity(
     txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
     tenant_id: Uuid,
     actor_id: Uuid,
     variant_id: Uuid,
@@ -230,6 +231,7 @@ pub(super) async fn write_quantity(
 ) -> WriteResult<WriteOutcome> {
     write_quantity_with_expected(
         txn,
+        events,
         tenant_id,
         actor_id,
         variant_id,
@@ -242,6 +244,7 @@ pub(super) async fn write_quantity(
 
 pub(super) async fn write_quantity_with_expected(
     txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
     tenant_id: Uuid,
     actor_id: Uuid,
     variant_id: Uuid,
@@ -260,7 +263,7 @@ pub(super) async fn write_quantity_with_expected(
         expected_quantity,
     )
     .await?;
-    plan.apply(txn, low_stock_threshold).await
+    plan.apply(txn, events, low_stock_threshold).await
 }
 
 /// Synchronizes the denormalized Inventory SKU after Product has locked the owning
@@ -528,6 +531,7 @@ impl QuantityPlan {
     async fn apply(
         self,
         txn: &DatabaseTransaction,
+        events: &TransactionalEventBus,
         low_stock_threshold: Option<i32>,
     ) -> WriteResult<WriteOutcome> {
         if let Some((level, stocked)) = self.target {
@@ -582,28 +586,21 @@ impl QuantityPlan {
             }
             crate::source_history::record_changed(
                 txn,
+                events,
                 self.tenant_id,
                 self.variant_id,
                 Some(self.actor_id),
             )
             .await?;
-            OutboxEventWriter::publish_root_in_tx(
-                txn,
-                self.tenant_id,
-                Some(self.actor_id),
-                event,
-            )
-            .await
-            .map_err(QuantityWriteError::Publication)?;
-            if let Some(event) = low_event {
-                OutboxEventWriter::publish_root_in_tx(
-                    txn,
-                    self.tenant_id,
-                    Some(self.actor_id),
-                    event,
-                )
+            events
+                .publish_in_tx(txn, self.tenant_id, Some(self.actor_id), event)
                 .await
                 .map_err(QuantityWriteError::Publication)?;
+            if let Some(event) = low_event {
+                events
+                    .publish_in_tx(txn, self.tenant_id, Some(self.actor_id), event)
+                    .await
+                    .map_err(QuantityWriteError::Publication)?;
             }
         }
         Ok(WriteOutcome {

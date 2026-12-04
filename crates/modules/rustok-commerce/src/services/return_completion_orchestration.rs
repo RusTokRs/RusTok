@@ -76,6 +76,7 @@ pub struct CompleteReturnClaimInput {
 /// identities and a completed owner return.
 pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
     order_post_order_command_port: std::sync::Arc<dyn OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -85,6 +86,7 @@ pub struct ReturnCompletionOrchestrationService {
 impl ReturnCompletionOrchestrationService {
     pub fn new(
         db: DatabaseConnection,
+        events: rustok_core::events::TransactionalEventBus,
         order_read_port: std::sync::Arc<dyn OrderReadPort>,
         order_post_order_command_port: std::sync::Arc<dyn OrderPostOrderCommandPort>,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -92,6 +94,7 @@ impl ReturnCompletionOrchestrationService {
     ) -> Self {
         Self {
             db,
+            events,
             order_read_port,
             order_post_order_command_port,
             payment_admin_read_port,
@@ -408,6 +411,7 @@ impl ReturnCompletionOrchestrationService {
     ) -> PostOrderOrchestrationResult<()> {
         apply_restock_plan(
             &self.db,
+            &self.events,
             self.write_context(
                 tenant_id,
                 actor_id,

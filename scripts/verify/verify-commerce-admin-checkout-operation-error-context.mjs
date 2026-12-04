@@ -605,14 +605,17 @@ requireText(
   "reconciliation created response",
 );
 
+requireCount(
+  controller,
+  /rustok_inventory::in_process_inventory_reservation_identity_port\(\s*runtime\.db_clone\(\),\s*runtime\.event_bus\(\),?\s*\)/g,
+  2,
+  "compensation and sweep use the selected publisher in their Inventory ports",
+);
+
 for (const [value, label] of [
   [
     ".with_payment_provider_registry(runtime.payment_provider_registry())",
     "provider registry forwarding",
-  ],
-  [
-    "rustok_inventory::in_process_inventory_reservation_identity_port(runtime.db_clone())",
-    "inventory identity port forwarding",
   ],
   ["in_process_cart_checkout_port(runtime.db_clone())", "cart checkout port forwarding"],
   ['format!(\n                "admin-checkout-compensation:{}:{}"', "compensation lease owner"],

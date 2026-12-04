@@ -20,7 +20,8 @@ the locking and removal-effects core with the public delete command.
   receipt completion commit in the same transaction.
 - Category → parent topic → solution scope precedes subject/revision locking.
   Recheck a reply's discovered parent. SQLite reserves its writer before parent
-  discovery; PostgreSQL retains Serializable isolation and revision checks.
+  discovery. PostgreSQL uses Read Committed for the Outbox clock fence. After
+  locking the parent scope and the subject, the adapter checks the current revision.
 - Exact decision replay returns the stored immutable application; same-target
   hide/reject returns without domain/event/projection writes.
 - Unpublished remains distinct: unsupported effects fail closed instead of being

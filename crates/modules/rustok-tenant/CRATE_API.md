@@ -17,7 +17,7 @@
   exposes only the stored key and preserves its storage class for atomic
   cross-owner identity checks. It does not authorize tenant access or replace
   the tenant read port. Consumers must fail closed if it is unavailable.
-- **Outbox & Events**: Publishes `tenant.created`, `tenant.updated`, `tenant.module.toggled`, `tenant.locale.enabled`, and `tenant.locale.disabled` atomically via `rustok-outbox` (`OutboxEventWriter::publish_root_in_tx`).
+- **Events**: Publishes `tenant.created`, `tenant.updated`, `locale.enabled`, and `locale.disabled` atomically with the owner transaction.
 - **RBAC**: Registers typed permissions (`tenants:*`, `modules:*`) via `rustok-api::Permission`.
 
 ## Primary Public Types and Signatures
@@ -29,16 +29,17 @@
 - `TenantModule` implements `RusToKModule` with `ModuleKind::Core`.
 
 ## Events
-- Publishes: `tenant.created`, `tenant.updated`, `tenant.module.toggled`, `tenant.locale.enabled`, and `tenant.locale.disabled`.
-- The current Tenant writer inserts each validated owner event into Outbox within the same database transaction through `OutboxEventWriter::publish_root_in_tx`.
-- Event publication is mandatory for `TenantService::new`; there is no host-configured or fail-open event-bus constructor.
+- `TenantService::with_event_bus` uses the transactional publisher chosen by Events.
+- `TenantService::new` supports readers. An event-producing write requires a
+  publisher and rolls back on admission or publication failure.
+- Installer bootstrap explicitly supplies its Outbox publisher before Events
+  startup. The host publishes its selected locale-policy port to Translation.
 - Consumes: N/A.
 
 ## Dependencies on Other RusToK Crates
 - `rustok-api`
 - `rustok-core`
 - `rustok-events`
-- `rustok-outbox`
 
 ## Common AI Mistakes
 - Mixes up `tenant slug` and internal `tenant_id`.

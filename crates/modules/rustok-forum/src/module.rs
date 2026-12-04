@@ -44,7 +44,7 @@ impl RusToKModule for ForumModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["content", "media", "taxonomy"]
+        &["content", "events", "media", "taxonomy"]
     }
 
     fn permissions(&self) -> Vec<Permission> {
@@ -149,6 +149,17 @@ impl MigrationSource for ForumModule {
     fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {
         migrations::migration_dependencies()
     }
+
+    fn migration_safety_metadata(&self) -> Vec<rustok_core::migrations::MigrationSafetyMetadata> {
+        use rustok_core::migrations::{
+            MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
+        };
+        vec![MigrationSafetyMetadata::new(
+            "m20261203_000048_retire_forum_outbox_reply_guard",
+            MigrationSafetyClass::MaintenanceOnly,
+            MigrationPhaseConstraint::MaintenanceWindow,
+        )]
+    }
 }
 
 #[cfg(test)]
@@ -162,7 +173,10 @@ mod tests {
         assert_eq!(module.name(), "Forum");
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert_eq!(module.health().await, HealthStatus::Healthy);
-        assert_eq!(module.dependencies(), &["content", "media", "taxonomy"]);
+        assert_eq!(
+            module.dependencies(),
+            &["content", "events", "media", "taxonomy"]
+        );
         assert!(!module.permissions().is_empty());
     }
 }

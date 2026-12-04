@@ -1,4 +1,5 @@
 use chrono::Utc;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Set,
     sea_query::Expr,
@@ -84,6 +85,7 @@ async fn append<C: ConnectionTrait>(
 
 pub(crate) async fn record_created(
     conn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
     tenant: Uuid,
     variant: Uuid,
     actor: Option<Uuid>,
@@ -96,7 +98,8 @@ pub(crate) async fn record_created(
         // Only this fresh Product bootstrap path can establish a new identity after activation.
         // An existing live record or tombstone is not reset/reused, even if its counters are zero.
         let change_id = insert(conn, tenant, baseline, snapshot, "created").await?;
-        super::publication::changed(conn, tenant, actor, baseline, variant, 1, change_id).await
+        super::publication::changed(conn, events, tenant, actor, baseline, variant, 1, change_id)
+            .await
     }
     .await
     .map_err(E::into_db_error)
@@ -104,6 +107,7 @@ pub(crate) async fn record_created(
 
 pub(crate) async fn record_changed(
     conn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
     tenant: Uuid,
     variant: Uuid,
     actor: Option<Uuid>,
@@ -119,6 +123,7 @@ pub(crate) async fn record_changed(
         // availability is not a no-op when stocked/reserved or original levels moved.
         update(
             conn,
+            events,
             saved,
             snapshot.stocked,
             snapshot.reserved,
@@ -180,9 +185,9 @@ pub(crate) async fn prepare_deletion<'a>(
 }
 
 impl PreparedSourceDeletion<'_> {
-    pub(crate) async fn record_deleted(self) -> Result<(), DbErr> {
+    pub(crate) async fn record_deleted(self, events: &TransactionalEventBus) -> Result<(), DbErr> {
         if let Some(saved) = self.saved {
-            update(self.conn, saved, 0, 0, 0, true, self.actor)
+            update(self.conn, events, saved, 0, 0, 0, true, self.actor)
                 .await
                 .map_err(E::into_db_error)?;
         }
@@ -237,6 +242,7 @@ pub(super) fn next_version(version: i64) -> Result<i64, E> {
 
 async fn update(
     conn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
     saved: record::Model,
     stocked: i64,
     reserved: i64,
@@ -279,6 +285,7 @@ async fn update(
     .await?;
     super::publication::changed(
         conn,
+        events,
         saved.tenant_id,
         actor,
         saved.baseline_id,

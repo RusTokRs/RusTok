@@ -1,6 +1,6 @@
 use chrono::Utc;
 use rustok_api::PortContext;
-use rustok_core::resilience::with_timeout;
+use rustok_core::{events::TransactionalEventBus, resilience::with_timeout};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
     QueryFilter, Set, TransactionTrait, sea_query::Expr,
@@ -55,6 +55,7 @@ impl InventorySourceHistory {
     pub async fn advance_baseline(
         &self,
         context: &PortContext,
+        events: &TransactionalEventBus,
         request: InventoryBaselinePageRequest,
     ) -> Result<InventoryBaselineProgress, E> {
         let (tenant, actor) = super::scope(context, true)?;
@@ -69,7 +70,7 @@ impl InventorySourceHistory {
         }
         let (txn, started, budget) = begin(&self.db, context).await?;
         let result = with_timeout(budget.saturating_sub(started.elapsed()), || {
-            advance_in(&txn, tenant, actor, publication_actor, &request)
+            advance_in(&txn, events, tenant, actor, publication_actor, &request)
         })
         .await
         .unwrap_or(Err(E::DeadlineExceeded));
@@ -161,6 +162,7 @@ async fn start_in(
 
 async fn advance_in(
     txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
     tenant: Uuid,
     actor: Uuid,
     publication_actor: Option<Uuid>,
@@ -295,7 +297,8 @@ async fn advance_in(
         .await?
         .ok_or(E::StateUnverified)?;
     if saved.active {
-        super::publication::activated(txn, tenant, publication_actor, saved.baseline_id).await?;
+        super::publication::activated(txn, events, tenant, publication_actor, saved.baseline_id)
+            .await?;
     }
     progress(&saved)
 }

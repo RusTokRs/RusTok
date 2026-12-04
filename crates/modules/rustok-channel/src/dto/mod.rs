@@ -265,12 +265,16 @@ pub fn update_resolution_rule_input(
         priority: input.priority,
         is_active: input.is_active,
         action_channel_id: input.action_channel_id,
-        host_equals: normalize_optional_string(input.host_equals),
-        host_suffix: normalize_optional_string(input.host_suffix),
-        oauth_app_id: normalize_optional_string(input.oauth_app_id),
-        surface: normalize_optional_string(input.surface),
-        locale: normalize_optional_string(input.locale),
+        host_equals: normalize_optional_patch_string(input.host_equals),
+        host_suffix: normalize_optional_patch_string(input.host_suffix),
+        oauth_app_id: normalize_optional_patch_string(input.oauth_app_id),
+        surface: normalize_optional_patch_string(input.surface),
+        locale: normalize_optional_patch_string(input.locale),
     }
+}
+
+fn normalize_optional_patch_string(value: Option<String>) -> Option<String> {
+    value.map(|value| value.trim().to_lowercase())
 }
 
 fn parse_target_surface(surface: &str) -> ChannelResult<TargetSurface> {
@@ -442,13 +446,26 @@ mod tests {
         assert_eq!(payload.priority, Some(40));
         assert_eq!(payload.is_active, Some(false));
         assert_eq!(payload.host_equals.as_deref(), Some("shop.example.test"));
-        assert_eq!(payload.host_suffix.as_deref(), None);
+        assert_eq!(payload.host_suffix.as_deref(), Some(""));
         assert_eq!(
             payload.oauth_app_id.as_deref(),
             Some("550e8400-e29b-41d4-a716-446655440000")
         );
         assert_eq!(payload.surface.as_deref(), Some("http"));
         assert_eq!(payload.locale.as_deref(), Some("en_us"));
+
+        let omitted = update_resolution_rule_input(UpdateResolutionRuleRequest {
+            priority: None,
+            is_active: None,
+            action_channel_id: None,
+            host_equals: None,
+            host_suffix: Some(String::new()),
+            oauth_app_id: None,
+            surface: None,
+            locale: None,
+        });
+        assert_eq!(omitted.host_equals, None);
+        assert_eq!(omitted.host_suffix.as_deref(), Some(""));
     }
 
     #[test]

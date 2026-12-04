@@ -1,5 +1,5 @@
 use rustok_cart::{AtomicCartCheckoutHandle, in_process_cart_checkout_port};
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_core::events::TransactionalEventBus;
 use rustok_payment::providers::PaymentProviderRegistry;
 use std::sync::Arc;
 use thiserror::Error;
@@ -28,15 +28,21 @@ pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 /// the same staged checkout and compensation pipeline used by storefront REST.
 pub struct JournaledCheckoutService {
     db: sea_orm::DatabaseConnection,
+    events: TransactionalEventBus,
     atomic_cart_checkout: Option<AtomicCartCheckoutHandle>,
     payment_provider_registry: PaymentProviderRegistry,
     lease_seconds: i64,
 }
 
 impl JournaledCheckoutService {
-    pub fn new(_legacy_checkout: CheckoutService, db: sea_orm::DatabaseConnection) -> Self {
+    pub fn new(
+        _legacy_checkout: CheckoutService,
+        db: sea_orm::DatabaseConnection,
+        events: TransactionalEventBus,
+    ) -> Self {
         Self {
             db,
+            events,
             atomic_cart_checkout: None,
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
@@ -85,13 +91,15 @@ impl JournaledCheckoutService {
             .into());
         }
 
-        let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(self.db.clone())));
+        let event_bus = self.events.clone();
         let inventory_availability = rustok_inventory::in_process_inventory_reservation_port(
             self.db.clone(),
             event_bus.clone(),
         );
-        let reservation_port =
-            rustok_inventory::in_process_inventory_reservation_identity_port(self.db.clone());
+        let reservation_port = rustok_inventory::in_process_inventory_reservation_identity_port(
+            self.db.clone(),
+            event_bus.clone(),
+        );
         let cart_port = in_process_cart_checkout_port(self.db.clone());
         let plan_builder = CheckoutPlanBuilder::new(
             self.db.clone(),

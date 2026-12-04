@@ -124,7 +124,8 @@ fn counter_transition_is_non_negative_and_does_not_touch_business_revision()
       ? ''
       : `
 async fn event_dispatcher_routes_registered_handler_and_commits_projection()
-let extensions = ModuleRuntimeExtensions::default();
+let mut extensions = ModuleRuntimeExtensions::default();
+extensions.insert(event_bus);
 BlogModule.register_event_listeners(&mut registry, &context);
 let bus = EventBus::new();
 let mut dispatcher = EventDispatcher::with_config(
@@ -181,9 +182,9 @@ comment_id,
 async fn missing_post_delivery_is_terminal_without_cross_tenant_effects()
 let other_tenant_id = Uuid::new_v4();
 ${missingRollbackCase ? '' : 'async fn outbox_failure_rolls_back_counter_and_delivery_before_retry()'}
-DROP TABLE sys_events
-missing outbox table must fail the projection transaction
-create_outbox_table(&test_db.db).await?;
+CREATE TRIGGER reject_projection_publication BEFORE INSERT ON sys_events
+rejected publication must fail the projection transaction
+DROP TRIGGER reject_projection_publication ON sys_events
 support::apply_blog_schema(db).await
 count_delivery(&test_db.db, envelope.id)
 count_outbox_events(&test_db.db)
@@ -277,7 +278,7 @@ Box::new(m20261029_000001_create_blog_schema::Migration)
   ));`;
   const registrationSource = missingRegistration ? '' : `
 fn register_event_listeners(&mut self, registry: &mut Registry, ctx: &Context) {
-  let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(ctx.db.clone())));
+  let Some(event_bus) = ctx.extensions.get::<TransactionalEventBus>().cloned() else { return; };
   ${commentedRegistration ? `/* ${registerProjection} */` : registerProjection}
 }`;
   const hostHarnessSource = missingHostHarness
@@ -556,12 +557,12 @@ test('rejects missing module event-listener registration', () => {
   expectRejected({ missingRegistration: true }, /register_event_listeners/);
 });
 
-test('rejects the former projection constructor without an outbox bus', () => {
-  expectRejected({ legacyRegistration: true }, /must inject the transactional outbox bus/);
+test('rejects the former projection constructor without an Events publisher', () => {
+  expectRejected({ legacyRegistration: true }, /must inject the host-selected Events bus/);
 });
 
 test('rejects registration text inside a comment', () => {
-  expectRejected({ commentedRegistration: true }, /must inject the transactional outbox bus/);
+  expectRejected({ commentedRegistration: true }, /must inject the host-selected Events bus/);
 });
 
 test('rejects missing module registration and routing harness', () => {

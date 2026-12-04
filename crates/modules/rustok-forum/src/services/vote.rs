@@ -19,7 +19,7 @@ use crate::entities::{forum_reply, forum_reply_vote, forum_topic_vote};
 use crate::error::{ForumError, ForumResult};
 use crate::services::category_audience::lock_category_tree_in_tx;
 use crate::services::engagement_mode::{ForumEngagementMode, ForumSettingsProviders};
-use crate::services::projection_invalidation::publish_forum_topic_projection_direct_in_tx;
+use crate::services::projection_invalidation::publish_forum_topic_projection_on_postgres_in_tx;
 use crate::services::rbac::enforce_scope;
 use crate::services::topic_engagement_guard::{TopicEngagementKind, enforce_topic_engagement};
 use crate::services::topic_vote_lock::{
@@ -72,6 +72,7 @@ impl ForumVotePolicy {
 }
 
 pub struct VoteService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     db: DatabaseConnection,
     settings: ForumSettingsProviders,
     audience_facts: Option<SharedForumAudienceFactsPort>,
@@ -89,11 +90,17 @@ impl VoteService {
 
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             db,
             settings: ForumSettingsProviders::default(),
             audience_facts: None,
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
         }
+    }
+
+    pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
@@ -169,8 +176,14 @@ impl VoteService {
         }
         self.upsert_topic_vote_in_tx(&txn, tenant_id, topic_id, user_id, value)
             .await?;
-        publish_forum_topic_projection_direct_in_tx(&txn, tenant_id, Some(user_id), topic_id)
-            .await?;
+        publish_forum_topic_projection_on_postgres_in_tx(
+            self.event_bus.as_ref(),
+            &txn,
+            tenant_id,
+            Some(user_id),
+            topic_id,
+        )
+        .await?;
         txn.commit().await?;
         Ok(())
     }
@@ -210,8 +223,14 @@ impl VoteService {
             .exec(&txn)
             .await?;
         if deleted.rows_affected > 0 {
-            publish_forum_topic_projection_direct_in_tx(&txn, tenant_id, Some(user_id), topic_id)
-                .await?;
+            publish_forum_topic_projection_on_postgres_in_tx(
+                self.event_bus.as_ref(),
+                &txn,
+                tenant_id,
+                Some(user_id),
+                topic_id,
+            )
+            .await?;
         }
         txn.commit().await?;
         Ok(())
@@ -304,7 +323,8 @@ impl VoteService {
 
         self.upsert_reply_vote_in_tx(&txn, tenant_id, reply_id, user_id, value)
             .await?;
-        publish_forum_topic_projection_direct_in_tx(
+        publish_forum_topic_projection_on_postgres_in_tx(
+            self.event_bus.as_ref(),
             &txn,
             tenant_id,
             Some(user_id),
@@ -353,7 +373,8 @@ impl VoteService {
                 .one(&txn)
                 .await?
         {
-            publish_forum_topic_projection_direct_in_tx(
+            publish_forum_topic_projection_on_postgres_in_tx(
+                self.event_bus.as_ref(),
                 &txn,
                 tenant_id,
                 Some(user_id),

@@ -155,8 +155,6 @@ requireAll(
     "publish_in_tx_with_envelope_id",
     "publish_contract_in_tx_with_causation",
     "record_projection_revision_in_tx",
-    "OutboxEventWriter::publish_root_in_tx_with_envelope_id",
-    "OutboxEventWriter::publish_contract_direct_in_tx_with_causation_and_envelope_id",
     "forum_projection_revision_ledger",
   ],
   "Forum atomic owner invalidation publisher",

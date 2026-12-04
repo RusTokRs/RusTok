@@ -14,7 +14,6 @@ use rustok_pricing::entities::price;
 use rustok_product::dto::UpdateVariantInput;
 use rustok_product::entities::{product, product_variant};
 use rustok_product::{CatalogService, CommerceError, ProductCatalogCommandPort};
-use rustok_test_utils::mock_transactional_event_bus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     IntoActiveModel, QueryFilter, QueryOrder, Set, Statement, TransactionTrait,
@@ -118,7 +117,7 @@ async fn fixture(db: &DatabaseConnection, catalog: &CatalogService) -> Fixture {
 }
 
 fn service(db: &DatabaseConnection) -> InventoryService {
-    InventoryService::new(db.clone(), mock_transactional_event_bus())
+    InventoryService::new(db.clone(), super::support::outbox_event_bus(db))
 }
 
 async fn counters(
@@ -648,9 +647,17 @@ async fn quantity_bootstrap_hook_never_commits_independently_of_caller_rollback(
     let f = fixture(&db, &catalog).await;
     let before = snapshot(&db).await;
     let txn = db.begin().await.unwrap();
-    BootstrapService::update_initial_quantity_in_tx(&txn, f.tenant, f.actor, f.variant, 3, 0)
-        .await
-        .unwrap();
+    BootstrapService::update_initial_quantity_in_tx(
+        &txn,
+        &super::support::outbox_event_bus(&db),
+        f.tenant,
+        f.actor,
+        f.variant,
+        3,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         inventory_level::Entity::find_by_id(f.level)
             .one(&txn)
@@ -769,6 +776,7 @@ async fn initial_inventory_refuses_foreign_or_archived_location_snapshots() {
         let txn = db.begin().await.unwrap();
         let error = BootstrapService::create_initial_records_in_tx(
             &txn,
+            &super::support::outbox_event_bus(&db),
             &candidate,
             f.actor,
             rustok_inventory::InitialInventory {
@@ -790,6 +798,7 @@ async fn initial_inventory_refuses_foreign_or_archived_location_snapshots() {
     let txn = db.begin().await.unwrap();
     let error = BootstrapService::create_initial_records_in_tx(
         &txn,
+        &super::support::outbox_event_bus(&db),
         &location,
         f.actor,
         rustok_inventory::InitialInventory {
@@ -815,7 +824,10 @@ async fn product_inventory_bootstrap_refuses_foreign_sku_before_creating_locatio
     let f = fixture(&db, &catalog).await;
     let before = snapshot(&db).await;
     let txn = db.begin().await.unwrap();
-    let port = rustok_inventory::in_process_product_inventory_port(db.clone());
+    let port = rustok_inventory::in_process_product_inventory_port(
+        db.clone(),
+        super::support::outbox_event_bus(&db),
+    );
     let error = port
         .bootstrap_variants_in_tx(
             &txn,

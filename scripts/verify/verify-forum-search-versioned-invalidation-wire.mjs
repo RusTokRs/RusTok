@@ -20,7 +20,7 @@ const paths = {
   eventLib: "crates/libs/rustok-events/src/lib.rs",
   eventPayload: "crates/libs/rustok-events/src/contract.rs",
   eventDigests: "crates/libs/rustok-events/contracts/event-contract-digests.json",
-  outbox: "crates/libs/rustok-outbox-storage/src/transactional.rs",
+  eventsBus: "crates/libs/rustok-core/src/events/transactional.rs",
   forumPublisher: "crates/modules/rustok-forum/src/services/projection_invalidation.rs",
   searchInbox: "crates/modules/rustok-search/src/forum_inbox.rs",
   forumPlan: "crates/modules/rustok-forum/docs/implementation-plan.md",
@@ -138,7 +138,7 @@ const note = read(paths.note);
 const decision = read(paths.decision);
 const eventLib = read(paths.eventLib);
 const eventPayload = read(paths.eventPayload);
-const outbox = read(paths.outbox);
+const eventsBus = read(paths.eventsBus);
 const forumPublisher = read(paths.forumPublisher);
 const searchInbox = read(paths.searchInbox);
 const forumPlan = read(paths.forumPlan);
@@ -165,11 +165,11 @@ requireAll(note, [
   "ON CONFLICT (event_id) DO NOTHING",
   "FORUM-23B2G2B3C",
 ], paths.note);
-requireAll(outbox, [
+requireAll(eventsBus, [
   "publish_contract_in_tx_with_causation",
   "ContractEventEnvelope::new_caused_by",
-  "write_contract_to_outbox",
-], `${paths.outbox} typed publication boundary`);
+  "write_contract_in_transaction",
+], `${paths.eventsBus} typed publication boundary`);
 requireAll(searchInbox, [
   "ON CONFLICT (event_id) DO NOTHING",
   "envelope.id.into()",
@@ -262,7 +262,6 @@ if (!publisherDelivered) {
   requireAll(forumPublisher, [
     "ForumSearchProjectionEvent::InvalidationIssued",
     "publish_contract_in_tx_with_causation",
-    "publish_contract_direct_in_tx_with_causation_and_envelope_id",
     "record_projection_revision_in_tx",
   ], paths.forumPublisher);
   checkDigestArtifact(digests, paths.eventDigests, (message) => failures.push(message));

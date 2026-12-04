@@ -58,7 +58,9 @@ impl ForumHttpRuntime {
     }
 
     pub(crate) fn category_service(&self) -> crate::CategoryService {
-        crate::CategoryService::new(self.db_clone()).with_taxonomy_port(self.taxonomy_port.clone())
+        crate::CategoryService::new(self.db_clone())
+            .with_event_bus(self.event_bus())
+            .with_taxonomy_port(self.taxonomy_port.clone())
     }
 
     fn read_model_service(&self) -> crate::ForumReadModelService {
@@ -69,6 +71,7 @@ impl ForumHttpRuntime {
 
     fn quote_command_service(&self) -> crate::ForumQuoteCommandService {
         crate::ForumQuoteCommandService::new(self.db_clone())
+            .with_event_bus(self.event_bus())
             .with_settings_providers(self.settings_providers.clone())
     }
 
@@ -106,6 +109,7 @@ impl ForumHttpRuntime {
 
     fn vote_service(&self) -> crate::VoteService {
         let service = crate::VoteService::new(self.db_clone())
+            .with_event_bus(self.event_bus())
             .with_settings_providers(self.settings_providers.clone());
         let service = service.with_taxonomy_port(self.taxonomy_port.clone());
         match self.audience_facts.clone() {

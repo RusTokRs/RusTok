@@ -227,7 +227,7 @@ requireAll(
   [
     "CategoryProjectionOwnerService",
     "pub(super) async fn create",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
     "txn.commit().await?",
   ],
   "category owner",

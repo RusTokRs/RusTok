@@ -101,6 +101,6 @@ fn module_metadata_matches_contract() {
     assert_eq!(module.name(), "Blog");
     assert_eq!(
         module.dependencies(),
-        &["content", "taxonomy", "outbox", "channel"]
+        &["content", "taxonomy", "events", "channel"]
     );
 }

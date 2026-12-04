@@ -59,7 +59,8 @@ async fn adoption_stock(count: usize) -> AdoptionStock {
         .set_inventory(tenant_id, Uuid::new_v4(), variant_id, 50)
         .await
         .unwrap();
-    let port = in_process_inventory_reservation_identity_port(db.clone());
+    let port =
+        in_process_inventory_reservation_identity_port(db.clone(), support::outbox_event_bus(&db));
     let operation_id = Uuid::new_v4();
     let cart_id = Uuid::new_v4();
     let mut items = Vec::new();
@@ -312,6 +313,7 @@ async fn partially_shipped_reservation_is_not_restored_by_an_adoption_replay() {
     let txn = stock.db.begin().await.unwrap();
     rustok_inventory::shipment_stock::consume_shipped_reservation(
         &txn,
+        &support::outbox_event_bus(&stock.db),
         &stock
             .context()
             .with_idempotency_key("native-shipment-before-adoption-replay"),

@@ -64,6 +64,7 @@ impl CommerceHttpRuntime {
         let fulfillment_admin_command_runtime = crate::projecting_fulfillment_admin_command_runtime(
             crate::fulfillment_admin_command_runtime(
                 db.clone(),
+                event_bus.clone(),
                 fulfillment_provider_registry.clone(),
                 order_read_runtime.order_read_port(),
             ),
@@ -281,6 +282,7 @@ impl CommerceHttpRuntime {
     fn return_completion_orchestration(&self) -> crate::ReturnCompletionOrchestrationService {
         crate::ReturnCompletionOrchestrationService::new(
             self.db_clone(),
+            self.event_bus(),
             self.order_read_port(),
             self.order_post_order_command_port(),
             self.payment_admin_read_port(),
@@ -368,6 +370,7 @@ impl CommerceHttpRuntime {
             .unwrap_or_else(|| {
                 crate::fulfillment_admin_command_runtime(
                     runtime.db_clone(),
+                    event_bus.clone(),
                     fulfillment_provider_registry.clone(),
                     order_read_runtime.order_read_port(),
                 )

@@ -54,7 +54,7 @@ async fn setup_channel_db() -> DatabaseConnection {
     db.execute_raw(Statement::from_string(
         db.get_database_backend(),
         r#"
-        CREATE TABLE o_auth_apps (
+        CREATE TABLE oauth_apps (
             id TEXT PRIMARY KEY NOT NULL,
             tenant_id TEXT NOT NULL,
             name TEXT NOT NULL,
@@ -67,7 +67,7 @@ async fn setup_channel_db() -> DatabaseConnection {
         "#,
     ))
     .await
-    .expect("o_auth_apps table should exist for channel foreign keys");
+    .expect("oauth_apps table should exist for channel foreign keys");
     let manager = SchemaManager::new(&db);
     for migration in migrations::migrations() {
         migration

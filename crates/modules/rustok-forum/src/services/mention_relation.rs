@@ -13,9 +13,9 @@ use chrono::Utc;
 use rustok_api::{
     Action, PLATFORM_FALLBACK_LOCALE, Resource, RichTextDocument, normalize_locale_tag,
 };
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::ForumMentionEvent;
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_profiles::{ProfileService, ProfilesReader};
 use sea_orm::{
     ActiveModelTrait,
@@ -254,12 +254,10 @@ impl MentionRelationSyncResult {
 }
 
 impl MentionRelationService {
-    pub(crate) fn new(db: DatabaseConnection) -> Self {
-        let profiles = Arc::new(ProfileService::new(db.clone()));
-        let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db)));
+    pub(crate) fn new(db: DatabaseConnection, event_bus: Option<TransactionalEventBus>) -> Self {
         Self {
-            profiles,
-            event_bus: Some(event_bus),
+            profiles: Arc::new(ProfileService::new(db)),
+            event_bus,
         }
     }
 

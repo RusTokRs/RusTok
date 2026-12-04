@@ -13,8 +13,8 @@
 - Own the revisioned enabled/default/fallback locale-policy aggregate, including
   canonical tags, exactly one enabled default, valid enabled fallbacks, and
   cycle prevention.
-- Publish tenant lifecycle and locale-policy events through the canonical transactional
-  outbox in the same owner transaction for every `TenantService` mutation.
+- Publish tenant lifecycle and locale-policy events through the selected Events
+  publisher in the same owner transaction.
 - Publish the typed `tenants:*` and `modules:*` RBAC surface.
 - Keep tenant admin read flows aligned with tenant-scoped RBAC checks for both tenant and module permissions.
 - Keep tenant admin native transport on `rustok_api::HostRuntimeContext`, not a host-wide `AppContext`.
@@ -22,8 +22,9 @@
 ## Interactions
 
 - Depends on `rustok-core` for module contracts and permission vocabulary.
-- The current tenant lifecycle adapter uses Outbox. `TenantService` calls
-  `OutboxEventWriter::publish_root_in_tx` before committing owner state.
+- Hosts compose publishing commands with `TenantService::with_event_bus`.
+  `TenantService::new` supports reads. Event-producing writes fail and roll
+  back if no transactional publisher was supplied.
 - Used by `apps/server` tenant middleware, tenant admin flows, installer provisioning,
   and module lifecycle orchestration.
 - Tenant resolver invariants for `header`/`host`/`subdomain` resolution and disabled/not-found
@@ -36,7 +37,7 @@
   query `tenant_locales` directly.
 - `apps/server` tenant resolver consumes that owner port for cache-miss loads while retaining host-owned cache/coalescing/invalidation concerns.
 - Installer/bootstrap calls to `TenantService::ensure_tenant` use the same creation
-  transaction and `tenant.created` outbox contract as ordinary tenant creation;
+  transaction and `tenant.created` event contract as ordinary tenant creation;
   concurrent unique-slug losers replay the committed tenant.
 - Tenant provisioning/deprovisioning flows in the host use `TenantReadPort` for read-fact inspection/verification and are expected to invalidate tenant cache keys
   (`uuid` / `slug` / `host`) to avoid stale resolver state beyond TTL windows.

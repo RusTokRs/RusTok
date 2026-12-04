@@ -3,7 +3,10 @@ use std::sync::Arc;
 use rustok_blog::{
     BlogError, BlogModule, CreatePostInput, ListTagsFilter, PostService, TagService, UpdateTagInput,
 };
-use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_core::{
+    MigrationSource, SecurityContext, UserRole,
+    events::{EventTransport, ReliabilityLevel},
+};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
 use rustok_taxonomy::{
@@ -11,8 +14,8 @@ use rustok_taxonomy::{
     entities::{taxonomy_term, taxonomy_term_translation},
 };
 use sea_orm::{
-    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    EntityTrait, QueryFilter, QueryOrder, Statement,
+    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
+    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
@@ -61,12 +64,132 @@ fn admin() -> SecurityContext {
 }
 
 #[tokio::test]
+async fn tag_creation_uses_the_selected_transactional_publisher_without_outbox() {
+    let (db, _, tenant) = setup().await;
+    db.execute_unprepared(
+        "DROP TABLE sys_events;
+         CREATE TABLE accepted_events (payload text NOT NULL)",
+    )
+    .await
+    .unwrap();
+    let tags = TagService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(RecordingPublisher)),
+    )
+    .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
+        db.clone(),
+    ));
+    let security = admin();
+    let tag = tags
+        .create_tag(
+            tenant,
+            security.clone(),
+            rustok_blog::CreateTagInput {
+                name: "Events".into(),
+                slug: None,
+                locale: "en".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        taxonomy_term::Entity::find_by_id(tag)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let rows = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT payload FROM accepted_events",
+        ))
+        .await
+        .unwrap();
+    let [event] = rows.as_slice() else {
+        panic!("expected a single committed reindex event");
+    };
+    let payload: String = event.try_get("", "payload").unwrap();
+    let envelope: EventEnvelope = serde_json::from_str(&payload).unwrap();
+    assert_eq!(envelope.tenant_id, tenant);
+    assert_eq!(envelope.actor_id, security.user_id);
+    assert!(
+        matches!(envelope.event, DomainEvent::ReindexRequested { target_type, target_id: None } if target_type == "blog")
+    );
+    db.execute_unprepared("DROP TABLE accepted_events")
+        .await
+        .unwrap();
+    assert!(
+        tags.create_tag(
+            tenant,
+            security.clone(),
+            rustok_blog::CreateTagInput {
+                name: "Unavailable".into(),
+                slug: None,
+                locale: "en".into(),
+            }
+        )
+        .await
+        .is_err()
+    );
+    let (visible, total) = tags
+        .list_tags(
+            tenant,
+            security,
+            ListTagsFilter {
+                locale: Some("en".into()),
+                page: 1,
+                per_page: 10,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(visible[0].id, tag);
+}
+
+struct RecordingPublisher;
+
+#[async_trait::async_trait]
+impl EventTransport for RecordingPublisher {
+    async fn publish(&self, _: EventEnvelope) -> rustok_core::Result<()> {
+        panic!("expected publication inside the owner transaction");
+    }
+
+    fn supports_transactional_writes(&self) -> bool {
+        true
+    }
+
+    async fn write_root_in_transaction(
+        &self,
+        txn: &DatabaseTransaction,
+        event: EventEnvelope,
+    ) -> rustok_core::Result<()> {
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO accepted_events (payload) VALUES (?)",
+            [serde_json::to_string(&event)?.into()],
+        ))
+        .await?;
+        Ok(())
+    }
+
+    fn reliability_level(&self) -> ReliabilityLevel {
+        ReliabilityLevel::Streaming
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[tokio::test]
 async fn post_tags_create_blog_scoped_taxonomy_terms_and_usage_counts() {
     let (db, event_bus, tenant_id) = setup().await;
-    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+    let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
-    let tag_service = TagService::new(db.clone()).with_taxonomy_port(
+    let tag_service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let security = admin();
@@ -140,10 +263,10 @@ async fn post_tags_create_blog_scoped_taxonomy_terms_and_usage_counts() {
 #[tokio::test]
 async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_module_terms() {
     let (db, event_bus, tenant_id) = setup().await;
-    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+    let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
-    let tag_service = TagService::new(db.clone()).with_taxonomy_port(
+    let tag_service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let security = admin();
@@ -251,7 +374,7 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
 #[tokio::test]
 async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
     let (db, event_bus, tenant_id) = setup().await;
-    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+    let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let taxonomy_service = TaxonomyService::new(db.clone());
@@ -301,7 +424,7 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
         .await
         .expect("post should be created");
 
-    let (visible_tags, _) = TagService::new(db.clone())
+    let (visible_tags, _) = TagService::new(db.clone(), event_bus)
         .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
             db.clone(),
         ))
@@ -335,7 +458,7 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
 
 #[tokio::test]
 async fn shared_global_tags_are_readable_but_not_mutable_through_blog() {
-    let (db, _event_bus, tenant_id) = setup().await;
+    let (db, event_bus, tenant_id) = setup().await;
     let taxonomy_service = TaxonomyService::new(db.clone());
     let global_tag_id = taxonomy_service
         .create_term(
@@ -356,7 +479,7 @@ async fn shared_global_tags_are_readable_but_not_mutable_through_blog() {
         .await
         .expect("global tag should be created");
 
-    let service = TagService::new(db.clone()).with_taxonomy_port(
+    let service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let update_error = service
@@ -441,10 +564,10 @@ async fn post_read_does_not_resurrect_metadata_tags_after_relations_are_removed(
 #[tokio::test]
 async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
     let (db, event_bus, tenant_id) = setup().await;
-    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+    let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
-    let tag_service = TagService::new(db.clone()).with_taxonomy_port(
+    let tag_service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let security = admin();
@@ -532,10 +655,10 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
 #[tokio::test]
 async fn tag_update_rolls_back_when_blog_reindex_outbox_write_fails() {
     let (db, event_bus, tenant_id) = setup().await;
-    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+    let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
-    let tag_service = TagService::new(db.clone()).with_taxonomy_port(
+    let tag_service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let security = admin();
@@ -624,10 +747,10 @@ async fn tag_update_rolls_back_when_blog_reindex_outbox_write_fails() {
 #[tokio::test]
 async fn tag_delete_relies_on_taxonomy_fk_cascade_and_retains_reindex() {
     let (db, event_bus, tenant_id) = setup().await;
-    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+    let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
-    let tag_service = TagService::new(db.clone()).with_taxonomy_port(
+    let tag_service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let security = admin();

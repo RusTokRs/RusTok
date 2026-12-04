@@ -14,12 +14,24 @@ documents the schema, trigger parity, and migration guarantees for Forum-owned
 moderation revision fencing clocks.
 
 The [projection invalidation contract](./forum-20bk-projection-invalidation.md)
-documents current owner composition, atomic outbox publication and backend limits.
+documents the owner transaction, Events publication and backend limits.
 
 Reply creation, import, and moderation read back the approved owner row
 inside their transaction before publishing `forum.topic.replied`. The
 event takes its author and visibility from that row. The check applies
 through any Events transport.
+
+`m20261203_000048_retire_forum_outbox_reply_guard` removes the legacy
+visibility trigger from the local Outbox schema on PostgreSQL and SQLite.
+Apply it in a maintenance window. It leaves queued events and Forum records
+intact. A migration rollback restores the trigger when the local Outbox
+table exists.
+
+The historical `m20260713_000007_enforce_forum_reply_publication` step
+still expects `sys_events` when replayed during a fresh installation. The
+append-only migration chain retains that bootstrap prerequisite. Removing it
+requires an admitted migration replacement under the
+[migration consolidation guide](../../../../docs/guides/safe-database-migrations-and-squashing.md).
 
 ## Purpose
 

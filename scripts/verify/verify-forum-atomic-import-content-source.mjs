@@ -62,7 +62,7 @@ for (const marker of [
   "ensure_target_ids_absent_in_tx",
   "reply.status == ReplyStatus::Deleted",
   "let txn = self.db.begin().await?;",
-  "publish_forum_projection_scope_direct_in_tx(",
+  "publish_forum_projection_scope_on_postgres_in_tx(",
   "txn.commit().await?;",
 ]) need(source.importWrite, marker, "FORUM-34O atomic import adapter");
 

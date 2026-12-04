@@ -165,7 +165,13 @@ async fn unpublished_visibility_fails_closed_without_forum_mutation(
 }
 
 fn reply_adapter(db: DatabaseConnection) -> TestResult<Arc<dyn ModerationSubjectCommandPort>> {
-    Ok(ForumModerationSubjectAdapterFactory::reply().build(&HostRuntimeContext::new(db))?)
+    Ok(ForumModerationSubjectAdapterFactory::reply().build(
+        &HostRuntimeContext::new(db.clone()).with_shared_value(
+            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+                rustok_outbox::OutboxTransport::new(db),
+            )),
+        ),
+    )?)
 }
 
 fn reject_command(
@@ -315,6 +321,18 @@ VALUES
     )
     .await?;
 
+    // The counter triggers derive the value from stored replies. During parent
+    // insertion the reply does not exist yet, so recalculate after it is seeded.
+    execute(
+        db,
+        format!(
+            "UPDATE forum_topics SET reply_count = 1 WHERE id = '{}';
+             UPDATE forum_categories SET reply_count = 1 WHERE id = '{}';",
+            seed.topic_id, seed.category_id,
+        ),
+    )
+    .await?;
+
     if accepted_solution {
         execute(
             db,
@@ -329,6 +347,15 @@ VALUES
                 seed.topic_id,
                 seed.reply_id,
                 Uuid::new_v4(),
+            ),
+        )
+        .await?;
+        execute(
+            db,
+            format!(
+                "UPDATE forum_user_stats SET solution_count = 1
+                 WHERE tenant_id = '{}' AND user_id = '{}';",
+                seed.tenant_id, seed.author_id,
             ),
         )
         .await?;

@@ -155,7 +155,6 @@ requireAll(
     "ON CONFLICT (tenant_id)",
     "revision = forum_projection_revision_counters.revision + 1",
     "RETURNING revision",
-    "publish_root_in_tx_with_envelope_id",
     "publish_in_tx_with_envelope_id",
     "record_projection_revision_in_tx",
     "forum_projection_revision_ledger",
@@ -164,15 +163,6 @@ requireAll(
     "txn.get_database_backend() != DatabaseBackend::Postgres",
   ],
   paths.owner,
-);
-requireOrdered(
-  owner,
-  [
-    "let revision = allocate_projection_revision_in_tx(txn, tenant_id).await?;",
-    "let root_event_id = OutboxEventWriter::publish_root_in_tx_with_envelope_id",
-    "record_projection_revision_in_tx(",
-  ],
-  `${paths.owner} direct transactional ordering`,
 );
 const injectedOwner = owner.slice(owner.indexOf("async fn publish_projection_invalidation_in_tx"));
 requireOrdered(
@@ -191,7 +181,7 @@ rejectAll(
   // (`publish_contract_in_tx_with_causation`,
   // `publish_contract_direct_in_tx_with_causation_and_envelope_id`) are the
   // delivered `FORUM-23B2G2B2` publisher and must stay allowed.
-  ["ForumProjectionEvent", "publish_contract_in_tx(", "SearchProjectionRevision"],
+  ["ForumProjectionEvent", "publish_contract_in_tx(", "SearchProjectionRevision", "OutboxEventWriter"],
   `${paths.owner} wire rollout boundary`,
 );
 

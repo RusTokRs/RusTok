@@ -152,7 +152,11 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
         )
         .await
         .unwrap();
-    let tags = TagService::new(db.clone()).with_taxonomy_port(port);
+    let tags = TagService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_taxonomy_port(port);
     let tag_id = tags
         .create_tag(
             tenant_id,
@@ -166,7 +170,12 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
         .await
         .unwrap();
     let mut registry = TaxonomyModuleTermTranslationOwnerRegistry::default();
-    register_blog_translation_owner(&mut registry, db.clone()).unwrap();
+    register_blog_translation_owner(
+        &mut registry,
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .unwrap();
     let provider = TaxonomyTranslationTargetProvider::with_owner_registry(
         Arc::new(TaxonomyService::new(db.clone())),
         registry,
@@ -483,7 +492,11 @@ async fn tag_mutations_use_owner_scope_and_caller_transaction() {
     let db = setup().await;
     let tenant_id = Uuid::new_v4();
     let port = in_process_blog_taxonomy_port(db.clone());
-    let tags = TagService::new(db.clone()).with_taxonomy_port(port.clone());
+    let tags = TagService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_taxonomy_port(port.clone());
     let id = tags
         .create_tag(
             tenant_id,

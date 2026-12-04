@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use rustok_core::events::TransactionalEventBus;
 use rustok_product::CommerceError;
 use rustok_product::ports::{
     InventoryConnection, ProductInitialInventory, ProductInventoryDeletionBlocker,
@@ -34,11 +35,12 @@ use crate::{QuantityWriteBlocker, QuantityWriteError};
 /// Adapter providing ProductInventoryPort backed by the native Inventory database.
 pub struct InventoryProductInventoryPortAdapter {
     _db: DatabaseConnection,
+    events: TransactionalEventBus,
 }
 
 impl InventoryProductInventoryPortAdapter {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { _db: db }
+    pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
+        Self { _db: db, events }
     }
 }
 
@@ -182,6 +184,7 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         for item in items {
             BootstrapService::create_initial_records_in_tx(
                 txn,
+                &self.events,
                 &location,
                 actor_id,
                 InitialInventory {
@@ -207,6 +210,7 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
     ) -> Result<(), CommerceError> {
         BootstrapService::update_initial_quantity_in_tx(
             txn,
+            &self.events,
             tenant_id,
             actor_id,
             variant_id,
@@ -237,13 +241,22 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         actor_id: Uuid,
         variant_ids: &[Uuid],
     ) -> Result<(), CommerceError> {
-        BootstrapService::delete_records_for_variants_in_tx(txn, tenant_id, actor_id, variant_ids)
-            .await
-            .map_err(map_catalog_deletion_error)
+        BootstrapService::delete_records_for_variants_in_tx(
+            txn,
+            &self.events,
+            tenant_id,
+            actor_id,
+            variant_ids,
+        )
+        .await
+        .map_err(map_catalog_deletion_error)
     }
 }
 
 /// Creates an in-process adapter implementing `ProductInventoryPort`.
-pub fn in_process_product_inventory_port(db: DatabaseConnection) -> Arc<dyn ProductInventoryPort> {
-    Arc::new(InventoryProductInventoryPortAdapter::new(db))
+pub fn in_process_product_inventory_port(
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+) -> Arc<dyn ProductInventoryPort> {
+    Arc::new(InventoryProductInventoryPortAdapter::new(db, events))
 }

@@ -606,7 +606,7 @@ Source work (not execution evidence):
 - [x] Forward current `PortContext` from quantity ports/authenticated native calls; keep saved
       metadata out of actor construction and preserve replay/zero/adoption publication-free paths.
 - [x] Couple one fresh fact to admitted positive counter/receipt effects and checked result,
-      using the canonical Outbox helper on the same transaction. Count receipt writes exactly.
+      through the host-selected Events publisher on the same transaction. Count receipt writes exactly.
 - [x] Share bounded checked signed availability across identity and quantity responses; no
       per-level saturation can disguise an unrepresentable result as committed success.
 - [x] Extend existing Core EventHandler/dispatcher/bus/Memory with lifecycle-owned bounded awaited

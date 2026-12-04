@@ -7,8 +7,8 @@
 use chrono::{DateTime, Utc};
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::OutboxEventWriter;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder,
@@ -64,6 +64,7 @@ impl BlogTaxonomyTranslationKind {
     /// Records the Blog-owned effects of a Taxonomy translation in the same transaction.
     pub async fn record_applied_in_tx(
         self,
+        events: &TransactionalEventBus,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         term_id: Uuid,
@@ -73,7 +74,7 @@ impl BlogTaxonomyTranslationKind {
         if matches!(self, Self::Category) {
             record_category_copy_change_in_tx(txn, tenant_id, term_id).await?;
         }
-        publish_blog_reindex_in_tx(txn, tenant_id, security.user_id).await
+        publish_blog_reindex_in_tx(events, txn, tenant_id, security.user_id).await
     }
 }
 
@@ -156,8 +157,9 @@ pub struct CreatePromotedPostInput {
 }
 
 /// Inserts a promoted blog post and its translations within the caller's transaction.
-#[instrument(skip(txn, input), fields(tenant_id = %input.tenant_id, post_id = %input.post_id))]
+#[instrument(skip(events, txn, input), fields(tenant_id = %input.tenant_id, post_id = %input.post_id))]
 pub async fn create_promoted_post_in_tx(
+    events: &TransactionalEventBus,
     txn: &DatabaseTransaction,
     input: CreatePromotedPostInput,
 ) -> BlogResult<()> {
@@ -246,54 +248,43 @@ pub async fn create_promoted_post_in_tx(
     // Emit the same Blog-owned facts a normal creation would, or the bridge's
     // raw insert stays invisible to search/feed/comment consumers that listen to
     // Blog events. These run in the caller's transaction.
-    publish_blog_event_in_tx(
-        txn,
-        input.tenant_id,
-        actor_id,
-        DomainEvent::BlogPostCreated {
-            post_id: input.post_id,
-            author_id: Some(input.author_id),
-            locale: primary_locale,
-        },
-    )
-    .await?;
-    if status == crate::state_machine::BlogPostStatus::Published {
-        publish_blog_event_in_tx(
+    events
+        .publish_in_tx(
             txn,
             input.tenant_id,
             actor_id,
-            DomainEvent::BlogPostPublished {
+            DomainEvent::BlogPostCreated {
                 post_id: input.post_id,
                 author_id: Some(input.author_id),
+                locale: primary_locale,
             },
         )
         .await?;
+    if status == crate::state_machine::BlogPostStatus::Published {
+        events
+            .publish_in_tx(
+                txn,
+                input.tenant_id,
+                actor_id,
+                DomainEvent::BlogPostPublished {
+                    post_id: input.post_id,
+                    author_id: Some(input.author_id),
+                },
+            )
+            .await?;
     }
-    publish_blog_event_in_tx(
-        txn,
-        input.tenant_id,
-        actor_id,
-        DomainEvent::ReindexRequested {
-            target_type: "blog".to_string(),
-            target_id: Some(input.post_id),
-        },
-    )
-    .await?;
+    events
+        .publish_in_tx(
+            txn,
+            input.tenant_id,
+            actor_id,
+            DomainEvent::ReindexRequested {
+                target_type: "blog".to_string(),
+                target_id: Some(input.post_id),
+            },
+        )
+        .await?;
     Ok(())
-}
-
-/// Publishes a Blog root event inside the caller's transaction via the owner
-/// outbox. Centralised so the orchestration bridge emits Blog events through the
-/// same validation/registration path as the rest of the module.
-async fn publish_blog_event_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    actor_id: Option<Uuid>,
-    event: DomainEvent,
-) -> BlogResult<()> {
-    OutboxEventWriter::publish_root_in_tx(txn, tenant_id, actor_id, event)
-        .await
-        .map_err(BlogError::from)
 }
 
 /// Loads tag taxonomy term IDs linked to a post in chronological link order.
@@ -441,8 +432,9 @@ pub async fn load_post_for_demotion_in_tx(
 /// Deletes a demoted blog post, its translations, and cleans up its tag usage within the transaction.
 /// Emits the Blog-owned deletion fact and a targeted reindex so search/feed
 /// consumers drop the demoted post instead of serving a stale document.
-#[instrument(skip(txn, taxonomy), fields(tenant_id = %tenant_id, post_id = %post_id))]
+#[instrument(skip(events, txn, taxonomy), fields(tenant_id = %tenant_id, post_id = %post_id))]
 pub async fn delete_demoted_post_in_tx(
+    events: &TransactionalEventBus,
     taxonomy: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -507,23 +499,25 @@ pub async fn delete_demoted_post_in_tx(
     }
 
     // Publish after the row is gone so the reindex reflects the removal.
-    publish_blog_event_in_tx(
-        txn,
-        tenant_id,
-        actor_id,
-        DomainEvent::BlogPostDeleted { post_id },
-    )
-    .await?;
-    publish_blog_event_in_tx(
-        txn,
-        tenant_id,
-        actor_id,
-        DomainEvent::ReindexRequested {
-            target_type: "blog".to_string(),
-            target_id: Some(post_id),
-        },
-    )
-    .await?;
+    events
+        .publish_in_tx(
+            txn,
+            tenant_id,
+            actor_id,
+            DomainEvent::BlogPostDeleted { post_id },
+        )
+        .await?;
+    events
+        .publish_in_tx(
+            txn,
+            tenant_id,
+            actor_id,
+            DomainEvent::ReindexRequested {
+                target_type: "blog".to_string(),
+                target_id: Some(post_id),
+            },
+        )
+        .await?;
 
     Ok(())
 }

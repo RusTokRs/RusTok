@@ -14,6 +14,10 @@
 `migrations` exposes `EventEvidenceMigration` and `JournalCheckpointMigration`
 for the PostgreSQL evidence and checkpoint tables.
 
+The `rustok-iggy-journal` binary (feature `iggy`) exposes the first
+checkpoint operation as `initialize-checkpoint <slot> <publication>`.
+See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint).
+
 ## Primary Public Types and Signatures
 - `pub struct IggyTransport` (implements `EventTransport`)
 - `PostgresEventJournal` appends validated envelopes inside the owner transaction

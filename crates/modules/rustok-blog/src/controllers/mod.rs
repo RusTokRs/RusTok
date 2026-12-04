@@ -3,7 +3,7 @@ use axum::routing::{get, post};
 use axum::{Router, http::StatusCode};
 use rustok_api::{HostRuntimeContext, SharedStaticModuleSettingsReader};
 use rustok_comments::CommentsThreadPort;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -85,7 +85,8 @@ impl BlogHttpRuntime {
     }
 
     pub(crate) fn tag_service(&self) -> TagService {
-        TagService::new(self.db_clone()).with_taxonomy_port(self.taxonomy_port.clone())
+        TagService::new(self.db_clone(), self.event_bus())
+            .with_taxonomy_port(self.taxonomy_port.clone())
     }
 
     pub(crate) fn post_service(&self) -> PostService {

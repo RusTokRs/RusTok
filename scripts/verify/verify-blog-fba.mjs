@@ -318,7 +318,7 @@ hasAll(projectionPostgresHarness, [
   'async fn missing_post_delivery_is_terminal_without_cross_tenant_effects()',
   'async fn outbox_failure_rolls_back_counter_and_delivery_before_retry()',
   'async fn approval_counts_once_and_update_events_preserve_the_count()',
-  'DROP TABLE sys_events',
+  'CREATE TRIGGER reject_projection_publication BEFORE INSERT ON sys_events',
   'support::apply_blog_schema(db).await',
 ], 'blog comment projection PostgreSQL target');
 hasNone(projectionPostgresHarness, ['#[ignore]', 'runtime_verified'], 'blog comment projection PostgreSQL target');
@@ -341,7 +341,7 @@ const migration = readMigration(blogInitialMigrationPath);
 hasAll(migration, ['BlogCommentProjectionDeliveries', 'EventId', 'TenantId', 'PostId'], 'blog comment projection migration');
 const moduleSource = read('crates/modules/rustok-blog/src/module.rs');
 if (!hasBlogProjectionRegistration(moduleSource)) {
-  fail('register_event_listeners must inject the transactional outbox bus into the Blog projection handler');
+  fail('register_event_listeners must inject the host-selected Events bus into the Blog projection handler');
 }
 
 const plan = read('crates/modules/rustok-blog/docs/implementation-plan.md');

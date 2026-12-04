@@ -89,6 +89,7 @@ impl Movement {
 /// committed: recovery must retain these same return-item identities and selected quantities.
 pub async fn restock_returned_items(
     db: &DatabaseConnection,
+    events: &rustok_core::events::TransactionalEventBus,
     context: PortContext,
     lines: &[ReturnRestockLine],
 ) -> Result<ReturnRestockOutcome, PortError> {
@@ -294,7 +295,7 @@ pub async fn restock_returned_items(
         })?;
     }
     stock_events
-        .publish(&txn, &context, RESTOCK_OPERATION)
+        .publish(&txn, events, &context, RESTOCK_OPERATION)
         .await?;
     txn.commit()
         .await

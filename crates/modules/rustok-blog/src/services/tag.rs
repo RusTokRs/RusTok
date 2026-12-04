@@ -25,8 +25,8 @@ use uuid::Uuid;
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::OutboxEventWriter;
 
 use crate::dto::{CreateTagInput, ListTagsFilter, TagListItem, TagResponse, UpdateTagInput};
 use crate::entities::{blog_post, blog_post_tag, blog_tag_usage};
@@ -53,13 +53,15 @@ pub(super) const TAG_SLUG_MAX_CHARS: u32 = 100;
 
 pub struct TagService {
     db: DatabaseConnection,
+    events: TransactionalEventBus,
     pub(crate) taxonomy_port: Arc<dyn BlogTaxonomyPort>,
 }
 
 impl TagService {
-    pub fn new(db: DatabaseConnection) -> Self {
+    pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
         Self {
             db,
+            events,
             taxonomy_port: Arc::new(NoopBlogTaxonomyPort),
         }
     }
@@ -99,7 +101,8 @@ impl TagService {
             .await?;
         let tag_id = created.id;
         initialize_tag_usage_in_tx(&txn, tenant_id, tag_id, &created.canonical_key).await?;
-        relations::publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id).await?;
+        relations::publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)
+            .await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(tag_id)
     }
@@ -180,7 +183,8 @@ impl TagService {
         let effective_locale = tag_effective_locale(&term)?;
         relations::refresh_tag_usage_in_tx(Some(&*self.taxonomy_port), &txn, tenant_id, &[tag_id])
             .await?;
-        relations::publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id).await?;
+        relations::publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)
+            .await?;
         txn.commit().await.map_err(BlogError::from)?;
 
         let use_count = self.load_tag_usage_count(tenant_id, tag_id, true).await?;
@@ -213,7 +217,8 @@ impl TagService {
         self.taxonomy_port
             .delete_tag_in_tx(&txn, tenant_id, tag_id, &security)
             .await?;
-        relations::publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id).await?;
+        relations::publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)
+            .await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(())
     }

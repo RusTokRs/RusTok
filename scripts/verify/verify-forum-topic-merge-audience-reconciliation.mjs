@@ -206,7 +206,7 @@ contains(
     "lock_active_topic_audience_write_in_tx",
     "lock_topic_audience_scopes_in_tx",
     "forum_topic_audience_policy::Entity::delete_many()",
-    "publish_forum_topic_projection_direct_in_tx",
+    "publish_forum_topic_projection_on_postgres_in_tx",
     "txn.commit().await?;",
   ],
   "audience owner",
@@ -220,7 +220,7 @@ const mutation = audienceOwner.indexOf(
   setStart,
 );
 const invalidation = audienceOwner.indexOf(
-  "publish_forum_topic_projection_direct_in_tx",
+  "publish_forum_topic_projection_on_postgres_in_tx",
   setStart,
 );
 const commit = audienceOwner.indexOf("txn.commit().await?;", setStart);

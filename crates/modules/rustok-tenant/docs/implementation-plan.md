@@ -21,8 +21,8 @@ The current source contract includes:
   `ensure_tenant`, each using an explicit lock barrier rather than timing;
 - incremental backfill for legacy tenants with no locale rows and equivalent
   one-default-locale enforcement for PostgreSQL, SQLite and MySQL;
-- mandatory transactional outbox publication for every remaining tenant owner
-  mutation, including installer/bootstrap creation;
+- mandatory publication in the tenant owner transaction through the selected
+  Events publisher, including an explicit Outbox composition for bootstrap;
 - typed tenant reads for resolver, installer, storefront and commerce consumers;
 - a read-only SQLite `tenant_identity_keys` projection for the static module
   owner's atomic identity checks, preserving native and text storage classes;

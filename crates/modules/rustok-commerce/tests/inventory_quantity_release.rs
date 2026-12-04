@@ -135,21 +135,23 @@ async fn anonymous(
 
 async fn keyed(stock: &Stock) -> entities::reservation_item::Model {
     let id = Uuid::new_v4();
-    in_process_inventory_reservation_identity_port(stock.db.clone())
-        .reserve_inventory_by_identity(
-            inventory_port_context(stock.tenant, "quantity-keyed-fixture", true)
-                .with_channel("web"),
-            InventoryIdentityReservationRequest {
-                reservation_id: id,
-                external_id: format!("quantity-keyed:{id}"),
-                variant_id: stock.variant,
-                quantity: 4,
-                line_item_id: Some(Uuid::new_v4()),
-                metadata: serde_json::json!({"source": "quantity_release_regression"}),
-            },
-        )
-        .await
-        .unwrap();
+    in_process_inventory_reservation_identity_port(
+        stock.db.clone(),
+        support::outbox_event_bus(&stock.db),
+    )
+    .reserve_inventory_by_identity(
+        inventory_port_context(stock.tenant, "quantity-keyed-fixture", true).with_channel("web"),
+        InventoryIdentityReservationRequest {
+            reservation_id: id,
+            external_id: format!("quantity-keyed:{id}"),
+            variant_id: stock.variant,
+            quantity: 4,
+            line_item_id: Some(Uuid::new_v4()),
+            metadata: serde_json::json!({"source": "quantity_release_regression"}),
+        },
+    )
+    .await
+    .unwrap();
     allocation(stock, id).await
 }
 

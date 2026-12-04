@@ -13,7 +13,10 @@ async fn module_metadata() {
     assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
     assert_eq!(module.kind(), rustok_core::ModuleKind::Optional);
     assert_eq!(module.health().await, rustok_core::HealthStatus::Healthy);
-    assert_eq!(module.dependencies(), &["content", "media", "taxonomy"]);
+    assert_eq!(
+        module.dependencies(),
+        &["content", "events", "media", "taxonomy"]
+    );
 }
 
 #[test]

@@ -41,6 +41,8 @@ The real bridge is compiled only when the crate features `mod-content`, `mod-blo
 - Uses `rustok-outbox::TransactionalEventBus` supplied by the host.
 - Is initialized by `apps/server`, but `apps/server` must not own the bridge implementation.
 - Uses no host-framework runtime types; host wiring passes explicit DB, event bus and GraphQL data handles.
+- Passes the selected Events publisher into Blog promotion, demotion and
+  Taxonomy translation so the owner transaction also records the events.
 
 ## Docs
 

@@ -88,6 +88,26 @@ checkpoint or initialize a journal that already contains event evidence.
 Retention operations, an intentional route change and promotion or restore of
 the PostgreSQL history remain controlled deployment operations.
 
+### Initialize the first checkpoint
+
+Use the `rustok-iggy-journal` binary with the `iggy` crate feature. Apply
+`EventEvidenceMigration` and `JournalCheckpointMigration` to the writer database,
+and provision the permanent logical `pgoutput` slot and empty publication on
+its primary. Keep event writes paused and finish delivery on the previous
+route. Set `RUSTOK_IGGY_JOURNAL_DATABASE_URL` from a deployment secret to the
+writer's PostgreSQL URL. The command's SQL role needs access to
+`pg_catalog.pg_control_system()`, read access to `iggy_event_publications`,
+and insert access to `iggy_journal_checkpoint`. Use synchronous commit.
+
+```sh
+rustok-iggy-journal initialize-checkpoint rustok_events rustok_events_pub
+```
+
+Pass the slot and publication names provisioned for the deployment. The command
+only records the starting position in PostgreSQL. The normal publisher startup
+later binds the selected Iggy route. Run initialization once per journal.
+A repeat exits with an error and leaves the committed checkpoint intact.
+
 ## Verification
 
 - targeted compile/tests for transport configuration, serialization/deserialization, consumer consume path, topology and DLQ abstractions;

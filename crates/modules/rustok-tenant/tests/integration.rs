@@ -1,16 +1,19 @@
-use std::time::Duration;
+use std::{any::Any, sync::Arc, time::Duration};
 
-use rustok_outbox::SysEvents;
+use rustok_core::events::{EventTransport, ReliabilityLevel, TransactionalEventBus};
+use rustok_events::EventEnvelope;
 use rustok_outbox::entity as outbox_entity;
+use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_tenant::{
     CreateTenantInput, PortActor, PortContext, PortErrorKind, ReplaceTenantLocalePolicyRequest,
     TenantError, TenantLocale, TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantReadPort,
     TenantReadRequest, TenantReadSelector, TenantService, UpdateTenantInput,
 };
 use sea_orm::{
-    ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, EntityTrait, QueryOrder,
-    Statement,
+    ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, QueryOrder, Statement,
 };
+use sea_orm_migration::{MigrationTrait, SchemaManager};
 
 async fn setup_db() -> DatabaseConnection {
     let db = Database::connect("sqlite::memory:")
@@ -18,6 +21,10 @@ async fn setup_db() -> DatabaseConnection {
         .expect("failed to connect in-memory sqlite");
 
     create_sqlite_test_tables(&db).await;
+    SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
 
     db
 }
@@ -68,21 +75,6 @@ async fn create_sqlite_test_tables(db: &DatabaseConnection) {
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (tenant_id, idempotency_key)
         )",
-        "CREATE TABLE IF NOT EXISTS sys_events (
-            id TEXT PRIMARY KEY NOT NULL,
-            tenant_id TEXT NULL,
-            event_type TEXT NOT NULL,
-            schema_version INTEGER NOT NULL,
-            payload TEXT NOT NULL,
-            status TEXT NOT NULL,
-            retry_count INTEGER NOT NULL DEFAULT 0,
-            next_attempt_at TEXT NULL,
-            last_error TEXT NULL,
-            claimed_by TEXT NULL,
-            claimed_at TEXT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            dispatched_at TEXT NULL
-        )",
     ] {
         db.execute_raw(Statement::from_string(
             DatabaseBackend::Sqlite,
@@ -129,7 +121,7 @@ fn locale_entry(
 #[tokio::test]
 async fn tenant_crud_flow() {
     let db = setup_db().await;
-    let service = TenantService::new(db.clone());
+    let service = outbox_service(db.clone());
 
     let created = service
         .create_tenant(CreateTenantInput {
@@ -194,7 +186,7 @@ async fn active_tenant_id_cursor_survives_deletion_and_activation_changes() {
     use uuid::Uuid;
 
     let db = setup_db().await;
-    let service = TenantService::new(db.clone());
+    let service = outbox_service(db.clone());
     for i in 1..=5_u128 {
         let mut model =
             tenant::ActiveModel::new(&format!("Cursor Tenant {i}"), &format!("cursor-tenant-{i}"));
@@ -251,7 +243,7 @@ async fn active_tenant_id_cursor_survives_deletion_and_activation_changes() {
 #[tokio::test]
 async fn duplicate_domain_is_a_named_conflict_on_create_and_update() {
     let db = setup_db().await;
-    let service = TenantService::new(db.clone());
+    let service = outbox_service(db.clone());
 
     let first = service
         .create_tenant(CreateTenantInput {
@@ -336,7 +328,7 @@ async fn duplicate_domain_is_a_named_conflict_on_create_and_update() {
 #[tokio::test]
 async fn reject_invalid_tenant_settings_schema() {
     let db = setup_db().await;
-    let service = TenantService::new(db);
+    let service = outbox_service(db);
 
     let created = service
         .create_tenant(CreateTenantInput {
@@ -366,7 +358,7 @@ async fn reject_invalid_tenant_settings_schema() {
 #[tokio::test]
 async fn tenant_read_port_requires_deadline_and_valid_slug() {
     let db = setup_db().await;
-    let service = TenantService::new(db);
+    let service = outbox_service(db);
 
     let missing_deadline = service
         .read_tenant(
@@ -449,7 +441,7 @@ async fn tenant_read_port_requires_deadline_and_valid_slug() {
 #[tokio::test]
 async fn tenant_read_port_preserves_projection_and_inactive_degraded_mode() {
     let db = setup_db().await;
-    let service = TenantService::new(db);
+    let service = outbox_service(db);
 
     let tenant = service
         .create_tenant(CreateTenantInput {
@@ -543,7 +535,7 @@ async fn tenant_read_port_preserves_projection_and_inactive_degraded_mode() {
 #[tokio::test]
 async fn tenant_read_port_resolves_domain_and_validates_blank_domain() {
     let db = setup_db().await;
-    let service = TenantService::new(db);
+    let service = outbox_service(db);
 
     let tenant = service
         .create_tenant(CreateTenantInput {
@@ -600,7 +592,7 @@ async fn tenant_read_port_resolves_domain_and_validates_blank_domain() {
 #[tokio::test]
 async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() {
     let db = setup_db().await;
-    let service = TenantService::new(db);
+    let service = outbox_service(db);
     let tenant = service
         .create_tenant(CreateTenantInput {
             name: "Locale Policy".to_string(),
@@ -669,7 +661,7 @@ async fn tenant_locale_policy_rejects_und_invalid_fallback_and_key_reuse() {
     assert!(TenantLocale::new("und").is_err());
 
     let db = setup_db().await;
-    let service = TenantService::new(db);
+    let service = outbox_service(db);
     let tenant = service
         .create_tenant(CreateTenantInput {
             name: "Locale Validation".to_string(),
@@ -726,14 +718,22 @@ async fn tenant_locale_policy_rejects_und_invalid_fallback_and_key_reuse() {
 #[tokio::test]
 async fn tenant_mutations_always_publish_outbox_events() {
     let db = setup_db().await;
-    let service = TenantService::new(db.clone());
+    let service = outbox_service(db.clone());
+    let input = CreateTenantInput {
+        name: "Outbox Tenant".to_string(),
+        slug: "outbox-tenant".to_string(),
+        domain: None,
+    };
+    assert!(matches!(
+        TenantService::new(db.clone())
+            .create_tenant(input.clone())
+            .await,
+        Err(TenantError::EventPublish(_))
+    ));
+    assert!(SysEvents::find().one(&db).await.unwrap().is_none());
 
     let tenant = service
-        .create_tenant(CreateTenantInput {
-            name: "Outbox Tenant".to_string(),
-            slug: "outbox-tenant".to_string(),
-            domain: None,
-        })
+        .create_tenant(input)
         .await
         .expect("tenant should be created");
 
@@ -770,9 +770,136 @@ async fn tenant_mutations_always_publish_outbox_events() {
 }
 
 #[tokio::test]
+async fn tenant_locale_changes_and_receipt_roll_back_with_selected_publisher_without_outbox() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    create_sqlite_test_tables(&db).await;
+    db.execute_unprepared("CREATE TABLE accepted_events (event_type TEXT NOT NULL)")
+        .await
+        .unwrap();
+    let input = CreateTenantInput {
+        name: "Tenant Events".into(),
+        slug: "tenant-events".into(),
+        domain: None,
+    };
+    let read_service = TenantService::new(db.clone());
+    assert!(matches!(
+        read_service.create_tenant(input.clone()).await,
+        Err(TenantError::EventPublish(_))
+    ));
+    assert!(matches!(
+        read_service.get_tenant_by_slug(&input.slug).await,
+        Err(TenantError::NotFound)
+    ));
+
+    let service = TenantService::with_event_bus(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(RecordingPublisher)),
+    );
+    let (tenant, created) = service.ensure_tenant(input.clone()).await.unwrap();
+    assert!(created);
+    let (replay, created) = service.ensure_tenant(input).await.unwrap();
+    assert_eq!(replay.id, tenant.id);
+    assert!(!created);
+    let context = || locale_port_context(tenant.id, Some("track-tenant-events"));
+    let request = ReplaceTenantLocalePolicyRequest {
+        expected_revision: 1,
+        locales: vec![
+            locale_entry("en", true, true, None),
+            locale_entry("fr", false, true, Some("en")),
+        ],
+    };
+
+    db.execute_unprepared("CREATE TRIGGER reject_locale_event BEFORE INSERT ON accepted_events
+        WHEN NEW.event_type = 'locale.enabled' BEGIN SELECT RAISE(ABORT, 'publisher unavailable'); END")
+        .await.unwrap();
+    assert!(
+        service
+            .replace_locale_policy(context(), request.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service
+            .read_locale_policy(context())
+            .await
+            .unwrap()
+            .revision,
+        1
+    );
+    assert_eq!(recorded_event_types(&db).await, ["tenant.created"]);
+
+    db.execute_unprepared("DROP TRIGGER reject_locale_event")
+        .await
+        .unwrap();
+    let applied = service
+        .replace_locale_policy(context(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(applied.revision, 2);
+    assert_eq!(
+        service
+            .replace_locale_policy(context(), request)
+            .await
+            .unwrap(),
+        applied
+    );
+    assert_eq!(
+        recorded_event_types(&db).await,
+        ["tenant.created", "tenant.updated", "locale.enabled"]
+    );
+}
+
+async fn recorded_event_types(db: &DatabaseConnection) -> Vec<String> {
+    db.query_all_raw(Statement::from_string(
+        DatabaseBackend::Sqlite,
+        "SELECT event_type FROM accepted_events ORDER BY rowid",
+    ))
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|row| row.try_get("", "event_type").unwrap())
+    .collect()
+}
+
+struct RecordingPublisher;
+
+#[async_trait::async_trait]
+impl EventTransport for RecordingPublisher {
+    async fn publish(&self, _: EventEnvelope) -> rustok_core::Result<()> {
+        panic!("expected publication inside the Tenant transaction");
+    }
+
+    fn supports_transactional_writes(&self) -> bool {
+        true
+    }
+
+    async fn write_root_in_transaction(
+        &self,
+        txn: &DatabaseTransaction,
+        event: EventEnvelope,
+    ) -> rustok_core::Result<()> {
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "INSERT INTO accepted_events (event_type) VALUES (?)",
+            [event.event_type.as_str().into()],
+        ))
+        .await?;
+        Ok(())
+    }
+
+    fn reliability_level(&self) -> ReliabilityLevel {
+        ReliabilityLevel::Streaming
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[tokio::test]
 async fn tenant_service_input_trimming_and_validation() {
     let db = setup_db().await;
-    let service = TenantService::new(db);
+    let service = outbox_service(db);
 
     // Empty or whitespace slug must fail validation
     let err = service
@@ -866,4 +993,9 @@ async fn tenant_service_input_trimming_and_validation() {
         .expect("zero pagination should clamp safely");
     assert_eq!(total, 1);
     assert_eq!(items.len(), 1);
+}
+
+fn outbox_service(db: DatabaseConnection) -> TenantService {
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    TenantService::with_event_bus(db, events)
 }

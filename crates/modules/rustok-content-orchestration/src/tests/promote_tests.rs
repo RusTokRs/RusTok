@@ -159,8 +159,9 @@ async fn conversion_preserves_blog_tag_permissions_and_usage() {
     assert!(promoted_route.redirect_required);
     assert_eq!(promoted_route.target_id, promoted.target_id);
     let blog_taxonomy = crate::in_process_blog_taxonomy_port(db.clone());
-    let posts = PostService::new(db.clone(), events).with_taxonomy_port(blog_taxonomy.clone());
-    let tags = TagService::new(db.clone()).with_taxonomy_port(blog_taxonomy);
+    let posts =
+        PostService::new(db.clone(), events.clone()).with_taxonomy_port(blog_taxonomy.clone());
+    let tags = TagService::new(db.clone(), events).with_taxonomy_port(blog_taxonomy);
     let post = posts
         .get_post(tenant_id, admin.clone(), promoted.target_id, "en")
         .await

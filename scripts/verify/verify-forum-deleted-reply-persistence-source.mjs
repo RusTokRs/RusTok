@@ -48,7 +48,7 @@ for (const marker of [
   "prepare_import_reply_with_tombstone",
   "insert_import_reply_with_tombstone_in_tx",
   "approved_reply_aggregates",
-  "publish_forum_projection_scope_direct_in_tx",
+  "publish_forum_projection_scope_on_postgres_in_tx",
   "txn.commit().await?",
 ]) need(source.writer, marker, "FORUM-34Q atomic tombstone writer");
 

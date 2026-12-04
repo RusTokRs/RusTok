@@ -42,7 +42,7 @@ for (const marker of [
 }
 
 for (const marker of [
-  "IsolationLevel::Serializable",
+  "IsolationLevel::ReadCommitted",
   "FOR UPDATE",
   "forum.moderation_subject_revision_conflict",
   "reviewed_revision != command.subject.revision",

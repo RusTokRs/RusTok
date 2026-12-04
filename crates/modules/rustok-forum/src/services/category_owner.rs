@@ -80,6 +80,14 @@ impl CategoryService {
         }
     }
 
+    pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
+        self.inner = self.inner.with_event_bus(event_bus.clone());
+        self.commands = self.commands.with_event_bus(event_bus.clone());
+        self.lifecycle = self.lifecycle.with_event_bus(event_bus.clone());
+        self.visibility = self.visibility.with_event_bus(event_bus);
+        self
+    }
+
     pub fn with_taxonomy_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
         self.inner = self.inner.with_port(port.clone());
         self.read = self.read.with_port(port.clone());

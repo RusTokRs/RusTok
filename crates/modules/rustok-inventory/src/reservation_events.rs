@@ -5,8 +5,8 @@
 
 use rustok_api::{PortCallPolicy, PortContext};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::InventoryReservationEvent;
-use rustok_outbox::OutboxEventWriter;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use uuid::Uuid;
 
@@ -72,18 +72,24 @@ impl ReservationEventPlan {
     }
 
     /// Invoke after exact counter/receipt effects and checked result, before the same commit.
-    pub(crate) async fn publish(self, txn: &DatabaseTransaction) -> CommerceResult<()> {
+    pub(crate) async fn publish(
+        self,
+        txn: &DatabaseTransaction,
+        events: &TransactionalEventBus,
+    ) -> CommerceResult<()> {
         let InventoryReservationEvent::Changed { variant_id, .. } = &self.event;
-        crate::source_history::record_changed(txn, self.tenant_id, *variant_id, self.actor_id)
-            .await?;
-        OutboxEventWriter::publish_contract_direct_in_tx(
+        crate::source_history::record_changed(
             txn,
+            events,
             self.tenant_id,
+            *variant_id,
             self.actor_id,
-            self.event,
         )
         .await?;
-        Ok(())
+        events
+            .publish_contract_in_tx(txn, self.tenant_id, self.actor_id, self.event)
+            .await
+            .map_err(CommerceError::from)
     }
 }
 

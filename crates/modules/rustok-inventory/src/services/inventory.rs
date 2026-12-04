@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::reservation_events::{ReservationEventPlan, quantity_tenant};
 use rustok_api::PortContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use rustok_commerce_foundation::dto::AdjustInventoryInput;
 use rustok_commerce_foundation::entities;
@@ -353,6 +353,7 @@ impl InventoryService {
         let txn = self.db.begin().await?;
         let update = match super::quantity::write_quantity(
             &txn,
+            self.event_bus(),
             tenant_id,
             actor_id,
             variant_id,
@@ -622,7 +623,7 @@ impl InventoryService {
             ));
         }
 
-        event_plan.publish(&txn).await?;
+        event_plan.publish(&txn, self.event_bus()).await?;
         txn.commit().await?;
         Ok(InventoryReservationWriteResult::from_quantities(
             quantity,
@@ -722,7 +723,7 @@ impl InventoryService {
         plan.apply(&txn).await?;
 
         let available_quantity = self.available_quantity(&txn, inventory_item.id).await?;
-        event_plan.publish(&txn).await?;
+        event_plan.publish(&txn, self.event_bus()).await?;
         txn.commit().await?;
 
         Ok(InventoryReservationReleaseWriteResult::from_quantities(

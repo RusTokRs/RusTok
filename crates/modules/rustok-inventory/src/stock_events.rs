@@ -1,4 +1,4 @@
-//! Canonical outbox invalidations for native physical stock batches.
+//! Canonical Events invalidations for native physical stock batches.
 //!
 //! The registered event carries descriptive global Variant availability, not location
 //! deltas or a movement ledger. Consumers refetch owner state; equal counters still invalidate
@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{PortActorKind, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::OutboxEventWriter;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, Value};
 use uuid::Uuid;
 
@@ -62,7 +62,7 @@ impl StockEventPlan {
     ) -> Result<Self, PortError> {
         let changes = validate_changes(changes)?;
         if changes.is_empty() {
-            // Explicit SKU-less/no physical movement must not acquire an outbox dependency.
+            // Explicit SKU-less/no physical movement does not publish an event.
             return Ok(Self::default());
         }
         let tenant_id = parse_port_tenant_id(context, operation)?;
@@ -83,6 +83,7 @@ impl StockEventPlan {
     pub(crate) async fn publish(
         self,
         txn: &DatabaseTransaction,
+        events: &TransactionalEventBus,
         context: &PortContext,
         operation: &'static str,
     ) -> Result<(), PortError> {
@@ -101,11 +102,17 @@ impl StockEventPlan {
                 .await?;
         // Multiple changed locations still produce one source revision per SKU in this plan.
         for &(variant_id, _) in self.bindings.values() {
-            crate::source_history::record_changed(txn, self.tenant_id, variant_id, self.actor_id)
-                .await
-                .map_err(|error| {
-                    crate::ports_impl::storage_unavailable_with_context(context, operation, error)
-                })?;
+            crate::source_history::record_changed(
+                txn,
+                events,
+                self.tenant_id,
+                variant_id,
+                self.actor_id,
+            )
+            .await
+            .map_err(|error| {
+                crate::ports_impl::storage_unavailable_with_context(context, operation, error)
+            })?;
         }
         for change in self.changes.into_values() {
             let event = DomainEvent::InventoryUpdated {
@@ -120,15 +127,14 @@ impl StockEventPlan {
                     .get(&change.inventory_item_id)
                     .ok_or_else(identity_unverified)?,
             };
-            // The canonical bus validates the registered schema and writes sys_events on this
-            // exact transaction. Missing outbox storage is a refusal, never an event-less success.
-            OutboxEventWriter::publish_root_in_tx(txn, self.tenant_id, self.actor_id, event)
+            // Publication failure aborts the owner mutation.
+            events.publish_in_tx(txn, self.tenant_id, self.actor_id, event)
                 .await
                 .map_err(|_| {
                     tracing::error!(
                         operation,
                         code = "inventory.stock_event_persistence_unavailable",
-                        "native stock and canonical outbox require same-identity recovery"
+                        "native stock event publication requires same-identity recovery"
                     );
                     PortError::unavailable(
                         "inventory.stock_event_persistence_unavailable",

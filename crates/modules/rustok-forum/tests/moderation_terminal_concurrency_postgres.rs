@@ -233,7 +233,13 @@ fn assert_revision_conflict(error: &PortError) -> TestResult<()> {
 }
 
 fn reply_adapter(db: DatabaseConnection) -> TestResult<Arc<dyn ModerationSubjectCommandPort>> {
-    Ok(ForumModerationSubjectAdapterFactory::reply().build(&HostRuntimeContext::new(db))?)
+    Ok(ForumModerationSubjectAdapterFactory::reply().build(
+        &HostRuntimeContext::new(db.clone()).with_shared_value(
+            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+                rustok_outbox::OutboxTransport::new(db),
+            )),
+        ),
+    )?)
 }
 
 fn reject_command(
@@ -367,6 +373,17 @@ VALUES
     )
     .await?;
 
+    // Refresh the trigger-owned counts after seeding the approved reply.
+    execute(
+        db,
+        format!(
+            "UPDATE forum_topics SET reply_count = 1 WHERE id = '{}';
+             UPDATE forum_categories SET reply_count = 1 WHERE id = '{}';",
+            seed.topic_id, seed.category_id,
+        ),
+    )
+    .await?;
+
     if accepted_solution {
         execute(
             db,
@@ -381,6 +398,15 @@ VALUES
                 seed.topic_id,
                 seed.reply_id,
                 Uuid::new_v4(),
+            ),
+        )
+        .await?;
+        execute(
+            db,
+            format!(
+                "UPDATE forum_user_stats SET solution_count = 1
+                 WHERE tenant_id = '{}' AND user_id = '{}';",
+                seed.tenant_id, seed.author_id,
             ),
         )
         .await?;

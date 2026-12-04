@@ -313,6 +313,7 @@ impl CategoryService {
 /// owns canonical localized copy, routes, hierarchy and presentation. Public
 /// reads are composed separately through Taxonomy-backed read adapters.
 pub(super) struct CategoryProjectionOwnerService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     db: DatabaseConnection,
     port: Arc<dyn ForumTaxonomyPort>,
 }
@@ -320,9 +321,18 @@ pub(super) struct CategoryProjectionOwnerService {
 impl CategoryProjectionOwnerService {
     pub(super) fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             db,
             port: Arc::new(NoopForumTaxonomyPort),
         }
+    }
+
+    pub(super) fn with_event_bus(
+        mut self,
+        event_bus: rustok_core::events::TransactionalEventBus,
+    ) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub(super) fn with_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
@@ -410,7 +420,8 @@ impl CategoryProjectionOwnerService {
             requested_position,
         )
         .await?;
-        super::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+        super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            self.event_bus.as_ref(),
             &txn,
             tenant_id,
             security.user_id,
@@ -519,7 +530,8 @@ impl CategoryProjectionOwnerService {
             canonical_description,
         )
         .await?;
-        super::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+        super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            self.event_bus.as_ref(),
             &txn,
             tenant_id,
             security.user_id,

@@ -22,9 +22,13 @@ impl FulfillmentReconciliationService {
             db,
         }
     }
-    pub fn with_order_read_port(mut self, reads: Arc<dyn rustok_order::OrderReadPort>) -> Self {
+    pub fn with_order_read_port(
+        mut self,
+        reads: Arc<dyn rustok_order::OrderReadPort>,
+        events: rustok_core::events::TransactionalEventBus,
+    ) -> Self {
         self.bridge = self.bridge.with_shipment_stock_port(
-            super::shipment_stock::inventory_shipment_stock_port(self.db.clone(), reads),
+            super::shipment_stock::inventory_shipment_stock_port(self.db.clone(), events, reads),
         );
         self
     }

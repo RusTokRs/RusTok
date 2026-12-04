@@ -127,8 +127,11 @@ actionable status.
 Drain old publications and consumer obligations under their pinned route.
 The standalone Outbox drain preflight checks fresh pending rows, failed rows,
 unfinished broker positions, open attempts, and required acknowledgements.
-Preserve recoverable failures and replay evidence. Switch the publisher
-generation and selected profile under controlled quiescence. Prove that
+Preserve recoverable failures and replay evidence. After the preflight and
+while event writers are paused, use the
+[`rustok-iggy-journal` initialization command](../crates/modules/rustok-iggy/docs/README.md#initialize-the-first-checkpoint)
+to record the starting WAL position for the first Iggy activation. Switch the
+publisher generation and selected profile under controlled quiescence. Prove that
 only the admitted writer accepts new events and that a restart resumes the
 same publisher and consumer positions. Use explicit stop/drain boundaries
 when returning to Outbox.
@@ -160,7 +163,10 @@ while retaining their host-owned selection and independent handler semantics.
   reject a different broker stream and confirm idle WAL progress without
   publishing a heartbeat to Iggy. Graceful stop checkpoints a partially
   filled publication batch and lets an admitted handler complete before
-  closing its cursor.
+  closing its cursor. Both connector fixtures use the checkpoint command
+  and verify that repeated initialization fails. A PostgreSQL run with
+  the documented SQL grants accepted one of two concurrent initializations
+  and preserved the slot's original position on a later retry.
 - The standalone Outbox server integration test verified transactional
   rollback, delivery of a committed event to its module handler, and
   acknowledged completion on SQLite with no Iggy transport.

@@ -85,9 +85,9 @@ for (const marker of [
   "forum_topic_moderation_subject_revisions",
   "forum_reply_moderation_subject_revisions",
   "FOR UPDATE",
-  "IsolationLevel::Serializable",
+  "IsolationLevel::ReadCommitted",
   "TopicService::set_locked_in_tx",
-  "publish_forum_topic_projection_direct_in_tx",
+  "publish_forum_topic_projection_on_postgres_in_tx",
   "ModerationVisibilityState::Hidden",
   "apply_reply_hidden_effect_in_tx",
   "ModerationVisibilityState::Removed",
@@ -101,7 +101,7 @@ for (const marker of [
   "apply_publication_change_in_tx",
   "lock_subject_parent_scopes_in_tx",
   "DomainEvent::ForumReplyStatusChanged",
-  "publish_forum_category_projection_direct_in_tx",
+  "publish_forum_category_projection_on_postgres_in_tx",
   "forum.moderation_subject_revision_not_advanced",
 ]) {
   requireText(adapter, marker, `Forum Moderation adapter is missing ${marker}`);

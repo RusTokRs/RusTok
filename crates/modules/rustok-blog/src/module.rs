@@ -1,12 +1,10 @@
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use rustok_api::Permission;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry,
     ModuleRuntimeExtensions, RusToKModule,
 };
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_reactions::register_reaction_subject_provider_factory;
 use rustok_seo_targets::register_seo_target_provider;
 use sea_orm_migration::MigrationTrait;
@@ -35,7 +33,7 @@ impl RusToKModule for BlogModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["content", "taxonomy", "outbox", "channel"]
+        &["content", "taxonomy", "events", "channel"]
     }
 
     fn permissions(&self) -> Vec<Permission> {
@@ -119,10 +117,10 @@ impl RusToKModule for BlogModule {
         registry: &mut ModuleEventListenerRegistry,
         ctx: &ModuleEventListenerContext<'_>,
     ) {
-        // One shared bus for both Blog-owned event handlers: they write purge and
-        // projection events into the same outbox transport, on the same database,
-        // instead of each constructing an independent bus (AGENTS.md §5).
-        let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(ctx.db.clone())));
+        let Some(event_bus) = ctx.extensions.get::<TransactionalEventBus>().cloned() else {
+            tracing::error!("Blog listeners require the Events publisher");
+            return;
+        };
         registry.register(services::BlogCommentProjectionHandler::new(
             ctx.db.clone(),
             event_bus.clone(),
@@ -168,7 +166,7 @@ mod tests {
         assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(
             module.dependencies(),
-            &["content", "taxonomy", "outbox", "channel"]
+            &["content", "taxonomy", "events", "channel"]
         );
     }
 
@@ -228,7 +226,10 @@ mod tests {
     #[tokio::test]
     async fn module_registers_comment_projection_handler_with_host_routing() {
         let db = setup_test_db().await;
-        let extensions = ModuleRuntimeExtensions::default();
+        let mut extensions = ModuleRuntimeExtensions::default();
+        extensions.insert(TransactionalEventBus::new(std::sync::Arc::new(
+            rustok_outbox::OutboxTransport::new(db.clone()),
+        )));
         let context = ModuleEventListenerContext {
             db,
             extensions: &extensions,

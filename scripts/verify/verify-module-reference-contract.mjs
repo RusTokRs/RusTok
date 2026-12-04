@@ -386,11 +386,11 @@ requireAll("crates/libs/rustok-core/src/registry.rs", [
 ]);
 requireAll("crates/modules/rustok-blog/src/module.rs", [
   "fn dependencies(&self)",
-  '["content", "taxonomy", "outbox", "channel"]',
+  '["content", "taxonomy", "events", "channel"]',
 ]);
 requireAll("crates/modules/rustok-blog/rustok-module.toml", [
   'content = { version_req = ">=0.1.0" }',
-  'outbox = { version_req = ">=0.1.0" }',
+  'events = { version_req = ">=0.1.0" }',
   'taxonomy = { version_req = ">=0.1.0" }',
   'channel = { version_req = ">=0.1.0" }',
 ]);
@@ -554,7 +554,7 @@ requireAll("crates/modules/rustok-blog/src/module.rs", [
   "reaction_subject::BlogReactionSubjectProviderFactory,",
 ],);
 if (!hasBlogProjectionRegistration(read("crates/modules/rustok-blog/src/module.rs"))) {
-  fail("crates/modules/rustok-blog/src/module.rs: register_event_listeners must inject the transactional outbox bus into the Blog projection handler");
+  fail("crates/modules/rustok-blog/src/module.rs: register_event_listeners must inject the host-selected Events bus into the Blog projection handler");
 }
 requireAll("crates/modules/rustok-blog/src/module.rs", [
   "rustok_core::Error::Internal(format!(",
@@ -971,7 +971,7 @@ requireAll("crates/modules/rustok-taxonomy/src/owner_read.rs", [
 requireAllSource("crates/modules/rustok-blog/src/services/tag.rs", tagServiceSource, [
   "enforce_scope(&security, Resource::Tags, Action::Create)?;",
   ".create_tag_in_tx(",
-  "publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id)",
+  "publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)",
 ]);
 forbidSource("crates/modules/rustok-blog/src/services/tag.rs", tagServiceSource, [
   "CreateTaxonomyTermInput",

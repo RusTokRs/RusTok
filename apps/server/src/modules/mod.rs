@@ -251,11 +251,11 @@ mod contract_tests {
         if let Some(blog) = registry.get("blog") {
             assert_eq!(
                 blog.dependencies(),
-                &["content", "taxonomy", "outbox", "channel"]
+                &["content", "taxonomy", "events", "channel"]
             );
         }
         if let Some(forum) = registry.get("forum") {
-            assert_eq!(forum.dependencies(), &["content", "media", "taxonomy"]);
+            assert_eq!(forum.dependencies(), &["content", "events", "media", "taxonomy"]);
         }
         if let Some(pages) = registry.get("pages") {
             assert_eq!(pages.dependencies(), &["content", "page_builder"]);

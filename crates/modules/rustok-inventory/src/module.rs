@@ -47,7 +47,7 @@ impl RusToKModule for InventoryModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["product"]
+        &["events", "product"]
     }
 
     fn register_runtime_extensions(
@@ -95,7 +95,7 @@ mod tests {
         );
         assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(module.kind(), ModuleKind::Optional);
-        assert_eq!(module.dependencies(), &["product"]);
+        assert_eq!(module.dependencies(), &["events", "product"]);
         assert_eq!(module.health().await, HealthStatus::Healthy);
     }
 

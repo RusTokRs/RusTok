@@ -367,6 +367,7 @@ async fn lock_topic_audience_in_tx(
 /// private normalized persistence helpers and writes a topic projection
 /// invalidation before the policy transaction commits.
 pub struct ForumTopicAudiencePolicyOwnerService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     inner: ForumTopicAudiencePolicyService,
     db: DatabaseConnection,
 }
@@ -374,9 +375,15 @@ pub struct ForumTopicAudiencePolicyOwnerService {
 impl ForumTopicAudiencePolicyOwnerService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             inner: ForumTopicAudiencePolicyService::new(db.clone()),
             db,
         }
+    }
+
+    pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub fn with_taxonomy_port(
@@ -454,7 +461,8 @@ impl ForumTopicAudiencePolicyOwnerService {
             &topic,
         )
         .await?;
-        super::projection_invalidation::publish_forum_topic_projection_direct_in_tx(
+        super::projection_invalidation::publish_forum_topic_projection_on_postgres_in_tx(
+            self.event_bus.as_ref(),
             &txn,
             tenant_id,
             security.user_id,

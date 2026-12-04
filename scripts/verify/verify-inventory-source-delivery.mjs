@@ -32,7 +32,7 @@ export const files = {
   adoption: `${inventory}/src/reservation_adoption.rs`,
   productCommands:
     "crates/modules/rustok-product/src/services/catalog/commands.rs",
-  transactional: "crates/libs/rustok-outbox-storage/src/transactional.rs",
+  transactional: "crates/libs/rustok-core/src/events/transactional.rs",
   outboxTransport: "crates/libs/rustok-outbox-storage/src/transport.rs",
   relay: "crates/modules/rustok-outbox/src/relay.rs",
   relayRegression:
@@ -144,13 +144,9 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
 
   const publish = body(code.publisher, "publish");
   require(code.publisher, /txn:\s*&DatabaseTransaction/, "actual caller transaction");
-  require(publish, /publish_contract_once_direct_in_tx_with_envelope_id\(\s*txn,\s*envelope_id,\s*tenant,\s*actor,\s*event,?\s*\)/, "canonical write-once uses retained identity and current actor");
-  before(
-    publish,
-    "actor.is_some_and(|id| id.is_nil())",
-    "publish_contract_once_direct_in_tx_with_envelope_id",
-    "nil actor never silently becomes None",
-  );
+  require(publish, "ContractEventEnvelope::new_with_envelope_id(envelope_id, tenant, actor, event)", "canonical write-once uses retained identity and current actor");
+  before(publish, "ContractEventEnvelope::new_with_envelope_id", "events.publish_contract_once_in_tx", "validated identity precedes publication");
+  forbid(publish, "OutboxEventWriter", "publication uses the selected transport");
   for (const marker of [
     "ContractEventWriteOnceError::Conflict => E::StateUnverified",
     "ContractEventWriteOnceError::Unavailable => E::PublicationUnavailable",
@@ -168,7 +164,7 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
   require(body(
     code.publisher,
     "activated",
-  ), /publish\(\s*txn,\s*tenant,\s*actor,\s*baseline_id,\s*InventorySourceEvent::BaselineActivated/, "activation uses original baseline identity");
+  ), /publish\(\s*txn,\s*events,\s*tenant,\s*actor,\s*baseline_id,\s*InventorySourceEvent::BaselineActivated/, "activation uses original baseline identity");
   for (const marker of [
     ".commit(",
     ".begin(",
@@ -195,7 +191,7 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
     "super::publication::changed",
     "created journal before same-transaction source fact",
   );
-  require(created, /publication::changed\(\s*conn,\s*tenant,\s*actor,\s*baseline,\s*variant,\s*1,\s*change_id\)/, "fresh identity's retained UUID and revision one");
+  require(created, /publication::changed\(\s*conn,\s*events,\s*tenant,\s*actor,\s*baseline,\s*variant,\s*1,\s*change_id,?\s*\)/, "fresh identity's retained UUID and revision one");
   const update = body(code.writer, "update");
   for (const marker of [
     "next_version(saved.source_version)",
@@ -210,8 +206,8 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
     "super::publication::changed",
     "retained journal before canonical fact",
   );
-  require(update, /publication::changed\(\s*conn,\s*saved\.tenant_id,\s*actor,\s*saved\.baseline_id,\s*saved\.variant_id,\s*version,\s*id,?\s*\)/, "same committed source version/UUID, never Product revision");
-  require(code.writer, "update(self.conn, saved, 0, 0, 0, true, self.actor)", "deletion consumes original borrowed transaction and current actor");
+  require(update, /publication::changed\(\s*conn,\s*events,\s*saved\.tenant_id,\s*actor,\s*saved\.baseline_id,\s*saved\.variant_id,\s*version,\s*id,?\s*\)/, "same committed source version/UUID, never Product revision");
+  require(code.writer, "update(self.conn, events, saved, 0, 0, 0, true, self.actor)", "deletion consumes original borrowed transaction and current actor");
   for (const text of [code.reader, code.adoption]) {
     forbid(text, "publication::", "reads/adoption are not publishers");
     forbid(
@@ -233,7 +229,7 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
     "super::publication::activated",
     "activation fact follows exact checkpoint CAS",
   );
-  require(advance, /if saved\.active\s*\{\s*super::publication::activated\(txn, tenant, publication_actor, saved\.baseline_id\)\.await\?;/, "only fresh final page activation publishes");
+  require(advance, /if saved\.active\s*\{\s*super::publication::activated\(txn, events, tenant, publication_actor, saved\.baseline_id\)\.await\?;/, "only fresh final page activation publishes");
   forbid(
     body(code.baseline, "start_in"),
     "publication::",
@@ -252,23 +248,23 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
   for (const [key, marker] of [
     [
       "quantity",
-      /record_changed\(\s*txn,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),?\s*\)/,
     ],
     [
       "reservation",
-      /pub\(crate\) async fn publish\(self, txn: &DatabaseTransaction\)/,
+      /pub\(crate\) async fn publish\(\s*self,\s*txn: &DatabaseTransaction,\s*events: &TransactionalEventBus,?\s*\)/,
     ],
     [
       "reservation",
-      "record_changed(txn, self.tenant_id, *variant_id, self.actor_id)",
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*\*variant_id,\s*self\.actor_id,?\s*\)/,
     ],
     [
       "physical",
-      "record_changed(txn, self.tenant_id, variant_id, self.actor_id)",
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,?\s*\)/,
     ],
     [
       "bootstrap",
-      /record_created\(\s*conn,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),?\s*\)/,
+      /record_created\(\s*conn,\s*events,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),?\s*\)/,
     ],
     [
       "deletion",
@@ -342,7 +338,7 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
     "self.mark_dispatched(model).await?",
   ])
     require(code.relay, marker, "real canonical relay decoding and completion");
-  require(code.transactional, "OutboxTransport::write_contract_envelope_once_in_tx(txn, envelope).await", "one canonical outbox writer");
+  require(code.transactional, "write_contract_once_in_transaction(txn, envelope)", "write-once delegates to the selected transport");
   require(code.outboxTransport, "write_contract_envelope_once_in_tx", "durable write-once admission");
   require(source.fbaRegistry, '"source_delivery_source"', "FBA source-only evidence discovery");
   require(source.fbaRegistry, '"source_delivery_guard"', "FBA read-only source check discovery");

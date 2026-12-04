@@ -17,6 +17,7 @@ use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
 use crate::services::rbac::enforce_scope;
 
 pub(super) struct CategoryCommandProjectionOwnerService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     db: DatabaseConnection,
     port: Arc<dyn ForumTaxonomyPort>,
 }
@@ -24,9 +25,18 @@ pub(super) struct CategoryCommandProjectionOwnerService {
 impl CategoryCommandProjectionOwnerService {
     pub(super) fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             db,
             port: Arc::new(NoopForumTaxonomyPort),
         }
+    }
+
+    pub(super) fn with_event_bus(
+        mut self,
+        event_bus: rustok_core::events::TransactionalEventBus,
+    ) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub(super) fn with_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
@@ -108,7 +118,8 @@ impl CategoryCommandProjectionOwnerService {
                     "Moved category was not persisted in sibling order".to_string(),
                 )
             })?;
-        super::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+        super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            self.event_bus.as_ref(),
             &txn,
             tenant_id,
             security.user_id,
@@ -197,7 +208,8 @@ impl CategoryCommandProjectionOwnerService {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        super::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+        super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            self.event_bus.as_ref(),
             &txn,
             tenant_id,
             security.user_id,

@@ -144,10 +144,13 @@ async fn sql(f: &Fixture, sql: &str) {
 async fn negative_backorder_identity_reserve_persists_one_quantity_free_current_actor_fact() {
     let f = fixture().await;
     let request = request(&f);
-    let result = in_process_inventory_reservation_identity_port(f.db.clone())
-        .reserve_inventory_by_identity(context(&f, f.actor), request)
-        .await
-        .unwrap();
+    let result = in_process_inventory_reservation_identity_port(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    )
+    .reserve_inventory_by_identity(context(&f, f.actor), request)
+    .await
+    .unwrap();
     assert_eq!(result.available_quantity, -5);
     assert!(result.in_stock);
     assert_eq!(level(&f).await.reserved_quantity, 5);
@@ -162,7 +165,10 @@ async fn negative_backorder_identity_reserve_persists_one_quantity_free_current_
 async fn identity_release_uses_current_releasing_actor_and_exact_replays_emit_nothing() {
     let f = fixture().await;
     let request = request(&f);
-    let port = in_process_inventory_reservation_identity_port(f.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    );
     port.reserve_inventory_by_identity(context(&f, f.actor), request.clone())
         .await
         .unwrap();
@@ -220,7 +226,10 @@ async fn native_quantity_writes_forward_context_and_still_do_not_deduplicate_tra
 async fn reserve_replay_has_no_new_outbox_dependency() {
     let f = fixture().await;
     let request = request(&f);
-    let port = in_process_inventory_reservation_identity_port(f.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    );
     port.reserve_inventory_by_identity(context(&f, f.actor), request.clone())
         .await
         .unwrap();
@@ -238,7 +247,10 @@ async fn reserve_replay_has_no_new_outbox_dependency() {
 async fn released_replay_and_zero_quantity_need_no_outbox() {
     let f = fixture().await;
     let request = request(&f);
-    let port = in_process_inventory_reservation_identity_port(f.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    );
     port.reserve_inventory_by_identity(context(&f, f.actor), request.clone())
         .await
         .unwrap();
@@ -274,10 +286,13 @@ async fn missing_outbox_rolls_back_new_identity_allocation() {
     let before = level(&f).await;
     sql(&f, "DROP TABLE sys_events").await;
     assert!(
-        in_process_inventory_reservation_identity_port(f.db.clone())
-            .reserve_inventory_by_identity(context(&f, f.actor), request.clone())
-            .await
-            .is_err()
+        in_process_inventory_reservation_identity_port(
+            f.db.clone(),
+            support::outbox_event_bus(&f.db)
+        )
+        .reserve_inventory_by_identity(context(&f, f.actor), request.clone())
+        .await
+        .is_err()
     );
     assert_eq!(level(&f).await, before);
     assert!(
@@ -293,7 +308,10 @@ async fn missing_outbox_rolls_back_new_identity_allocation() {
 async fn missing_outbox_rolls_back_identity_release_and_preserves_terminal_metadata() {
     let f = fixture().await;
     let request = request(&f);
-    let port = in_process_inventory_reservation_identity_port(f.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    );
     port.reserve_inventory_by_identity(context(&f, f.actor), request.clone())
         .await
         .unwrap();
@@ -353,10 +371,13 @@ async fn suppressed_identity_receipt_insert_cannot_publish_or_acknowledge_a_rese
     let before = level(&f).await;
     sql(&f, "CREATE TRIGGER suppress_identity_insert BEFORE INSERT ON reservation_items BEGIN SELECT RAISE(IGNORE); END").await;
     assert!(
-        in_process_inventory_reservation_identity_port(f.db.clone())
-            .reserve_inventory_by_identity(context(&f, f.actor), request.clone())
-            .await
-            .is_err()
+        in_process_inventory_reservation_identity_port(
+            f.db.clone(),
+            support::outbox_event_bus(&f.db)
+        )
+        .reserve_inventory_by_identity(context(&f, f.actor), request.clone())
+        .await
+        .is_err()
     );
     assert_eq!(level(&f).await, before);
     assert!(facts(&f).await.is_empty());
@@ -373,7 +394,10 @@ async fn suppressed_identity_receipt_insert_cannot_publish_or_acknowledge_a_rese
 async fn suppressed_identity_receipt_release_rolls_back_counter_and_emits_no_new_fact() {
     let f = fixture().await;
     let request = request(&f);
-    let port = in_process_inventory_reservation_identity_port(f.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    );
     port.reserve_inventory_by_identity(context(&f, f.actor), request.clone())
         .await
         .unwrap();
@@ -397,10 +421,13 @@ async fn invalid_current_human_actor_refuses_fresh_movement_without_using_saved_
     let before = level(&f).await;
     let invalid = context(&f, Uuid::nil());
     assert!(
-        in_process_inventory_reservation_identity_port(f.db.clone())
-            .reserve_inventory_by_identity(invalid.clone(), request)
-            .await
-            .is_err()
+        in_process_inventory_reservation_identity_port(
+            f.db.clone(),
+            support::outbox_event_bus(&f.db)
+        )
+        .reserve_inventory_by_identity(invalid.clone(), request)
+        .await
+        .is_err()
     );
     assert!(f.service.reserve(&invalid, f.variant, 1).await.is_err());
     assert_eq!(level(&f).await, before);
@@ -432,10 +459,13 @@ async fn checked_identity_reservation_overflow_refuses_without_a_new_fact() {
     let request = request(&f);
     let before = level(&f).await;
     assert!(
-        in_process_inventory_reservation_identity_port(f.db.clone())
-            .reserve_inventory_by_identity(context(&f, f.actor), request)
-            .await
-            .is_err()
+        in_process_inventory_reservation_identity_port(
+            f.db.clone(),
+            support::outbox_event_bus(&f.db)
+        )
+        .reserve_inventory_by_identity(context(&f, f.actor), request)
+        .await
+        .is_err()
     );
     assert_eq!(level(&f).await, before);
     assert!(facts(&f).await.is_empty());
@@ -453,10 +483,13 @@ async fn suppressed_canonical_contract_insert_rolls_back_all_local_reservation_e
             .is_err()
     );
     assert!(
-        in_process_inventory_reservation_identity_port(f.db.clone())
-            .reserve_inventory_by_identity(context(&f, f.actor), request(&f))
-            .await
-            .is_err()
+        in_process_inventory_reservation_identity_port(
+            f.db.clone(),
+            support::outbox_event_bus(&f.db)
+        )
+        .reserve_inventory_by_identity(context(&f, f.actor), request(&f))
+        .await
+        .is_err()
     );
     assert_eq!(level(&f).await, before);
     assert!(facts(&f).await.is_empty());
@@ -480,10 +513,13 @@ async fn identity_result_cannot_clamp_unrepresentable_negative_availability_into
     let mut request = request(&f);
     request.quantity = 1;
     assert!(
-        in_process_inventory_reservation_identity_port(f.db.clone())
-            .reserve_inventory_by_identity(context(&f, f.actor), request.clone())
-            .await
-            .is_err()
+        in_process_inventory_reservation_identity_port(
+            f.db.clone(),
+            support::outbox_event_bus(&f.db)
+        )
+        .reserve_inventory_by_identity(context(&f, f.actor), request.clone())
+        .await
+        .is_err()
     );
     assert_eq!(level(&f).await, before);
     assert!(facts(&f).await.is_empty());

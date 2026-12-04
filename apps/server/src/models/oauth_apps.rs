@@ -1,6 +1,9 @@
 //! Business logic wrapper for OAuth apps
 
-use rustok_api::{Permission, normalize_locale_tag};
+use rustok_api::{
+    PLATFORM_FALLBACK_LOCALE, Permission, locale::resolve_by_locale_with_fallback,
+    normalize_locale_tag,
+};
 use rustok_auth::{
     OAuthAppTranslationLifecycle, oauth_app_translation_lifecycle,
     oauth_app_translation_resource_revision,
@@ -465,6 +468,53 @@ where
     Ok(())
 }
 
+pub fn hydrate_with_translations_for_locale(
+    mut model: Model,
+    translations: &[oauth_app_translations::Model],
+    requested_locale: Option<&str>,
+    tenant_default_locale: Option<&str>,
+) -> Model {
+    let requested = requested_locale
+        .and_then(normalize_locale_tag)
+        .filter(|locale| locale != LEGACY_UNDETERMINED_LOCALE);
+    let tenant_default = tenant_default_locale
+        .and_then(normalize_locale_tag)
+        .filter(|locale| locale != LEGACY_UNDETERMINED_LOCALE);
+    let non_und_translations = translations
+        .iter()
+        .filter(|row| {
+            normalize_locale_tag(&row.locale).as_deref() != Some(LEGACY_UNDETERMINED_LOCALE)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+
+    if non_und_translations.is_empty() {
+        model.name = model.slug.clone();
+        model.description = None;
+        return model;
+    }
+
+    let primary = requested
+        .as_deref()
+        .or(tenant_default.as_deref())
+        .unwrap_or(PLATFORM_FALLBACK_LOCALE);
+    let resolved = resolve_by_locale_with_fallback(
+        &non_und_translations,
+        primary,
+        tenant_default.as_deref(),
+        |row| row.locale.as_str(),
+    );
+
+    if let Some(translation) = resolved.item {
+        model.name = translation.name.clone();
+        model.description = translation.description.clone();
+    } else {
+        model.name = model.slug.clone();
+        model.description = None;
+    }
+    model
+}
+
 pub async fn hydrate_exact_translation<C>(
     db: &C,
     mut model: Model,
@@ -615,6 +665,34 @@ impl Entity {
             )
             .all(db)
             .await
+    }
+
+    pub async fn find_active_hydrated_for_locale_by_tenant(
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        requested_locale: Option<&str>,
+        tenant_default_locale: Option<&str>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let apps = Self::find_active_by_tenant(db, tenant_id).await?;
+        if apps.is_empty() {
+            return Ok(apps);
+        }
+
+        let app_ids = apps.iter().map(|app| app.id).collect::<Vec<_>>();
+        let mut translations_by_app = load_batch_translations(db, tenant_id, &app_ids).await?;
+
+        Ok(apps
+            .into_iter()
+            .map(|app| {
+                let translations = translations_by_app.remove(&app.id).unwrap_or_default();
+                hydrate_with_translations_for_locale(
+                    app,
+                    &translations,
+                    requested_locale,
+                    tenant_default_locale,
+                )
+            })
+            .collect())
     }
 }
 
@@ -879,5 +957,51 @@ mod tests {
             serde_json::json!(["authorization_code", "refresh_token"]),
         );
         assert!(refresh_app.supports_grant_type("refresh_token"));
+    }
+
+    #[test]
+    fn hydrate_with_translations_falls_back_gracefully_and_ignores_und() {
+        use super::super::_entities::oauth_app_translations;
+        use super::hydrate_with_translations_for_locale;
+
+        let now: DateTimeWithTimeZone = chrono::Utc::now().into();
+        let mut candidate = app(false, serde_json::json!(["client_credentials"]));
+        candidate.name = String::new();
+        candidate.slug = "mobile-app".to_string();
+
+        let translation = |locale: &str, name: &str| oauth_app_translations::Model {
+            id: Uuid::new_v4(),
+            tenant_id: candidate.tenant_id,
+            app_id: candidate.id,
+            locale: locale.to_string(),
+            name: name.to_string(),
+            description: None,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let hydrated = hydrate_with_translations_for_locale(
+            candidate.clone(),
+            &[translation("en", "Mobile EN"), translation("ru", "Мобильное")],
+            Some("ru"),
+            Some("en"),
+        );
+        assert_eq!(hydrated.name, "Мобильное");
+
+        let fallback_to_tenant_default = hydrate_with_translations_for_locale(
+            candidate.clone(),
+            &[translation("en", "Mobile EN"), translation("fr", "Mobile FR")],
+            Some("de"),
+            Some("fr"),
+        );
+        assert_eq!(fallback_to_tenant_default.name, "Mobile FR");
+
+        let fallback_ignores_und_to_slug = hydrate_with_translations_for_locale(
+            candidate,
+            &[translation("und", "Legacy Und")],
+            Some("und"),
+            Some("und"),
+        );
+        assert_eq!(fallback_ignores_und_to_slug.name, "mobile-app");
     }
 }

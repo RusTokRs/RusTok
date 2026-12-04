@@ -241,7 +241,7 @@ function assertInventoryAdminTransportBoundary() {
   );
   assertContains(
     nativeAdapter,
-    "shared_get::<rustok_outbox::TransactionalEventBus>()",
+    "shared_get::<rustok_core::events::TransactionalEventBus>()",
     `${nativeAdapterPath}: native write functions must read the typed event bus from host runtime context`,
   );
 

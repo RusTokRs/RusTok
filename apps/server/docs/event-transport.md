@@ -116,6 +116,14 @@ delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)
 also rejects fresh pending events and reports an event blocking the transition.
 
+For the first standalone Iggy cutover, pause old event writers, finish the
+old route's consumer obligations and run this preflight before initializing
+the new journal. Preserve the old rows and receipts for retention. Run
+[`rustok-iggy-journal initialize-checkpoint`](../../../crates/modules/rustok-iggy/docs/README.md#initialize-the-first-checkpoint)
+against the writer's primary while event writes are paused. The command
+prepares the PostgreSQL boundary. Host activation also requires the selected
+writer, publisher, and consumers to start together.
+
 ## Module-owned listeners
 
 Modules publish their event handlers through

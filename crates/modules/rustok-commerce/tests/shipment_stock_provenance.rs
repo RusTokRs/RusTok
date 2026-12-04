@@ -21,6 +21,7 @@ impl Fixture {
         let (db, catalog, inventory, orders) = setup().await;
         let service = rustok_commerce::fulfillment_service(
             db.clone(),
+            support::outbox_event_bus(&db),
             rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
         );
         let (tenant, variant, fulfillment) =
@@ -404,6 +405,7 @@ async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit(
     let line = f.returned_line();
     restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
     )
@@ -429,6 +431,7 @@ async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_
     assert!(
         restock_returned_items(
             &f.db,
+            &support::outbox_event_bus(&f.db),
             return_restock_context(f.tenant, line.return_id),
             &[line]
         )
@@ -562,6 +565,7 @@ async fn shipment_existing_return_receipt_replay_does_not_depend_on_shipment_pro
     let line = f.returned_line();
     restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
     )
@@ -582,6 +586,7 @@ async fn shipment_existing_return_receipt_replay_does_not_depend_on_shipment_pro
     .expect("unavailable shipment storage fixture");
     let replay = restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
     )
@@ -613,6 +618,7 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
         || rustok_order::in_process_order_read_port(f.db.clone(), mock_transactional_event_bus());
     let commands = rustok_commerce::fulfillment_admin_command_runtime(
         f.db.clone(),
+        support::outbox_event_bus(&f.db),
         FulfillmentProviderRegistry::with_manual_provider(),
         selected_order(),
     )
@@ -654,6 +660,7 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
     // No carrier is registered: recovery must need only the retained outcome and local owners.
     let recovery = rustok_commerce::fulfillment_admin_command_runtime(
         f.db.clone(),
+        support::outbox_event_bus(&f.db),
         FulfillmentProviderRegistry::new(),
         selected_order(),
     )

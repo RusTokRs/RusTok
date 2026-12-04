@@ -33,6 +33,11 @@
       "reason": "Topic-local copy tags channels lock solution audience and reply lifecycle or body changes rebuild the atomic Forum scope so topic and child reply documents remain aligned."
     }
   },
+  "delivery_profile_selection": {
+    "owner_uses_selected_events_publisher": true,
+    "postgresql_revision_keeps_root_causation": true,
+    "outbox_boundary_applies_to_outbox_profile": true
+  },
   "outbox_boundary": {
     "owner_transaction_required_on_postgresql": true,
     "postgresql_direct_owner_invalidations_persisted": true,

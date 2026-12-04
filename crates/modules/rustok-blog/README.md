@@ -70,8 +70,8 @@ via typed in-transaction owner commands in `services::orchestration` re-exported
 `ports`, closing finding L-4), owner-service integration seams, deterministic pagination,
 and honest FBA readiness.
 
-Post creation uses caller-retained `command_id` and the canonical Outbox operation
-receipt. Data, events and completion commit together; replay returns the original
+Blog publishes through the host-selected Events transport. Post creation uses
+a caller-retained `command_id` and the shared SQL owner-operation receipt. Data, events and completion commit together; replay returns the original
 UUID under current authority. Both editors persist the original request before
 dispatch and restore it after reload in the same tab and authenticated scope.
 The operator explicitly retries that request. The creation contract describes

@@ -975,8 +975,8 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
     let event_bus = mock_transactional_event_bus();
     let creation_executor = rustok_commerce::services::CheckoutOrderCreationExecutor::new(
         db.clone(),
-        event_bus,
-        rustok_inventory::in_process_inventory_reservation_identity_port(db.clone()),
+        event_bus.clone(),
+        rustok_inventory::in_process_inventory_reservation_identity_port(db.clone(), event_bus),
     );
 
     let create_input = rustok_order::CreateOrderInput {

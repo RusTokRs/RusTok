@@ -269,11 +269,23 @@ fn assert_revision_conflict(error: &PortError) -> TestResult<()> {
 }
 
 fn topic_adapter(db: DatabaseConnection) -> TestResult<Arc<dyn ModerationSubjectCommandPort>> {
-    Ok(ForumModerationSubjectAdapterFactory::topic().build(&HostRuntimeContext::new(db))?)
+    Ok(ForumModerationSubjectAdapterFactory::topic().build(
+        &HostRuntimeContext::new(db.clone()).with_shared_value(
+            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+                rustok_outbox::OutboxTransport::new(db),
+            )),
+        ),
+    )?)
 }
 
 fn reply_adapter(db: DatabaseConnection) -> TestResult<Arc<dyn ModerationSubjectCommandPort>> {
-    Ok(ForumModerationSubjectAdapterFactory::reply().build(&HostRuntimeContext::new(db))?)
+    Ok(ForumModerationSubjectAdapterFactory::reply().build(
+        &HostRuntimeContext::new(db.clone()).with_shared_value(
+            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+                rustok_outbox::OutboxTransport::new(db),
+            )),
+        ),
+    )?)
 }
 
 fn topic_lock_command(
@@ -381,6 +393,16 @@ async fn seed_public_subjects(db: &DatabaseConnection) -> TestResult<RaceSeed> {
             seed.reply_body_id,
             seed.tenant_id,
             seed.reply_id,
+        ),
+    )
+    .await?;
+    // Recalculate the trigger-maintained counts once the approved reply exists.
+    execute(
+        db,
+        format!(
+            "UPDATE forum_topics SET reply_count = 1 WHERE id = '{}';
+             UPDATE forum_categories SET reply_count = 1 WHERE id = '{}';",
+            seed.topic_id, seed.category_id,
         ),
     )
     .await?;

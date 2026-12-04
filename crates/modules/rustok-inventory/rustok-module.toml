@@ -9,6 +9,7 @@ ui_classification = "admin_only"
 recommended_admin_surfaces = ["leptos-admin"]
 
 [dependencies]
+events = { version_req = ">=0.1.0" }
 product = { version_req = ">=0.1.0" }
 
 [crate]

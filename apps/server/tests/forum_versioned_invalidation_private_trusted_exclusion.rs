@@ -803,7 +803,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     }
 
     let admin = admin_security(admin_id);
-    let categories = CategoryService::new(db.clone());
+    let categories = CategoryService::new(db.clone()).with_event_bus(event_bus(db.clone()));
     let public_category = categories
         .create(
             tenant_id,
@@ -859,6 +859,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         .await?;
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_event_bus(event_bus(db.clone()))
         .set(
             tenant_id,
             private_topic.id,
@@ -872,6 +873,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         )
         .await?;
     ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_event_bus(event_bus(db.clone()))
         .set(
             tenant_id,
             trusted_category.id,
@@ -885,6 +887,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         )
         .await?;
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_event_bus(event_bus(db.clone()))
         .set(
             tenant_id,
             trusted_topic.id,

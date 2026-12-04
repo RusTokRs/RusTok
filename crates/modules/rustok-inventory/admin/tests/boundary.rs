@@ -121,7 +121,7 @@ fn native_write_path_targets_inventory_service() {
         "inventory/variant/reserve-quantity requires the `ssr` feature",
         "inventory/variant/check-availability requires the `ssr` feature",
         "inventory/variant/release-reservation requires the `ssr` feature",
-        "shared_get::<rustok_outbox::TransactionalEventBus>()",
+        "shared_get::<rustok_core::events::TransactionalEventBus>()",
         "inventory admin transactional event bus is missing",
         "assert_requested_tenant",
         "Permission::INVENTORY_UPDATE",

@@ -17,6 +17,8 @@ and `services::orchestration`, resolving finding L-4 with zero entity leakage.
 Content conversions enter `ports::lock_tag_attachments_writer_in_tx` before
 creating, loading for demotion or deleting Blog posts. The same transaction
 must cover Taxonomy tag handling, Blog links, and their usage projection.
+Callers pass their selected `TransactionalEventBus` to the owner commands
+that publish events. The host injects the same publisher into Blog listeners.
 Promotion resolves tags through the same Blog policy as post creation and
 requires `tags:create` when a label needs a new Blog term. Demotion reads and
 removes tags through the Blog provider and refreshes usage in the owner
@@ -57,7 +59,7 @@ result. SEO resolution and editorial reads use the same underlying service.
 
 ## Platform Capability Bindings
 
-- **Core Module Registration**: Exposes `BlogModule` implementing `RusToKModule` (slug `"blog"`, dependencies `["content", "taxonomy", "outbox", "channel"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `BlogModule` implementing `RusToKModule` (slug `"blog"`, dependencies `["content", "taxonomy", "events", "channel"]`) and `MigrationSource`.
 - **Domain Services**:
   - `PostService`: Post lifecycle, draft preview tokens, scheduled publishing, search projection, and bulk post operations.
   - `CategoryService`: Blog-owned Category membership, extension settings, and taxonomy-synchronized localized hierarchy.
@@ -79,7 +81,8 @@ result. SEO resolution and editorial reads use the same underlying service.
 - **`rustok-reactions`**: Provides reaction subject metadata and reaction availability checks.
 - **`rustok-seo-targets`**: Resolves post and category SEO targets and metadata.
 - **`rustok-channel`**: Channel module binding and public post visibility allowlists.
-- **Events** supplies the publisher for post lifecycle changes. The orchestration and tag relation helpers still contain direct Outbox writes.
+- **Events** supplies the publisher for post lifecycle changes, orchestration,
+  tag changes and listener follow-up events.
 
 ## Replayable post creation
 
@@ -299,7 +302,10 @@ Full-text search remains the Search capability's responsibility.
 ## Derived state and events
 
 Blog lifecycle/content mutations publish typed Blog lifecycle/update or neutral
-reindex events through the transactional outbox.
+reindex events through the Events publisher selected by the host. Tag commands,
+content promotion and demotion, Taxonomy translation, and Blog listeners use
+the same publisher within their owner transactions. Blog's owner-operation
+receipts remain in shared SQL storage for replay of post creation.
 
 Comments lifecycle events project both the derived `comment_count` and the
 processed public-comment lifecycle cursor into Blog. The projection:

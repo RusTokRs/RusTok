@@ -99,23 +99,25 @@ pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
     Ok(())
 }
 
-#[tracing::instrument(skip(txn))]
+#[tracing::instrument(skip(events, txn))]
 pub(crate) async fn publish_blog_reindex_in_tx(
+    events: &TransactionalEventBus,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
 ) -> BlogResult<()> {
-    OutboxEventWriter::publish_root_in_tx(
-        txn,
-        tenant_id,
-        actor_id,
-        DomainEvent::ReindexRequested {
-            target_type: "blog".to_string(),
-            target_id: None,
-        },
-    )
-    .await
-    .map_err(BlogError::from)
+    events
+        .publish_in_tx(
+            txn,
+            tenant_id,
+            actor_id,
+            DomainEvent::ReindexRequested {
+                target_type: "blog".to_string(),
+                target_id: None,
+            },
+        )
+        .await
+        .map_err(BlogError::from)
 }
 
 pub(crate) async fn sync_post_tags_in_tx(

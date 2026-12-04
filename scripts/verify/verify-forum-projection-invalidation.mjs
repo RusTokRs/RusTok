@@ -118,17 +118,17 @@ for (const marker of [
   'FORUM_PROJECTION_SCOPE: &str = "forum"',
   'FORUM_CATEGORY_PROJECTION_TARGET: &str = "forum_category"',
   'FORUM_TOPIC_PROJECTION_TARGET: &str = "forum_topic"',
-  "OutboxEventWriter::publish_root_in_tx",
+  "publish_in_tx_with_envelope_id",
   "DomainEvent::ReindexRequested",
   "DatabaseBackend::Postgres",
-  "event.validate()",
-  "publish_forum_projection_scope_direct_in_tx",
+  ".validate()",
+  "publish_forum_projection_scope_on_postgres_in_tx",
   "publish_forum_category_projection_in_tx",
   "publish_forum_topic_projection_in_tx",
 ]) {
   requireMarker(helper, marker, helperPath);
 }
-for (const forbidden of ["ForumProjectionInvalidated", "INSERT INTO sys_events", "EventEnvelope::new"]) {
+for (const forbidden of ["ForumProjectionInvalidated", "INSERT INTO sys_events", "EventEnvelope::new", "OutboxEventWriter"]) {
   rejectMarker(helper, forbidden, helperPath);
 }
 
@@ -136,27 +136,27 @@ for (const [source, label, markers] of [
   [categoryProjection, categoryProjectionPath, [
     "pub(super) async fn create",
     "pub(super) async fn update",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
   [categoryCommand, categoryCommandPath, [
     "move_category",
     "reorder_siblings",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
   [categoryLifecycle, categoryLifecyclePath, [
     "archive_subtree_for_delete",
     "restore_subtree",
     "if !changed.is_empty()",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
   [categoryVisibility, categoryVisibilityPath, [
     "SetForumCategoryVisibilityPolicyInput",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
   [categoryAudience, categoryAudiencePath, [
     "ForumCategoryAudiencePolicyOwnerService",
     "load_category_audience_policy",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
 ]) {
   for (const marker of markers) requireMarker(source, marker, label);
@@ -165,7 +165,7 @@ for (const [source, label, markers] of [
 for (const marker of [
   "ForumTopicAudiencePolicyOwnerService",
   "load_policy_for_topic",
-  "publish_forum_topic_projection_direct_in_tx",
+  "publish_forum_topic_projection_on_postgres_in_tx",
 ]) {
   requireMarker(topicAudience, marker, topicAudiencePath);
 }

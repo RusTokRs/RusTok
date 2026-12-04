@@ -1,6 +1,6 @@
 use chrono::Utc;
-use rustok_core::MigrationSource;
-use rustok_outbox::SysEventsMigration;
+use rustok_core::{MigrationSource, events::TransactionalEventBus};
+use rustok_outbox::{OutboxTransport, SysEventsMigration};
 use rustok_taxonomy::TaxonomyModule;
 use rustok_test_utils::setup_test_db;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
@@ -67,6 +67,7 @@ async fn test_ensure_slug_unique_validation() {
 #[tokio::test]
 async fn test_create_promoted_post_validation() {
     let db = setup_schema().await;
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
     let txn = db.begin().await.unwrap();
 
     let valid_input = CreatePromotedPostInput {
@@ -95,7 +96,7 @@ async fn test_create_promoted_post_validation() {
     let mut input = valid_input.clone();
     input.tenant_id = Uuid::nil();
     assert!(matches!(
-        create_promoted_post_in_tx(&txn, input).await,
+        create_promoted_post_in_tx(&events, &txn, input).await,
         Err(BlogError::Validation(_))
     ));
 
@@ -103,7 +104,7 @@ async fn test_create_promoted_post_validation() {
     let mut input = valid_input.clone();
     input.post_id = Uuid::nil();
     assert!(matches!(
-        create_promoted_post_in_tx(&txn, input).await,
+        create_promoted_post_in_tx(&events, &txn, input).await,
         Err(BlogError::Validation(_))
     ));
 
@@ -111,7 +112,7 @@ async fn test_create_promoted_post_validation() {
     let mut input = valid_input.clone();
     input.author_id = Uuid::nil();
     assert!(matches!(
-        create_promoted_post_in_tx(&txn, input).await,
+        create_promoted_post_in_tx(&events, &txn, input).await,
         Err(BlogError::Validation(_))
     ));
 
@@ -119,7 +120,7 @@ async fn test_create_promoted_post_validation() {
     let mut input = valid_input.clone();
     input.slug = "  ".to_string();
     assert!(matches!(
-        create_promoted_post_in_tx(&txn, input).await,
+        create_promoted_post_in_tx(&events, &txn, input).await,
         Err(BlogError::Validation(_))
     ));
 
@@ -127,7 +128,7 @@ async fn test_create_promoted_post_validation() {
     let mut input = valid_input.clone();
     input.category_id = Some(Uuid::nil());
     assert!(matches!(
-        create_promoted_post_in_tx(&txn, input).await,
+        create_promoted_post_in_tx(&events, &txn, input).await,
         Err(BlogError::Validation(_))
     ));
 
@@ -135,7 +136,7 @@ async fn test_create_promoted_post_validation() {
     let mut input = valid_input.clone();
     input.translations = vec![];
     assert!(matches!(
-        create_promoted_post_in_tx(&txn, input).await,
+        create_promoted_post_in_tx(&events, &txn, input).await,
         Err(BlogError::Validation(_))
     ));
 
@@ -143,7 +144,7 @@ async fn test_create_promoted_post_validation() {
     let mut input = valid_input.clone();
     input.translations[0].title = " ".to_string();
     assert!(matches!(
-        create_promoted_post_in_tx(&txn, input).await,
+        create_promoted_post_in_tx(&events, &txn, input).await,
         Err(BlogError::Validation(_))
     ));
 }
@@ -151,6 +152,7 @@ async fn test_create_promoted_post_validation() {
 #[tokio::test]
 async fn test_orchestration_promote_and_demote_lifecycle() {
     let db = setup_schema().await;
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
     let txn = db.begin().await.unwrap();
 
     let tenant_id = Uuid::new_v4();
@@ -190,7 +192,9 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
     };
 
     // Promote
-    create_promoted_post_in_tx(&txn, input).await.unwrap();
+    create_promoted_post_in_tx(&events, &txn, input)
+        .await
+        .unwrap();
 
     // Verify slug uniqueness catches duplicate
     let dup_res = ensure_blog_slug_unique_in_tx(&txn, tenant_id, "promoted-slug").await;
@@ -206,6 +210,7 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
 
     // Delete demoted post
     delete_demoted_post_in_tx(
+        &events,
         &crate::ports::NoopBlogTaxonomyPort,
         &txn,
         tenant_id,

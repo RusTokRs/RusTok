@@ -904,9 +904,7 @@ impl ForumContentMutation {
             ctx.data_opt::<RequestContext>(),
             resolved_locale.as_str(),
         )?;
-        ctx.data_opt::<ForumGraphqlRuntimeData>()
-            .cloned()
-            .unwrap_or_default()
+        super::forum_graphql_runtime(ctx)
             .vote_service(db.clone())
             .set_topic_vote(
                 tenant_id,
@@ -939,9 +937,7 @@ impl ForumContentMutation {
         let tenant = ctx.data::<rustok_api::TenantContext>()?;
         let tenant_id = resolve_tenant_scope(tenant, Some(tenant_id))?;
 
-        ctx.data_opt::<ForumGraphqlRuntimeData>()
-            .cloned()
-            .unwrap_or_default()
+        super::forum_graphql_runtime(ctx)
             .vote_service(db.clone())
             .clear_topic_vote(
                 tenant_id,
@@ -983,9 +979,7 @@ impl ForumContentMutation {
             ctx.data_opt::<RequestContext>(),
             resolved_locale.as_str(),
         )?;
-        ctx.data_opt::<ForumGraphqlRuntimeData>()
-            .cloned()
-            .unwrap_or_default()
+        super::forum_graphql_runtime(ctx)
             .vote_service(db.clone())
             .set_reply_vote(
                 tenant_id,
@@ -1018,9 +1012,7 @@ impl ForumContentMutation {
         let tenant = ctx.data::<rustok_api::TenantContext>()?;
         let tenant_id = resolve_tenant_scope(tenant, Some(tenant_id))?;
 
-        ctx.data_opt::<ForumGraphqlRuntimeData>()
-            .cloned()
-            .unwrap_or_default()
+        super::forum_graphql_runtime(ctx)
             .vote_service(db.clone())
             .clear_reply_vote(
                 tenant_id,

@@ -356,6 +356,7 @@ impl PreparedReturnRestock {
 
 pub(crate) async fn apply_restock_plan(
     db: &DatabaseConnection,
+    events: &rustok_core::events::TransactionalEventBus,
     mut context: PortContext,
     completed: &OrderReturnResponse,
     plan: &PreparedReturnRestock,
@@ -372,13 +373,18 @@ pub(crate) async fn apply_restock_plan(
     context.deadline_ms = Some(budget.as_millis() as u64);
     let outcome = tokio::time::timeout(
         budget,
-        restock_returned_items(db, context, &plan.lines),
+        restock_returned_items(db, events, context, &plan.lines),
     )
     .await
-    .map_err(|_| owner_error("rustok_inventory", PortError::timeout(
-        "inventory.return_restock_timeout",
-        "return stock outcome is unknown; recover using the same saved mutation identities",
-    )))?
+    .map_err(|_| {
+        owner_error(
+            "rustok_inventory",
+            PortError::timeout(
+                "inventory.return_restock_timeout",
+                "return stock outcome is unknown; recover using the same saved mutation identities",
+            ),
+        )
+    })?
     .map_err(|error| owner_error("rustok_inventory", error))?;
     validate_restock_outcome(&plan.lines, &outcome)?;
     tracing::info!(

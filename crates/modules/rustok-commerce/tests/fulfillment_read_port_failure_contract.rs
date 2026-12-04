@@ -352,8 +352,9 @@ async fn legacy_manual_fulfillment_uses_order_owner_storage() {
     support::ensure_commerce_schema(&order_db).await;
     let order_reads =
         rustok_order::in_process_order_read_port(order_db, mock_transactional_event_bus());
+    let events = support::outbox_event_bus(&commerce_db);
     let service = FulfillmentOrchestrationService::new(commerce_db)
-        .with_order_read_port(order_reads)
+        .with_order_read_port(order_reads, events)
         .with_provider_registry(FulfillmentProviderRegistry::with_manual_provider());
 
     let order_id = Uuid::new_v4();

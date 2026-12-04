@@ -254,7 +254,7 @@ requireIncludes(
   categoryOwner,
   [
     "pub struct ForumCategoryAudiencePolicyOwnerService",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
     "txn.commit().await?",
   ],
   "category audience owner",
@@ -263,7 +263,7 @@ requireIncludes(
   topicOwner,
   [
     "pub struct ForumTopicAudiencePolicyOwnerService",
-    "publish_forum_topic_projection_direct_in_tx",
+    "publish_forum_topic_projection_on_postgres_in_tx",
     "txn.commit().await?",
   ],
   "topic audience owner",

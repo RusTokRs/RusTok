@@ -38,6 +38,10 @@ pub struct TopicService {
 }
 
 impl TopicService {
+    pub(super) fn event_bus(&self) -> &TransactionalEventBus {
+        self.inner.event_bus()
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self::with_optional_audience_facts(db, event_bus, None)
     }

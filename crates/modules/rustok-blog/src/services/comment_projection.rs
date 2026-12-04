@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_comments::CommentStatus;
 use rustok_core::Error;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
     TransactionTrait,

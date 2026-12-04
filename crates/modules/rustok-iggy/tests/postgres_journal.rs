@@ -27,7 +27,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Notify, watch};
+use tokio::{
+    process::Command,
+    sync::{Notify, watch},
+};
 use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -121,7 +124,8 @@ async fn committed_journal_messages_reach_bundled_iggy_without_outbox() -> TestR
 }
 
 async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
-    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let database_url = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?;
+    let db = Database::connect(&database_url).await?;
     let fixture = Uuid::new_v4().simple();
     let slot = format!("journal_{fixture}");
     let publication = format!("journal_{fixture}");
@@ -180,8 +184,22 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
             .await;
         assert!(matches!(uninitialized, Err(rustok_core::Error::Validation(message))
             if message.contains("outside its initialized checkpoint")));
-        transport.initialize_checkpoint(&publication).await?;
-        assert!(transport.initialize_checkpoint(&publication).await.is_err());
+        let mut initialize = Command::new(env!("CARGO_BIN_EXE_rustok-iggy-journal"));
+        initialize
+            .env("RUSTOK_IGGY_JOURNAL_DATABASE_URL", &database_url)
+            .arg("initialize-checkpoint")
+            .arg(&slot)
+            .arg(&publication);
+        let initialized = initialize.output().await?;
+        assert!(
+            initialized.status.success(),
+            "{}",
+            String::from_utf8_lossy(&initialized.stderr)
+        );
+        let repeated = initialize.output().await?;
+        assert!(!repeated.status.success());
+        assert!(String::from_utf8_lossy(&repeated.stderr).contains("fresh journal"));
+        assert_eq!(position(&db, &slot).await?, initial);
         let rollback = db.begin().await?;
         let refused = JournalCheckpointMigration
             .down(&SchemaManager::new(&rollback))

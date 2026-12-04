@@ -114,7 +114,7 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
     '"deleted"',
     "PreparedSourceDeletion<'a>",
     "conn: &'a DatabaseTransaction",
-    "update(self.conn, saved, 0, 0, 0, true, self.actor)",
+    "update(self.conn, events, saved, 0, 0, 0, true, self.actor)",
     "map_err(E::into_db_error)",
   ])
     require(s.writer, marker, "positive exact versions, provenance and retained deletion");
@@ -130,27 +130,27 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
   for (const [name, marker] of [
     [
       "quantity",
-      /record_changed\(\s*txn,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),?\s*\)/,
     ],
     [
       "reservation",
-      "record_changed(txn, self.tenant_id, *variant_id, self.actor_id)",
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*\*variant_id,\s*self\.actor_id,?\s*\)/,
     ],
     ["physical", "self.bindings.values()"],
     [
       "physical",
-      "record_changed(txn, self.tenant_id, variant_id, self.actor_id)",
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,?\s*\)/,
     ],
     [
       "bootstrap",
-      /record_created\(\s*conn,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),?\s*\)/,
+      /record_created\(\s*conn,\s*events,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),?\s*\)/,
     ],
     ["bootstrap", "conn: &sea_orm::DatabaseTransaction"],
     [
       "deletion",
       /prepare_deletion\(\s*txn,\s*tenant_id,\s*variant_id,\s*item_id,\s*Some\(actor_id\),?\s*\)/,
     ],
-    ["deletion", "deletion.record_deleted()"],
+    ["deletion", "deletion.record_deleted(events)"],
   ])
     require(s[name], marker, `actual ${name} owner writer`);
   if (containsMarker(s.adoption, "source_history::record_"))

@@ -17,6 +17,7 @@ const paths = {
   eventApi: "crates/libs/rustok-events/CRATE_API.md",
   digests: "crates/libs/rustok-events/contracts/event-contract-digests.json",
   outbox: "crates/libs/rustok-outbox-storage/src/transactional.rs",
+  eventsBus: "crates/libs/rustok-core/src/events/transactional.rs",
   publisher: "crates/modules/rustok-forum/src/services/projection_invalidation.rs",
   contract: "crates/modules/rustok-forum/contracts/forum-search-versioned-invalidation-publisher.json",
   note: "crates/modules/rustok-forum/docs/forum-23b2g2b3b2-versioned-invalidation-publisher.md",
@@ -207,16 +208,16 @@ requireAll(eventApi, [
 
 requireAll(outbox, [
   "publish_contract_direct_in_tx_with_causation_and_envelope_id",
-  "publish_contract_in_tx_with_causation",
-  "ContractEventEnvelope::new_caused_by",
   "OutboxTransport::write_contract_envelope_in_tx",
 ], paths.outbox);
+requireAll(read(paths.eventsBus), [
+  "publish_contract_in_tx_with_causation",
+  "ContractEventEnvelope::new_caused_by",
+], paths.eventsBus);
 requireAll(publisher, [
   "DomainEvent::ReindexRequested",
   "ForumSearchProjectionEvent::InvalidationIssued",
   "allocate_projection_revision_in_tx",
-  "publish_root_in_tx_with_envelope_id",
-  "publish_contract_direct_in_tx_with_causation_and_envelope_id",
   "publish_in_tx_with_envelope_id",
   "publish_contract_in_tx_with_causation",
   "record_projection_revision_in_tx",
@@ -224,12 +225,13 @@ requireAll(publisher, [
 ], paths.publisher);
 rejectAll(publisher, [
   "typed_envelope_id",
+  "OutboxEventWriter",
   "ingest_sequence",
 ], `${paths.publisher} identity and ordering boundary`);
 
 const direct = functionBlock(
   publisher,
-  "async fn write_projection_invalidation_in_tx(",
+  "async fn publish_postgres_projection_invalidation_in_tx(",
   "async fn publish_projection_invalidation_in_tx(",
   "direct publisher",
 );
@@ -240,23 +242,17 @@ const composed = functionBlock(
   "composed publisher",
 );
 requireOrder(direct, [
-  "allocate_projection_revision_in_tx",
-  "publish_root_in_tx_with_envelope_id",
-  "publish_contract_direct_in_tx_with_causation_and_envelope_id",
-  "record_projection_revision_in_tx",
-], "direct PostgreSQL publication order");
+  "txn.get_database_backend() != DatabaseBackend::Postgres",
+  ".validate()",
+  "event_bus.ok_or_else",
+  "publish_projection_invalidation_in_tx(",
+], "PostgreSQL publication admission");
 requireOrder(composed, [
   "allocate_projection_revision_in_tx",
   "publish_in_tx_with_envelope_id",
   "publish_contract_in_tx_with_causation",
   "record_projection_revision_in_tx",
 ], "composed PostgreSQL publication order");
-requireAll(direct, [
-  "txn.get_database_backend() != DatabaseBackend::Postgres",
-  "root_event.validate()",
-  "root_event_id",
-  "record_projection_revision_in_tx(",
-], "direct PostgreSQL boundary");
 requireAll(composed, [
   "txn.get_database_backend() != DatabaseBackend::Postgres",
   ".publish_in_tx(txn, tenant_id, actor_id, root_event)",

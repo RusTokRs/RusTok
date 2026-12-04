@@ -51,6 +51,10 @@ pub struct TopicService {
 }
 
 impl TopicService {
+    pub(super) fn event_bus(&self) -> &TransactionalEventBus {
+        &self.event_bus
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             inner: topic::TopicService::new(db.clone(), event_bus.clone()),

@@ -69,7 +69,7 @@ pub(super) async fn preview(
         .data::<sea_orm::DatabaseConnection>()
         .map_err(|_| missing_runtime())?;
     let event_bus = ctx
-        .data::<rustok_outbox::TransactionalEventBus>()
+        .data::<rustok_core::events::TransactionalEventBus>()
         .map_err(|_| missing_runtime())?;
     crate::graphql::runtime_data::BlogGraphqlRuntimeData::attached(ctx)
         .widget_service(db.clone(), event_bus.clone())

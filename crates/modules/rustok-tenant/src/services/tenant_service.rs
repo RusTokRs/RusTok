@@ -9,9 +9,8 @@ use sha2::{Digest, Sha256};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_core::generate_id;
+use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::DomainEvent;
-use rustok_outbox::OutboxEventWriter;
 
 use crate::dto::{CreateTenantInput, TenantModuleResponse, TenantResponse, UpdateTenantInput};
 use crate::entities::tenant::{self, ActiveModel as TenantActiveModel};
@@ -30,11 +29,21 @@ pub type TenantResult<T> = Result<T, TenantError>;
 
 pub struct TenantService {
     db: DatabaseConnection,
+    events: Option<TransactionalEventBus>,
 }
 
 impl TenantService {
+    /// For readers that do not need to publish tenant events.
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self { db, events: None }
+    }
+
+    /// Composes the owner with the deployment's transactional Events publisher.
+    pub fn with_event_bus(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
+        Self {
+            db,
+            events: Some(events),
+        }
     }
 
     #[instrument(skip(self, input), fields(slug = %input.slug))]
@@ -742,7 +751,11 @@ impl TenantService {
         tenant_id: Uuid,
         event: DomainEvent,
     ) -> TenantResult<()> {
-        OutboxEventWriter::publish_root_in_tx(txn, tenant_id, None, event)
+        let events = self.events.as_ref().ok_or_else(|| {
+            TenantError::EventPublish("transactional Events publisher is unavailable".into())
+        })?;
+        events
+            .publish_in_tx(txn, tenant_id, None, event)
             .await
             .map_err(|error| TenantError::EventPublish(error.to_string()))
     }

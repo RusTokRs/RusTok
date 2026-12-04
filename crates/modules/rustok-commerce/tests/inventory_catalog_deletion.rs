@@ -438,6 +438,7 @@ async fn native_tenant_proof_precedes_any_other_owner_cleanup() {
     let txn = db.begin().await.unwrap();
     let error = BootstrapService::delete_records_for_variants_in_tx(
         &txn,
+        &super::support::outbox_event_bus(&db),
         Uuid::new_v4(),
         fixture.actor,
         &[fixture.variant],

@@ -18,7 +18,7 @@ export const sourceFiles = {
   scope: "crates/modules/rustok-inventory/src/shipment_stock/scope.rs",
   returns: "crates/modules/rustok-inventory/src/return_restock.rs",
   outbox: "crates/libs/rustok-outbox-storage/src/transport.rs",
-  bus: "crates/libs/rustok-outbox-storage/src/transactional.rs",
+  bus: "crates/libs/rustok-core/src/events/transactional.rs",
   search: "crates/modules/rustok-search/src/ingestion.rs",
   searchModule: "crates/modules/rustok-search/src/module.rs",
   projector: "crates/modules/rustok-search/src/projector_core.rs",
@@ -96,7 +96,7 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
     "event_actor_id(",
     "no-movement avoids new event dependencies",
   );
-  forbid(prepare, "publish_root_in_tx(", "preparation never publishes");
+  forbid(prepare, "publish_in_tx(", "preparation never publishes");
   for (const marker of [
     "if self.changes.is_empty()",
     "load_available_quantities(",
@@ -106,7 +106,7 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
     "new_quantity:",
     "self.before",
     "after",
-    "OutboxEventWriter::publish_root_in_tx(",
+    "events.publish_in_tx(",
     "txn, self.tenant_id, self.actor_id, event",
     '"inventory.stock_event_persistence_unavailable"',
   ])
@@ -114,11 +114,12 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   before(
     publish,
     "load_available_quantities(",
-    "publish_root_in_tx(",
-    "actual after-source snapshot precedes outbox",
+    "publish_in_tx(",
+    "actual after-source snapshot precedes publication",
   );
   for (const marker of [
     "OutboxTransport",
+    "OutboxEventWriter",
     '"sys_events"',
     "event_bus.publish(",
     "quantity.max(",
@@ -153,7 +154,7 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   const apply = body(sources.shipment, "apply");
   before(
     body(sources.scope, "lock_items"),
-    "load_tenant_variant(",
+    "load_tenant_variants(",
     "products.insert(*variant_id, variant.product_id)",
     "retain already tenant-proved Product identity",
   );
@@ -161,25 +162,25 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   before(
     apply,
     "StockEventPlan::prepare(",
-    "if application == Application::Prepare",
+    "let Application::Move(events) = application else",
     "preflight event representability before carrier",
   );
   const probe = spaced(apply).slice(
-    spaced(apply).indexOf("if application == Application::Prepare"),
+    spaced(apply).indexOf("let Application::Move(events) = application else"),
     spaced(apply).indexOf("for line in ordered_lines.into_values()"),
   );
   forbid(probe, ".publish(", "rolled-back probe never publishes");
   before(
     apply,
     "active.reserved_quantity = Set(reserved)",
-    "stock_events.publish(txn, context, OPERATION).await?",
+    "stock_events.publish(txn, events, context, OPERATION).await?",
     "stock publication participates in F transaction",
   );
   const afterPublish =
     spaced(apply).split(
-      "stock_events.publish(txn, context, OPERATION).await?",
+      "stock_events.publish(txn, events, context, OPERATION).await?",
     )[1] ?? "";
-  require(afterPublish, "require_remaining_budget(context, started)", "final native budget gate includes outbox IO");
+  require(afterPublish, "require_remaining_budget(context, started)", "final native budget gate includes publication");
   const returns = body(sources.returns, "restock_returned_items");
   before(
     returns,
@@ -201,9 +202,9 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   );
   before(
     returns,
-    "stock_events.publish(&txn, &context, RESTOCK_OPERATION).await?",
+    "stock_events.publish(&txn, events, &context, RESTOCK_OPERATION).await?",
     "txn.commit()",
-    "return outbox commits with receipt and stock",
+    "return event commits with receipt and stock",
   );
   require(returns, "products.insert(*variant_id, variant.product_id)", "retain return tenant proof without repricing");
 
@@ -212,8 +213,7 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
     "write_contract_envelope_in_tx",
   ]) {
     const write = body(sources.outbox, name);
-    require(write, "let affected =", "unconditional publication requires a persisted row");
-    require(write, "require_inserted_event(affected)", "unconditional publication requires a persisted row");
+    require(write, "insert_exact_event(txn, active).await", "unconditional publication requires exact insertion");
   }
   require(body(
     sources.outbox,
@@ -221,11 +221,11 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   ), "if affected != 1", "zero-row insert cannot ACK owner mutation");
   const once = body(sources.outbox, "write_contract_envelope_once_in_tx");
   require(once, "OnConflict::column(entity::Column::Id)", "write-once exact replay remains distinct");
-  require(once, "entity::Entity::find_by_id(envelope_id)", "write-once exact replay remains distinct");
-  require(sources.bus, "pub async fn publish_root_in_tx", "existing canonical root API");
+  require(once, "publication_replay_query(txn.get_database_backend(), envelope_id)", "write-once exact replay remains distinct");
+  require(sources.bus, "pub async fn publish_in_tx", "existing canonical root API");
   require(sources.search, "DomainEvent::InventoryUpdated { product_id, .. }", "existing Search invalidation consumer");
   require(sources.search, ".upsert_product(envelope.tenant_id, *product_id)", "existing Search invalidation consumer");
-  require(sources.searchModule, "registry.register(SearchIngestionHandler::with_all_projection_sources(", "Search listener is mounted");
+  require(sources.searchModule, /registry\.register\(\s*SearchIngestionHandler::with_all_projection_sources\(/, "Search listener is mounted");
   require(sources.projector, "SUM(il.stocked_quantity::bigint - il.reserved_quantity::bigint)", "Search refetches source rather than consuming deltas");
   require(sources.parent, '#[path = "shipment_stock_provenance/stock_events.rs"]', "physical regression module is registered");
   require(sources.parent, "mod stock_events;", "physical regression module is registered");

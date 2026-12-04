@@ -6,6 +6,7 @@ use rustok_commerce_foundation::entities::{
     inventory_item, inventory_level, reservation_item, stock_location,
 };
 use rustok_commerce_foundation::error::CommerceError;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -202,11 +203,12 @@ pub struct InventoryIdentityReservationAdoptionSnapshot {
 #[derive(Clone)]
 pub struct PersistentInventoryReservationIdentityPort {
     db: DatabaseConnection,
+    events: TransactionalEventBus,
 }
 
 impl PersistentInventoryReservationIdentityPort {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
+        Self { db, events }
     }
 }
 
@@ -684,7 +686,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         let available_quantity =
             available_quantity(&context, owner_operation, &txn, inventory_item.id).await?;
         event_plan
-            .publish(&txn)
+            .publish(&txn, &self.events)
             .await
             .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
         txn.commit()
@@ -873,7 +875,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         let available_quantity =
             available_quantity(&context, owner_operation, &txn, item.id).await?;
         event_plan
-            .publish(&txn)
+            .publish(&txn, &self.events)
             .await
             .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
         txn.commit()

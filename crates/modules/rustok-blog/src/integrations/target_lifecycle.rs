@@ -10,9 +10,9 @@
 
 use async_trait::async_trait;
 use rustok_core::Error as CoreError;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::{DatabaseConnection, TransactionTrait};
 
 use crate::error::BlogError;

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use rustok_blog::dto::{CreateCategoryInput, CreateTagInput, ListCategoriesFilter, ListTagsFilter};
 use rustok_blog::{BlogError, CategoryService, TagService};
 use rustok_core::{MemoryTransport, SecurityContext, UserRole};
-use rustok_outbox::TransactionalEventBus;
+use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use uuid::Uuid;
 
 use super::fixtures::{TestResult, ensure_blog_schema, setup_blog_test_db};
@@ -95,11 +95,13 @@ async fn test_tag_crud_and_slug_normalization() -> TestResult<()> {
     let db = setup_blog_test_db().await;
     ensure_blog_schema(&db).await;
 
-    let transport = MemoryTransport::new();
-    let _receiver = transport.subscribe();
-    let tag_service = TagService::new(db.clone()).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    );
+    let tag_service = TagService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
+        db.clone(),
+    ));
 
     let tenant_id = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -181,7 +183,11 @@ async fn test_taxonomy_services_enforce_rbac() -> TestResult<()> {
     let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
     let category_service =
         CategoryService::new(db.clone(), event_bus).with_taxonomy_port(taxonomy_port.clone());
-    let tag_service = TagService::new(db).with_taxonomy_port(taxonomy_port);
+    let tag_service = TagService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db))),
+    )
+    .with_taxonomy_port(taxonomy_port);
 
     let tenant_id = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));

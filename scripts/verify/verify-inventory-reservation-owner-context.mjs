@@ -101,7 +101,7 @@ for (const [value, label] of [
   ['pub struct PersistentInventoryReservationIdentityPort {', 'wrapper struct'],
   ['inner: Arc<dyn InventoryReservationIdentityPort>', 'delegated owner port'],
   [
-    'crate::ports_impl::PersistentInventoryReservationIdentityPort::new(db)',
+    'crate::ports_impl::PersistentInventoryReservationIdentityPort::new(db, events)',
     'legacy owner construction',
   ],
   [

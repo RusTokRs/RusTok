@@ -921,3 +921,21 @@ pub fn shipment_context(tenant_id: uuid::Uuid) -> rustok_api::PortContext {
     .with_idempotency_key(uuid::Uuid::new_v4().to_string())
     .with_deadline(std::time::Duration::from_secs(30))
 }
+
+#[allow(dead_code)] // Shared by the integration targets that exercise the Outbox profile.
+pub async fn ensure_inventory_events_schema(db: &DatabaseConnection) {
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(db))
+        .await
+        .expect("inventory tests require the complete Outbox schema");
+    ensure_commerce_schema(db).await;
+}
+
+#[allow(dead_code)] // Shared by the integration targets that exercise the Outbox profile.
+pub fn outbox_event_bus(
+    db: &sea_orm::DatabaseConnection,
+) -> rustok_core::events::TransactionalEventBus {
+    rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+        rustok_outbox::OutboxTransport::new(db.clone()),
+    ))
+}

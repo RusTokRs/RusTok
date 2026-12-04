@@ -13,6 +13,7 @@ category = "content"
 tags = ["community", "content", "discussions"]
 
 [dependencies]
+events = { version_req = ">=0.1.0" }
 content = { version_req = ">=0.1.0" }
 media = { version_req = ">=0.1.0" }
 taxonomy = { version_req = ">=0.1.0" }

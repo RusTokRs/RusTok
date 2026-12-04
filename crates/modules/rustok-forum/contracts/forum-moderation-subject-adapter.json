@@ -49,7 +49,7 @@
     "request_binding": "full ApplyModerationDecisionCommand including immutable decision_hash",
     "revision_rule": "exact reviewed Forum moderation subject revision must match before mutation",
     "revision_locking": "active subject row and moderation revision row are transactionally fenced before application",
-    "postgres_isolation": "serializable read-write owner transaction",
+    "postgres_isolation": "read committed read-write owner transaction with locked subject and revision",
     "sqlite_locking": "writer reservation uses the dedicated moderation revision row",
     "retryable_failure": "leave processing receipt reclaimable",
     "terminal_failure": "persist shared typed failed receipt",

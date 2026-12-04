@@ -56,7 +56,7 @@ test("canonical root transactional publisher cannot be replaced by another pipel
     replace(
       root,
       "events",
-      "OutboxEventWriter::publish_root_in_tx(",
+      "events.publish_in_tx(",
       "AnotherPipeline::publish_later(",
     );
     rejected(root, "canonical same-transaction physical invalidation");
@@ -95,10 +95,10 @@ test("return stock cannot commit before its required canonical invalidation", ()
     replace(
       root,
       "returns",
-      /stock_events\s*\.publish\(\s*&txn,\s*&context,\s*RESTOCK_OPERATION,?\s*\)\s*\.await\s*\?;/,
+      /stock_events\s*\.publish\(\s*&txn,\s*events,\s*&context,\s*RESTOCK_OPERATION,?\s*\)\s*\.await\s*\?;/,
       "defer_stock_event_after_commit(stock_events);",
     );
-    rejected(root, "return outbox commits with receipt and stock");
+    rejected(root, "return event commits with receipt and stock");
   });
 });
 test("a zero-row unconditional outbox insert cannot become publication success", () => {
@@ -126,7 +126,7 @@ test("outbox IO cannot bypass the final native shipment budget gate", () => {
       /require_remaining_budget\(context, started\)\s*\}\s*\n\s*fn require_remaining_budget/,
       "Ok(())\n}\n\nfn require_remaining_budget",
     );
-    rejected(root, "final native budget gate includes outbox IO");
+    rejected(root, "final native budget gate includes publication");
   });
 });
 test("physical regressions must stay in the registered parent target", () => {

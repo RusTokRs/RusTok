@@ -179,7 +179,7 @@ requireAll(
   [
     "ForumTopicAudiencePolicyOwnerService",
     "input.constraints.normalize()?",
-    "publish_forum_topic_projection_direct_in_tx",
+    "publish_forum_topic_projection_on_postgres_in_tx",
     "txn.commit().await?",
   ],
   "Forum richer topic audience owner path",

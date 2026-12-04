@@ -92,9 +92,14 @@ impl FulfillmentOrchestrationService {
         self.journaled = self.journaled.with_shipment_stock_port(port);
         self
     }
-    pub fn with_order_read_port(mut self, port: Arc<dyn rustok_order::OrderReadPort>) -> Self {
+    pub fn with_order_read_port(
+        mut self,
+        port: Arc<dyn rustok_order::OrderReadPort>,
+        events: TransactionalEventBus,
+    ) -> Self {
         self.legacy = self.legacy.with_order_read_port(port.clone());
-        let stock = super::shipment_stock::inventory_shipment_stock_port(self.db.clone(), port);
+        let stock =
+            super::shipment_stock::inventory_shipment_stock_port(self.db.clone(), events, port);
         self.with_shipment_stock_port(stock)
     }
     pub fn with_fulfillment_admin_command_port(

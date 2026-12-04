@@ -302,10 +302,8 @@ fn enrich_runtime_extensions_after_event_start(
     ctx: &ServerRuntimeContext,
     extensions: Arc<ModuleRuntimeExtensions>,
 ) -> Arc<ModuleRuntimeExtensions> {
-    #[cfg(any(feature = "mod-pages", feature = "commerce-marketplace-financial"))]
     let mut enriched = extensions.as_ref().clone();
-    #[cfg(not(any(feature = "mod-pages", feature = "commerce-marketplace-financial")))]
-    let enriched = extensions.as_ref().clone();
+    enriched.insert(crate::services::event_bus::transactional_event_bus_from_context(ctx));
 
     #[cfg(feature = "mod-pages")]
     {
@@ -323,11 +321,7 @@ fn enrich_runtime_extensions_after_event_start(
         let financial_runtime = ctx.shared_get_or_insert(
             rustok_commerce::MarketplaceFinancialRuntime::in_process(ctx.db_clone()),
         );
-        let event_bus = ctx.shared_get_or_insert(
-            crate::services::event_bus::transactional_event_bus_from_context(ctx),
-        );
         enriched.insert(financial_runtime.clone());
-        enriched.insert(event_bus);
 
         #[cfg(feature = "mod-payment")]
         {
@@ -464,6 +458,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         )
     })?;
     let db = runtime_ctx.db_clone();
+    let tenant_locale_policies: Arc<dyn rustok_tenant::TenantLocalePolicyPort> =
+        Arc::new(rustok_tenant::TenantService::with_event_bus(
+            db.clone(),
+            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+        ));
+    extensions.insert(tenant_locale_policies);
     // Finalize the selected Profiles port before any capability factory,
     // event listener, scheduler, or API captures this extension generation.
     crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
@@ -546,6 +546,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                 rustok_content_orchestration::register_blog_translation_owner(
                     &mut owner_registry,
                     db.clone(),
+                    crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
                 )
                 .map_err(|error| {
                     Error::Message(format!(

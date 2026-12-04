@@ -54,6 +54,12 @@ pub struct CurrentUser {
 }
 
 impl CurrentUser {
+    pub(crate) fn oauth_app_id(&self) -> Option<uuid::Uuid> {
+        self.oauth_credential
+            .as_ref()
+            .map(|credential| credential.app_id)
+    }
+
     pub fn security_context(&self) -> rustok_core::SecurityContext {
         match self.actor_kind {
             SecurityActorKind::Service => rustok_core::SecurityContext::service(
@@ -96,6 +102,22 @@ impl HttpUserAdmission {
             authorization_digest: authorization_digest(parts)?,
             tenant_context_id: parts.tenant_context().map(|tenant| tenant.id),
         })
+    }
+
+    pub(crate) fn current_user(&self) -> Option<&CurrentUser> {
+        match self {
+            Self::Authenticated { user, .. } => Some(user.as_ref()),
+            Self::Anonymous => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn authenticated_for_test(user: CurrentUser) -> Self {
+        Self::Authenticated {
+            user: std::sync::Arc::new(user),
+            authorization_digest: [0_u8; 32],
+            tenant_context_id: Some(user.user.tenant_id),
+        }
     }
 }
 

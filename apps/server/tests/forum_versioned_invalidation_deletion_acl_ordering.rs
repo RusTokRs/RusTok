@@ -387,6 +387,7 @@ async fn run_deletion_acl_ordering_proof(db: &DatabaseConnection) -> TestResult<
         .await?;
     let after_delete_revision = max_owner_revision(db, fixture.tenant_id).await?;
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_event_bus(event_bus(db.clone()))
         .set(
             fixture.tenant_id,
             fixture.acl_topic_id,
@@ -627,6 +628,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
 
     let admin = admin_security(admin_id);
     let category = CategoryService::new(db.clone())
+        .with_event_bus(event_bus(db.clone()))
         .create(
             tenant_id,
             admin.clone(),

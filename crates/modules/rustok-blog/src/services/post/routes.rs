@@ -6,8 +6,8 @@
 //! `CanonicalUrlChanged` / `UrlAliasPurged` events that SEO consumes.
 
 use chrono::Utc;
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, Set,

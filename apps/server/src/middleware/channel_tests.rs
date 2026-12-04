@@ -47,20 +47,31 @@ async fn setup_channel_db() -> DatabaseConnection {
     db.execute_raw(Statement::from_string(
         db.get_database_backend(),
         r#"
-        CREATE TABLE o_auth_apps (
+        CREATE TABLE oauth_apps (
             id TEXT PRIMARY KEY NOT NULL,
             tenant_id TEXT NOT NULL,
-            name TEXT NOT NULL,
             slug TEXT NOT NULL,
             app_type TEXT NOT NULL DEFAULT 'machine',
+            icon_url TEXT NULL,
+            client_id TEXT NOT NULL DEFAULT '',
+            client_secret_hash TEXT NULL,
+            redirect_uris TEXT NOT NULL DEFAULT '[]',
+            scopes TEXT NOT NULL DEFAULT '[]',
+            grant_types TEXT NOT NULL DEFAULT '["client_credentials"]',
+            granted_permissions TEXT NOT NULL DEFAULT '[]',
+            manifest_ref TEXT NULL,
+            auto_created BOOLEAN NOT NULL DEFAULT 0,
             is_active BOOLEAN NOT NULL DEFAULT 1,
+            revoked_at TEXT NULL,
+            last_used_at TEXT NULL,
+            metadata TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         "#,
     ))
     .await
-    .expect("o_auth_apps table should exist for channel foreign keys");
+    .expect("oauth_apps table should exist for channel foreign keys");
     let manager = SchemaManager::new(&db);
     for migration in migrations::migrations().into_iter().filter(|migration| {
         rustok_migrations::sqlite_test_migration_is_compatible(migration.name())
@@ -251,11 +262,38 @@ fn channel_cache_weight_accounts_for_cached_context_size() {
 #[test]
 fn request_facts_include_auth_and_locale_extensions() {
     let tenant_id = Uuid::new_v4();
+    let oauth_app_id = Uuid::new_v4();
     let client_id = Uuid::new_v4();
     let mut extensions = Extensions::new();
+    extensions.insert(crate::extractors::auth::HttpUserAdmission::authenticated_for_test(
+        crate::extractors::auth::CurrentUser {
+            user: crate::models::users::Model::default_service_user(Uuid::new_v4(), tenant_id),
+            session_id: Uuid::nil(),
+            permissions: Vec::new(),
+            inferred_role: rustok_core::UserRole::Customer,
+            actor_kind: rustok_core::SecurityActorKind::Service,
+            principal_kind: rustok_api::AuthPrincipalKind::Service,
+            client_id: Some(client_id),
+            scopes: vec!["catalog:read".to_string()],
+            grant_type: "client_credentials".to_string(),
+            access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            rbac_epoch: 0,
+            static_authority_revision: None,
+            oauth_credential: Some(crate::services::rbac_request_scope::OAuthCredentialEvidence {
+                registration_id: Uuid::new_v4(),
+                app_id: oauth_app_id,
+                client_id,
+                token_hash: "test-token-hash".to_string(),
+                issued_at: chrono::Utc::now(),
+                consent_granted_at: None,
+                scopes: vec!["catalog:read".to_string()],
+            }),
+            module_policy_authority: None,
+        },
+    ));
     extensions.insert(AuthContextExtension(AuthContext {
         user_id: Uuid::new_v4(),
-        session_id: Uuid::new_v4(),
+        session_id: Uuid::nil(),
         tenant_id,
         permissions: Vec::new(),
         client_id: Some(client_id),
@@ -276,8 +314,61 @@ fn request_facts_include_auth_and_locale_extensions() {
         &extensions,
     );
 
-    assert_eq!(facts.oauth_app_id, Some(client_id));
+    assert_eq!(facts.oauth_app_id, Some(oauth_app_id));
+    assert_ne!(facts.oauth_app_id, Some(client_id));
     assert_eq!(facts.locale.as_deref(), Some("ru-RU"));
+}
+
+#[tokio::test]
+async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resolves_channel() {
+    use axum::{body::Body, http::Request};
+
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    let oauth_app_id = Uuid::new_v4();
+    let client_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "oauth-tenant").await;
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO oauth_apps (id, tenant_id, slug, app_type, client_id, is_active) VALUES (?, ?, ?, 'first_party', ?, 1)",
+        [
+            oauth_app_id.into(),
+            tenant_id.into(),
+            "mobile-app".into(),
+            client_id.into(),
+        ],
+    ))
+    .await
+    .expect("oauth_apps row should be inserted");
+
+    let service = ChannelService::new(db.clone());
+    let _default_channel = create_channel(&service, tenant_id, "default").await;
+    let app_channel_id = create_channel(&service, tenant_id, "mobile-api").await;
+    add_oauth_policy_rule(&service, tenant_id, app_channel_id, oauth_app_id).await;
+
+    let mut req = Request::new(Body::empty());
+    req.extensions_mut().insert(AuthContextExtension(AuthContext {
+        user_id: Uuid::new_v4(),
+        session_id: Uuid::nil(),
+        tenant_id,
+        permissions: Vec::new(),
+        client_id: Some(client_id),
+        scopes: vec!["catalog:read".to_string()],
+        grant_type: "client_credentials".to_string(),
+    }));
+
+    let ctx = ServerRuntimeContext::new(db, test_settings());
+    let facts = super::resolve_request_facts(&ctx, tenant_id, &req)
+        .await
+        .expect("facts resolution should succeed");
+    assert_eq!(facts.oauth_app_id, Some(oauth_app_id));
+
+    let resolved = resolve_channel_context_for_facts(&ctx, facts)
+        .await
+        .expect("channel lookup should succeed")
+        .expect("OAuthAppEquals policy should match internal app.id");
+    assert_eq!(resolved.id, app_channel_id);
+    assert_eq!(resolved.slug, "mobile-api");
 }
 
 #[test]

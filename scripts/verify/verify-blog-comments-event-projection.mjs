@@ -265,7 +265,8 @@ for (const marker of [
   'SET search_path TO "{schema_name}"',
   'async fn duplicate_delivery_updates_counter_and_outbox_once()',
   'async fn event_dispatcher_routes_registered_handler_and_commits_projection()',
-  'let extensions = ModuleRuntimeExtensions::default();',
+  'let mut extensions = ModuleRuntimeExtensions::default();',
+  'extensions.insert(',
   'BlogModule.register_event_listeners(&mut registry, &context);',
   'let bus = EventBus::new();',
   'let mut dispatcher = EventDispatcher::with_config(',
@@ -291,9 +292,9 @@ for (const marker of [
   'let other_tenant_id = Uuid::new_v4();',
   'async fn outbox_failure_rolls_back_counter_and_delivery_before_retry()',
   'async fn approval_counts_once_and_update_events_preserve_the_count()',
-  'DROP TABLE sys_events',
-  'missing outbox table must fail the projection transaction',
-  'create_outbox_table(&test_db.db).await?;',
+  'CREATE TRIGGER reject_projection_publication BEFORE INSERT ON sys_events',
+  'rejected publication must fail the projection transaction',
+  'DROP TRIGGER reject_projection_publication ON sys_events',
   'support::apply_blog_schema(db).await',
   'count_delivery(&test_db.db, envelope.id)',
   'count_outbox_events(&test_db.db)',
@@ -429,7 +430,7 @@ for (const marker of [
   requireMarker(moduleSource, marker, modulePath);
 }
 if (!hasBlogProjectionRegistration(moduleSource)) {
-  failures.push(`${modulePath}: register_event_listeners must inject the transactional outbox bus into the Blog projection handler`);
+  failures.push(`${modulePath}: register_event_listeners must inject the host-selected Events bus into the Blog projection handler`);
 }
 requireNoMarker(moduleSource, 'handler.handle(&', `${modulePath}: host registration harness`);
 

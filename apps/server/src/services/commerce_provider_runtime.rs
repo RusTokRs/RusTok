@@ -382,9 +382,11 @@ pub fn attach_commerce_provider_registries(
     let product_inventory = {
         #[cfg(feature = "mod-inventory")]
         {
-            Some(rustok_inventory::in_process_product_inventory_port(
-                server.db_clone(),
-            ))
+            server
+                .shared_get::<rustok_core::events::TransactionalEventBus>()
+                .map(|events| {
+                    rustok_inventory::in_process_product_inventory_port(server.db_clone(), events)
+                })
         }
         #[cfg(not(feature = "mod-inventory"))]
         {

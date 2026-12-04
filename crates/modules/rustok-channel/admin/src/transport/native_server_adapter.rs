@@ -92,6 +92,107 @@ async fn ensure_policy_set_belongs_to_tenant(
 }
 
 #[cfg(feature = "ssr")]
+async fn ensure_oauth_app_belongs_to_tenant(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: uuid::Uuid,
+    oauth_app_id: uuid::Uuid,
+) -> Result<(), ServerFnError> {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let backend = db.get_database_backend();
+    let stmt = match backend {
+        DbBackend::Postgres => Statement::from_sql_and_values(
+            backend,
+            r#"
+            SELECT id
+            FROM oauth_apps
+            WHERE tenant_id = $1
+              AND id = $2
+              AND is_active = TRUE
+              AND revoked_at IS NULL
+            LIMIT 1
+            "#,
+            vec![tenant_id.into(), oauth_app_id.into()],
+        ),
+        DbBackend::MySql => Statement::from_sql_and_values(
+            backend,
+            r#"
+            SELECT id
+            FROM oauth_apps
+            WHERE tenant_id = ?
+              AND id = ?
+              AND is_active = TRUE
+              AND revoked_at IS NULL
+            LIMIT 1
+            "#,
+            vec![tenant_id.into(), oauth_app_id.into()],
+        ),
+        DbBackend::Sqlite => Statement::from_sql_and_values(
+            backend,
+            r#"
+            SELECT id
+            FROM oauth_apps
+            WHERE tenant_id = ?1
+              AND id = ?2
+              AND is_active = 1
+              AND revoked_at IS NULL
+            LIMIT 1
+            "#,
+            vec![tenant_id.into(), oauth_app_id.into()],
+        ),
+        _ => return Err(ServerFnError::new("unsupported database backend")),
+    };
+    let exists = db
+        .query_one_raw(stmt)
+        .await
+        .map_err(ServerFnError::new)?
+        .is_some();
+    if !exists {
+        return Err(ServerFnError::new(
+            "OAuth app does not belong to the current tenant",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ssr")]
+fn select_oauth_app_display_name(
+    translations: &[(String, String)],
+    requested_locale: Option<&str>,
+    tenant_default_locale: Option<&str>,
+    fallback_slug: &str,
+) -> String {
+    use rustok_api::locale::{
+        PLATFORM_FALLBACK_LOCALE, UNKNOWN_PROVENANCE_LOCALE, resolve_by_locale_with_fallback,
+    };
+    use rustok_api::normalize_locale_tag;
+
+    let non_und = translations
+        .iter()
+        .filter(|(locale, _)| {
+            normalize_locale_tag(locale).as_deref() != Some(UNKNOWN_PROVENANCE_LOCALE)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if non_und.is_empty() {
+        return fallback_slug.to_string();
+    }
+
+    let primary = requested_locale
+        .or(tenant_default_locale)
+        .unwrap_or(PLATFORM_FALLBACK_LOCALE);
+    resolve_by_locale_with_fallback(
+        &non_und,
+        primary,
+        tenant_default_locale,
+        |(locale, _)| locale.as_str(),
+    )
+    .item
+    .map(|(_, name)| name.clone())
+    .unwrap_or_else(|| fallback_slug.to_string())
+}
+
+#[cfg(feature = "ssr")]
 fn map_current_channel(value: rustok_api::ChannelContext) -> ResolvedChannelContext {
     ResolvedChannelContext {
         id: value.id.to_string(),
@@ -337,67 +438,126 @@ pub(super) async fn channel_bootstrap_native() -> Result<ChannelAdminBootstrap, 
             .collect::<Vec<_>>();
         available_modules.sort_by(|left, right| left.slug.cmp(&right.slug));
 
-        let effective_locale = normalize_locale_tag(&request_context.locale)
-            .filter(|locale| locale != "und")
-            .ok_or_else(|| {
-                ServerFnError::new(
-                    "channel OAuth bootstrap requires a normalized effective locale \
-                     other than `und`",
-                )
-            })?;
+        let requested_locale = normalize_locale_tag(&request_context.locale)
+            .filter(|locale| locale != rustok_api::UNKNOWN_PROVENANCE_LOCALE);
+        let tenant_default_locale = normalize_locale_tag(&tenant.default_locale)
+            .filter(|locale| locale != rustok_api::UNKNOWN_PROVENANCE_LOCALE);
         let backend = db.get_database_backend();
-        let stmt = match backend {
+        let apps_stmt = match backend {
             DbBackend::Postgres => Statement::from_sql_and_values(
                 backend,
                 r#"
-                SELECT oa.id, oat.name, oa.slug, oa.app_type, oa.is_active
+                SELECT oa.id, oa.slug, oa.app_type, oa.is_active
                 FROM oauth_apps oa
-                LEFT JOIN oauth_app_translations oat
-                  ON oat.tenant_id = oa.tenant_id
-                 AND oat.app_id = oa.id
-                 AND oat.locale = $2
                 WHERE oa.tenant_id = $1
                   AND oa.is_active = TRUE
                   AND oa.revoked_at IS NULL
                 ORDER BY oa.slug ASC
                 "#,
-                vec![tenant.id.into(), effective_locale.clone().into()],
+                vec![tenant.id.into()],
             ),
             DbBackend::MySql => Statement::from_sql_and_values(
                 backend,
                 r#"
-                SELECT oa.id, oat.name, oa.slug, oa.app_type, oa.is_active
+                SELECT oa.id, oa.slug, oa.app_type, oa.is_active
                 FROM oauth_apps oa
-                LEFT JOIN oauth_app_translations oat
-                  ON oat.tenant_id = oa.tenant_id
-                 AND oat.app_id = oa.id
-                 AND oat.locale = ?
                 WHERE oa.tenant_id = ?
                   AND oa.is_active = TRUE
                   AND oa.revoked_at IS NULL
                 ORDER BY oa.slug ASC
                 "#,
-                vec![effective_locale.clone().into(), tenant.id.into()],
+                vec![tenant.id.into()],
             ),
             DbBackend::Sqlite => Statement::from_sql_and_values(
                 backend,
                 r#"
-                SELECT oa.id, oat.name, oa.slug, oa.app_type, oa.is_active
+                SELECT oa.id, oa.slug, oa.app_type, oa.is_active
                 FROM oauth_apps oa
-                LEFT JOIN oauth_app_translations oat
-                  ON oat.tenant_id = oa.tenant_id
-                 AND oat.app_id = oa.id
-                 AND oat.locale = ?2
                 WHERE oa.tenant_id = ?1
                   AND oa.is_active = 1
                   AND oa.revoked_at IS NULL
                 ORDER BY oa.slug ASC
                 "#,
-                vec![tenant.id.into(), effective_locale.clone().into()],
+                vec![tenant.id.into()],
             ),
             _ => return Err(ServerFnError::new("unsupported database backend")),
         };
-        let oauth_rows = db.query_all_raw(stmt).await.map_err(ServerFnError::new)?;
+        let oauth_rows = db
+            .query_all_raw(apps_stmt)
+            .await
+            .map_err(ServerFnError::new)?;
+        let mut translations_by_app: std::collections::HashMap<uuid::Uuid, Vec<(String, String)>> =
+            std::collections::HashMap::new();
+        if !oauth_rows.is_empty() {
+            let translations_stmt = match backend {
+                DbBackend::Postgres => Statement::from_sql_and_values(
+                    backend,
+                    r#"
+                    SELECT oat.app_id, oat.locale, oat.name
+                    FROM oauth_app_translations oat
+                    INNER JOIN oauth_apps oa
+                      ON oa.id = oat.app_id
+                     AND oa.tenant_id = oat.tenant_id
+                    WHERE oa.tenant_id = $1
+                      AND oa.is_active = TRUE
+                      AND oa.revoked_at IS NULL
+                    ORDER BY oat.locale ASC
+                    "#,
+                    vec![tenant.id.into()],
+                ),
+                DbBackend::MySql => Statement::from_sql_and_values(
+                    backend,
+                    r#"
+                    SELECT oat.app_id, oat.locale, oat.name
+                    FROM oauth_app_translations oat
+                    INNER JOIN oauth_apps oa
+                      ON oa.id = oat.app_id
+                     AND oa.tenant_id = oat.tenant_id
+                    WHERE oa.tenant_id = ?
+                      AND oa.is_active = TRUE
+                      AND oa.revoked_at IS NULL
+                    ORDER BY oat.locale ASC
+                    "#,
+                    vec![tenant.id.into()],
+                ),
+                DbBackend::Sqlite => Statement::from_sql_and_values(
+                    backend,
+                    r#"
+                    SELECT oat.app_id, oat.locale, oat.name
+                    FROM oauth_app_translations oat
+                    INNER JOIN oauth_apps oa
+                      ON oa.id = oat.app_id
+                     AND oa.tenant_id = oat.tenant_id
+                    WHERE oa.tenant_id = ?1
+                      AND oa.is_active = 1
+                      AND oa.revoked_at IS NULL
+                    ORDER BY oat.locale ASC
+                    "#,
+                    vec![tenant.id.into()],
+                ),
+                _ => return Err(ServerFnError::new("unsupported database backend")),
+            };
+            let translation_rows = db
+                .query_all_raw(translations_stmt)
+                .await
+                .map_err(ServerFnError::new)?;
+            for row in translation_rows {
+                let app_id = row
+                    .try_get::<uuid::Uuid>("", "app_id")
+                    .map_err(ServerFnError::new)?;
+                let locale = row
+                    .try_get::<String>("", "locale")
+                    .map_err(ServerFnError::new)?;
+                let name = row
+                    .try_get::<String>("", "name")
+                    .map_err(ServerFnError::new)?;
+                translations_by_app
+                    .entry(app_id)
+                    .or_default()
+                    .push((locale, name));
+            }
+        }
+
         let oauth_apps = oauth_rows
             .into_iter()
             .map(
@@ -405,21 +565,20 @@ pub(super) async fn channel_bootstrap_native() -> Result<ChannelAdminBootstrap, 
                     let app_id = row
                         .try_get::<uuid::Uuid>("", "id")
                         .map_err(ServerFnError::new)?;
-                    let name = row
-                        .try_get::<Option<String>>("", "name")
-                        .map_err(ServerFnError::new)?
-                        .ok_or_else(|| {
-                            ServerFnError::new(format!(
-                                "OAuth app translation missing: app {app_id}, \
-                                 locale `{effective_locale}`"
-                            ))
-                        })?;
+                    let slug = row
+                        .try_get::<String>("", "slug")
+                        .map_err(ServerFnError::new)?;
+                    let translations = translations_by_app.get(&app_id).map(Vec::as_slice).unwrap_or(&[]);
+                    let name = select_oauth_app_display_name(
+                        translations,
+                        requested_locale.as_deref(),
+                        tenant_default_locale.as_deref(),
+                        &slug,
+                    );
                     Ok(AvailableOauthAppItem {
                         id: app_id.to_string(),
                         name,
-                        slug: row
-                            .try_get::<String>("", "slug")
-                            .map_err(ServerFnError::new)?,
+                        slug,
                         app_type: row
                             .try_get::<String>("", "app_type")
                             .map_err(ServerFnError::new)?,
@@ -827,7 +986,6 @@ pub(super) async fn channel_bind_oauth_app_native(
         use rustok_api::HostRuntimeContext;
         use rustok_api::{AuthContext, TenantContext};
         use rustok_channel::{BindChannelOauthAppInput, ChannelService};
-        use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let db = runtime_ctx.db_clone();
@@ -844,60 +1002,7 @@ pub(super) async fn channel_bind_oauth_app_native(
         let oauth_app_uuid = parse_uuid(&payload.oauth_app_id, "oauth_app_id")?;
         let service = ChannelService::new(db.clone());
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
-
-        let backend = db.get_database_backend();
-        let stmt = match backend {
-            DbBackend::Postgres => Statement::from_sql_and_values(
-                backend,
-                r#"
-                SELECT id
-                FROM oauth_apps
-                WHERE tenant_id = $1
-                  AND id = $2
-                  AND is_active = TRUE
-                  AND revoked_at IS NULL
-                LIMIT 1
-                "#,
-                vec![tenant.id.into(), oauth_app_uuid.into()],
-            ),
-            DbBackend::MySql => Statement::from_sql_and_values(
-                backend,
-                r#"
-                SELECT id
-                FROM oauth_apps
-                WHERE tenant_id = ?
-                  AND id = ?
-                  AND is_active = TRUE
-                  AND revoked_at IS NULL
-                LIMIT 1
-                "#,
-                vec![tenant.id.into(), oauth_app_uuid.into()],
-            ),
-            DbBackend::Sqlite => Statement::from_sql_and_values(
-                backend,
-                r#"
-                SELECT id
-                FROM oauth_apps
-                WHERE tenant_id = ?1
-                  AND id = ?2
-                  AND is_active = 1
-                  AND revoked_at IS NULL
-                LIMIT 1
-                "#,
-                vec![tenant.id.into(), oauth_app_uuid.into()],
-            ),
-            _ => return Err(ServerFnError::new("unsupported database backend")),
-        };
-        let exists = db
-            .query_one_raw(stmt)
-            .await
-            .map_err(ServerFnError::new)?
-            .is_some();
-        if !exists {
-            return Err(ServerFnError::new(
-                "OAuth app does not belong to the current tenant",
-            ));
-        }
+        ensure_oauth_app_belongs_to_tenant(&db, tenant.id, oauth_app_uuid).await?;
 
         let binding = service
             .bind_oauth_app(
@@ -1169,6 +1274,11 @@ pub(super) async fn channel_create_resolution_rule_native(
 
         let (priority, is_active, definition) =
             build_native_rule_definition_payload(payload, action_channel_id)?;
+        for predicate in &definition.predicates {
+            if let rustok_channel::ResolutionPredicate::OAuthAppEquals(oauth_app_id) = predicate {
+                ensure_oauth_app_belongs_to_tenant(&db, tenant.id, *oauth_app_id).await?;
+            }
+        }
 
         let rule = service
             .create_resolution_rule(
@@ -1229,6 +1339,13 @@ pub(super) async fn channel_update_resolution_rule_native(
             .transpose()?;
         if let Some(action_channel_id) = action_channel_id {
             ensure_channel_belongs_to_tenant(&service, tenant.id, action_channel_id).await?;
+        }
+        if let Some(oauth_app_value) = payload.oauth_app_id.as_deref() {
+            let trimmed = oauth_app_value.trim();
+            if !trimmed.is_empty() {
+                let oauth_app_uuid = parse_uuid(trimmed, "oauth_app_id")?;
+                ensure_oauth_app_belongs_to_tenant(&db, tenant.id, oauth_app_uuid).await?;
+            }
         }
 
         let rule = service
@@ -1396,7 +1513,7 @@ fn build_native_rule_definition_payload(
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        let surface = match surface {
+        let surface = match surface.to_ascii_lowercase().as_str() {
             "http" => TargetSurface::Http,
             other => {
                 return Err(ServerFnError::new(format!(
@@ -1425,4 +1542,67 @@ fn build_native_rule_definition_payload(
             },
         },
     ))
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::{build_native_rule_definition_payload, select_oauth_app_display_name};
+    use crate::model::CreateResolutionRulePayload;
+    use rustok_channel::{ResolutionPredicate, TargetSurface};
+    use uuid::Uuid;
+
+    #[test]
+    fn select_oauth_app_display_name_prefers_requested_default_and_slug_without_und() {
+        let translations = vec![
+            ("en".to_string(), "Storefront App".to_string()),
+            ("ru".to_string(), "Витрина".to_string()),
+            ("und".to_string(), "Legacy".to_string()),
+        ];
+
+        assert_eq!(
+            select_oauth_app_display_name(&translations, Some("ru"), Some("en"), "storefront"),
+            "Витрина"
+        );
+        assert_eq!(
+            select_oauth_app_display_name(&translations, Some("de"), Some("en"), "storefront"),
+            "Storefront App"
+        );
+        assert_eq!(
+            select_oauth_app_display_name(
+                &[("und".to_string(), "Legacy".to_string())],
+                None,
+                None,
+                "storefront"
+            ),
+            "storefront"
+        );
+        assert_eq!(
+            select_oauth_app_display_name(&[], Some("en"), Some("en"), "storefront"),
+            "storefront"
+        );
+    }
+
+    #[test]
+    fn build_native_rule_definition_payload_accepts_case_insensitive_surface() {
+        let channel_id = Uuid::new_v4();
+        let (_, _, definition) = build_native_rule_definition_payload(
+            CreateResolutionRulePayload {
+                priority: 10,
+                is_active: true,
+                action_channel_id: channel_id.to_string(),
+                host_equals: None,
+                host_suffix: None,
+                oauth_app_id: None,
+                surface: Some(" HTTP ".to_string()),
+                locale: None,
+            },
+            channel_id,
+        )
+        .expect("uppercase surface should normalize");
+
+        assert_eq!(
+            definition.predicates,
+            vec![ResolutionPredicate::SurfaceIs(TargetSurface::Http)]
+        );
+    }
 }

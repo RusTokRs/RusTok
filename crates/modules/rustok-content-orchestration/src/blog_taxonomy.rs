@@ -10,7 +10,7 @@ use rustok_blog::ports::taxonomy::{
     BlogTaxonomyTagSnapshot, BlogTaxonomyUpdateTagInput,
 };
 use rustok_blog::{BlogError, BlogPublicError, BlogResult, ports::BlogTaxonomyTranslationKind};
-use rustok_core::SecurityContext;
+use rustok_core::{SecurityContext, events::TransactionalEventBus};
 use rustok_taxonomy::{
     ModuleTermCreateInput, ModuleTermUpdateInput, SyncModuleCategoryInput,
     TaxonomyCategoryDeleteCleanupPort, TaxonomyError, TaxonomyModuleTermTranslationOwner,
@@ -34,11 +34,15 @@ pub fn in_process_blog_taxonomy_port(db: DatabaseConnection) -> Arc<dyn BlogTaxo
 pub fn register_blog_translation_owner(
     registry: &mut TaxonomyModuleTermTranslationOwnerRegistry,
     db: DatabaseConnection,
+    events: TransactionalEventBus,
 ) -> Result<(), TaxonomyError> {
-    registry.register(BlogTranslationOwner(db))
+    registry.register(BlogTranslationOwner { db, events })
 }
 
-struct BlogTranslationOwner(DatabaseConnection);
+struct BlogTranslationOwner {
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+}
 
 #[async_trait]
 impl TaxonomyModuleTermTranslationOwner for BlogTranslationOwner {
@@ -56,7 +60,7 @@ impl TaxonomyModuleTermTranslationOwner for BlogTranslationOwner {
     }
 
     async fn is_enabled(&self, tenant_id: Uuid) -> Result<bool, PortError> {
-        rustok_api::is_tenant_module_enabled(&self.0, tenant_id, BLOG_SCOPE)
+        rustok_api::is_tenant_module_enabled(&self.db, tenant_id, BLOG_SCOPE)
             .await
             .map_err(|error| {
                 tracing::error!(%error, %tenant_id, "Blog translation enablement lookup failed");
@@ -90,6 +94,7 @@ impl TaxonomyModuleTermTranslationOwner for BlogTranslationOwner {
     ) -> Result<(), PortError> {
         blog_translation_kind(kind)
             .record_applied_in_tx(
+                &self.events,
                 transaction,
                 tenant_id,
                 term_id,

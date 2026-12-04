@@ -601,7 +601,11 @@ async fn quote_owner_replace_replay_clear_and_cross_tenant_rejection_are_atomic(
         target_id: topic_id,
         revision_id: source_revision.source().revision_id(),
     };
-    let command = ForumQuoteCommandService::new(db.clone());
+    let command = ForumQuoteCommandService::new(db.clone()).with_event_bus(
+        rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(db.clone()),
+        )),
+    );
     let replaced = command
         .set_reply_quotes(
             tenant_id,
@@ -788,15 +792,21 @@ async fn standalone_quote_commands_obey_the_author_edit_window_for_topics_and_re
             minutes,
             unavailable,
         });
-        let command = ForumQuoteCommandService::new(db.clone()).with_settings_providers(
-            super::engagement_mode::ForumSettingsProviders::default().with_static_readers(
-                SharedStaticModuleSettingsReader(settings.clone()),
-                SharedStaticModuleSettingsTransactionReader(Arc::new(QuoteTransactionSettings {
-                    settings,
-                    calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-                })),
-            ),
-        );
+        let command = ForumQuoteCommandService::new(db.clone())
+            .with_event_bus(rustok_core::events::TransactionalEventBus::new(Arc::new(
+                rustok_outbox::OutboxTransport::new(db.clone()),
+            )))
+            .with_settings_providers(
+                super::engagement_mode::ForumSettingsProviders::default().with_static_readers(
+                    SharedStaticModuleSettingsReader(settings.clone()),
+                    SharedStaticModuleSettingsTransactionReader(Arc::new(
+                        QuoteTransactionSettings {
+                            settings,
+                            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                        },
+                    )),
+                ),
+            );
         for is_reply in [false, true] {
             let before = relation_revision_count(&db, tenant_id).await;
             let input = SetForumQuotesInput {
@@ -870,7 +880,11 @@ async fn standalone_quote_commands_recheck_transactional_policy_before_relation_
                     calls: calls.clone(),
                 })),
             );
-        let command = ForumQuoteCommandService::new(db.clone()).with_settings_providers(providers);
+        let command = ForumQuoteCommandService::new(db.clone())
+            .with_event_bus(rustok_core::events::TransactionalEventBus::new(Arc::new(
+                rustok_outbox::OutboxTransport::new(db.clone()),
+            )))
+            .with_settings_providers(providers);
         for is_reply in [false, true] {
             let before = relation_revision_count(&db, tenant_id).await;
             let reads = calls.load(Ordering::SeqCst);
@@ -952,7 +966,11 @@ async fn inline_quote_preserve_detects_concurrent_relation_replacement() {
         target_id: topic_id,
         revision_id: source_revision.source().revision_id(),
     };
-    let command = ForumQuoteCommandService::new(db.clone());
+    let command = ForumQuoteCommandService::new(db.clone()).with_event_bus(
+        rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(db.clone()),
+        )),
+    );
     command
         .set_reply_quotes(
             tenant_id,
@@ -1046,7 +1064,11 @@ async fn standalone_quote_commands_reject_read_only_settings_without_relation_wr
             unavailable: false,
         })),
     );
-    let command = ForumQuoteCommandService::new(db.clone()).with_settings_providers(settings);
+    let command = ForumQuoteCommandService::new(db.clone())
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(db.clone()),
+        )))
+        .with_settings_providers(settings);
     for is_reply in [false, true] {
         let before = relation_revision_count(&db, tenant_id).await;
         let input = SetForumQuotesInput {

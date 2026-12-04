@@ -63,9 +63,14 @@ mod attached_values_storage {
 
 async fn setup() -> (DatabaseConnection, CatalogService) {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_inventory_events_schema(&db).await;
     let event_bus = mock_transactional_event_bus();
-    let service = CatalogService::new(db.clone(), event_bus);
+    let service = CatalogService::new(db.clone(), event_bus).with_inventory_port(
+        rustok_inventory::in_process_product_inventory_port(
+            db.clone(),
+            support::outbox_event_bus(&db),
+        ),
+    );
     (db, service)
 }
 

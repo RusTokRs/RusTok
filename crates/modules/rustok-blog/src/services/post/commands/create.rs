@@ -1,6 +1,6 @@
 use super::*;
 use rustok_api::{PortError, PortErrorKind};
-use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
+use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
 
 mod transaction;
 

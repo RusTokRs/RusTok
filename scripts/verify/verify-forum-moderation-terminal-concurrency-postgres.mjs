@@ -45,7 +45,7 @@ for (const marker of [
 }
 
 for (const marker of [
-  "IsolationLevel::Serializable",
+  "IsolationLevel::ReadCommitted",
   "FOR UPDATE",
   "apply_reply_rejected_effect_in_tx",
   "apply_reply_removed_effect_in_tx",

@@ -49,8 +49,10 @@ impl ForumImportWriteService {
             super::topic::TopicService::new(self.db.clone(), self.event_bus.clone());
         let reply_service =
             super::reply_owner::ReplyService::new(self.db.clone(), self.event_bus.clone());
-        let relation_service =
-            super::mention_relation::MentionRelationService::new(self.db.clone());
+        let relation_service = super::mention_relation::MentionRelationService::new(
+            self.db.clone(),
+            Some(self.event_bus.clone()),
+        );
 
         let mut prepared_topics = Vec::with_capacity(relations.writes.topics.len());
         for record in &relations.writes.topics {
@@ -130,7 +132,8 @@ impl ForumImportWriteService {
         // This consistency projection is required even when all historical
         // interactive events, including deleted-content mention events, are
         // suppressed.
-        super::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+        super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            Some(&self.event_bus),
             &txn,
             relations.writes.tenant_id,
             security.user_id,
@@ -345,8 +348,10 @@ impl ForumImportWriteService {
             super::topic::TopicService::new(self.db.clone(), self.event_bus.clone());
         let reply_service =
             super::reply_owner::ReplyService::new(self.db.clone(), self.event_bus.clone());
-        let relation_service =
-            super::mention_relation::MentionRelationService::new(self.db.clone());
+        let relation_service = super::mention_relation::MentionRelationService::new(
+            self.db.clone(),
+            Some(self.event_bus.clone()),
+        );
 
         // Re-run owner content admission before opening the transaction. These
         // preparations read current owner schemas but do not mutate Forum state.
@@ -422,7 +427,8 @@ impl ForumImportWriteService {
         // Projection invalidation is a consistency signal, not an interactive
         // historical event. It is always emitted even when import events are
         // suppressed, and it is attributed to the importing operator.
-        super::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+        super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            Some(&self.event_bus),
             &txn,
             batch.writes.tenant_id,
             security.user_id,

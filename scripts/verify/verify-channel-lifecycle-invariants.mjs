@@ -164,13 +164,22 @@ const service = read(SERVICE);
 requireText(service, "fn map_unique_violation(", "owner maps lost races");
 requireText(service, "ChannelError::Conflict(format!(", "owner returns a typed conflict");
 
-const promotionSites = service.split('map_unique_violation(error, "promote the tenant default channel")').length - 1;
-if (promotionSites < 3) {
-  problems.push(
-    `default promotion must map conflicts in set_channel_active, delete_channel and replace_default_channel (found ${promotionSites})`,
-  );
+const defaultPromotionPattern =
+  /map_unique_violation\(\s*error,\s*"promote the tenant default channel",?\s*\)/;
+for (const [name, signature] of [
+  ["set_channel_active", "pub async fn set_channel_active("],
+  ["delete_channel", "pub async fn delete_channel("],
+  ["replace_default_channel", "async fn replace_default_channel("],
+]) {
+  const body = functionBody(service, signature);
+  if (!defaultPromotionPattern.test(body)) {
+    problems.push(`default promotion must map conflicts in ${name}`);
+  }
 }
-const policySites = service.split('map_unique_violation(error, "activate the tenant resolution policy set")').length - 1;
+const policySites =
+  service.match(
+    /map_unique_violation\(\s*error,\s*"activate the tenant resolution policy set",?\s*\)/g,
+  )?.length ?? 0;
 if (policySites < 1) problems.push("policy-set activation must map conflicts");
 
 const defaultPromotion = functionBody(service, "async fn replace_default_channel(");

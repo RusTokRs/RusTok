@@ -53,10 +53,10 @@ for (const script of [projection, seo]) {
 }
 
 for (const [name, file, before, after] of [
-  ["category publication", "src/services/category.rs", "publish_forum_projection_scope_direct_in_tx", "missing_publication"],
-  ["category move publication", "src/services/category_command.rs", "publish_forum_projection_scope_direct_in_tx", "missing_publication"],
-  ["category lifecycle publication", "src/services/category_lifecycle.rs", "publish_forum_projection_scope_direct_in_tx", "missing_publication"],
-  ["topic audience publication", "src/services/topic_audience.rs", "publish_forum_topic_projection_direct_in_tx", "missing_publication"],
+  ["category publication", "src/services/category.rs", "publish_forum_projection_scope_on_postgres_in_tx", "missing_publication"],
+  ["category move publication", "src/services/category_command.rs", "publish_forum_projection_scope_on_postgres_in_tx", "missing_publication"],
+  ["category lifecycle publication", "src/services/category_lifecycle.rs", "publish_forum_projection_scope_on_postgres_in_tx", "missing_publication"],
+  ["topic audience publication", "src/services/topic_audience.rs", "publish_forum_topic_projection_on_postgres_in_tx", "missing_publication"],
   ["reply edit publication", "src/services/reply.rs", "publish_forum_topic_projection_in_tx", "missing_publication"],
   ["reply edit transaction binding", "src/services/reply.rs", "&self.event_bus,\n            &txn,", "&self.event_bus,\n            &different_transaction,"],
   ["module declaration", "src/services/mod.rs", "mod category_command;", "// removed category command module"],

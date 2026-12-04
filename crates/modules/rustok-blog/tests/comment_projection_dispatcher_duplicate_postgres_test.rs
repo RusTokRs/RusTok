@@ -134,7 +134,10 @@ async fn event_dispatcher_replays_duplicate_envelope_without_double_commit() -> 
     let comment_id = Uuid::new_v4();
     insert_post(&test_db.db, tenant_id, post_id, actor_id).await?;
 
-    let extensions = ModuleRuntimeExtensions::default();
+    let mut extensions = ModuleRuntimeExtensions::default();
+    extensions.insert(rustok_core::events::TransactionalEventBus::new(
+        std::sync::Arc::new(rustok_outbox::OutboxTransport::new(test_db.db.clone())),
+    ));
     let context = ModuleEventListenerContext {
         db: test_db.db.clone(),
         extensions: &extensions,

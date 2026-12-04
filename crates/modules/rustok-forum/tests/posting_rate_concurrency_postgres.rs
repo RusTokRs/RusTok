@@ -100,6 +100,9 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
     let author_id = Uuid::new_v4();
     let author = SecurityContext::new(UserRole::Customer, Some(author_id));
     let category = CategoryService::new(database.db.clone())
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(database.db.clone())),
+        ))
         .create(
             tenant,
             admin,

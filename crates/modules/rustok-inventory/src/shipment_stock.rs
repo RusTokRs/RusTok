@@ -75,10 +75,9 @@ pub async fn validate_shipment_stock_preparation(
     rollback.map_err(|error| storage(&bounded, error))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Application {
+enum Application<'a> {
     Prepare,
-    Move,
+    Move(&'a rustok_core::events::TransactionalEventBus),
 }
 
 fn admitted_context(context: &PortContext) -> Result<PortContext, PortError> {
@@ -101,6 +100,7 @@ fn admitted_context(context: &PortContext) -> Result<PortContext, PortError> {
 
 pub async fn consume_shipped_reservation(
     txn: &DatabaseTransaction,
+    events: &rustok_core::events::TransactionalEventBus,
     context: &PortContext,
     batch: &ShipmentStockBatch,
 ) -> Result<(), PortError> {
@@ -111,13 +111,14 @@ pub async fn consume_shipped_reservation(
         &bounded,
         batch,
         ShipmentStockAction::Ship,
-        Application::Move,
+        Application::Move(events),
         started,
     )
     .await
 }
 pub async fn restore_unshipped_stock(
     txn: &DatabaseTransaction,
+    events: &rustok_core::events::TransactionalEventBus,
     context: &PortContext,
     batch: &ShipmentStockBatch,
 ) -> Result<(), PortError> {
@@ -128,13 +129,14 @@ pub async fn restore_unshipped_stock(
         &bounded,
         batch,
         ShipmentStockAction::Restore,
-        Application::Move,
+        Application::Move(events),
         started,
     )
     .await
 }
 pub async fn reconsume_restored_stock(
     txn: &DatabaseTransaction,
+    events: &rustok_core::events::TransactionalEventBus,
     context: &PortContext,
     batch: &ShipmentStockBatch,
 ) -> Result<(), PortError> {
@@ -145,7 +147,7 @@ pub async fn reconsume_restored_stock(
         &bounded,
         batch,
         ShipmentStockAction::Reconsume,
-        Application::Move,
+        Application::Move(events),
         started,
     )
     .await
@@ -157,7 +159,7 @@ async fn apply(
     context: &PortContext,
     batch: &ShipmentStockBatch,
     action: ShipmentStockAction,
-    application: Application,
+    application: Application<'_>,
     started: std::time::Instant,
 ) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())?;
@@ -317,7 +319,7 @@ async fn apply(
         .iter()
         .map(|line| (line.fulfillment_item_id, line))
         .collect::<BTreeMap<_, _>>();
-    if application == Application::Prepare {
+    let Application::Move(events) = application else {
         // Exercise the global primary-key fence without looking at a foreign tenant's row.
         // The short owner transaction ALWAYS rolls this probe back; no physical stock or
         // reservation value is updated and no durable proof/receipt is manufactured.
@@ -340,7 +342,7 @@ async fn apply(
             }
         }
         return require_remaining_budget(context, started);
-    }
+    };
     for line in ordered_lines.into_values() {
         require_remaining_budget(context, started)?;
         let (shipped, restored) = progress[&line.fulfillment_item_id];
@@ -394,7 +396,9 @@ async fn apply(
         }
     }
     require_remaining_budget(context, started)?;
-    stock_events.publish(txn, context, OPERATION).await?;
+    stock_events
+        .publish(txn, events, context, OPERATION)
+        .await?;
     require_remaining_budget(context, started)
 }
 

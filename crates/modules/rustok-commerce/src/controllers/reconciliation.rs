@@ -448,7 +448,7 @@ pub async fn retry_local_persistence(
         context = context.with_channel(channel);
     }
     let fulfillment = FulfillmentReconciliationService::new(runtime.db_clone())
-        .with_order_read_port(runtime.order_read_port())
+        .with_order_read_port(runtime.order_read_port(), runtime.event_bus())
         .with_fulfillment_admin_command_port(runtime.fulfillment_admin_command_port())
         .retry_local_persistence(context, operation_id)
         .await

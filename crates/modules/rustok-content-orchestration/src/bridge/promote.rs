@@ -122,6 +122,7 @@ pub(crate) async fn promote_topic_to_post(
         .collect();
 
     create_promoted_post_in_tx(
+        &routes.events,
         txn,
         CreatePromotedPostInput {
             post_id,

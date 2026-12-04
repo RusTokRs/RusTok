@@ -23,18 +23,14 @@ Search retains its own exact audience eligibility boundary.
 
 ## Persistence and delivery
 
-The Forum Search projection driver is PostgreSQL-only. Direct owner invalidations
-on PostgreSQL persist through `OutboxEventWriter::publish_root_in_tx_with_envelope_id`
-and the canonical `sys_events` outbox, with no second connection or hand-built
-envelope. In the current implementation they also publish the existing typed
-projection event and record its owner revision in the same transaction. See the
-[versioned publisher contract](./forum-23b2g2b3b2-versioned-invalidation-publisher.md)
-for that later extension; the FORUM-20BK JSON records its original cutover scope.
+The Forum Search projection driver uses PostgreSQL. The owner publishes its root
+and typed invalidation events through the Events publisher selected by the host.
+The typed event's causation ID references the root envelope. The revision ledger
+records that same root ID in the owner transaction. See the
+[versioned publisher contract](./forum-23b2g2b3b2-versioned-invalidation-publisher.md).
 
-On non-PostgreSQL backends, **direct** invalidation is validation only: the root
-event is checked but no unsupported Search driver or owner-revision ledger is
-invented. Event-bus-backed owner paths retain their configured event-bus behavior;
-this direct-path exception must not be generalized to silently discard their events.
+On SQLite the PostgreSQL-only Search paths perform root event validation only. Owners that already publish root invalidations
+on SQLite continue to use the selected publisher for those events.
 
 Delivery is at-least-once. Duplicate invalidations are allowed; consumers must
 remain idempotent. Source writes, projection events and owner revision allocation
@@ -59,7 +55,8 @@ Run `node scripts/verify/verify-forum-projection-invalidation.mjs` for the bound
 source/composition contract and `node --test scripts/verify/verify-forum-projection-invalidation.test.mjs`
 for positive and negative verifier fixtures. These are not runtime evidence.
 
-Integration still requires the crate-scoped Rust tests recorded in the JSON
-contract, including PostgreSQL owner/outbox rollback and Search scope-preservation
-execution. Restoring this missing contract note does not advance an audit ledger or
-claim execution of those tests.
+The owner crate test used a PostgreSQL database without `sys_events`. A
+transactional recording transport verified that the legacy event, its typed
+successor and the revision commit together. A forced error on the successor
+rolled back the first event and revision allocation. Deployment delivery through
+Iggy and Search consumer recovery remain separate verification gates.

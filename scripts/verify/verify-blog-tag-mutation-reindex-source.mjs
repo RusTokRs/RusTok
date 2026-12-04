@@ -18,7 +18,6 @@ const files = {
   tagUsageMigration: 'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema/schema/tables/tag_usage.rs',
   harness: 'crates/modules/rustok-blog/tests/taxonomy_tags.rs',
   slice: 'crates/modules/rustok-blog/docs/implementation-plan-slice-104.md',
-  current: 'crates/modules/rustok-blog/docs/implementation-plan-current.md',
 };
 function read(relativePath) {
   const target = path.join(repoRoot, relativePath);
@@ -58,7 +57,6 @@ const postTagsMigration = read(files.postTagsMigration);
 const tagUsageMigration = read(files.tagUsageMigration);
 const harness = read(files.harness);
 const slice = read(files.slice);
-const current = read(files.current);
 
 if (evidence) {
   if (
@@ -133,24 +131,24 @@ const updateSection = between(tagService, 'pub async fn update_tag(', 'pub async
 const deleteSection = between(tagService, 'pub async fn delete_tag(', 'pub async fn list_tags(');
 for (const marker of [
   'self.db.begin()',
-  'update_module_term_in_tx(',
-  'publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id)',
+  '.update_tag_in_tx(',
+  'publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)',
   'txn.commit()',
 ]) need(updateSection, marker, `${files.tagService} update_tag`);
 for (const marker of [
   'self.db.begin()',
-  'delete_module_term_in_tx(',
-  'publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id)',
+  '.delete_tag_in_tx(',
+  'publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)',
   'txn.commit()',
 ]) need(deleteSection, marker, `${files.tagService} delete_tag`);
 forbid(deleteSection, 'blog_post_tag::Entity::delete_many()', `${files.tagService} delete_tag`);
 for (const marker of [
-  'OutboxEventWriter::publish_root_in_tx(',
+  '.publish_in_tx(',
   'DomainEvent::ReindexRequested {',
   'target_type: "blog".to_string()',
   'target_id: None',
 ]) need(tagService, marker, files.tagService);
-need(tagService, 'pub fn new(db: DatabaseConnection) -> Self', files.tagService);
+need(tagService, 'pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self', files.tagService);
 
 for (const [source, label, name, owner] of [
   [postTagsMigration, files.postTagsMigration, 'fk_blog_post_tags_tag_tenant', 'BlogPostTags'],
@@ -192,21 +190,6 @@ for (const marker of [
   'These cases are source evidence only. They were not executed',
   'Do not add another tag mutation scaffolding slice without new evidence.',
 ]) need(slice, marker, files.slice);
-// The cursor's retained-track token must agree with the evidence's planning result, and it
-// must state how far the tag source line is complete.
-const retainedTrackToken = /`tag_mutation_atomic_reindex = ([a-z_]+)`/u.exec(current);
-if (retainedTrackToken === null) {
-  failures.push(`${files.current}: missing the tag_mutation_atomic_reindex track token`);
-} else if (
-  evidence?.planning_result?.tag_mutation_source_complete === true &&
-  retainedTrackToken[1] !== 'source_complete_maintainer_execution_pending'
-) {
-  failures.push(
-    `${files.current}: tag_mutation_atomic_reindex = ${retainedTrackToken[1]} disagrees with the evidence's source-complete planning result`,
-  );
-}
-need(current, 'source-complete through slice 104', files.current);
-
 if (failures.length) {
   console.error('[verify-blog-tag-mutation-reindex-source] FAIL');
   for (const failure of failures) console.error(`- ${failure}`);

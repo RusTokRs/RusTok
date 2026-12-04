@@ -1,4 +1,5 @@
 use rustok_auth::{AuthUserBootstrapDbWriter, AuthUserBootstrapRequest};
+use rustok_core::events::TransactionalEventBus;
 use rustok_installer::{
     DatabaseEngine, InstallAdminOutcome, InstallAdminPort, InstallApplyOptions,
     InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallDeploymentPort,
@@ -13,6 +14,7 @@ use rustok_modules::{
     ModuleCommandContext, ModuleControlPlane, ModuleLifecycleDbWriterError,
     ModuleLifecycleExecutionError, ModuleLifecycleToggleCommand,
 };
+use rustok_outbox_storage::OutboxTransport;
 use rustok_rbac::RbacRoleAssignmentDbWriter;
 use rustok_tenant::{
     CreateTenantInput, PortActor, PortContext, TenantReadPort, TenantReadRequest,
@@ -22,7 +24,7 @@ use sea_orm::{
     ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use url::Url;
 use uuid::Uuid;
 
@@ -421,7 +423,10 @@ impl SeedTenantPort for SeaOrmInstallerBootstrapPorts<'_> {
         &self,
         request: SeedTenantRequest,
     ) -> Result<SeedTenant, SeedExecutionError> {
-        let (tenant, created) = TenantService::new(self.db.clone())
+        // Initial installation occurs before the host starts Events. Seed the
+        // bootstrap profile through its persistent transactional transport.
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(self.db.clone())));
+        let (tenant, created) = TenantService::with_event_bus(self.db.clone(), events)
             .ensure_tenant(CreateTenantInput {
                 name: request.name,
                 slug: request.slug,

@@ -30,6 +30,7 @@ async fn bootstrap(
     State(ctx): State<ServerRuntimeContext>,
     Extension(registry): Extension<ModuleRegistry>,
     CurrentTenant(tenant): CurrentTenant,
+    resolved_locale: Option<Extension<rustok_api::ResolvedRequestLocale>>,
     current: CurrentUser,
     OptionalChannel(current_channel): OptionalChannel,
 ) -> Result<Response> {
@@ -67,9 +68,16 @@ async fn bootstrap(
         .collect::<Vec<_>>();
     available_modules.sort_by(|left, right| left.slug.cmp(&right.slug));
 
-    let mut oauth_apps = oauth_apps::Entity::find_active_by_tenant(ctx.db(), tenant.id)
-        .await
-        .map_err(Error::from)?
+    let mut oauth_apps = oauth_apps::Entity::find_active_hydrated_for_locale_by_tenant(
+        ctx.db(),
+        tenant.id,
+        resolved_locale
+            .as_ref()
+            .map(|Extension(resolved)| resolved.effective_locale.as_str()),
+        Some(tenant.default_locale.as_str()),
+    )
+    .await
+    .map_err(Error::from)?
         .into_iter()
         .map(|app| AvailableChannelOauthAppItem {
             id: app.id,

@@ -54,6 +54,7 @@ impl ForumQuoteSource {
 
 #[derive(Clone)]
 pub struct ForumQuoteCommandService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     db: DatabaseConnection,
     settings: ForumSettingsProviders,
 }
@@ -61,9 +62,15 @@ pub struct ForumQuoteCommandService {
 impl ForumQuoteCommandService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             db,
             settings: ForumSettingsProviders::default(),
         }
+    }
+
+    pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
@@ -135,7 +142,12 @@ impl ForumQuoteCommandService {
         )?;
         let quotes = normalize_quote_references(input.quotes)?;
 
-        let relations = MentionRelationService::new(self.db.clone());
+        let event_bus = self.event_bus.clone().ok_or_else(|| {
+            ForumError::Internal(rustok_core::Error::External(
+                "Forum quote publication requires the host event publisher".to_owned(),
+            ))
+        })?;
+        let relations = MentionRelationService::new(self.db.clone(), Some(event_bus));
         let prepared = relations
             .prepare(tenant_id, target, &locale, &document, &security, quotes)
             .await?;

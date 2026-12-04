@@ -185,9 +185,12 @@ pub(crate) fn test_catalog_service(db: sea_orm::DatabaseConnection) -> CatalogSe
     CatalogService::new(db.clone(), event_bus.clone())
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
             db.clone(),
-            event_bus,
+            event_bus.clone(),
         ))
-        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(db))
+        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            db,
+            event_bus.clone(),
+        ))
 }
 
 pub(crate) fn storefront_product_input() -> CreateProductInput {

@@ -38,16 +38,28 @@ fn tenant_equality_is_checked_before_permission_admission() {
         .expect("scoped permission helper must remain isolated");
     let helper = &SOURCE[helper_start..helper_end];
 
+    let auth_nil_check = helper
+        .find("auth.tenant_id.is_nil()")
+        .expect("auth tenant nil guard must be checked");
+    let resolved_nil_check = helper
+        .find("resolved_tenant_id.is_nil()")
+        .expect("resolved tenant nil guard must be checked");
     let tenant_check = helper
-        .find("if auth.tenant_id != resolved_tenant_id")
+        .find("auth.tenant_id != resolved_tenant_id")
         .expect("tenant equality must be checked");
+    let user_nil_check = helper
+        .find("auth.user_id.is_nil()")
+        .expect("user nil guard must be checked");
     let permission_check = helper
         .find("has_any_effective_permission(")
         .expect("permission admission must remain");
 
     assert!(
-        tenant_check < permission_check,
-        "tenant equality must precede permission admission"
+        auth_nil_check < permission_check
+            && resolved_nil_check < permission_check
+            && tenant_check < permission_check
+            && user_nil_check < permission_check,
+        "tenant and user boundary guards must precede permission admission"
     );
     assert!(helper.contains("Channel admin access is denied"));
     assert!(helper.contains("channel.admin_tenant_scope_mismatch"));

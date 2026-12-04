@@ -117,7 +117,7 @@ fn inventory_read_service_from_context() {
 fn inventory_service_from_context() {
     let runtime_ctx = leptos::prelude::expect_context::<rustok_api::HostRuntimeContext>();
     runtime_ctx.db_clone();
-    runtime_ctx.shared_get::<rustok_outbox::TransactionalEventBus>();
+    runtime_ctx.shared_get::<rustok_core::events::TransactionalEventBus>();
 }
 #[server(prefix = "/api/fn", endpoint = "inventory/bootstrap")]
 async fn inventory_bootstrap_native() {}

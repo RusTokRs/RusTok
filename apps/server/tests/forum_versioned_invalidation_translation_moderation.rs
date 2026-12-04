@@ -358,7 +358,7 @@ async fn run_translation_moderation_proof(db: &DatabaseConnection) -> TestResult
     )
     .await?;
 
-    let category_service = CategoryService::new(db.clone());
+    let category_service = CategoryService::new(db.clone()).with_event_bus(event_bus(db.clone()));
     category_service
         .update(
             fixture.tenant_id,
@@ -608,6 +608,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
 
     let admin = admin_security(admin_id);
     let category = CategoryService::new(db.clone())
+        .with_event_bus(event_bus(db.clone()))
         .create(
             tenant_id,
             admin.clone(),

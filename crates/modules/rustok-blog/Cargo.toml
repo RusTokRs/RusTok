@@ -30,7 +30,7 @@ rustok-comments = { workspace = true, default-features = false, features = ["por
 rustok-content.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
+rustok-outbox-storage.workspace = true
 rustok-profiles = { workspace = true, default-features = false, features = ["ports"] }
 rustok-reactions = { workspace = true, default-features = false }
 rustok-runtime = { workspace = true, optional = true }
@@ -50,6 +50,7 @@ url = "2.5"
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 rustok-modules = { workspace = true, default-features = false }
 tower = { workspace = true, features = ["util"] }
 proptest.workspace = true

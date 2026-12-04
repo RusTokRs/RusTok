@@ -167,7 +167,13 @@ async fn run_lost_response_contract(database: &TestDatabase) -> TestResult<()> {
     let command = application_command(&case, &decision)?;
 
     let factory = ForumModerationSubjectAdapterFactory::reply();
-    let adapter = factory.build(&HostRuntimeContext::new(database.db.clone()))?;
+    let adapter = factory.build(
+        &HostRuntimeContext::new(database.db.clone().clone()).with_shared_value(
+            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+                rustok_outbox::OutboxTransport::new(database.db.clone()),
+            )),
+        ),
+    )?;
 
     // Model a response loss after the producer owner has committed but before Moderation records
     // the result. Forum applies the real effect and completes the real owner-operation receipt;

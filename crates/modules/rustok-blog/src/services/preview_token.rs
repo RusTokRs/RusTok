@@ -18,7 +18,7 @@ use crate::ports::taxonomy::{BlogTaxonomyPort, NoopBlogTaxonomyPort};
 use crate::services::post::{PostService, storage_to_status};
 use crate::services::rbac::enforce_owned_scope;
 use crate::state_machine::BlogPostStatus;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 /// Default token TTL: 7 days
 const DEFAULT_TTL_HOURS: i64 = 168;

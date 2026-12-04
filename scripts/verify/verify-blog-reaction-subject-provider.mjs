@@ -77,7 +77,7 @@ if (declaredDependencies === null) {
   fail("Blog module must declare its dependency list");
 }
 const dependencyNames = [...declaredDependencies[1].matchAll(/"([^"]+)"/gu)].map((m) => m[1]);
-if (dependencyNames.join(",") !== "content,taxonomy,outbox,channel") {
+if (dependencyNames.join(",") !== "content,taxonomy,events,channel") {
   fail(`Blog module dependency set drifted: ${dependencyNames.join(",")}`);
 }
 const manifest = read("crates/modules/rustok-blog/rustok-module.toml");

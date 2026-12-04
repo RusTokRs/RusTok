@@ -2,6 +2,7 @@
 //! perform peer I/O under Fulfillment's transaction. An unavailable selected owner is not Noop.
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
     FulfillmentAdminCommandRuntime, FulfillmentService, PreparedShipmentStock, ShipmentStockAction,
@@ -20,10 +21,12 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct InventoryShipmentStockPort {
     db: DatabaseConnection,
+    events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
 }
 
 struct InventoryShipmentPlan {
+    events: TransactionalEventBus,
     context: PortContext,
     started: Instant,
     action: inventory::ShipmentStockAction,
@@ -161,6 +164,7 @@ impl ShipmentStockPort for InventoryShipmentStockPort {
             ShipmentStockAction::Reconsume => inventory::ShipmentStockAction::Reconsume,
         };
         let prepared = InventoryShipmentPlan {
+            events: self.events.clone(),
             context,
             started,
             action,
@@ -221,13 +225,14 @@ impl PreparedShipmentStock for InventoryShipmentPlan {
         let context = self.remaining_context()?;
         match self.action {
             inventory::ShipmentStockAction::Ship => {
-                inventory::consume_shipped_reservation(txn, &context, &self.batch).await
+                inventory::consume_shipped_reservation(txn, &self.events, &context, &self.batch)
+                    .await
             }
             inventory::ShipmentStockAction::Restore => {
-                inventory::restore_unshipped_stock(txn, &context, &self.batch).await
+                inventory::restore_unshipped_stock(txn, &self.events, &context, &self.batch).await
             }
             inventory::ShipmentStockAction::Reconsume => {
-                inventory::reconsume_restored_stock(txn, &context, &self.batch).await
+                inventory::reconsume_restored_stock(txn, &self.events, &context, &self.batch).await
             }
         }
         .map_err(ShipmentStockError::Owner)
@@ -250,26 +255,36 @@ fn deadline_expired() -> ShipmentStockError {
 /// Selected Order capability is mandatory; construction never silently captures a native fallback.
 pub fn inventory_shipment_stock_port(
     db: DatabaseConnection,
+    events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
 ) -> Arc<dyn ShipmentStockPort> {
-    Arc::new(InventoryShipmentStockPort { db, order_reads })
+    Arc::new(InventoryShipmentStockPort {
+        db,
+        events,
+        order_reads,
+    })
 }
 pub fn fulfillment_service(
     db: DatabaseConnection,
+    events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
 ) -> FulfillmentService {
-    FulfillmentService::new(db.clone())
-        .with_shipment_stock_port(inventory_shipment_stock_port(db, order_reads))
+    FulfillmentService::new(db.clone()).with_shipment_stock_port(inventory_shipment_stock_port(
+        db,
+        events,
+        order_reads,
+    ))
 }
 pub fn fulfillment_admin_command_runtime(
     db: DatabaseConnection,
+    events: TransactionalEventBus,
     provider_registry: FulfillmentProviderRegistry,
     order_reads: Arc<dyn OrderReadPort>,
 ) -> FulfillmentAdminCommandRuntime {
     FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(
         db.clone(),
         provider_registry,
-        inventory_shipment_stock_port(db, order_reads),
+        inventory_shipment_stock_port(db, events, order_reads),
     )
 }
 

@@ -99,7 +99,7 @@ impl BlogGraphqlRuntimeData {
     pub(crate) fn category_service(
         &self,
         db: DatabaseConnection,
-        event_bus: rustok_outbox::TransactionalEventBus,
+        event_bus: rustok_core::events::TransactionalEventBus,
     ) -> CategoryService {
         let mut service = CategoryService::new(db, event_bus);
         if let Some(cleanup) = self.category_delete_cleanup.clone() {
@@ -114,7 +114,7 @@ impl BlogGraphqlRuntimeData {
     pub(crate) fn post_service(
         &self,
         db: DatabaseConnection,
-        event_bus: rustok_outbox::TransactionalEventBus,
+        event_bus: rustok_core::events::TransactionalEventBus,
     ) -> PostService {
         let mut service = PostService::new(db, event_bus)
             .with_channel_availability(self.channel_availability.clone());
@@ -124,8 +124,12 @@ impl BlogGraphqlRuntimeData {
         service
     }
 
-    pub(crate) fn tag_service(&self, db: DatabaseConnection) -> TagService {
-        let mut service = TagService::new(db);
+    pub(crate) fn tag_service(
+        &self,
+        db: DatabaseConnection,
+        events: rustok_core::events::TransactionalEventBus,
+    ) -> TagService {
+        let mut service = TagService::new(db, events);
         if let Some(taxonomy) = self.taxonomy_port.clone() {
             service = service.with_taxonomy_port(taxonomy);
         }
@@ -135,7 +139,7 @@ impl BlogGraphqlRuntimeData {
     pub(crate) fn widget_service(
         &self,
         db: DatabaseConnection,
-        event_bus: rustok_outbox::TransactionalEventBus,
+        event_bus: rustok_core::events::TransactionalEventBus,
     ) -> BlogWidgetService {
         BlogWidgetService::new(db, event_bus).with_taxonomy_port(self.taxonomy_port())
     }
@@ -143,7 +147,7 @@ impl BlogGraphqlRuntimeData {
     pub(crate) fn preview_token_service(
         &self,
         db: DatabaseConnection,
-        event_bus: rustok_outbox::TransactionalEventBus,
+        event_bus: rustok_core::events::TransactionalEventBus,
     ) -> PreviewTokenService {
         PreviewTokenService::new(db, event_bus).with_taxonomy_port(self.taxonomy_port())
     }

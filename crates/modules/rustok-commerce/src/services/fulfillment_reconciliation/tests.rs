@@ -110,10 +110,13 @@ async fn selected_recovery_keeps_real_context_and_never_reconstructs_a_native_ow
     let service = FulfillmentReconciliationService::new(db.clone())
         .with_fulfillment_admin_command_port(selected.clone())
         .with_shipment_stock_port(Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort))
-        .with_order_read_port(rustok_order::in_process_order_read_port(
-            db,
+        .with_order_read_port(
+            rustok_order::in_process_order_read_port(
+                db,
+                rustok_test_utils::mock_transactional_event_bus(),
+            ),
             rustok_test_utils::mock_transactional_event_bus(),
-        ));
+        );
     let context = current_context(Uuid::new_v4());
     let operation = Uuid::new_v4();
     let error = service

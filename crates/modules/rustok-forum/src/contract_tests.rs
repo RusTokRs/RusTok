@@ -55,5 +55,8 @@ fn module_contract_metadata_matches() {
     assert_eq!(module.slug(), "forum");
     assert_eq!(module.name(), "Forum");
     assert_eq!(module.kind(), rustok_core::ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["content", "media", "taxonomy"]);
+    assert_eq!(
+        module.dependencies(),
+        &["content", "events", "media", "taxonomy"]
+    );
 }

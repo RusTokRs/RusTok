@@ -181,6 +181,7 @@ use crate::services::rbac::enforce_scope;
 
 /// Transactional category lifecycle owner with inherited projection invalidation.
 pub(super) struct CategoryLifecycleProjectionOwnerService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     db: DatabaseConnection,
     port: std::sync::Arc<dyn crate::ports::taxonomy::ForumTaxonomyPort>,
 }
@@ -188,9 +189,18 @@ pub(super) struct CategoryLifecycleProjectionOwnerService {
 impl CategoryLifecycleProjectionOwnerService {
     pub(super) fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             db,
             port: std::sync::Arc::new(crate::ports::taxonomy::NoopForumTaxonomyPort),
         }
+    }
+
+    pub(super) fn with_event_bus(
+        mut self,
+        event_bus: rustok_core::events::TransactionalEventBus,
+    ) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub(super) fn with_port(
@@ -308,7 +318,8 @@ impl CategoryLifecycleProjectionOwnerService {
         }
 
         if !changed.is_empty() {
-            super::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+            super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+                self.event_bus.as_ref(),
                 &txn,
                 tenant_id,
                 security.user_id,

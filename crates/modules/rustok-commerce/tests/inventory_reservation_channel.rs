@@ -109,7 +109,10 @@ async fn reserved(stock: &ChannelStock, location_id: Uuid) -> i32 {
 #[tokio::test]
 async fn new_identity_reservation_uses_visible_stock_not_the_larger_hidden_location() {
     let stock = channel_stock().await;
-    let port = in_process_inventory_reservation_identity_port(stock.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        stock.db.clone(),
+        support::outbox_event_bus(&stock.db),
+    );
     let command = request(stock.variant_id, 3);
     let result = port
         .reserve_inventory_by_identity(
@@ -135,7 +138,10 @@ async fn new_identity_reservation_uses_visible_stock_not_the_larger_hidden_locat
 #[tokio::test]
 async fn global_scope_cannot_allocate_from_channel_only_locations() {
     let stock = channel_stock().await;
-    let port = in_process_inventory_reservation_identity_port(stock.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        stock.db.clone(),
+        support::outbox_event_bus(&stock.db),
+    );
     let error = port
         .reserve_inventory_by_identity(
             inventory_port_context(stock.tenant_id, "global-reserve", true),
@@ -158,7 +164,10 @@ async fn global_scope_cannot_allocate_from_channel_only_locations() {
 #[tokio::test]
 async fn matching_replay_and_release_keep_original_location_after_visibility_retirement() {
     let stock = channel_stock().await;
-    let port = in_process_inventory_reservation_identity_port(stock.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        stock.db.clone(),
+        support::outbox_event_bus(&stock.db),
+    );
     let command = request(stock.variant_id, 3);
     let context =
         inventory_port_context(stock.tenant_id, "immutable-reserve", true).with_channel("web");
@@ -264,7 +273,10 @@ async fn changed_policy_refuses_new_backorders_without_invalidating_existing_ide
     // Seed a historical allocation under continue; switching the fixture's policy
     // is not an assertion about the Product admin transition command.
     set_policy(&stock, "continue").await;
-    let port = in_process_inventory_reservation_identity_port(stock.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        stock.db.clone(),
+        support::outbox_event_bus(&stock.db),
+    );
     let context =
         inventory_port_context(stock.tenant_id, "changed-policy", true).with_channel("web");
     let command = request(stock.variant_id, 7);
@@ -333,7 +345,10 @@ async fn backorder_does_not_authorize_a_hidden_location() {
     let mut empty: entities::inventory_level::ActiveModel = level.into();
     empty.stocked_quantity = Set(0);
     empty.update(&stock.db).await.unwrap();
-    let port = in_process_inventory_reservation_identity_port(stock.db.clone());
+    let port = in_process_inventory_reservation_identity_port(
+        stock.db.clone(),
+        support::outbox_event_bus(&stock.db),
+    );
     let result = port
         .reserve_inventory_by_identity(
             inventory_port_context(stock.tenant_id, "backorder-reserve", true).with_channel("web"),

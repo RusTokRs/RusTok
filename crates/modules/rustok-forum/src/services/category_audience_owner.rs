@@ -8,6 +8,7 @@ use tracing::instrument;
 /// remain the single persistence implementation and the full Forum projection
 /// invalidation shares the owner transaction.
 pub struct ForumCategoryAudiencePolicyOwnerService {
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
     inner: ForumCategoryAudiencePolicyService,
     db: DatabaseConnection,
 }
@@ -15,9 +16,15 @@ pub struct ForumCategoryAudiencePolicyOwnerService {
 impl ForumCategoryAudiencePolicyOwnerService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
+            event_bus: None,
             inner: ForumCategoryAudiencePolicyService::new(db.clone()),
             db,
         }
+    }
+
+    pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub fn with_taxonomy_port(
@@ -89,7 +96,8 @@ impl ForumCategoryAudiencePolicyOwnerService {
             category_id,
         )
         .await?;
-        crate::services::projection_invalidation::publish_forum_projection_scope_direct_in_tx(
+        crate::services::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            self.event_bus.as_ref(),
             &txn,
             tenant_id,
             security.user_id,

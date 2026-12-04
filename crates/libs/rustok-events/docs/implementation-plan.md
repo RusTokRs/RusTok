@@ -218,12 +218,13 @@ Contract tests cover public event-contract use cases.
    and the slot position during startup. A durable checkpoint covers slot
    continuity across publisher stops and is written before WAL feedback. The
    first publisher binds its admitted broker to the checkpoint. Transactional
-   heartbeats advance WAL during idle periods. Wire explicit checkpoint
-   initialization into cutover. The
-   Outbox preflight verifies that the old relay and consumer obligations can
-   stop. Drain the old route, verify
-   retention and cursor continuity, and activate the writer, publisher, and
-   consumer together. Verify both profiles through normal application entrypoints.
+   heartbeats advance WAL during idle periods. The Outbox preflight verifies
+   that the old relay and consumer obligations can stop. After the preflight,
+   [initialize the PostgreSQL checkpoint](../../../modules/rustok-iggy/docs/README.md#initialize-the-first-checkpoint)
+   with the Iggy operator command while event writes are paused. Preserve old
+   route evidence, verify cursor continuity, and activate the writer,
+   publisher, and consumer together. Verify both profiles through normal
+   application entrypoints.
 
    The shared transactional publisher now lives in `rustok-core::events`,
    and Order publishes through it without a production crate dependency on
@@ -234,6 +235,21 @@ Contract tests cover public event-contract use cases.
    Reactions GraphQL and the mounted Taxonomy translation provider use the
    host-selected publisher. RBAC artifact permission assignments use its
    publisher port and the module has no required Outbox dependency.
+   The host composes Tenant locale-policy writes with the selected publisher.
+   Tenant creation uses the same transactional contract, with explicit Outbox
+   composition during initial installer bootstrap.
+   Inventory stock, reservations and source history use the host-selected publisher,
+   including Product bootstrap/quantity/deletion and Commerce shipment/return adapters.
+   Source history retains its baseline and change UUIDs for write-once publication.
+   The Inventory SQLite tests exercised real Outbox storage and a separate transactional
+   transport in a database without Outbox tables. The latter refused a root stock event after
+   writing the source revision event and verified rollback of both stock and source history.
+   Real Iggy delivery of those Inventory writes remains a deployment verification.
+   Stock-location translation still uses shared SQL operation receipts.
+   Blog uses the selected publisher for tags, conversion between posts and
+   topics, Taxonomy translation, and listener follow-up events. Its runtime
+   module depends on Events. The post creation receipt still uses the shared
+   SQL owner-operation storage.
    Messenger HTTP, WebSocket and GraphQL sends use the host-selected publisher.
    The module has no required Outbox dependency.
    Flex validates values in the owner operation. The field-definition cache
@@ -250,9 +266,20 @@ Contract tests cover public event-contract use cases.
    Product Index refresh records the exact causal event and actor in Product,
    and its relay can publish through the selected writer. The standalone
    Product daemon still uses Outbox and can drain pre-migration rows.
-   Forum reply publishers now guard approval on the owner row inside their
-   transaction. Retire their old Outbox-specific trigger with the route
-   cutover.
+   Forum passes the selected publisher to moderation decisions, mention relations
+   and Search invalidations. The PostgreSQL Search revision stores the root
+   event ID and the typed event cites that ID as its cause. The PostgreSQL tests
+   used a recording transport in a database without `sys_events` to verify the
+   paired commit and rollback after the second event fails.
+   Forum moderation uses Read Committed with owner locks and a reviewed-revision
+   check to satisfy the Outbox clock guard. Real PostgreSQL Outbox moderation and
+   concurrent revision fences passed.
+   Forum reply publishers guard approval on the owner row inside their transaction.
+   Forum's appended maintenance migration removes the historical Outbox trigger
+   on PostgreSQL and SQLite, with rollback on installations that have Outbox.
+   Fresh installs still replay the legacy Forum migration against `sys_events`.
+   Resolve that bootstrap dependency through the migration replacement contract
+   before claiming a fresh deployment starts with an Outbox-free schema.
 
 ## Verification
 

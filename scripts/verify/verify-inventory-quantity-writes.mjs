@@ -184,7 +184,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
       "event.validate()",
       "inventory_level::Entity::update_many()",
       "updated.rows_affected != 1",
-      "publish_root_in_tx",
+      ".publish_in_tx(",
     ],
     "no-op/preflight/exact-effect/publication",
   );
@@ -202,8 +202,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
   for (const marker of [
     "col_expr(inventory_level::Column::ReservedQuantity",
     "col_expr(inventory_level::Column::IncomingQuantity",
-    ".publish_in_tx(",
-    "::publish_in_tx(",
+    "OutboxEventWriter",
     "sys_events",
     "event_bus.publish(",
   ])
@@ -231,7 +230,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
   const bootstrap = body(source.bootstrap, "update_initial_quantity_in_tx");
   for (const marker of [
     "super::quantity::write_quantity",
-    "txn, tenant_id, actor_id, variant_id",
+    "txn, events, tenant_id, actor_id, variant_id",
     "Change::Set(quantity)",
   ])
     require(bootstrap, marker, "real Product owner hook");

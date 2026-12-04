@@ -26,13 +26,13 @@ rustok-comments = { workspace = true, features = ["server"], optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core.workspace = true
 rustok-forum = { workspace = true, optional = true }
-rustok-outbox.workspace = true
 rustok-taxonomy = { workspace = true, optional = true }
 sea-orm.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 rustok-translation-targets.workspace = true
 tokio.workspace = true
 sea-orm-migration.workspace = true

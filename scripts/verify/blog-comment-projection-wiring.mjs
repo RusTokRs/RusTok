@@ -16,8 +16,8 @@ function restartHandlerWiring(connection, handler, prefix = '') {
 const moduleConnection = String.raw`ctx\.db\.clone\(\)`;
 const listenerRegistration = new RegExp([
   String.raw`\bfn register_event_listeners\([^)]*\)\s*\{[^{}]*?`,
-  outboxBusFor(moduleConnection),
-  String.raw`[^{}]*?\bregistry\.register\(services::BlogCommentProjectionHandler::new\(`,
+  String.raw`let Some\((?<bus>[A-Za-z_]\w*)\)=ctx\.extensions\.get::<TransactionalEventBus>\(\)\.cloned\(\)else\s*\{[^{}]*\};\s*`,
+  String.raw`\bregistry\.register\(services::BlogCommentProjectionHandler::new\(`,
   String.raw`${moduleConnection},\k<bus>\.clone\(\),?\),?\);`,
 ].join(''));
 const firstHandler = restartHandlerWiring(String.raw`test_db\.db\.clone\(\)`, 'first_handler');

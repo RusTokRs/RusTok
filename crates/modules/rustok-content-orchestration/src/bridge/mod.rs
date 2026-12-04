@@ -8,8 +8,8 @@ use rustok_content::{
     SplitTopicInput, SplitTopicOutput,
 };
 use rustok_core::SecurityContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_forum::services::topic_routes::ForumTopicRouteOwner;
-use rustok_outbox::TransactionalEventBus;
 use rustok_taxonomy::TaxonomyService;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
@@ -21,9 +21,10 @@ pub(crate) mod promote;
 pub(crate) mod split;
 pub(crate) mod tags;
 
-/// Route owners that conversion writes to. Each owner keeps its own redirect
-/// table; the bridge never writes another module's routes.
+/// Route owners and the Events publisher used inside conversion transactions.
+/// Each owner keeps its own redirect table.
 pub(crate) struct OwnerRoutes {
+    pub(crate) events: TransactionalEventBus,
     pub(crate) blog: BlogPostRouteOwner,
     pub(crate) forum: ForumTopicRouteOwner,
 }
@@ -44,10 +45,11 @@ impl ServerContentOrchestrationBridge {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             blog_taxonomy: crate::in_process_blog_taxonomy_port(db.clone()),
-            taxonomy: TaxonomyService::new(db),
+            taxonomy: TaxonomyService::with_event_bus(db, event_bus.clone()),
             routes: OwnerRoutes {
                 blog: BlogPostRouteOwner::new(event_bus.clone()),
-                forum: ForumTopicRouteOwner::new(event_bus),
+                forum: ForumTopicRouteOwner::new(event_bus.clone()),
+                events: event_bus,
             },
         }
     }

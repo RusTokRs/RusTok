@@ -175,7 +175,7 @@ replay and same-target hide/reject no-ops keep their existing no-write semantics
 Admission now acquires category → parent topic → solution scope → subject/revision,
 and revalidates a reply's discovered parent. SQLite reserves its writer through the
 revision table before discovering the parent, without invoking source update triggers.
-PostgreSQL keeps Serializable transactions and reviewed-revision fencing. This is a
+PostgreSQL uses Read Committed transactions with reviewed-revision fencing under row locks. This is a
 source-level lock-order correction, not runtime contention/deadlock evidence.
 
 The shared `tests/support/moderation_effects.rs` matrix is mounted by
@@ -1820,7 +1820,7 @@ Reactions state.
 
 The adapter fences both the exact active Forum subject and its dedicated
 moderation revision row before comparing `ModerationSubjectRef.revision`.
-PostgreSQL uses a serializable owner transaction plus row locks; SQLite reserves
+PostgreSQL uses Read Committed and locks the parent scope, subject and revision. SQLite reserves
 the writer through the dedicated revision row without issuing a no-op update on
 the subject. A stale decision fails without mutation and is never retargeted.
 Successful domain mutation and completed shared receipt commit atomically.

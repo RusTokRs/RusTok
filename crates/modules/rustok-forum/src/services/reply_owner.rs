@@ -9,6 +9,10 @@ pub(crate) struct InsertImportReplyWithTombstoneParams<'a> {
 }
 
 impl ReplyService {
+    pub(super) fn event_bus(&self) -> &TransactionalEventBus {
+        &self.event_bus
+    }
+
     pub(crate) fn prepare_import_reply_with_tombstone(
         &self,
         tenant_id: Uuid,
@@ -589,7 +593,7 @@ impl ReplyService {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             inner: reply::ReplyService::new(db.clone(), event_bus.clone()),
-            relations: MentionRelationService::new(db.clone()),
+            relations: MentionRelationService::new(db.clone(), Some(event_bus.clone())),
             settings: ForumSettingsProviders::default(),
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             posting_policy_facts: None,

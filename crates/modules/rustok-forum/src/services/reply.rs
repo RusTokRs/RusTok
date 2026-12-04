@@ -669,8 +669,10 @@ impl ReplyService {
         )
         .await?;
         let (quotes, quote_expectation) = resolved.into_parts();
-        let relation_service =
-            super::mention_relation::MentionRelationService::new(self.db.clone());
+        let relation_service = super::mention_relation::MentionRelationService::new(
+            self.db.clone(),
+            Some(self.event_bus.clone()),
+        );
         let prepared_relations = relation_service
             .prepare(
                 tenant_id,

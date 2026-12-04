@@ -151,6 +151,9 @@ async fn forum_reindex_atomically_replaces_legacy_routes_with_owner_canonical_ro
     let bus = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
     let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
     let category_id = CategoryService::new(test.db.clone())
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(test.db.clone())),
+        ))
         .create(
             tenant_id,
             admin.clone(),

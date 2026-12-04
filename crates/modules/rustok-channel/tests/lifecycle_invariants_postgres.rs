@@ -79,7 +79,7 @@ async fn install_owner_schema(db: &DatabaseConnection) -> TestResult {
     )
     .await?;
     db.execute_unprepared(
-        "CREATE TABLE o_auth_apps (
+        "CREATE TABLE oauth_apps (
             id uuid PRIMARY KEY,
             tenant_id uuid NOT NULL,
             name text NOT NULL,

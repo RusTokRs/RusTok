@@ -8,7 +8,7 @@
 ))]
 mod enabled {
     use rustok_content::ContentOrchestrationService;
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
     use sea_orm::DatabaseConnection;
     use std::sync::Arc;
 
@@ -48,7 +48,7 @@ mod disabled {
 
     pub fn build_content_orchestration_service(
         _db: sea_orm::DatabaseConnection,
-        _event_bus: rustok_outbox::TransactionalEventBus,
+        _event_bus: rustok_core::events::TransactionalEventBus,
     ) -> SharedContentOrchestrationService {
         SharedContentOrchestrationService
     }

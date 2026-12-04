@@ -22,7 +22,8 @@ the schema created by `rustok-migrations`.
 - Prepare PostgreSQL/SQLite targets and apply the composed platform migrator.
 - Compose tenant, identity, RBAC, and module lifecycle writers for typed seed
   profiles and administrator provisioning without duplicating them in HTTP or
-  CLI hosts.
+  CLI hosts. The tenant seed adapter supplies the bootstrap Outbox publisher
+  before the Events runtime starts.
 - Replay seed module toggles with the original owner-journal revision and reject
   a replay when the currently observed enablement intent has changed. Fresh
   seed enables fail closed while admitted static releases do not provide their

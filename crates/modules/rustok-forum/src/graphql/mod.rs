@@ -128,6 +128,7 @@ pub(crate) fn forum_graphql_runtime(ctx: &async_graphql::Context<'_>) -> ForumGr
     ctx.data_opt::<ForumGraphqlRuntimeData>()
         .cloned()
         .unwrap_or_default()
+        .with_request_event_bus(ctx.data_opt::<rustok_core::events::TransactionalEventBus>())
 }
 
 pub(crate) fn require_forum_permission<'a>(

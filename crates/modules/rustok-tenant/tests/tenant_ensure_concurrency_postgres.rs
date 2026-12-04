@@ -1,6 +1,7 @@
 use std::{error::Error, io, time::Duration};
 
-use rustok_outbox::SysEvents;
+use rustok_core::events::TransactionalEventBus;
+use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_tenant::{
     CreateTenantInput, TenantService,
     entities::{tenant, tenant_locale},
@@ -9,6 +10,8 @@ use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
     EntityTrait, PaginatorTrait, QueryFilter, Statement, TransactionTrait,
 };
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use std::sync::Arc;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
@@ -116,8 +119,8 @@ async fn postgres_concurrent_ensure_tenant_replays_unique_winner() -> TestResult
             slug: slug.clone(),
             domain: None,
         };
-        let service_a = TenantService::new(test_db.db_a.clone());
-        let service_b = TenantService::new(test_db.db_b.clone());
+        let service_a = outbox_service(test_db.db_a.clone());
+        let service_b = outbox_service(test_db.db_b.clone());
         let input_a = input.clone();
         let input_b = input;
 
@@ -278,26 +281,10 @@ async fn create_postgres_test_tables(db: &DatabaseConnection) -> TestResult<()> 
             ON tenant_locales (tenant_id)
             WHERE is_default
         "#,
-        r#"
-        CREATE TABLE sys_events (
-            id UUID PRIMARY KEY,
-            tenant_id UUID,
-            event_type VARCHAR(255) NOT NULL,
-            schema_version SMALLINT NOT NULL,
-            payload JSONB NOT NULL,
-            status VARCHAR(32) NOT NULL,
-            retry_count INTEGER NOT NULL DEFAULT 0,
-            next_attempt_at TIMESTAMPTZ,
-            last_error TEXT,
-            claimed_by VARCHAR(255),
-            claimed_at TIMESTAMPTZ,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            dispatched_at TIMESTAMPTZ
-        )
-        "#,
     ] {
         db.execute_unprepared(sql).await?;
     }
+    SysEventsMigration.up(&SchemaManager::new(db)).await?;
     Ok(())
 }
 
@@ -350,4 +337,9 @@ fn sanitize_identifier(value: &str) -> String {
 
 fn test_error(message: impl Into<String>) -> Box<dyn Error + Send + Sync> {
     Box::new(io::Error::other(message.into()))
+}
+
+fn outbox_service(db: DatabaseConnection) -> TenantService {
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    TenantService::with_event_bus(db, events)
 }

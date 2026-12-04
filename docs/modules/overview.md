@@ -86,7 +86,7 @@ It is important to distinguish:
 | `groups` | `rustok-groups` | — |
 | `region` | `rustok-region` | — |
 | `pricing` | `rustok-pricing` | `product`, `region` |
-| `inventory` | `rustok-inventory` | `product` |
+| `inventory` | `rustok-inventory` | `events`, `product` |
 | `order` | `rustok-order` | — |
 | `payment` | `rustok-payment` | — |
 | `fulfillment` | `rustok-fulfillment` | — |
@@ -100,8 +100,8 @@ It is important to distinguish:
 | `marketplace` | `rustok-marketplace` | `marketplace_seller`, `marketplace_listing`, `marketplace_allocation`, `marketplace_commission`, `marketplace_balance`, `marketplace_payout` |
 | `accounting` | `rustok-accounting` | `outbox` |
 | `moderation` | `rustok-moderation` | — |
-| `blog` | `rustok-blog` | `content`, `outbox`, `taxonomy`, `channel` |
-| `forum` | `rustok-forum` | `content`, `media`, `taxonomy` |
+| `blog` | `rustok-blog` | `content`, `events`, `taxonomy`, `channel` |
+| `forum` | `rustok-forum` | `content`, `events`, `media`, `taxonomy` |
 | `notifications` | `rustok-notifications` | — |
 | `newsletter` | `rustok-newsletter` | `email`, `outbox` |
 | `comments` | `rustok-comments` | — |

@@ -35,7 +35,7 @@ async fn setup() -> (
     OrderService,
 ) {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_inventory_events_schema(&db).await;
 
     let manager = SchemaManager::new(&db);
     let find_migration = |name: &str| {
@@ -78,8 +78,13 @@ async fn setup() -> (
     let event_bus = mock_transactional_event_bus();
     (
         db.clone(),
-        CatalogService::new(db.clone(), event_bus.clone()),
-        InventoryService::new(db.clone(), event_bus.clone()),
+        CatalogService::new(db.clone(), event_bus.clone()).with_inventory_port(
+            rustok_inventory::in_process_product_inventory_port(
+                db.clone(),
+                support::outbox_event_bus(&db),
+            ),
+        ),
+        InventoryService::new(db.clone(), support::outbox_event_bus(&db)),
         OrderService::new(db, event_bus),
     )
 }
@@ -333,6 +338,7 @@ async fn fulfillment_shipping_consumes_reservation_and_gates_order_delivery() {
     // `fulfillment_inventory_consume_on_ship` trigger is gone.
     let fulfillment_service = rustok_commerce::fulfillment_service(
         db.clone(),
+        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
     );
     let fulfillment = fulfillment_service
@@ -712,6 +718,7 @@ async fn cancelling_a_shipped_fulfillment_returns_stock_and_reopening_takes_it_a
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
+        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -769,6 +776,7 @@ async fn shipping_through_an_unwired_fulfillment_service_fails_closed() {
     let (db, catalog, inventory, orders) = setup().await;
     let wired = rustok_commerce::fulfillment_service(
         db.clone(),
+        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -801,6 +809,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
+        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -832,6 +841,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
 
     let first = restock_returned_items(
         &db,
+        &support::outbox_event_bus(&db),
         return_restock_context(tenant_id, line.return_id),
         &[line, untracked],
     )
@@ -847,6 +857,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
 
     let replay = restock_returned_items(
         &db,
+        &support::outbox_event_bus(&db),
         return_restock_context(tenant_id, line.return_id),
         &[line],
     )
@@ -868,6 +879,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
     assert!(
         restock_returned_items(
             &db,
+            &support::outbox_event_bus(&db),
             return_restock_context(tenant_id, line.return_id),
             &[invalid]
         )
@@ -900,6 +912,7 @@ async fn shipped_return_stock_fixture() -> ReturnStockFixture {
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
+        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -946,7 +959,7 @@ async fn return_restock_refuses_foreign_tenant_and_does_not_reclassify_missing_t
     let f = shipped_return_stock_fixture().await;
     let foreign = return_restock_context(Uuid::new_v4(), f.line.return_id);
     assert!(
-        restock_returned_items(&f.db, foreign, &[f.line])
+        restock_returned_items(&f.db, &support::outbox_event_bus(&f.db), foreign, &[f.line])
             .await
             .is_err()
     );
@@ -956,6 +969,7 @@ async fn return_restock_refuses_foreign_tenant_and_does_not_reclassify_missing_t
     };
     let error = restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[missing],
     )
@@ -984,6 +998,7 @@ async fn return_restock_refuses_ambiguous_consumed_allocations_instead_of_taking
         .expect("second consumed historical allocation");
     let error = rustok_inventory::return_restock::restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
     )
@@ -1000,6 +1015,7 @@ async fn return_restock_changed_replay_refuses_and_preserves_the_original_receip
     let f = shipped_return_stock_fixture().await;
     restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
     )
@@ -1027,6 +1043,7 @@ async fn return_restock_changed_replay_refuses_and_preserves_the_original_receip
         assert!(
             restock_returned_items(
                 &f.db,
+                &support::outbox_event_bus(&f.db),
                 return_restock_context(f.tenant_id, changed.return_id),
                 &[changed]
             )
@@ -1046,6 +1063,7 @@ async fn return_restock_exact_replay_uses_saved_receipt_without_reselecting_a_le
     let f = shipped_return_stock_fixture().await;
     restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
     )
@@ -1078,6 +1096,7 @@ async fn return_restock_exact_replay_uses_saved_receipt_without_reselecting_a_le
         .expect("archive saved fixture location");
     let replay = restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
     )
@@ -1104,6 +1123,7 @@ async fn return_restock_overflow_rolls_back_every_new_receipt_and_stock_addition
     };
     let error = restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[first, second],
     )
@@ -1114,6 +1134,7 @@ async fn return_restock_overflow_rolls_back_every_new_receipt_and_stock_addition
     assert!(return_stock_receipts(&f).await.is_empty());
     let error = restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[first],
     )
@@ -1136,6 +1157,7 @@ async fn return_restock_rejects_a_later_invalid_line_without_partial_batch_effec
     assert!(
         restock_returned_items(
             &f.db,
+            &support::outbox_event_bus(&f.db),
             return_restock_context(f.tenant_id, f.line.return_id),
             &[f.line, invalid]
         )
@@ -1152,6 +1174,7 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
+        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
     );
     let (tenant_a, variant_a, a) =
@@ -1177,6 +1200,7 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
     };
     restock_returned_items(
         &db,
+        &support::outbox_event_bus(&db),
         return_restock_context(tenant_a, line.return_id),
         &[line],
     )
@@ -1190,6 +1214,7 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
     };
     let error = restock_returned_items(
         &db,
+        &support::outbox_event_bus(&db),
         return_restock_context(tenant_b, conflicting.return_id),
         &[conflicting],
     )
@@ -1248,14 +1273,17 @@ async fn concurrent_return_restock_keeps_one_receipt_and_one_stock_addition() {
     use rustok_inventory::return_restock::restock_returned_items;
     let f = shipped_return_stock_fixture().await;
     let lines = [f.line];
+    let events = support::outbox_event_bus(&f.db);
     let (left, right) = tokio::join!(
         restock_returned_items(
             &f.db,
+            &events,
             return_restock_context(f.tenant_id, f.line.return_id),
             &lines
         ),
         restock_returned_items(
             &f.db,
+            &events,
             return_restock_context(f.tenant_id, f.line.return_id),
             &lines
         ),
@@ -1271,6 +1299,7 @@ async fn concurrent_return_restock_keeps_one_receipt_and_one_stock_addition() {
     assert_eq!(inventory_quantities(&f.db, f.variant_id).await, (4, 0));
     let replay = restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &lines,
     )
@@ -1313,6 +1342,7 @@ async fn archived_return_location_replays_exactly_but_refuses_new_or_mixed_stock
         .expect("hide the saved location from the caller's publication channel");
     restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id).with_channel("public-shop"),
         &[f.line],
     )
@@ -1345,6 +1375,7 @@ async fn archived_return_location_replays_exactly_but_refuses_new_or_mixed_stock
 
     let replay = restock_returned_items(
         &f.db,
+        &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
     )
@@ -1360,6 +1391,7 @@ async fn archived_return_location_replays_exactly_but_refuses_new_or_mixed_stock
     for lines in [vec![fresh], vec![f.line, fresh]] {
         let error = restock_returned_items(
             &f.db,
+            &support::outbox_event_bus(&f.db),
             return_restock_context(f.tenant_id, f.line.return_id),
             &lines,
         )

@@ -174,7 +174,7 @@ requireAll(
     "CategoryProjectionOwnerService",
     "pub(super) async fn update",
     "taxonomy_sync::sync_category_copy_in_tx",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
     "txn.commit().await?",
   ],
   "category translation owner",

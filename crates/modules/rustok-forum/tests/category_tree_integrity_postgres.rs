@@ -13,7 +13,11 @@ async fn postgres_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
     let outcome = async {
         let tenant_id = Uuid::new_v4();
-        let service = rustok_forum::CategoryService::new(context.db.clone());
+        let service = rustok_forum::CategoryService::new(context.db.clone()).with_event_bus(
+            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+                rustok_outbox::OutboxTransport::new(context.db.clone()),
+            )),
+        );
         let security = rustok_core::SecurityContext::system();
 
         let root = service

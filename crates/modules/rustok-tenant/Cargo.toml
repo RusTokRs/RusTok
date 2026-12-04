@@ -14,7 +14,6 @@ rustok-api.workspace = true
 async-trait.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true
@@ -27,6 +26,7 @@ hex.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tokio.workspace = true
 
 [lints]

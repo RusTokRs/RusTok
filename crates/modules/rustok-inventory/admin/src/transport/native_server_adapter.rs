@@ -304,7 +304,7 @@ fn product_catalog_service_from_context(
 ) -> Result<rustok_product::CatalogService, ServerFnError> {
     let runtime_ctx = leptos::prelude::expect_context::<rustok_api::HostRuntimeContext>();
     let event_bus = runtime_ctx
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(|| {
             tracing::error!(
                 owner = "rustok_product",
@@ -333,7 +333,7 @@ fn inventory_service_from_context(
 ) -> Result<rustok_inventory::InventoryService, ServerFnError> {
     let runtime_ctx = leptos::prelude::expect_context::<rustok_api::HostRuntimeContext>();
     let event_bus = runtime_ctx
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(|| {
             tracing::error!(
                 owner = "rustok_inventory",

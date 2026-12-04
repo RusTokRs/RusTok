@@ -25,10 +25,13 @@ mod support;
 
 async fn setup() -> (DatabaseConnection, InventoryService, CatalogService) {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
-    let event_bus = mock_transactional_event_bus();
-    let inventory_service = InventoryService::new(db.clone(), event_bus.clone());
-    let catalog_service = CatalogService::new(db.clone(), event_bus);
+    support::ensure_inventory_events_schema(&db).await;
+    let events = support::outbox_event_bus(&db);
+    let inventory_service = InventoryService::new(db.clone(), events.clone());
+    let catalog_service =
+        CatalogService::new(db.clone(), mock_transactional_event_bus()).with_inventory_port(
+            rustok_inventory::in_process_product_inventory_port(db.clone(), events),
+        );
     (db, inventory_service, catalog_service)
 }
 
@@ -127,7 +130,8 @@ async fn inventory_reservation_port_executes_checkout_reservation_lifecycle_agai
 
     let reservation_id = Uuid::new_v4();
     let external_id = format!("checkout-reservation:{reservation_id}");
-    let reservation_port = in_process_inventory_reservation_identity_port(db);
+    let reservation_port =
+        in_process_inventory_reservation_identity_port(db.clone(), support::outbox_event_bus(&db));
     let reservation = reservation_port
         .reserve_inventory_by_identity(
             inventory_port_context(tenant_id, "inventory-port-reserve", true),

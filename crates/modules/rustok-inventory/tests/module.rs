@@ -11,7 +11,7 @@ fn module_metadata() {
         "Inventory adjustments, availability checks, and stock-level persistence"
     );
     assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
-    assert_eq!(module.dependencies(), ["product"]);
+    assert_eq!(module.dependencies(), ["events", "product"]);
 }
 
 #[test]

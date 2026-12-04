@@ -3,6 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{HostRuntimeContext, PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
 use rustok_moderation::{
     ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationDecisionEffectAction,
@@ -10,7 +11,7 @@ use rustok_moderation::{
     ModerationSubjectAdapterKey, ModerationSubjectCommandPort, ModerationSubjectKind,
     ModerationVisibilityState,
 };
-use rustok_outbox::{OutboxEventWriter, idempotency};
+use rustok_outbox::idempotency;
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     IsolationLevel, Statement, TransactionTrait,
@@ -20,7 +21,8 @@ use uuid::Uuid;
 use crate::error::{ForumError, ForumResult};
 use crate::services::category_audience::lock_category_tree_in_tx;
 use crate::services::projection_invalidation::{
-    publish_forum_category_projection_direct_in_tx, publish_forum_topic_projection_direct_in_tx,
+    publish_forum_category_projection_on_postgres_in_tx,
+    publish_forum_topic_projection_on_postgres_in_tx,
 };
 use crate::services::{
     DeleteSnapshotReason, ReplyService, TopicService, apply_publication_change_in_tx,
@@ -68,6 +70,9 @@ impl ModerationSubjectAdapterFactory for ForumModerationSubjectAdapterFactory {
     ) -> Result<Arc<dyn ModerationSubjectCommandPort>, ModerationSubjectAdapterBuildError> {
         Ok(Arc::new(ForumModerationSubjectAdapter {
             db: host.db_clone(),
+            event_bus: host.shared_get::<TransactionalEventBus>().ok_or(
+                ModerationSubjectAdapterBuildError::CapabilityUnavailable { retryable: false },
+            )?,
             key: self.adapter_key(),
         }))
     }
@@ -75,6 +80,7 @@ impl ModerationSubjectAdapterFactory for ForumModerationSubjectAdapterFactory {
 
 #[derive(Clone)]
 struct ForumModerationSubjectAdapter {
+    event_bus: TransactionalEventBus,
     db: DatabaseConnection,
     key: ModerationSubjectAdapterKey,
 }
@@ -150,8 +156,15 @@ impl ForumModerationSubjectAdapter {
         command: &ApplyModerationDecisionCommand,
     ) -> Result<ModerationDecisionApplication, PortError> {
         let transaction = begin_application_transaction(&self.db).await?;
-        let result =
-            apply_inside_transaction(&transaction, tenant_id, actor_id, &self.key, command).await;
+        let result = apply_inside_transaction(
+            &self.event_bus,
+            &transaction,
+            tenant_id,
+            actor_id,
+            &self.key,
+            command,
+        )
+        .await;
         match result {
             Ok(application) => {
                 idempotency::complete(&transaction, lease, &application).await?;
@@ -172,6 +185,7 @@ impl ForumModerationSubjectAdapter {
 }
 
 async fn apply_inside_transaction(
+    event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
@@ -206,7 +220,8 @@ async fn apply_inside_transaction(
                 TopicService::set_locked_in_tx(transaction, tenant_id, command.subject.id, true)
                     .await
                     .map_err(forum_error)?;
-                publish_forum_topic_projection_direct_in_tx(
+                publish_forum_topic_projection_on_postgres_in_tx(
+                    Some(event_bus),
                     transaction,
                     tenant_id,
                     actor_id,
@@ -233,21 +248,39 @@ async fn apply_inside_transaction(
             ModerationDecisionEffectAction::SetVisibility {
                 state: ModerationVisibilityState::Hidden,
             },
-        ) => apply_reply_hidden_effect_in_tx(transaction, tenant_id, actor_id, command.subject.id)
-            .await
-            .map_err(forum_error)?,
+        ) => apply_reply_hidden_effect_in_tx(
+            event_bus,
+            transaction,
+            tenant_id,
+            actor_id,
+            command.subject.id,
+        )
+        .await
+        .map_err(forum_error)?,
         (
             ModerationSubjectKind::ForumPost,
             ModerationDecisionEffectAction::SetVisibility {
                 state: ModerationVisibilityState::Removed,
             },
-        ) => apply_reply_removed_effect_in_tx(transaction, tenant_id, actor_id, command.subject.id)
-            .await
-            .map_err(forum_error)?,
+        ) => apply_reply_removed_effect_in_tx(
+            event_bus,
+            transaction,
+            tenant_id,
+            actor_id,
+            command.subject.id,
+        )
+        .await
+        .map_err(forum_error)?,
         (ModerationSubjectKind::ForumPost, ModerationDecisionEffectAction::RejectPublication) => {
-            apply_reply_rejected_effect_in_tx(transaction, tenant_id, actor_id, command.subject.id)
-                .await
-                .map_err(forum_error)?
+            apply_reply_rejected_effect_in_tx(
+                event_bus,
+                transaction,
+                tenant_id,
+                actor_id,
+                command.subject.id,
+            )
+            .await
+            .map_err(forum_error)?
         }
         _ => {
             return Err(PortError::validation(
@@ -281,12 +314,14 @@ async fn apply_inside_transaction(
 }
 
 async fn apply_reply_hidden_effect_in_tx(
+    event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
     reply_id: Uuid,
 ) -> ForumResult<bool> {
     apply_reply_non_public_status_effect_in_tx(
+        event_bus,
         transaction,
         tenant_id,
         actor_id,
@@ -297,12 +332,14 @@ async fn apply_reply_hidden_effect_in_tx(
 }
 
 async fn apply_reply_rejected_effect_in_tx(
+    event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
     reply_id: Uuid,
 ) -> ForumResult<bool> {
     apply_reply_non_public_status_effect_in_tx(
+        event_bus,
         transaction,
         tenant_id,
         actor_id,
@@ -313,6 +350,7 @@ async fn apply_reply_rejected_effect_in_tx(
 }
 
 async fn apply_reply_non_public_status_effect_in_tx(
+    event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
@@ -335,22 +373,24 @@ async fn apply_reply_non_public_status_effect_in_tx(
         None
     };
 
-    OutboxEventWriter::publish_root_in_tx(
-        transaction,
-        tenant_id,
-        actor_id,
-        DomainEvent::ForumReplyStatusChanged {
-            reply_id,
-            topic_id,
-            old_status,
-            new_status: target.to_string(),
-            moderator_id: actor_id,
-        },
-    )
-    .await?;
+    event_bus
+        .publish_in_tx(
+            transaction,
+            tenant_id,
+            actor_id,
+            DomainEvent::ForumReplyStatusChanged {
+                reply_id,
+                topic_id,
+                old_status,
+                new_status: target.to_string(),
+                moderator_id: actor_id,
+            },
+        )
+        .await?;
 
     if let Some(category_id) = changed_category_id {
-        publish_forum_category_projection_direct_in_tx(
+        publish_forum_category_projection_on_postgres_in_tx(
+            Some(event_bus),
             transaction,
             tenant_id,
             actor_id,
@@ -358,12 +398,20 @@ async fn apply_reply_non_public_status_effect_in_tx(
         )
         .await?;
     }
-    publish_forum_topic_projection_direct_in_tx(transaction, tenant_id, actor_id, topic_id).await?;
+    publish_forum_topic_projection_on_postgres_in_tx(
+        Some(event_bus),
+        transaction,
+        tenant_id,
+        actor_id,
+        topic_id,
+    )
+    .await?;
 
     Ok(true)
 }
 
 async fn apply_reply_removed_effect_in_tx(
+    event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
@@ -377,22 +425,24 @@ async fn apply_reply_removed_effect_in_tx(
     )
     .await?;
 
-    OutboxEventWriter::publish_root_in_tx(
-        transaction,
-        tenant_id,
-        actor_id,
-        DomainEvent::ForumReplyStatusChanged {
-            reply_id,
-            topic_id: outcome.topic_id,
-            old_status: outcome.old_status.to_string(),
-            new_status: ReplyStatus::Deleted.to_string(),
-            moderator_id: actor_id,
-        },
-    )
-    .await?;
+    event_bus
+        .publish_in_tx(
+            transaction,
+            tenant_id,
+            actor_id,
+            DomainEvent::ForumReplyStatusChanged {
+                reply_id,
+                topic_id: outcome.topic_id,
+                old_status: outcome.old_status.to_string(),
+                new_status: ReplyStatus::Deleted.to_string(),
+                moderator_id: actor_id,
+            },
+        )
+        .await?;
 
     if outcome.was_public {
-        publish_forum_category_projection_direct_in_tx(
+        publish_forum_category_projection_on_postgres_in_tx(
+            Some(event_bus),
             transaction,
             tenant_id,
             actor_id,
@@ -401,7 +451,8 @@ async fn apply_reply_removed_effect_in_tx(
         .await?;
     }
     if outcome.was_public || outcome.solution_removed {
-        publish_forum_topic_projection_direct_in_tx(
+        publish_forum_topic_projection_on_postgres_in_tx(
+            Some(event_bus),
             transaction,
             tenant_id,
             actor_id,
@@ -417,8 +468,10 @@ async fn begin_application_transaction(
     db: &DatabaseConnection,
 ) -> Result<DatabaseTransaction, PortError> {
     if db.get_database_backend() == DatabaseBackend::Postgres {
+        // Outbox's clock fence reads committed database time. The category,
+        // parent, subject and revision locks fence the reviewed owner state.
         db.begin_with_config(
-            Some(IsolationLevel::Serializable),
+            Some(IsolationLevel::ReadCommitted),
             Some(AccessMode::ReadWrite),
         )
         .await

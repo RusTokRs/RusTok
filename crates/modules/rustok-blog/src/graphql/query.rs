@@ -4,8 +4,8 @@ use rustok_api::{
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
 };
 use rustok_blog_ports::{BlogPublishedPostReadPort, ReadBlogPublishedPost};
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_outbox::TransactionalEventBus;
 use rustok_profiles::{GqlProfileSummary, ProfileSummaryAudience};
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
@@ -503,7 +503,8 @@ impl BlogQuery {
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(50).clamp(1, 100);
 
-        let service = BlogGraphqlRuntimeData::attached(ctx).tag_service(db.clone());
+        let service = BlogGraphqlRuntimeData::attached(ctx)
+            .tag_service(db.clone(), ctx.data::<TransactionalEventBus>()?.clone());
         let (items, total) = service
             .list_tags(
                 tenant_id,

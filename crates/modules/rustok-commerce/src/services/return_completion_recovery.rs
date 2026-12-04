@@ -65,6 +65,7 @@ pub struct ReturnCompletionOperationResponse {
 /// execute provider/owner effects.
 pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
     order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -74,6 +75,7 @@ pub struct ReturnCompletionOrchestrationService {
 impl ReturnCompletionOrchestrationService {
     pub fn new(
         db: DatabaseConnection,
+        events: rustok_core::events::TransactionalEventBus,
         order_read_port: std::sync::Arc<dyn OrderReadPort>,
         order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -81,6 +83,7 @@ impl ReturnCompletionOrchestrationService {
     ) -> Self {
         Self {
             db,
+            events,
             order_read_port,
             order_post_order_command_port,
             payment_admin_read_port,
@@ -314,6 +317,7 @@ impl ReturnCompletionOrchestrationService {
     fn core_service(&self) -> core::ReturnCompletionOrchestrationService {
         core::ReturnCompletionOrchestrationService::new(
             self.db.clone(),
+            self.events.clone(),
             self.order_read_port.clone(),
             self.order_post_order_command_port.clone(),
             self.payment_admin_read_port.clone(),

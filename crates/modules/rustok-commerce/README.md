@@ -251,7 +251,8 @@ and [source handoff](docs/implementation-plan.md#atomic-cart-context-adoption-20
 
 ## Native physical stock outbox continuation
 
-The [Inventory-owned invalidation contract](../rustok-inventory/CRATE_API.md#native-stock-outbox-2026-11-01-source-only)
+Commerce supplies the host-selected Events publisher to Inventory shipment, return
+and Product stock adapters. The [Inventory-owned invalidation contract](../rustok-inventory/CRATE_API.md#native-stock-outbox-2026-11-01-source-only)
 now couples native stock changes with the canonical outbox. C still composes owners rather
 than publishing substitute stock events. Preparation/exact replay/no movement emit none;
 physical shipment with equal available counters still invalidates. The

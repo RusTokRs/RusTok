@@ -120,9 +120,10 @@ struct DeletionPlan {
     levels: Vec<Level>,
 }
 
-#[instrument(skip(txn))]
+#[instrument(skip(txn, events))]
 pub(super) async fn delete_records(
     txn: &DatabaseTransaction,
+    events: &rustok_core::events::TransactionalEventBus,
     tenant_id: Uuid,
     actor_id: Uuid,
     variant_ids: &[Uuid],
@@ -136,7 +137,7 @@ pub(super) async fn delete_records(
     }
     require_current_snapshot(txn).await?;
     let plan = DeletionPlan::load(txn, tenant_id, &variant_ids).await?;
-    plan.apply(txn, tenant_id, actor_id).await
+    plan.apply(txn, events, tenant_id, actor_id).await
 }
 
 fn validate_request(
@@ -291,6 +292,7 @@ impl DeletionPlan {
     async fn apply(
         self,
         txn: &DatabaseTransaction,
+        events: &rustok_core::events::TransactionalEventBus,
         tenant_id: Uuid,
         actor_id: Uuid,
     ) -> Result<(), CatalogDeletionError> {
@@ -336,7 +338,7 @@ impl DeletionPlan {
             }
         }
         for deletion in source_deletions {
-            deletion.record_deleted().await?;
+            deletion.record_deleted(events).await?;
         }
         Ok(())
     }

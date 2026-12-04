@@ -1636,8 +1636,10 @@ impl TopicService {
             .await?;
         let topic_id = Uuid::new_v4();
         let quotes = super::relation_quote_input::normalize_quote_inputs(quote_inputs)?;
-        let relation_service =
-            super::mention_relation::MentionRelationService::new(self.db.clone());
+        let relation_service = super::mention_relation::MentionRelationService::new(
+            self.db.clone(),
+            Some(self.event_bus.clone()),
+        );
         let prepared_relations = relation_service
             .prepare(
                 tenant_id,
@@ -1870,8 +1872,10 @@ impl TopicService {
                     .document,
             );
         }
-        let relation_service =
-            super::mention_relation::MentionRelationService::new(self.db.clone());
+        let relation_service = super::mention_relation::MentionRelationService::new(
+            self.db.clone(),
+            Some(self.event_bus.clone()),
+        );
         let (prepared_relations, quote_expectation) =
             if let Some(body) = prepared_relation_body.as_ref() {
                 let resolved = super::relation_quote_input::resolve_inline_update_quotes(

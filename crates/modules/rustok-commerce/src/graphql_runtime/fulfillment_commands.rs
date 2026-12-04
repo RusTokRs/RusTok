@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::{
     FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime, FulfillmentAdminCreateCommandPort,
     FulfillmentAdminCreateCommandRuntime, providers::FulfillmentProviderRegistry,
@@ -31,10 +32,11 @@ impl CommerceFulfillmentCommandRuntime {
 
     pub fn in_process(
         db: DatabaseConnection,
+        events: TransactionalEventBus,
         provider_registry: FulfillmentProviderRegistry,
         order_reads: Arc<dyn rustok_order::OrderReadPort>,
     ) -> Self {
-        let stock = crate::inventory_shipment_stock_port(db.clone(), order_reads);
+        let stock = crate::inventory_shipment_stock_port(db.clone(), events, order_reads);
         Self::in_process_with_shipment_stock(db, provider_registry, stock)
     }
 
@@ -57,19 +59,26 @@ impl CommerceFulfillmentCommandRuntime {
     pub(crate) fn from_graphql_inputs(
         inputs: &rustok_api::graphql::GraphqlRuntimeInputs,
         order_reads: Arc<dyn rustok_order::OrderReadPort>,
-    ) -> Self {
+    ) -> Result<Self, super::CommerceGraphqlRuntimeError> {
         let provider_registry = inputs
             .shared_get::<FulfillmentProviderRegistry>()
             .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
-        let lifecycle_commands = inputs
-            .shared_get::<FulfillmentAdminCommandRuntime>()
-            .unwrap_or_else(|| {
+        let lifecycle_commands = match inputs.shared_get::<FulfillmentAdminCommandRuntime>() {
+            Some(runtime) => runtime,
+            None => {
+                let events = inputs.shared_get::<TransactionalEventBus>().ok_or(
+                    super::CommerceGraphqlRuntimeError::MissingHostDependency(
+                        "TransactionalEventBus",
+                    ),
+                )?;
                 crate::fulfillment_admin_command_runtime(
                     inputs.db_clone(),
+                    events,
                     provider_registry.clone(),
                     order_reads,
                 )
-            });
+            }
+        };
         let create_commands = inputs
             .shared_get::<FulfillmentAdminCreateCommandRuntime>()
             .unwrap_or_else(|| {
@@ -78,7 +87,7 @@ impl CommerceFulfillmentCommandRuntime {
                     provider_registry.clone(),
                 )
             });
-        Self::new(lifecycle_commands, create_commands)
+        Ok(Self::new(lifecycle_commands, create_commands))
     }
 
     /// Wraps the lifecycle commands so shipped/delivered fulfillments advance the order status.

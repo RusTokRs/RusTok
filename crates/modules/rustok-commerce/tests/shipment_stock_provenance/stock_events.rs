@@ -221,9 +221,14 @@ async fn exact_return_replay_does_not_enqueue_another_event_or_require_outbox() 
     f.ship(2).await.expect("native consumed history");
     let line = f.returned_line();
     let before = stock_events(&f).await;
-    restock_returned_items(&f.db, support::shipment_context(f.tenant), &[line])
-        .await
-        .expect("new inspected stock");
+    restock_returned_items(
+        &f.db,
+        &support::outbox_event_bus(&f.db),
+        support::shipment_context(f.tenant),
+        &[line],
+    )
+    .await
+    .expect("new inspected stock");
     let saved = rustok_inventory::return_restock::ledger::Entity::find_by_id(line.return_item_id)
         .one(&f.db)
         .await
@@ -236,15 +241,25 @@ async fn exact_return_replay_does_not_enqueue_another_event_or_require_outbox() 
         .collect();
     assert_eq!(returned.len(), 1);
     assert_stock_event(returned[0], &f, f.allocation().await.location_id, 2, 3);
-    let replay = restock_returned_items(&f.db, support::shipment_context(f.tenant), &[line])
-        .await
-        .expect("exact replay");
+    let replay = restock_returned_items(
+        &f.db,
+        &support::outbox_event_bus(&f.db),
+        support::shipment_context(f.tenant),
+        &[line],
+    )
+    .await
+    .expect("exact replay");
     assert_eq!(replay.already_restocked, vec![line.return_item_id]);
     assert_eq!(stock_events(&f).await.len(), after.len());
     remove_outbox(&f).await;
-    restock_returned_items(&f.db, support::shipment_context(f.tenant), &[line])
-        .await
-        .expect("already durable movement does not republish");
+    restock_returned_items(
+        &f.db,
+        &support::outbox_event_bus(&f.db),
+        support::shipment_context(f.tenant),
+        &[line],
+    )
+    .await
+    .expect("already durable movement does not republish");
     assert_eq!(
         rustok_inventory::return_restock::ledger::Entity::find_by_id(line.return_item_id)
             .one(&f.db)
@@ -262,9 +277,14 @@ async fn missing_outbox_rolls_back_new_return_receipt_and_stock() {
     let line = f.returned_line();
     let original = f.allocation().await;
     remove_outbox(&f).await;
-    let error = restock_returned_items(&f.db, support::shipment_context(f.tenant), &[line])
-        .await
-        .expect_err("fresh returned stock needs a durable invalidation");
+    let error = restock_returned_items(
+        &f.db,
+        &support::outbox_event_bus(&f.db),
+        support::shipment_context(f.tenant),
+        &[line],
+    )
+    .await
+    .expect_err("fresh returned stock needs a durable invalidation");
     assert_eq!(error.code, "inventory.stock_event_persistence_unavailable");
     assert_eq!(f.allocation().await, original);
     assert_eq!(f.stock().await, (3, 1));

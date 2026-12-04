@@ -345,15 +345,7 @@ pub async fn resolve(
         return Ok(next.run(req).await);
     };
 
-    let settings = ctx.settings();
-    let facts = build_request_facts(
-        tenant.id,
-        req.headers(),
-        req.uri().query(),
-        peer_ip_from_extensions(req.extensions()),
-        settings,
-        req.extensions(),
-    )?;
+    let facts = resolve_request_facts(&ctx, tenant.id, &req).await?;
     let context = resolve_channel_context_for_facts(&ctx, facts.clone()).await?;
     let selected_channel_id = context.as_ref().map(|context| context.id);
     if let Some(context) = context {
@@ -376,6 +368,55 @@ pub async fn resolve(
         .await)
 }
 
+async fn resolve_request_facts(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+    req: &Request<Body>,
+) -> Result<RequestFacts, axum::http::StatusCode> {
+    let mut facts = build_request_facts(
+        tenant_id,
+        req.headers(),
+        req.uri().query(),
+        peer_ip_from_extensions(req.extensions()),
+        ctx.settings(),
+        req.extensions(),
+    )?;
+
+    // Custom routers or tests that attach AuthContextExtension without
+    // HttpUserAdmission still carry oauth_apps.client_id; map it to the internal
+    // oauth_apps.id primary key so OAuthAppEquals rules match binding records.
+    if facts.oauth_app_id.is_none()
+        && req
+            .extensions()
+            .get::<crate::extractors::auth::HttpUserAdmission>()
+            .is_none()
+        && let Some(client_id) = req
+            .extensions()
+            .get::<AuthContextExtension>()
+            .and_then(|auth| auth.0.client_id)
+    {
+        facts.oauth_app_id =
+            crate::models::oauth_apps::Entity::find_active_security_by_client_id_scoped(
+                ctx.db(),
+                tenant_id,
+                client_id,
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    %error,
+                    tenant_id = %tenant_id,
+                    client_id = %client_id,
+                    "Failed to resolve OAuth app identity for channel resolution"
+                );
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR
+            })?
+            .map(|app| app.id);
+    }
+
+    Ok(facts)
+}
+
 fn build_request_facts(
     tenant_id: Uuid,
     headers: &HeaderMap,
@@ -384,15 +425,18 @@ fn build_request_facts(
     settings: &RustokSettings,
     extensions: &Extensions,
 ) -> Result<RequestFacts, axum::http::StatusCode> {
+    let oauth_app_id = extensions
+        .get::<crate::extractors::auth::HttpUserAdmission>()
+        .and_then(|admission| admission.current_user())
+        .and_then(|user| user.oauth_app_id());
+
     build_request_facts_for_context(
         tenant_id,
         headers,
         query,
         peer_ip,
         settings,
-        extensions
-            .get::<AuthContextExtension>()
-            .and_then(|auth| auth.0.client_id),
+        oauth_app_id,
         extensions
             .get::<ResolvedRequestLocale>()
             .map(|resolved| resolved.effective_locale.clone()),

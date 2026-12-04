@@ -3,7 +3,7 @@ use std::{collections::HashMap, fmt::Write as _};
 use rustok_api::{PortError, TenantLocale, sha256_digest};
 use rustok_commerce_foundation::entities::{stock_location, stock_location_translation};
 use rustok_core::generate_id;
-use rustok_outbox::idempotency;
+use rustok_outbox_storage::idempotency;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::ExprTrait,

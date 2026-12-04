@@ -1092,7 +1092,7 @@ async fn build_ws_connection_data(
         query.as_deref(),
         peer_ip,
         runtime_ctx.settings(),
-        current_user.client_id,
+        current_user.oauth_app_id(),
         Some(locale.to_string()),
     )
     .map_err(|status| {

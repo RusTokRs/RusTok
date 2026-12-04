@@ -21,13 +21,13 @@ export function inspectEffects(adapter, publication) {
   }
   ordered(body("apply_reply_non_public_status_effect_in_tx"), [
     "if reply.status == target", "return Ok(false)", "set_status_in_tx",
-    "apply_publication_change_in_tx", "publish_root_in_tx",
-    "publish_forum_category_projection_direct_in_tx", "publish_forum_topic_projection_direct_in_tx",
+    "apply_publication_change_in_tx", "publish_in_tx",
+    "publish_forum_category_projection_on_postgres_in_tx", "publish_forum_topic_projection_on_postgres_in_tx",
   ], "hide/reject effects");
   ordered(body("apply_reply_removed_effect_in_tx"), [
-    "ReplyService::remove_in_tx", "publish_root_in_tx",
-    "publish_forum_category_projection_direct_in_tx", "outcome.was_public || outcome.solution_removed",
-    "publish_forum_topic_projection_direct_in_tx",
+    "ReplyService::remove_in_tx", "publish_in_tx",
+    "publish_forum_category_projection_on_postgres_in_tx", "outcome.was_public || outcome.solution_removed",
+    "publish_forum_topic_projection_on_postgres_in_tx",
   ], "removed effects");
   ordered(body("lock_active_subject_and_revision"), [
     "lock_category_tree_in_tx", "SET revision = revision", "lock_subject_parent_scopes_in_tx",

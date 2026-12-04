@@ -24,7 +24,7 @@ export const sourceFiles = {
   adoption: "crates/modules/rustok-inventory/src/reservation_adoption.rs",
   native:
     "crates/modules/rustok-inventory/admin/src/transport/native_server_adapter.rs",
-  transactional: "crates/libs/rustok-outbox-storage/src/transactional.rs",
+  transactional: "crates/libs/rustok-core/src/events/transactional.rs",
   core: "crates/libs/rustok-core/src/events/contract_delivery.rs",
   bus: "crates/libs/rustok-core/src/events/bus.rs",
   handler: "crates/libs/rustok-core/src/events/handler.rs",
@@ -112,7 +112,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     "variant.tenant_id != tenant_id",
     "product::Column::TenantId.eq(tenant_id)",
     "InventoryReservationEvent::Changed",
-    "OutboxEventWriter::publish_contract_direct_in_tx(",
+    "events.publish_contract_in_tx(",
   ])
     require(publication, marker, "current-context owner publication");
   for (const marker of [
@@ -120,6 +120,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     "ProductIndexRefreshEvent",
     "StockEventPlan",
     "serde_json",
+    "OutboxEventWriter",
     "sys_events",
     "saturating_",
   ])
@@ -150,7 +151,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
       movement,
-      "event_plan.publish(&txn)",
+      "event_plan.publish(&txn, self.event_bus())",
       "txn.commit()",
       "fact in the same owner transaction",
     );
@@ -186,7 +187,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
       movement,
-      "event_plan.publish(&txn)",
+      "event_plan.publish(&txn, &self.events)",
       "txn.commit()",
       "identity movement and fact are atomic",
     );
@@ -209,9 +210,9 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     ".saturating_sub(",
     "identity results cannot clamp negative availability",
   );
-  const direct = body(sources.transactional, "publish_contract_direct_in_tx");
-  require(direct, "build_contract_envelope(tenant_id, actor_id, None, event)", "canonical sealed construction");
-  require(direct, "OutboxTransport::write_contract_envelope_in_tx(txn, envelope)", "existing canonical outbox persistence");
+  const selected = body(sources.transactional, "publish_contract_in_tx_with_envelope_id");
+  require(selected, "build_contract_envelope(tenant_id, actor_id, None, event)", "canonical sealed construction");
+  require(selected, "self.write_contract_envelope_in_tx(txn, envelope)", "selected transactional persistence");
 
   const core = runtime(sources.core);
   for (const marker of [
@@ -230,6 +231,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     "broadcast::channel",
     "mpsc::",
     "serde_json",
+    "OutboxEventWriter",
     "tokio::spawn",
   ])
     forbid(

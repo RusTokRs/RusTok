@@ -88,7 +88,7 @@ Follow one actual operation before copying its structure. For post creation,
 start at `src/dto/post.rs`, then
 `src/services/post/commands/create.rs`, `commands/create/transaction.rs`,
 `repository.rs`, and the owner migration builders. The parent command admits the
-caller-retained identity through the canonical Outbox receipt; the transaction
+caller-retained identity through the shared SQL operation receipt; the transaction
 implementation owns the domain writes. The application service checks authority and input bounds, writes
 base/localized/route/relation state and durable events in one transaction, and
 returns acknowledgement after commit. Transport adapters map context and errors;
@@ -189,6 +189,8 @@ and post `blog_posts:*` permissions do not grant Blog Category access.
   publication reads remain valid without the Profiles module;
 - uses `rustok-channel` for module-level and publication-level public
   visibility;
+- uses Events for transactional publication. Blog's listeners and content
+  conversion commands receive the publisher selected by the host;
 - uses `rustok-telemetry` for read/write observability;
 - `rustok-blog/admin` embeds the owner-side post SEO panel through the shared
   `rustok-seo` capability contract.

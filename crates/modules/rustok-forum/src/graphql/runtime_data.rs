@@ -31,6 +31,7 @@ use crate::{
 /// in owners.
 #[derive(Clone, Default)]
 pub struct ForumGraphqlRuntimeData {
+    event_bus: Option<TransactionalEventBus>,
     audience_facts: Option<SharedForumAudienceFactsPort>,
     posting_policy_facts: Option<SharedForumPostingPolicyFactsComposer>,
     moderation_report: Option<SharedForumModerationReportPort>,
@@ -78,6 +79,7 @@ pub fn attach_schema_data(
     let taxonomy_port = inputs.shared_get::<Arc<dyn ForumTaxonomyPort>>();
 
     Ok(ForumGraphqlRuntimeData {
+        event_bus: inputs.shared_get::<TransactionalEventBus>(),
         audience_facts: inputs.shared_get::<SharedForumAudienceFactsPort>(),
         posting_policy_facts: inputs.shared_get::<SharedForumPostingPolicyFactsComposer>(),
         moderation_report: inputs.shared_get::<SharedForumModerationReportPort>(),
@@ -89,6 +91,16 @@ pub fn attach_schema_data(
 }
 
 impl ForumGraphqlRuntimeData {
+    pub(super) fn with_request_event_bus(
+        mut self,
+        event_bus: Option<&TransactionalEventBus>,
+    ) -> Self {
+        if self.event_bus.is_none() {
+            self.event_bus = event_bus.cloned();
+        }
+        self
+    }
+
     pub(crate) async fn anonymous_reading_allowed(
         &self,
         tenant_id: Uuid,
@@ -127,6 +139,9 @@ impl ForumGraphqlRuntimeData {
 
     pub(crate) fn category_service(&self, db: DatabaseConnection) -> crate::CategoryService {
         let mut service = crate::CategoryService::new(db);
+        if let Some(event_bus) = self.event_bus.clone() {
+            service = service.with_event_bus(event_bus);
+        }
         if let Some(taxonomy) = self.taxonomy_port.clone() {
             service = service.with_taxonomy_port(taxonomy);
         }
@@ -197,12 +212,20 @@ impl ForumGraphqlRuntimeData {
         &self,
         db: DatabaseConnection,
     ) -> crate::ForumQuoteCommandService {
-        crate::ForumQuoteCommandService::new(db)
-            .with_settings_providers(self.settings_providers.clone())
+        let service = crate::ForumQuoteCommandService::new(db)
+            .with_settings_providers(self.settings_providers.clone());
+        match self.event_bus.clone() {
+            Some(event_bus) => service.with_event_bus(event_bus),
+            None => service,
+        }
     }
 
     pub(crate) fn vote_service(&self, db: DatabaseConnection) -> VoteService {
-        let service = VoteService::new(db).with_settings_providers(self.settings_providers.clone());
+        let mut service =
+            VoteService::new(db).with_settings_providers(self.settings_providers.clone());
+        if let Some(event_bus) = self.event_bus.clone() {
+            service = service.with_event_bus(event_bus);
+        }
         let service = match self.taxonomy_port.clone() {
             Some(port) => service.with_taxonomy_port(port),
             None => service,

@@ -171,8 +171,6 @@ requireAll(
     "record_projection_revision_in_tx",
     "forum_projection_revision_counters",
     "forum_projection_revision_ledger",
-    "OutboxEventWriter::publish_root_in_tx_with_envelope_id",
-    "OutboxEventWriter::publish_contract_direct_in_tx_with_causation_and_envelope_id",
   ],
   "Forum owner-local projection invalidation",
 );
@@ -191,7 +189,7 @@ requireAll(
   read("crates/modules/rustok-forum/src/services/category_projection_owner.rs"),
   [
     "CategoryProjectionOwnerService",
-    "publish_forum_projection_scope_direct_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
     "txn.commit().await?",
   ],
   "Forum category owner transaction",

@@ -110,6 +110,9 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
     let user_id = Uuid::new_v4();
     let viewer = SecurityContext::new(UserRole::Customer, Some(user_id));
     let category = CategoryService::new(database.db.clone())
+        .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+            database.db.clone(),
+        ))))
         .create(
             tenant,
             admin.clone(),
@@ -127,7 +130,7 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
         )
         .await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone())));
-    let topic = TopicService::new(database.db.clone(), event_bus)
+    let topic = TopicService::new(database.db.clone(), event_bus.clone())
         .create(
             tenant,
             admin.clone(),
@@ -144,7 +147,8 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
         )
         .await?;
 
-    let policy_service = ForumCategoryAudiencePolicyService::new(database.db.clone());
+    let policy_service = ForumCategoryAudiencePolicyService::new(database.db.clone())
+        .with_event_bus(event_bus.clone());
     let input = |minimum_trust_level| SetForumCategoryAudiencePolicyInput {
         constraints: ForumAudienceConstraints {
             minimum_trust_level: Some(minimum_trust_level),
@@ -162,7 +166,10 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
     let vote_db = database.peer().await?;
     let vote_viewer = viewer.clone();
     let mut vote = tokio::spawn(async move {
-        VoteService::new(vote_db)
+        VoteService::new(vote_db.clone())
+            .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+                vote_db,
+            ))))
             .with_audience_facts(Arc::new(FixedTrustFacts))
             .set_topic_vote(
                 tenant,
