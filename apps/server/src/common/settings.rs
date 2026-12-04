@@ -271,6 +271,27 @@ pub struct EventSettings {
     pub backpressure: EventBackpressureSettings,
     #[serde(default)]
     pub iggy: IggyConfig,
+    #[serde(default)]
+    pub iggy_journal: Option<IggyJournalSettings>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct IggyJournalSettings {
+    pub host: String,
+    #[serde(default = "default_postgres_port")]
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password_env: Option<String>,
+    pub slot: String,
+    pub publication: String,
+    pub tls_ca_file: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub disable_tls: bool,
+}
+
+fn default_postgres_port() -> u16 {
+    5432
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -383,6 +404,7 @@ pub enum EventDeliveryProfile {
     #[default]
     Outbox,
     OutboxIggy,
+    Iggy,
 }
 
 impl EventDeliveryProfile {
@@ -390,17 +412,19 @@ impl EventDeliveryProfile {
         match self {
             Self::Outbox => "outbox",
             Self::OutboxIggy => "outbox_iggy",
+            Self::Iggy => "iggy",
         }
     }
 
     pub const fn requires_iggy(self) -> bool {
-        matches!(self, Self::OutboxIggy)
+        matches!(self, Self::OutboxIggy | Self::Iggy)
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "outbox" => Some(Self::Outbox),
             "outbox_iggy" => Some(Self::OutboxIggy),
+            "iggy" => Some(Self::Iggy),
             _ => None,
         }
     }
@@ -800,6 +824,7 @@ impl Default for EventSettings {
             outbox_retention: OutboxRetentionSettings::default(),
             backpressure: EventBackpressureSettings::default(),
             iggy: IggyConfig::default(),
+            iggy_journal: None,
         }
     }
 }
@@ -1257,7 +1282,7 @@ fn parse_event_delivery_profile(value: &str) -> Result<EventDeliveryProfile, ser
         serde_json::Error::io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
-                "Invalid RUSTOK_EVENT_DELIVERY_PROFILE='{value}'. Expected one of: outbox or outbox_iggy"
+                "Invalid RUSTOK_EVENT_DELIVERY_PROFILE='{value}'. Expected one of: outbox, outbox_iggy, or iggy"
             ),
         ))
     })
@@ -1988,7 +2013,7 @@ mod tests {
 
         let error = RustokSettings::from_settings(&Some(serde_json::json!({ "rustok": {} })))
             .expect_err("removed delivery profile must fail");
-        assert!(error.to_string().contains("outbox or outbox_iggy"));
+        assert!(error.to_string().contains("outbox, outbox_iggy, or iggy"));
     }
 
     #[test]

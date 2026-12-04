@@ -26,8 +26,14 @@ impl EventHandler for ReactionTargetDeletionHandler {
     }
 
     fn handles(&self, event: &DomainEvent) -> bool {
-        matches!(event, DomainEvent::TargetDeleted { .. })
-            && !self.subjects.deletion_bindings().is_empty()
+        let DomainEvent::TargetDeleted { target_type, .. } = event else {
+            return false;
+        };
+
+        self.subjects
+            .deletion_bindings()
+            .iter()
+            .any(|binding| binding.target_type == *target_type)
     }
 
     async fn handle(&self, envelope: &EventEnvelope) -> HandlerResult {

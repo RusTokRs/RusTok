@@ -6,8 +6,8 @@ use rustok_iggy_connector_admin::IggyConnectorSettings;
 use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
-    EventDeliverySummaryViewModel, EventsAdminLabels, KNOWN_PROFILES, PROFILE_OUTBOX,
-    PROFILE_OUTBOX_IGGY, can_save_profile, is_known_profile,
+    EventDeliverySummaryViewModel, EventsAdminLabels, KNOWN_PROFILES, PROFILE_IGGY, PROFILE_OUTBOX,
+    can_save_profile,
 };
 use crate::transport;
 
@@ -56,7 +56,6 @@ pub fn EventsAdmin() -> impl IntoView {
             .get()
             .and_then(Result::ok)
             .map(|configuration| configuration.desired_profile)
-            .filter(|profile| is_known_profile(profile))
             .unwrap_or_else(|| String::from(PROFILE_OUTBOX))
     });
 
@@ -70,8 +69,12 @@ pub fn EventsAdmin() -> impl IntoView {
 
     let can_save = move || {
         !saving.get()
-            && configuration.get().is_some_and(|result| result.is_ok())
-            && can_save_profile(&selected_profile.get(), iggy_ready.get())
+            && configuration
+                .get()
+                .and_then(Result::ok)
+                .is_some_and(|current| {
+                    can_save_profile(&selected_profile.get(), &current, iggy_ready.get())
+                })
     };
 
     let labels_save = labels.clone();
@@ -108,10 +111,7 @@ pub fn EventsAdmin() -> impl IntoView {
     view! {
         <section class="flex flex-1 flex-col gap-6 p-4 md:px-6">
             <header class="rounded-xl border border-border bg-card p-6 shadow-sm">
-                <p class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    {labels.header_eyebrow.clone()}
-                </p>
-                <h1 class="mt-2 text-2xl font-semibold text-card-foreground">{labels.title.clone()}</h1>
+                <h1 class="text-2xl font-semibold text-card-foreground">{labels.title.clone()}</h1>
                 <p class="mt-2 max-w-3xl text-sm text-muted-foreground">
                     {labels.subtitle.clone()}
                 </p>
@@ -125,6 +125,10 @@ pub fn EventsAdmin() -> impl IntoView {
                         configuration.get().map(move |result| match result {
                             Ok(current) => {
                                 let summary = EventDeliverySummaryViewModel::from_configuration(&current, &labels_view);
+                                let journal_ready = current.iggy_journal_ready;
+                                let iggy_active = current.active_profile == PROFILE_IGGY;
+                                let journal_required = labels_view.iggy_journal_required.clone();
+                                let reverse_cutover_required = labels_view.reverse_cutover_required.clone();
                                 view! {
                                     <div class="space-y-5 rounded-xl border border-border bg-card p-6 shadow-sm">
                                         <div class="grid gap-3 lg:grid-cols-2">
@@ -154,6 +158,12 @@ pub fn EventsAdmin() -> impl IntoView {
                                                 })
                                                 .collect_view()}
                                         </div>
+                                        <Show when=move || selected_profile.get() == PROFILE_IGGY && !journal_ready>
+                                            <p class="text-sm text-muted-foreground">{journal_required.clone()}</p>
+                                        </Show>
+                                        <Show when=move || selected_profile.get() == PROFILE_OUTBOX && iggy_active>
+                                            <p class="text-sm text-muted-foreground">{reverse_cutover_required.clone()}</p>
+                                        </Show>
                                         <dl class="grid gap-2 text-sm sm:grid-cols-2 lg:max-w-2xl">
                                             <dt class="text-muted-foreground">{labels_view.active_profile.clone()}</dt>
                                             <dd class="font-mono">{summary.active_profile}</dd>
@@ -177,7 +187,7 @@ pub fn EventsAdmin() -> impl IntoView {
                 }
             </Suspense>
 
-            <Show when=move || selected_profile.get() == PROFILE_OUTBOX_IGGY>
+            <Show when=move || selected_profile.get() == PROFILE_IGGY>
                 <IggyConnectorSettings
                     on_readiness=Callback::new(move |ready| set_iggy_ready.set(ready))
                     on_saved=Callback::new(move |()| configuration.refetch())

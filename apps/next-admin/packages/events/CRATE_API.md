@@ -1,8 +1,7 @@
 # apps/next-admin/packages/events / CRATE_API
 
-The selector displays the available routes as **Outbox** and **Outbox → Iggy**.
-The Iggy Connector panel owns bundled or external mode selection. Standalone
-Iggy via the PostgreSQL event journal is pending the server cutover.
+The selector offers **Outbox** and **Iggy**. The Iggy Connector panel owns
+bundled or external mode selection. Iggy uses the PostgreSQL event journal.
 
 ## Purpose
 
@@ -11,8 +10,8 @@ Iggy via the PostgreSQL event journal is pending the server cutover.
 ## Architecture & Responsibilities
 
 - **Module Registration:** Registers the events module with the host admin registry via `registerAdminModule` and supplies structured navigation items (`eventsNavItems`) under the Infrastructure section with `admin` role access guards.
-- **Operational Workspace:** Exposes `EventsPage` and `EventsForm` for monitoring configured profile, pending outbox count, dead-letter count, and selecting delivery profiles (`outbox`, `outbox_iggy`).
-- **Prerequisite Validation:** Selecting `outbox_iggy` displays the Iggy Connector settings panel. `canSaveProfile` gates saving on the selected connector mode being configured.
+- **Operational Workspace:** Exposes `EventsPage` and `EventsForm` for selecting `outbox` or `iggy`, inspecting active and desired profiles, and viewing queue counts while Outbox is active.
+- **Prerequisite Validation:** Selecting `iggy` displays the Iggy Connector settings panel. `canSaveProfile` requires a ready connector and an initialized journal. Saving Outbox from active Iggy requires a reverse cutover.
 - **Restart Signaling:** Detects profile drift (`isRestartRequired`) and informs operators when a server restart is required to apply changes (`formatSaveOutcomeKey`).
 - **GraphQL Integration:** Directly dispatches typed queries (`EVENTS_STATUS_QUERY`, `EVENT_DELIVERY_CONFIGURATION_QUERY`) and mutations (`UPDATE_EVENT_DELIVERY_CONFIGURATION_MUTATION`).
 
@@ -31,7 +30,7 @@ Iggy via the PostgreSQL event journal is pending the server cutover.
 ## Invariants & Guarantees
 
 1. **GraphQL Contract Hygiene:** All queries and mutations match the server Events GraphQL schema with exact field selection.
-2. **Iggy Connector Prerequisite:** Operators can select `outbox_iggy` to open the panel. Saving requires a ready connection for the selected mode.
+2. **Iggy Prerequisites:** Selecting `iggy` opens the connector panel. Saving checks the active connection settings and the journal's initialized checkpoint.
 3. **Admin Guard:** Navigation and operational controls strictly require the `admin` role (`access: { role: 'admin' }`).
 4. **Zero Domain Logic in UI:** State transition logic and prerequisite checks live in framework-agnostic `events-model.ts` covered by unit tests.
 5. **Parity with Leptos Admin:** Status indicators and profile switching maintain functional parity with `crates/modules/rustok-events-module/admin`.

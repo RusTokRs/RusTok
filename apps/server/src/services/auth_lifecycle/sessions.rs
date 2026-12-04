@@ -2,9 +2,9 @@ use chrono::{Duration, Utc};
 use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority, lock_active_auth_tenant};
 use rustok_events::DomainEvent;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
-    TransactionTrait, sea_query::Expr,
+    AccessMode, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
+    DatabaseConnection, DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, QueryOrder,
+    QuerySelect, Set, Statement, TransactionTrait, sea_query::Expr,
 };
 use std::sync::atomic::Ordering;
 use tracing::instrument;
@@ -39,6 +39,11 @@ use super::types::{
     AuthLifecycleError, AuthTokens, BulkSessionRevocation, PreparedNewUser, PreparedSessionTokens,
     ProvingSessionUse,
 };
+
+enum SessionView {
+    Active,
+    History,
+}
 
 impl AuthLifecycleService {
     /// Revoke the session identified by the supplied refresh token.
@@ -248,7 +253,7 @@ impl AuthLifecycleService {
     /// The caller already owns the exact user/session fences. Preserve the
     /// locked row as the expected settlement, except for the explicit
     /// revocation fields (and the replay-only predecessor removal).
-    async fn write_exact_session_revocation(
+    pub(super) async fn write_exact_session_revocation(
         tx: &DatabaseTransaction,
         mut expected: sessions::Model,
         now: chrono::DateTime<Utc>,
@@ -280,7 +285,7 @@ impl AuthLifecycleService {
         Ok(expected)
     }
 
-    async fn verify_exact_session_revocation(
+    pub(super) async fn verify_exact_session_revocation(
         tx: &DatabaseTransaction,
         expected: &sessions::Model,
     ) -> Result<(), AuthLifecycleError> {
@@ -302,19 +307,121 @@ impl AuthLifecycleService {
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
+        authority: CredentialAuthority,
         limit: u64,
-    ) -> std::result::Result<Vec<sessions::Model>, AuthLifecycleError> {
-        Self::list_sessions_db(ctx.db(), tenant_id, user_id, limit).await
+    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
+        Self::read_session_view(
+            ctx,
+            tenant_id,
+            user_id,
+            authority,
+            limit,
+            SessionView::Active,
+        )
+        .await
     }
 
+    /// Retained login history includes expired and revoked sessions.
+    pub(crate) async fn login_history_runtime(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        authority: CredentialAuthority,
+        limit: u64,
+    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
+        Self::read_session_view(
+            ctx,
+            tenant_id,
+            user_id,
+            authority,
+            limit,
+            SessionView::History,
+        )
+        .await
+    }
+
+    async fn read_session_view(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        authority: CredentialAuthority,
+        limit: u64,
+        view: SessionView,
+    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
+        let CredentialAuthority::DirectSession {
+            session_id,
+            expires_at,
+            recovery_revision,
+        } = authority
+        else {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        };
+        if session_id.is_nil() || user_id.is_nil() || recovery_revision < 0 {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
+        let db = ctx.db();
+        let tx = match db.get_database_backend() {
+            DatabaseBackend::Postgres => {
+                db.begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
+                .await?
+            }
+            DatabaseBackend::Sqlite => db.begin().await?,
+            _ => return Err(AuthLifecycleError::Internal(Error::InternalServerError)),
+        };
+
+        // The proving session and the projected rows must come from the same
+        // storage snapshot. Do not lock or write the proving session to list it.
+        let now = rustok_auth::application_clock::verified_now(&tx).await?;
+        let session = sessions::read_live_direct_session(
+            &tx,
+            tenant_id,
+            user_id,
+            session_id,
+            recovery_revision,
+            false,
+        )
+        .await?
+        .ok_or(AuthLifecycleError::InvalidCredentials)?;
+        Self::ensure_admitted_session_live_at(&session, expires_at, now)?;
+        let rows = match view {
+            SessionView::Active => {
+                Self::list_active_sessions_at(&tx, tenant_id, user_id, limit, now).await?
+            }
+            SessionView::History => {
+                Self::session_read_query(&tx, tenant_id, user_id)?
+                    .limit(Self::clamp_session_list_limit(limit))
+                    .all(&tx)
+                    .await?
+            }
+        };
+        tx.rollback().await?;
+        let final_now = rustok_auth::application_clock::local_now()?;
+        Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
+        Ok(rows)
+    }
+
+    #[cfg(test)]
     pub(super) async fn list_sessions_db(
         db: &DatabaseConnection,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         limit: u64,
-    ) -> std::result::Result<Vec<sessions::Model>, AuthLifecycleError> {
-        let limit = Self::clamp_session_list_limit(limit);
+    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
         let now = rustok_auth::application_clock::verified_now(db).await?;
+        Self::list_active_sessions_at(db, tenant_id, user_id, limit, now).await
+    }
+
+    async fn list_active_sessions_at(
+        db: &impl ConnectionTrait,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        limit: u64,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
+        let limit = Self::clamp_session_list_limit(limit);
         let original_cutoff = now
             .checked_sub_signed(Duration::days(sessions::SESSION_ABSOLUTE_LIFETIME_DAYS))
             .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
@@ -344,21 +451,8 @@ impl AuthLifecycleService {
         Ok(rows)
     }
 
-    /// Retained login history includes expired and revoked sessions.
-    pub(crate) async fn login_history_runtime(
-        ctx: &ServerRuntimeContext,
-        tenant_id: uuid::Uuid,
-        user_id: uuid::Uuid,
-        limit: u64,
-    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
-        Ok(Self::session_read_query(ctx.db(), tenant_id, user_id)?
-            .limit(Self::clamp_session_list_limit(limit))
-            .all(ctx.db())
-            .await?)
-    }
-
     fn session_read_query(
-        db: &DatabaseConnection,
+        db: &impl ConnectionTrait,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
     ) -> Result<sea_orm::Select<sessions::Entity>, AuthLifecycleError> {
@@ -651,7 +745,7 @@ impl AuthLifecycleService {
         Ok(expected)
     }
 
-    async fn verify_new_session_settlement(
+    pub(super) async fn verify_new_session_settlement(
         tx: &DatabaseTransaction,
         expected: &sessions::Model,
     ) -> Result<(), AuthLifecycleError> {

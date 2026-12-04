@@ -61,7 +61,8 @@ export function EventsForm({
     configuration.restartRequired
   );
 
-  const canSave = canSaveProfile(profile, iggyReady);
+  const canSave = canSaveProfile(profile, configuration, iggyReady);
+  const selectableProfile = deliveryProfiles.some((option) => option.value === profile);
 
   function selectProfile(nextProfile: string) {
     if (nextProfile === profile) return;
@@ -95,12 +96,12 @@ export function EventsForm({
         </CardHeader>
         <CardContent className='space-y-3'>
           <Select
-            value={profile}
+            value={selectableProfile ? profile : ''}
             onValueChange={selectProfile}
             disabled={isPending}
           >
             <SelectTrigger className='w-80'>
-              <SelectValue />
+              <SelectValue placeholder={selectedProfile ? t(selectedProfile.label) : profile} />
             </SelectTrigger>
             <SelectContent>
               {deliveryProfiles.map((option) => (
@@ -114,6 +115,11 @@ export function EventsForm({
             <p className='text-sm font-medium'>{t(selectedProfile.route)}</p>
           )}
           <p className='text-muted-foreground text-sm'>{t('transport.help')}</p>
+          {profile === 'outbox' && configuration.activeProfile === 'iggy' && (
+            <p className='text-muted-foreground text-sm'>
+              {t('transport.reverseCutoverRequired')}
+            </p>
+          )}
           {restartRequired && (
             <p className='text-xs text-amber-600'>
               {t('transport.restartRequired')}
@@ -122,8 +128,13 @@ export function EventsForm({
         </CardContent>
       </Card>
 
-      {profile === 'outbox_iggy' && (
+      {profile === 'iggy' && (
         <>
+          {!configuration.iggyJournalReady && (
+            <p className='text-muted-foreground text-sm'>
+              {t('transport.iggyJournalRequired')}
+            </p>
+          )}
           <IggyConnectorSettings onReadinessChange={setIggyReady} />
           {!iggyReady && (
             <p className='text-muted-foreground text-sm'>
@@ -171,12 +182,18 @@ export function EventsForm({
                 ? t(desiredProfile.label)
                 : configuration.desiredProfile}
             </dd>
-            <dt className='text-muted-foreground'>
-              {t('status.pendingEvents')}
-            </dt>
-            <dd className='font-medium'>{status.pendingEvents}</dd>
-            <dt className='text-muted-foreground'>{t('status.dlqEvents')}</dt>
-            <dd className='font-medium'>{status.dlqEvents}</dd>
+            {status.pendingEvents !== null && (
+              <>
+                <dt className='text-muted-foreground'>{t('status.pendingEvents')}</dt>
+                <dd className='font-medium'>{status.pendingEvents}</dd>
+              </>
+            )}
+            {status.dlqEvents !== null && (
+              <>
+                <dt className='text-muted-foreground'>{t('status.dlqEvents')}</dt>
+                <dd className='font-medium'>{status.dlqEvents}</dd>
+              </>
+            )}
           </dl>
         </CardContent>
       </Card>

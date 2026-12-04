@@ -8,9 +8,9 @@ use rustok_modules::{
     ModuleEffectivePolicyCache, ModuleEffectivePolicyChannelInput,
     ModuleEffectivePolicyMaintenanceInput, ModuleEffectivePolicyReader,
     ModuleEffectivePolicyReaderError, ModuleLifecycleDbWriterError,
-    ModulePolicyRevisionCursorState, SeaOrmModulePolicyRevisionConsumer,
-    SharedModuleEffectivePolicyReader, SharedStaticModuleLifecycleReader,
-    StaticModuleLifecycleReader, StaticModuleLifecycleReaderError, TenantModuleOverrideSnapshot,
+    ModulePolicyRevisionCursorState, SharedModuleEffectivePolicyReader,
+    SharedStaticModuleLifecycleReader, StaticModuleLifecycleReader,
+    StaticModuleLifecycleReaderError, TenantModuleOverrideSnapshot,
 };
 use sea_orm::{DatabaseConnection, DbErr};
 use std::{collections::BTreeMap, future::Future, sync::Arc};
@@ -208,7 +208,7 @@ impl EffectiveModulePolicyService {
         } else {
             PlatformCompositionService::snapshot_from_owner(owner.active_snapshot().await?)?
         };
-        let cursor_owner = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
+        let cursor_owner = ModuleControlPlane::new(db.clone()).policy_revision_consumer();
         let observe_cursor = || async {
             cursor_owner
                 .observe_lifecycle_cursor(tenant_id)

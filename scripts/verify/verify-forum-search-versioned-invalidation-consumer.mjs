@@ -88,7 +88,7 @@ if (contract) {
       || contract.transport?.consumer_group !== "rustok-search-forum-projection-v1"
       || contract.transport?.persistent_cursor_required !== true
       || contract.transport?.postgresql_required !== true
-      || contract.transport?.delivery_profile_required !== "outbox_iggy") {
+      || JSON.stringify(contract.transport?.delivery_profiles) !== '["iggy","outbox_iggy"]') {
     failures.push(`${paths.contract}: persistent transport boundary drift`);
   }
   if (contract.accepted_event?.event_type !== "forum.search_projection.invalidation_issued"
@@ -182,6 +182,7 @@ requireAll(reconciler, [
 
 requireAll(worker, [
   "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED",
+  "delivery_profile.requires_iggy()",
   "PersistentContractConsumerGroup",
   "PersistentContractDelivery::Event",
   "PersistentContractDelivery::DecodeFailure",

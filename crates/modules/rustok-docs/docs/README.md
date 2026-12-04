@@ -35,7 +35,7 @@
      - `/deal`: Live CRM pipeline status from `rustok-deal`.
 5. **Document State Recovery:**
    * `DocumentService` loads the latest snapshot from `docs_snapshots` and replays later Loro deltas from `docs_updates`.
-   * Compaction writes a new snapshot and prunes the deltas it incorporates.
+   * Compaction writes a new snapshot and prunes the deltas it incorporates. The local room hub delivers live updates, and reconnecting clients recover from persisted snapshots and deltas.
 
 ## Integration
 

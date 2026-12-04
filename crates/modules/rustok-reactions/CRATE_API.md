@@ -25,7 +25,8 @@ Deliberate public modules and exports:
 - **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs`.
 
 ## Domain Collaborations
-- **Events**: Reactions consumes `TargetDeleted` for subject cleanup. Idempotency uses the shared SQL receipt store.
+- **Events**: Reactions consumes `TargetDeleted` for subject cleanup through the host-selected delivery profile.
+- **Command receipts**: The shared SQL receipt store and database clock support retries independently of event delivery. The current implementation lives in `rustok-outbox-storage`.
 - **Subject Providers**: Modules owning revisioned content (e.g. `blog`, `forum`, `comments`) implement `ReactionSubjectProvider` to validate reaction rules and permissions.
 - **GraphQL**: Exposes `ReactionsQuery` and `ReactionsMutation` with schema attachment.
 

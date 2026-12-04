@@ -169,15 +169,14 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;
-    if event_runtime.delivery_profile != EventDeliveryProfile::OutboxIggy {
+    let profile = event_runtime.delivery_profile;
+    if !profile.requires_iggy() {
         return Err(Error::Message(format!(
-            "{ENABLE_ENV}=true requires rustok.events.delivery_profile=outbox_iggy"
+            "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
         )));
     }
     let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message(
-            "outbox_iggy runtime did not publish its configured Iggy transport".to_string(),
-        )
+        Error::Message("Events runtime did not provide the configured Iggy transport".to_string())
     })?;
 
     let stop = StopHandle::ensure(ctx);
@@ -210,21 +209,25 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         return Ok(());
     }
     let config = SocialGraphIndexWorkerConfig::from_context(ctx)?;
-    let consumer =
-        match SocialGraphIndexConsumer::open(Arc::clone(&transport), ctx.db_clone()).await {
-            Ok(consumer) => consumer,
-            Err(error) => {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_STARTUP,
-                    error.stable_code(),
-                );
-                return Err(Error::Message(format!(
-                    "Social Graph Index consumer startup failed [{}]",
-                    error.stable_code()
-                )));
-            }
-        };
+    let consumer = if profile == EventDeliveryProfile::Iggy {
+        SocialGraphIndexConsumer::open_standalone(Arc::clone(&transport), ctx.db_clone()).await
+    } else {
+        SocialGraphIndexConsumer::open(Arc::clone(&transport), ctx.db_clone()).await
+    };
+    let consumer = match consumer {
+        Ok(consumer) => consumer,
+        Err(error) => {
+            runtime_consumer_metrics::record_failure(
+                METRICS_CONSUMER,
+                STAGE_STARTUP,
+                error.stable_code(),
+            );
+            return Err(Error::Message(format!(
+                "Social Graph Index consumer startup failed [{}]",
+                error.stable_code()
+            )));
+        }
+    };
     let poison_receipts = ConsumerPoisonReceiptStore::new(ctx.db_clone());
     let poison_publisher_id = Uuid::new_v4();
 

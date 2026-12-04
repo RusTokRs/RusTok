@@ -98,9 +98,10 @@ expectNotContains(
 );
 expectContains(
   "apps/next-admin/src/i18n/accept-language.ts",
-  "export function parseAcceptLanguage",
-  "next-admin to parse Accept-Language with the shared bounded q-value contract",
+  "} from '@rustok/next-fluent/utils';",
+  "next-admin to import the shared bounded Accept-Language contract",
 );
+expectContains("apps/next-admin/src/i18n/accept-language.ts", "parseAcceptLanguage,", "the shared parser re-export");
 expectNotContains(
   "apps/next-admin/src/i18n/request.ts",
   "item.split(';')[0]",

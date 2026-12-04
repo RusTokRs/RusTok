@@ -6,7 +6,9 @@ This owner note records the source boundary required by the static contract. Run
 
 ## Source contract
 
-Tests, Cargo, formatting, and CI were not run by the implementation agent; this note records source review only.
+The host admits PostgreSQL consumers in the `iggy` and transitional `outbox_iggy`
+profiles. In both cases, the worker reads the configured Iggy group directly.
+The delivery evidence for each profile is tracked separately.
 
 - # FORUM-23B2G2B3C versioned Search invalidation consumer
 - source_complete_runtime_evidence_pending

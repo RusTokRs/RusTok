@@ -266,7 +266,10 @@ impl NotificationOutboxIntakeWorkerHandle {
 }
 
 pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeContext) -> Result<()> {
-    if !ctx.settings().runtime.runs_background_workers() {
+    if !ctx.settings().runtime.runs_background_workers()
+        || crate::services::event_delivery_settings_service::EventDeliverySettingsService::active_profile(ctx)
+            == crate::common::settings::EventDeliveryProfile::Iggy
+    {
         return Ok(());
     }
     if published_worker_running::<NotificationOutboxIntakeWorkerHandle>(
@@ -504,7 +507,7 @@ fn source_event_ref(
     .map_err(|_| NotificationError::InvalidEvent)
 }
 
-fn outbox_intake_enabled_from_environment() -> bool {
+pub(crate) fn outbox_intake_enabled_from_environment() -> bool {
     match std::env::var(NOTIFICATION_OUTBOX_INTAKE_ENABLED_ENV) {
         Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" => true,

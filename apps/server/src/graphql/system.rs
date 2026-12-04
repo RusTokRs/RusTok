@@ -50,8 +50,8 @@ pub struct EventsStatusPayload {
     pub relay_interval_ms: u64,
     pub dlq_enabled: bool,
     pub max_attempts: i32,
-    pub pending_events: i64,
-    pub dlq_events: i64,
+    pub pending_events: Option<i64>,
+    pub dlq_events: Option<i64>,
     pub available_transports: Vec<String>,
 }
 
@@ -253,14 +253,10 @@ impl SystemQuery {
 
         let event_runtime = runtime_ctx
             .shared_get::<std::sync::Arc<crate::services::event_transport_factory::EventRuntime>>();
-        let configured_profile = match event_runtime
+        let active_profile = event_runtime
             .as_ref()
             .map(|runtime| runtime.delivery_profile)
-            .unwrap_or(ev.delivery_profile)
-        {
-            crate::common::settings::EventDeliveryProfile::Outbox => "outbox".to_string(),
-            crate::common::settings::EventDeliveryProfile::OutboxIggy => "outbox_iggy".to_string(),
-        };
+            .unwrap_or(ev.delivery_profile);
         let iggy_mode = resolved_iggy_mode(
             event_runtime
                 .as_ref()
@@ -268,30 +264,37 @@ impl SystemQuery {
             &ev.iggy.mode,
         );
 
-        let pending_events = EventEntity::find()
-            .filter(EventCol::Status.eq("pending"))
-            .count(db)
-            .await
-            .map_err(|error| {
-                graphql_system_internal_error("Unable to read pending event count", error)
-            })? as i64;
-        let dlq_events = EventEntity::find()
-            .filter(EventCol::Status.eq("failed"))
-            .count(db)
-            .await
-            .map_err(|error| {
-                graphql_system_internal_error("Unable to read dead-letter event count", error)
-            })? as i64;
+        let (pending_events, dlq_events) = if active_profile
+            == crate::common::settings::EventDeliveryProfile::Iggy
+        {
+            (None, None)
+        } else {
+            let pending_events = EventEntity::find()
+                .filter(EventCol::Status.eq("pending"))
+                .count(db)
+                .await
+                .map_err(|error| {
+                    graphql_system_internal_error("Unable to read pending event count", error)
+                })? as i64;
+            let dlq_events = EventEntity::find()
+                .filter(EventCol::Status.eq("failed"))
+                .count(db)
+                .await
+                .map_err(|error| {
+                    graphql_system_internal_error("Unable to read dead-letter event count", error)
+                })? as i64;
+            (Some(pending_events), Some(dlq_events))
+        };
 
         Ok(EventsStatusPayload {
-            configured_profile,
+            configured_profile: active_profile.as_str().to_string(),
             iggy_mode,
             relay_interval_ms: ev.relay_interval_ms,
             dlq_enabled: ev.dlq.enabled,
             max_attempts: ev.relay_retry_policy.max_attempts,
             pending_events,
             dlq_events,
-            available_transports: vec!["outbox".to_string(), "outbox_iggy".to_string()],
+            available_transports: vec!["outbox".to_string(), "iggy".to_string()],
         })
     }
 

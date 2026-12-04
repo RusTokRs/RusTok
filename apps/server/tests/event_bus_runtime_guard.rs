@@ -32,7 +32,7 @@ async fn iggy_delivers_notification_intake_without_outbox()
     };
     use rustok_events::{ContractEventEnvelope, ForumMentionEvent};
     use rustok_iggy::{
-        BundledConfig, ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
+        IggyTransport,
         migrations::{EventEvidenceMigration, JournalCheckpointMigration},
         postgres_journal::{PostgresEventJournal, PostgresJournalTransport, ReplicationConfig},
     };
@@ -95,39 +95,7 @@ async fn iggy_delivers_notification_intake_without_outbox()
     journal.initialize_checkpoint(SLOT).await?;
     let events = TransactionalEventBus::new(journal.clone());
 
-    let mut config = IggyConfig {
-        topology: TopologyConfig {
-            stream_name: format!("notify-{}", Uuid::new_v4().simple()),
-            domain_partitions: 1,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    match std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_EXECUTABLE") {
-        Ok(executable) => {
-            config.mode = IggyMode::Bundled;
-            config.bundled = BundledConfig {
-                executable,
-                data_dir: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_DATA_DIR")?,
-                tcp_port: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_TCP_PORT")?.parse()?,
-                http_port: 0,
-                environment: [
-                    ("IGGY_QUIC_ENABLED".into(), "false".into()),
-                    ("IGGY_WEBSOCKET_ENABLED".into(), "false".into()),
-                ]
-                .into(),
-                ..Default::default()
-            };
-        }
-        Err(std::env::VarError::NotPresent) => {
-            config.mode = IggyMode::External;
-            config.external = ExternalConfig {
-                addresses: vec![std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?],
-                ..Default::default()
-            };
-        }
-        Err(error) => return Err(error.into()),
-    }
+    let config = iggy_fixture_config()?;
 
     let broker = Arc::new(IggyTransport::new(config).await?);
     let stop = StopHandle::new().0;
@@ -377,15 +345,49 @@ async fn iggy_delivers_notification_intake_without_outbox()
     Ok(())
 }
 
-#[tokio::test]
-async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
-    let db = match std::env::var("RUSTOK_OUTBOX_PROFILE_TEST_DATABASE_URL") {
-        Ok(url) => sea_orm::Database::connect(url).await.unwrap(),
-        Err(std::env::VarError::NotPresent) => setup_test_db().await,
-        Err(error) => panic!("invalid Outbox profile test database URL: {error}"),
+#[cfg(feature = "mod-notifications")]
+fn iggy_fixture_config() -> Result<rustok_iggy::IggyConfig, Box<dyn std::error::Error + Send + Sync>>
+{
+    use rustok_iggy::{BundledConfig, ExternalConfig, IggyConfig, IggyMode, TopologyConfig};
+    let mut config = IggyConfig {
+        topology: TopologyConfig {
+            stream_name: format!("events-{}", Uuid::new_v4().simple()),
+            domain_partitions: 1,
+            ..Default::default()
+        },
+        ..Default::default()
     };
-    let schema = SchemaManager::new(&db);
-    SysEventsMigration.up(&schema).await.unwrap();
+    match std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_EXECUTABLE") {
+        Ok(executable) => {
+            config.mode = IggyMode::Bundled;
+            config.bundled = BundledConfig {
+                executable,
+                data_dir: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_DATA_DIR")?,
+                tcp_port: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_TCP_PORT")?.parse()?,
+                http_port: 0,
+                environment: [
+                    ("IGGY_QUIC_ENABLED".into(), "false".into()),
+                    ("IGGY_WEBSOCKET_ENABLED".into(), "false".into()),
+                ]
+                .into(),
+                ..Default::default()
+            };
+        }
+        Err(std::env::VarError::NotPresent) => {
+            config.mode = IggyMode::External;
+            config.external = ExternalConfig {
+                addresses: vec![std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?],
+                ..Default::default()
+            };
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    Ok(config)
+}
+
+async fn install_event_runtime_schema(db: &sea_orm::DatabaseConnection) {
+    let schema = SchemaManager::new(db);
     // The server relay projects artifact subscriptions before local delivery.
     let artifact_schema = [
         "m20260711_000001_module_artifact_installations",
@@ -406,6 +408,244 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
         .find(|migration| migration.name() == "m20260723_000001_create_event_delivery_settings")
         .expect("event delivery settings migration");
     profile_migration.up(&schema).await.unwrap();
+}
+
+#[tokio::test]
+async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
+    use rustok_server::common::settings::IggyJournalSettings;
+    let db = setup_test_db().await;
+    install_event_runtime_schema(&db).await;
+    let mut settings = RustokSettings::default();
+    settings.events.delivery_profile = EventDeliveryProfile::Iggy;
+    settings.events.iggy_journal = Some(IggyJournalSettings {
+        host: "localhost".into(),
+        port: 5432,
+        database: "rustok".into(),
+        user: "journal".into(),
+        password_env: None,
+        slot: "rustok_events".into(),
+        publication: "rustok_events".into(),
+        tls_ca_file: None,
+        disable_tls: false,
+    });
+    let ctx = ServerRuntimeContext::new(db, settings);
+    ctx.shared_insert(rustok_cache::CacheService::from_url(None));
+    let error = build_event_runtime(&ctx)
+        .await
+        .err()
+        .expect("SQLite must refuse the Iggy profile");
+    assert!(error.to_string().contains("requires PostgreSQL"));
+    assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
+    assert!(!ctx.shared_contains::<Arc<rustok_iggy::IggyTransport>>());
+    assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+}
+
+#[cfg(feature = "mod-notifications")]
+#[tokio::test]
+#[ignore = "requires one fresh PostgreSQL database and a dedicated Iggy stream"]
+async fn configured_iggy_profile_starts_and_delivers_without_outbox()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use rustok_core::events::ReliabilityLevel;
+    use rustok_iggy::{
+        IggyTransport,
+        migrations::{EventEvidenceMigration, JournalCheckpointMigration},
+        postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
+        producer::event_topic,
+    };
+    use rustok_server::common::settings::IggyJournalSettings;
+    use rustok_server::services::event_delivery_settings_service::{
+        EventDeliverySettingsError, EventDeliverySettingsService,
+    };
+    use rustok_server::services::iggy_module_delivery_worker::{
+        IggyJournalPublisherHandle, IggyModuleDeliveryWorkerHandle,
+    };
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    const SLOT: &str = "rustok_runtime_journal";
+    let db =
+        sea_orm::Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    install_event_runtime_schema(&db).await;
+    let schema = SchemaManager::new(&db);
+    for migration in rustok_iggy_connector::migrations::migrations() {
+        migration.up(&schema).await?;
+    }
+    EventEvidenceMigration.up(&schema).await?;
+    JournalCheckpointMigration.up(&schema).await?;
+    db.execute_unprepared("CREATE PUBLICATION rustok_runtime_journal")
+        .await?;
+    db.execute_unprepared("SELECT pg_catalog.pg_create_logical_replication_slot('rustok_runtime_journal', 'pgoutput')").await?;
+    let database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS database",
+        ))
+        .await?
+        .ok_or("writer database name")?
+        .try_get("", "database")?;
+    let mut settings = RustokSettings::default();
+    settings.events.iggy = iggy_fixture_config()?;
+    settings.events.iggy_journal = Some(IggyJournalSettings {
+        host: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST")?,
+        port: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT")?.parse()?,
+        database,
+        user: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER")?,
+        password_env: std::env::var_os("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD")
+            .map(|_| "RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD".into()),
+        slot: SLOT.into(),
+        publication: SLOT.into(),
+        tls_ca_file: None,
+        disable_tls: true,
+    });
+    settings.runtime.background_workers.seo_bulk_enabled = false;
+    settings.runtime.background_workers.seo_sitemap_enabled = false;
+    settings.runtime.background_workers.seo_index_repair_enabled = false;
+    settings.runtime.background_workers.auth_retention_enabled = false;
+    let ctx = ServerRuntimeContext::new(db.clone(), settings);
+    ctx.shared_insert(rustok_cache::CacheService::from_url(None));
+    ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
+
+    let operator = Uuid::new_v4();
+    let before = EventDeliverySettingsService::configuration(&ctx)
+        .await
+        .map_err(|error| error.to_string())?;
+    assert!(!before.iggy_journal_ready);
+    assert!(matches!(
+        EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Iggy, operator)
+            .await,
+        Err(EventDeliverySettingsError::JournalUnavailable)
+    ));
+    assert_eq!(
+        EventDeliverySettingsService::desired_profile(&ctx)
+            .await
+            .map_err(|error| error.to_string())?,
+        EventDeliveryProfile::Outbox
+    );
+    PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(SLOT)?)?
+        .initialize_checkpoint(SLOT)
+        .await?;
+    EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Iggy, operator)
+        .await
+        .map_err(|error| error.to_string())?;
+    let configured = EventDeliverySettingsService::configuration(&ctx)
+        .await
+        .map_err(|error| error.to_string())?;
+    assert!(configured.iggy_journal_ready && configured.iggy_configured);
+    assert_eq!(configured.active_profile, EventDeliveryProfile::Outbox);
+    assert_eq!(configured.desired_profile, EventDeliveryProfile::Iggy);
+
+    let runtime = build_event_runtime(&ctx).await?;
+    assert_eq!(runtime.delivery_profile, EventDeliveryProfile::Iggy);
+    assert_eq!(
+        runtime.transport.reliability_level(),
+        ReliabilityLevel::Streaming
+    );
+    assert!(runtime.relay_config.is_none() && runtime.outbox_retention.is_none());
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut dispatcher = EventDispatcher::new(runtime.listener_bus.clone());
+    dispatcher.register(HandlerBuilder::new(
+        "receive committed user login",
+        |event: &DomainEvent| matches!(event, DomainEvent::UserLoggedIn { .. }),
+        move |envelope: EventEnvelope| {
+            let sent = sent.clone();
+            async move {
+                sent.send(envelope.id)
+                    .map_err(|error| rustok_core::Error::External(error.to_string()))
+            }
+        },
+    ));
+    let dispatcher = dispatcher.start_with_contract_delivery()?;
+    let result = async {
+        connect_runtime_workers_with_runtime(ctx.clone()).await?;
+        assert!(matches!(
+            EventDeliverySettingsService::save_profile(
+                &ctx,
+                EventDeliveryProfile::Outbox,
+                operator
+            )
+            .await,
+            Err(EventDeliverySettingsError::ReverseCutoverRequired)
+        ));
+        assert!(
+            ctx.shared_map::<IggyJournalPublisherHandle, _>(IggyJournalPublisherHandle::is_ready)
+                .unwrap_or(false)
+        );
+        assert!(
+            ctx.shared_map::<IggyModuleDeliveryWorkerHandle, _>(
+                IggyModuleDeliveryWorkerHandle::is_ready
+            )
+            .unwrap_or(false)
+        );
+        assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+        let broker = ctx
+            .shared_get::<Arc<IggyTransport>>()
+            .ok_or("configured Iggy connector")?;
+
+        let event = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
+        );
+        let id = event.id;
+        let topic = event_topic(event.event.event_type());
+        let txn = db.begin().await?;
+        runtime
+            .transport
+            .write_root_in_transaction(&txn, event)
+            .await?;
+        txn.commit().await?;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(10), received.recv()).await?,
+            Some(id)
+        );
+        let completion = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT consumer_group, partition, first_offset FROM iggy_module_completions
+             WHERE topic = $1 AND event_id = $2",
+            [topic.to_owned().into(), id.into()],
+        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(row) = db.query_one_raw(completion.clone()).await? {
+                    let group: String = row.try_get("", "consumer_group")?;
+                    let partition = u32::try_from(row.try_get::<i64>("", "partition")?)?;
+                    let offset = u64::try_from(row.try_get::<i64>("", "first_offset")?)?;
+                    if broker
+                        .committed_group_offsets(&group, topic)
+                        .await?
+                        .get(&partition)
+                        .is_some_and(|committed| *committed >= offset)
+                    {
+                        return Ok::<(), Box<dyn std::error::Error + Send + Sync>>(());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await??;
+        assert!(!schema.has_table("sys_events").await?);
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    }
+    .await;
+    let shutdown = shutdown_runtime_workers(&ctx).await;
+    let listeners_stopped = dispatcher.stop().await;
+    result?;
+    shutdown?;
+    listeners_stopped?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
+    let db = match std::env::var("RUSTOK_OUTBOX_PROFILE_TEST_DATABASE_URL") {
+        Ok(url) => sea_orm::Database::connect(url).await.unwrap(),
+        Err(std::env::VarError::NotPresent) => setup_test_db().await,
+        Err(error) => panic!("invalid Outbox profile test database URL: {error}"),
+    };
+    let schema = SchemaManager::new(&db);
+    SysEventsMigration.up(&schema).await.unwrap();
+    install_event_runtime_schema(&db).await;
 
     let mut settings = RustokSettings::default();
     settings.events.delivery_profile = EventDeliveryProfile::Outbox;

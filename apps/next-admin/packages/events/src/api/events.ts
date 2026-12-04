@@ -12,8 +12,8 @@ export interface EventsStatus {
   relayIntervalMs: number;
   dlqEnabled: boolean;
   maxAttempts: number;
-  pendingEvents: number;
-  dlqEvents: number;
+  pendingEvents: number | null;
+  dlqEvents: number | null;
   availableTransports: string[];
 }
 
@@ -22,6 +22,7 @@ export interface EventDeliveryConfiguration {
   desiredProfile: string;
   iggyMode: string;
   iggyConfigured: boolean;
+  iggyJournalReady: boolean;
   restartRequired: boolean;
 }
 
@@ -41,7 +42,7 @@ query EventsStatus {
 export const EVENT_DELIVERY_CONFIGURATION_QUERY = `
 query EventDeliveryConfiguration {
   eventDeliveryConfiguration {
-    activeProfile desiredProfile iggyMode iggyConfigured restartRequired
+    activeProfile desiredProfile iggyMode iggyConfigured iggyJournalReady restartRequired
   }
 }`;
 
@@ -77,7 +78,7 @@ export async function saveEventDeliveryProfile(
   opts: GqlOpts = {}
 ): Promise<EventDeliveryUpdate> {
   const trimmed = profile.trim();
-  if (trimmed !== 'outbox' && trimmed !== 'outbox_iggy') {
+  if (trimmed !== 'outbox' && trimmed !== 'iggy') {
     throw new Error(`unknown event delivery profile: ${profile}`);
   }
   const data = await graphqlRequest<

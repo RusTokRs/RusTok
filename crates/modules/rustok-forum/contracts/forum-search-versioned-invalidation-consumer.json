@@ -13,7 +13,7 @@
     "persistent_cursor_required": true,
     "default_off_flag": "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED",
     "postgresql_required": true,
-    "delivery_profile_required": "outbox_iggy"
+    "delivery_profiles": ["iggy", "outbox_iggy"]
   },
   "accepted_event": {
     "event_type": "forum.search_projection.invalidation_issued",

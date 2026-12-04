@@ -64,11 +64,10 @@ const docs = [
   "crates/modules/rustok-workflow/admin/src/transport/mod.rs",
   "crates/modules/rustok-workflow/admin/src/transport/graphql_adapter.rs",
   "crates/modules/rustok-workflow/admin/src/transport/native_server_adapter.rs",
-  "apps/admin/src/features/oauth_apps/mod.rs",
-  "apps/admin/src/features/oauth_apps/model.rs",
-  "apps/admin/src/features/oauth_apps/transport/mod.rs",
-  "apps/admin/src/features/oauth_apps/transport/graphql_adapter.rs",
-  "apps/admin/src/features/oauth_apps/transport/native_server_adapter.rs",
+  "crates/modules/rustok-auth/admin/src/model.rs",
+  "crates/modules/rustok-auth/admin/src/transport/mod.rs",
+  "crates/modules/rustok-auth/admin/src/transport/native_server_adapter.rs",
+  "crates/modules/rustok-auth/admin/src/ui/oauth_apps.rs",
   "apps/admin/src/features/installer/mod.rs",
   "apps/admin/src/features/installer/model.rs",
   "apps/admin/src/features/installer/transport/mod.rs",
@@ -160,19 +159,11 @@ const adminWorkflowGraphqlAdapter = readRepo(
 const adminWorkflowNativeAdapter = readRepo(
   "crates/modules/rustok-workflow/admin/src/transport/native_server_adapter.rs",
 );
-const adminOauthAppsMod = readRepo("apps/admin/src/features/oauth_apps/mod.rs");
-const adminOauthAppsModel = readRepo(
-  "apps/admin/src/features/oauth_apps/model.rs",
-);
-const adminOauthAppsTransport = readRepo(
-  "apps/admin/src/features/oauth_apps/transport/mod.rs",
-);
-const adminOauthAppsGraphqlAdapter = readRepo(
-  "apps/admin/src/features/oauth_apps/transport/graphql_adapter.rs",
-);
-const adminOauthAppsNativeAdapter = readRepo(
-  "apps/admin/src/features/oauth_apps/transport/native_server_adapter.rs",
-);
+const authAdminPath = "crates/modules/rustok-auth/admin/src";
+const authAdminModel = readRepo(`${authAdminPath}/model.rs`);
+const authAdminTransport = readRepo(`${authAdminPath}/transport/mod.rs`);
+const authAdminNativeAdapter = readRepo(`${authAdminPath}/transport/native_server_adapter.rs`);
+const authAdminOauthUi = readRepo(`${authAdminPath}/ui/oauth_apps.rs`);
 const adminInstallerMod = readRepo("apps/admin/src/features/installer/mod.rs");
 const adminInstallerModel = readRepo(
   "apps/admin/src/features/installer/model.rs",
@@ -712,102 +703,49 @@ assertMissing(
 );
 
 assertMissing(
-  "apps/admin/src/features/oauth_apps/api.rs",
-  "apps/admin/src/features/oauth_apps/api.rs: removed OAuth apps api facade must stay removed",
+  "apps/admin/src/features/oauth_apps",
+  "OAuth application UI and transports must stay in the Auth owner package",
 );
 assertContains(
-  adminOauthAppsMod,
-  "pub mod model;",
-  "apps/admin/src/features/oauth_apps/mod.rs: OAuth apps host feature must wire model",
-);
-assertContains(
-  adminOauthAppsMod,
-  "pub mod transport;",
-  "apps/admin/src/features/oauth_apps/mod.rs: OAuth apps host feature must wire transport facade",
-);
-assertNotContains(
-  adminOauthAppsMod,
-  "pub mod api;",
-  "apps/admin/src/features/oauth_apps/mod.rs: OAuth apps host feature must not wire api facade",
+  readRepo("apps/admin/src/app/router.rs"),
+  /use rustok_auth_admin::\{[^}]*\bOAuthAppsPage\b[^}]*\};/,
+  "Admin must mount the Auth owner's OAuth application page",
 );
 
 for (const marker of ["leptos::", "leptos_", "#[component]", "#[server]"]) {
   assertNotContains(
-    adminOauthAppsModel,
+    authAdminModel,
     marker,
-    `apps/admin/src/features/oauth_apps/model.rs: OAuth apps model must stay framework/server-function free (${marker})`,
+    `${authAdminPath}/model.rs: Auth model must stay framework/server-function free (${marker})`,
   );
 }
 
+const oauthListFacade = authAdminTransport.match(
+  /pub async fn list_oauth_apps\([\s\S]*?^\}/m,
+)?.[0] ?? "";
 assertContains(
-  adminOauthAppsTransport,
-  "mod graphql_adapter;",
-  "apps/admin/src/features/oauth_apps/transport/mod.rs: OAuth apps transport facade must wire GraphQL adapter",
-);
-assertContains(
-  adminOauthAppsTransport,
-  "mod native_server_adapter;",
-  "apps/admin/src/features/oauth_apps/transport/mod.rs: OAuth apps transport facade must wire native server adapter",
+  oauthListFacade,
+  /UiTransportPath::NativeServer\s*=>\s*native_server_adapter::list_oauth_apps_native/,
+  "Auth OAuth list must resolve the native transport through the facade",
 );
 assertContains(
-  adminOauthAppsTransport,
-  "UiTransportPath::NativeServer",
-  "apps/admin/src/features/oauth_apps/transport/mod.rs: OAuth apps transport facade must select native list path",
+  oauthListFacade,
+  /UiTransportPath::Graphql\s*=>\s*list_oauth_apps_graphql/,
+  "Auth OAuth list must resolve the GraphQL transport through the facade",
 );
 assertContains(
-  adminOauthAppsTransport,
-  "UiTransportPath::Graphql",
-  "apps/admin/src/features/oauth_apps/transport/mod.rs: OAuth apps transport facade must keep GraphQL selected path",
+  authAdminNativeAdapter,
+  /#\[server\([^\n]*"admin\/list-oauth-apps"[^\n]*\)\]\s*pub async fn list_oauth_apps_native/,
+  "Auth's native adapter must own the OAuth list endpoint",
 );
-assertNotContains(
-  adminOauthAppsTransport,
-  "#[server",
-  "apps/admin/src/features/oauth_apps/transport/mod.rs: server functions belong in native_server_adapter.rs",
-);
+assertNotContains(authAdminTransport, "#[server", "Auth server functions belong in the native adapter");
 assertContains(
-  adminOauthAppsNativeAdapter,
-  "#[server",
-  "apps/admin/src/features/oauth_apps/transport/native_server_adapter.rs: native adapter must own server-function endpoints",
+  authAdminOauthUi,
+  /use crate::transport::\{[^}]*\blist_oauth_apps\b[^}]*\};/,
+  "Auth OAuth UI must use the transport facade",
 );
-assertNotContains(
-  adminOauthAppsGraphqlAdapter,
-  "#[server",
-  "apps/admin/src/features/oauth_apps/transport/graphql_adapter.rs: GraphQL adapter must not contain server-function endpoints",
-);
-
-const oauthAppsHostCallers = [
-  "apps/admin/src/features/oauth_apps/create_app.rs",
-  "apps/admin/src/features/oauth_apps/edit_app.rs",
-  "apps/admin/src/features/oauth_apps/rotate_secret.rs",
-  "apps/admin/src/features/oauth_apps/revoke_app.rs",
-].map((relativePath) => [relativePath, readRepo(relativePath)]);
-
-for (const [relativePath, source] of oauthAppsHostCallers) {
-  assertContains(
-    source,
-    /oauth_apps::(?:transport|\{[\s\S]*transport)/,
-    `${relativePath}: OAuth apps host caller must use the transport facade`,
-  );
-  assertNotContains(
-    source,
-    "oauth_apps::api",
-    `${relativePath}: OAuth apps host caller must not use the removed api facade`,
-  );
-  assertNotContains(
-    source,
-    "native_server_adapter::",
-    `${relativePath}: OAuth apps host caller must not call native adapter directly`,
-  );
-  assertNotContains(
-    source,
-    "graphql_adapter::",
-    `${relativePath}: OAuth apps host caller must not call GraphQL adapter directly`,
-  );
-  assertNotContains(
-    source,
-    "crate::shared::api::request",
-    `${relativePath}: OAuth apps host caller must not execute raw GraphQL requests directly`,
-  );
+for (const marker of ["native_server_adapter::", "graphql_adapter::", "crate::shared::api::request"]) {
+  assertNotContains(authAdminOauthUi, marker, `Auth OAuth UI bypasses the transport facade (${marker})`);
 }
 
 assertMissing(

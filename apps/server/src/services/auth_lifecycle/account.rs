@@ -203,7 +203,7 @@ impl AuthLifecycleService {
     /// Create an account directly with a previously authorized, locked custom
     /// role. The caller owns the transaction and must roll it back on error.
     /// Never materialize or assign an unrelated built-in role as a baseline.
-    pub(super) async fn create_user_with_custom_role_in_tx(
+    pub(crate) async fn create_user_with_custom_role_in_tx(
         tx: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         prepared: PreparedNewUser,
@@ -367,10 +367,12 @@ impl AuthLifecycleService {
 
         // Omitted and unchanged names do not produce a profile update or event.
         // A blank supplied name still explicitly clears the stored value.
-        let updated = if let Some(next_name) = next_name.filter(|next| user.name != *next) {
-            let mut active: users::ActiveModel = user.into();
-            active.name = Set(next_name);
-            let updated = active.update(&tx).await.map_err(AuthLifecycleError::from)?;
+        let mut expected = user;
+        if let Some(next_name) = next_name.filter(|next| expected.name != *next) {
+            let mut active: users::ActiveModel = expected.clone().into();
+            active.name = Set(next_name.clone());
+            expected.name = next_name;
+            active.update(&tx).await.map_err(AuthLifecycleError::from)?;
             Self::publish_user_event_in_tx(
                 ctx,
                 &tx,
@@ -379,12 +381,28 @@ impl AuthLifecycleService {
                 DomainEvent::UserUpdated { user_id },
             )
             .await?;
-            updated
-        } else {
-            user
-        };
+        }
 
-        // Include time spent persisting the profile and transactional event
+        // RETURNING can precede AFTER triggers. Resolve the response from
+        // the persisted candidate, not from the statement result.
+        let updated = verify_recovery_user_settlement(&tx, &expected).await?;
+        if updated.name != expected.name {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "Profile settlement did not retain the requested name".into(),
+            )));
+        }
+        let stored_session = sessions::Entity::find_by_id(session_id)
+            .filter(sessions::Column::TenantId.eq(tenant_id))
+            .filter(sessions::Column::UserId.eq(user_id))
+            .one(&tx)
+            .await?;
+        if stored_session.as_ref() != Some(&session) {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "Profile settlement changed the proving session".into(),
+            )));
+        }
+
+        // Include time spent persisting and verifying the profile and event
         // in the original credential's exclusive admission deadline.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
         Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;

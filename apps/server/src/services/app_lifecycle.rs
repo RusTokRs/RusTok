@@ -11,7 +11,8 @@ use crate::services::event_transport_factory::{
     EventRuntime, OutboxRetentionRuntimeConfig, RelayRuntimeConfig, spawn_outbox_relay_worker,
 };
 use crate::services::iggy_module_delivery_worker::{
-    IggyModuleDeliveryConfig, IggyModuleDeliveryWorkerHandle,
+    IggyJournalPublisherConfig, IggyJournalPublisherHandle, IggyModuleDeliveryConfig,
+    IggyModuleDeliveryWorkerHandle,
 };
 use crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle;
 use crate::services::outbox_retention_worker::spawn_outbox_retention_worker;
@@ -534,6 +535,14 @@ pub(crate) fn runtime_worker_snapshots(ctx: &ServerRuntimeContext) -> Vec<Runtim
                 .shared_map::<IggyModuleDeliveryWorkerHandle, _>(|worker| !worker.is_ready()),
         },
         RuntimeWorkerSnapshot {
+            name: "iggy_journal_publisher",
+            required: local
+                && event_runtime.as_ref().is_some_and(|runtime| {
+                    runtime.delivery_profile == crate::common::settings::EventDeliveryProfile::Iggy
+                }),
+            finished: ctx.shared_map::<IggyJournalPublisherHandle, _>(|worker| !worker.is_ready()),
+        },
+        RuntimeWorkerSnapshot {
             name: "outbox_retention",
             required: local
                 && event_runtime
@@ -811,7 +820,7 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
         }
         _ => None,
     };
-    let mut consumer = if runtime.delivery_profile.requires_iggy()
+    let consumer_config = if runtime.delivery_profile.requires_iggy()
         && !published_worker_running::<IggyModuleDeliveryWorkerHandle>(
             ctx,
             "Iggy module delivery",
@@ -824,12 +833,45 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
                     "Iggy module delivery is missing from the selected event runtime".into(),
                 )
             })?;
-        Some(config.start(stop.subscribe()).await?)
+        Some(config)
     } else {
         None
     };
 
-    if relay.is_none() && consumer.is_none() {
+    let mut publisher = if runtime.delivery_profile
+        == crate::common::settings::EventDeliveryProfile::Iggy
+        && !published_worker_running::<IggyJournalPublisherHandle>(
+            ctx,
+            "Iggy journal publisher",
+            IggyJournalPublisherHandle::is_finished,
+        )? {
+        let config = ctx
+            .shared_get::<IggyJournalPublisherConfig>()
+            .ok_or_else(|| {
+                Error::Message(
+                    "Iggy journal publisher is missing from the selected event runtime".into(),
+                )
+            })?;
+        Some(config.start(stop.subscribe()).await?)
+    } else {
+        None
+    };
+    let mut consumer = if let Some(config) = consumer_config {
+        match config.start(stop.subscribe()).await {
+            Ok(worker) => Some(worker),
+            Err(error) => {
+                if let Some(worker) = publisher {
+                    stop.stop().await;
+                    drain_iggy_journal_publisher(ctx, worker).await;
+                }
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
+
+    if relay.is_none() && consumer.is_none() && publisher.is_none() {
         return Ok(());
     }
 
@@ -845,6 +887,9 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
             if let Some(worker) = consumer.take() {
                 ctx.shared_insert(worker);
             }
+            if let Some(worker) = publisher.take() {
+                ctx.shared_insert(worker);
+            }
             if let Some(config) = relay {
                 ctx.shared_insert(spawn_relay_worker_handle(config, stop.subscribe()));
             }
@@ -853,7 +898,37 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
     if let Some(worker) = consumer {
         drain_iggy_module_delivery(ctx, worker).await;
     }
+    if let Some(worker) = publisher {
+        drain_iggy_journal_publisher(ctx, worker).await;
+    }
     Ok(())
+}
+
+async fn drain_iggy_journal_publisher(
+    ctx: &ServerRuntimeContext,
+    worker: IggyJournalPublisherHandle,
+) {
+    let mut task = ShutdownJoinHandle::new(worker.into_task());
+    let stage = "Iggy journal publisher";
+    match tokio::time::timeout(Duration::from_secs(5), task.handle_mut()).await {
+        Ok(Ok(Ok(()))) => task.disarm(),
+        Ok(result) => {
+            task.disarm();
+            tracing::warn!(?result, "Iggy journal publisher failed during shutdown");
+            record_runtime_shutdown_failure(ctx, stage);
+        }
+        Err(_) => {
+            task.abort();
+            if tokio::time::timeout(RUNTIME_WORKER_ABORT_JOIN_GRACE, task.handle_mut())
+                .await
+                .is_ok()
+            {
+                task.disarm();
+            }
+            tracing::warn!("Iggy journal publisher shutdown timed out");
+            record_runtime_shutdown_failure(ctx, stage);
+        }
+    }
 }
 
 async fn drain_iggy_module_delivery(
@@ -1407,6 +1482,13 @@ async fn drain_runtime_workers(
             take_direct_worker_for_shutdown::<IggyModuleDeliveryWorkerHandle>(runtime_ctx)
         {
             drain_iggy_module_delivery(runtime_ctx, worker).await;
+        }
+    };
+    let iggy_journal_publisher_drain = async {
+        if let Some(worker) =
+            take_direct_worker_for_shutdown::<IggyJournalPublisherHandle>(runtime_ctx)
+        {
+            drain_iggy_journal_publisher(runtime_ctx, worker).await;
         }
     };
 
@@ -2012,6 +2094,7 @@ async fn drain_runtime_workers(
         rate_limit_cleanup_drain,
         relay_drain,
         iggy_module_delivery_drain,
+        iggy_journal_publisher_drain,
         retention_drain,
         auth_retention_drain,
         auth_email_drain,
@@ -2083,14 +2166,14 @@ async fn drain_runtime_workers(
 /// Guard a task handle so cancellation of the shutdown future always requests
 /// abort. A handle that remains unresponsive after the bounded abort grace is
 /// released so the host shutdown path does not wait on it indefinitely.
-struct ShutdownJoinHandle(Option<JoinHandle<()>>);
+struct ShutdownJoinHandle<T = ()>(Option<JoinHandle<T>>);
 
-impl ShutdownJoinHandle {
-    fn new(task: JoinHandle<()>) -> Self {
+impl<T> ShutdownJoinHandle<T> {
+    fn new(task: JoinHandle<T>) -> Self {
         Self(Some(task))
     }
 
-    fn handle_mut(&mut self) -> &mut JoinHandle<()> {
+    fn handle_mut(&mut self) -> &mut JoinHandle<T> {
         // INVARIANT: handle_mut is invoked only while the task is armed before disarm/completion.
         self.0.as_mut().expect("shutdown task handle is present")
     }
@@ -2106,7 +2189,7 @@ impl ShutdownJoinHandle {
     }
 }
 
-impl Drop for ShutdownJoinHandle {
+impl<T> Drop for ShutdownJoinHandle<T> {
     fn drop(&mut self) {
         if let Some(task) = &self.0 {
             task.abort();

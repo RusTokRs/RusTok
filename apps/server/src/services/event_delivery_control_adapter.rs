@@ -43,6 +43,7 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
             desired_profile: configuration.desired_profile.as_str().to_string(),
             iggy_mode: iggy.desired_mode,
             iggy_configured: configuration.iggy_configured,
+            iggy_journal_ready: configuration.iggy_journal_ready,
             restart_required: active_profile != configuration.desired_profile,
         })
     }
@@ -54,7 +55,7 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
     ) -> Result<EventDeliveryUpdateOutcome, EventDeliveryControlError> {
         let profile = EventDeliveryProfile::parse(&profile).ok_or_else(|| {
             EventDeliveryControlError::InvalidProfile(
-                "profile must be one of: outbox, outbox_iggy".to_string(),
+                "profile must be one of: outbox, outbox_iggy, iggy".to_string(),
             )
         })?;
         EventDeliverySettingsService::save_profile(&self.runtime, profile, actor_id)

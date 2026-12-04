@@ -28,7 +28,7 @@ fn module_contract_metadata_matches() {
     assert_eq!(module.slug(), "docs");
     assert_eq!(module.name(), "Collaborative Documents & Wiki");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox", "flex"]);
+    assert_eq!(module.dependencies(), &["flex"]);
 }
 
 #[test]

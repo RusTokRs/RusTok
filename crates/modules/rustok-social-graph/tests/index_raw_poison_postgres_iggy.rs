@@ -6,9 +6,12 @@ use std::io::{Error as IoError, ErrorKind};
 use std::sync::Arc;
 use std::time::Duration;
 
+use rustok_core::MigrationSource;
+use rustok_core::events::EventTransport;
+use rustok_events::{ContractEventEnvelope, SocialGraphRelationEvent};
 use rustok_iggy::{
     ConsumedContractDecodeFailure, ExternalConfig, IggyConfig, IggyMode, IggyTransport,
-    PersistentContractDelivery, SerializationFormat, TopologyConfig,
+    PersistentContractDelivery, SerializationFormat, TopologyConfig, TopologyManager,
 };
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptState,
@@ -19,7 +22,8 @@ use rustok_iggy_connector::{
     SubscriberMessage,
 };
 use rustok_social_graph::index_consumer::{
-    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SocialGraphIndexConsumer,
+    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SocialGraphIndexConsumer, SocialGraphIndexConsumerError,
+    SocialGraphIndexProcessOutcome,
 };
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::SchemaManager;
@@ -96,7 +100,18 @@ impl PostgresIggyEvidence {
         }
 
         let fixture = ExternalConnector::new();
-        if let Err(error) = fixture.connect(&ConnectorConfig::from(&config)).await {
+        let fixture_startup = async {
+            fixture.connect(&ConnectorConfig::from(&config)).await?;
+            TopologyManager::new()
+                .ensure_topology(&config, &fixture)
+                .await?;
+            Ok::<(), Box<dyn Error + Send + Sync>>(())
+        }
+        .await;
+        if let Err(error) = fixture_startup {
+            if let Err(shutdown_error) = fixture.shutdown().await {
+                tracing::warn!(%shutdown_error, "Social Graph fixture connector shutdown failed");
+            }
             drop(
                 control
                     .execute_unprepared(&format!(
@@ -104,7 +119,7 @@ impl PostgresIggyEvidence {
                     ))
                     .await,
             );
-            return Err(error.into());
+            return Err(error);
         }
 
         Ok(Some(Self {
@@ -129,6 +144,95 @@ impl PostgresIggyEvidence {
 }
 
 #[tokio::test]
+#[ignore = "requires a PostgreSQL database and an isolated Iggy broker"]
+async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox() -> TestResult<()> {
+    let evidence = PostgresIggyEvidence::setup("standalone_projection")
+        .await?
+        .ok_or_else(|| invalid_data("standalone projection requires PostgreSQL and Iggy"))?;
+    evidence
+        .db
+        .execute_unprepared(
+            "CREATE TABLE tenants (id UUID PRIMARY KEY);
+             CREATE TABLE users (
+                 id UUID PRIMARY KEY,
+                 tenant_id UUID NOT NULL REFERENCES tenants(id),
+                 UNIQUE (tenant_id, id)
+             )",
+        )
+        .await?;
+    let schema = SchemaManager::new(&evidence.db);
+    for migration in rustok_index::IndexModule.migrations() {
+        migration.up(&schema).await?;
+    }
+    for migration in rustok_social_graph::SocialGraphModule.migrations() {
+        migration.up(&schema).await?;
+    }
+    let tenant = Uuid::new_v4();
+    evidence
+        .db
+        .execute_unprepared(&format!("INSERT INTO tenants(id) VALUES ('{tenant}')"))
+        .await?;
+    let envelope = ContractEventEnvelope::new(
+        tenant,
+        None,
+        SocialGraphRelationEvent::RelationStateChanged {
+            relation_id: Uuid::new_v4(),
+            source_user_id: Uuid::new_v4(),
+            target_user_id: Uuid::new_v4(),
+            relation_kind: "follow".into(),
+            active: true,
+            revision: 1,
+        },
+    )?;
+    let broker = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
+    let consumer =
+        SocialGraphIndexConsumer::open_standalone(broker.clone(), evidence.db.clone()).await?;
+    broker.publish_contract(envelope.clone()).await?;
+    let first = timeout(RECEIVE_TIMEOUT, consumer.receive_next())
+        .await??
+        .ok_or_else(|| invalid_data("expected the committed relation event"))?;
+    assert_eq!(first.envelope.id(), envelope.id());
+    assert!(matches!(
+        consumer.acknowledge_consumed(&first).await,
+        Err(SocialGraphIndexConsumerError::MissingTerminalReceipt)
+    ));
+    assert_eq!(
+        consumer.project_consumed(&first).await?,
+        SocialGraphIndexProcessOutcome::Projected(rustok_index::MutationApplyOutcome::Applied {
+            source_version: 1,
+        })
+    );
+    consumer.shutdown().await?;
+
+    let reopened =
+        SocialGraphIndexConsumer::open_standalone(broker.clone(), evidence.db.clone()).await?;
+    let second = timeout(RECEIVE_TIMEOUT, reopened.receive_next())
+        .await??
+        .ok_or_else(|| invalid_data("expected redelivery from the same Iggy position"))?;
+    assert_eq!(second.envelope.id(), envelope.id());
+    assert_eq!(second.offset(), first.offset());
+    assert_eq!(
+        reopened.project_consumed(&second).await?,
+        SocialGraphIndexProcessOutcome::Projected(rustok_index::MutationApplyOutcome::Duplicate {
+            source_version: 1,
+        })
+    );
+    reopened.acknowledge_consumed(&second).await?;
+    assert_eq!(
+        broker
+            .committed_group_offsets(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &second.topic)
+            .await?
+            .get(&second.partition)
+            .copied(),
+        second.offset()
+    );
+    assert!(!schema.has_table("sys_events").await?);
+    reopened.shutdown().await?;
+    broker.shutdown().await?;
+    evidence.cleanup().await
+}
+
+#[tokio::test]
 async fn raw_poison_persists_published_before_source_acknowledgement() -> TestResult<()> {
     let Some(evidence) = PostgresIggyEvidence::setup("published_before_ack").await? else {
         return Ok(());
@@ -138,7 +242,8 @@ async fn raw_poison_persists_published_before_source_acknowledgement() -> TestRe
     let dlq_group = unique_name("ordering-dlq");
     let transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
     let consumer =
-        SocialGraphIndexConsumer::open(Arc::clone(&transport), evidence.db.clone()).await?;
+        SocialGraphIndexConsumer::open_standalone(Arc::clone(&transport), evidence.db.clone())
+            .await?;
     let mut dlq_cursor = evidence
         .fixture
         .open_consumer_group(&stream, "dlq", &dlq_group)
@@ -203,8 +308,11 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
     let stream = evidence.config.topology.stream_name.clone();
     let dlq_group = unique_name("recovery-dlq");
     let first_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let first_consumer =
-        SocialGraphIndexConsumer::open(Arc::clone(&first_transport), evidence.db.clone()).await?;
+    let first_consumer = SocialGraphIndexConsumer::open_standalone(
+        Arc::clone(&first_transport),
+        evidence.db.clone(),
+    )
+    .await?;
     let mut dlq_cursor = evidence
         .fixture
         .open_consumer_group(&stream, "dlq", &dlq_group)
@@ -247,9 +355,11 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
     first_transport.shutdown().await?;
 
     let reopened_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let reopened_consumer =
-        SocialGraphIndexConsumer::open(Arc::clone(&reopened_transport), evidence.db.clone())
-            .await?;
+    let reopened_consumer = SocialGraphIndexConsumer::open_standalone(
+        Arc::clone(&reopened_transport),
+        evidence.db.clone(),
+    )
+    .await?;
     let redelivered = receive_decode_failure(&reopened_consumer).await?;
     assert_eq!(redelivered.offset(), first_offset);
     assert_eq!(redelivered.delivery_id(), first_delivery_id);

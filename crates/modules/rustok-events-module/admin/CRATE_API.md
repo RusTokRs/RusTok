@@ -17,21 +17,21 @@
 
 ## Domain Collaborations
 - Collaborates with `rustok-events` capability and `rustok-events-module` runtime hooks.
-- Coordinates with `rustok-outbox` for delivery queue tracking and retry policies.
+- Embeds the Iggy Connector settings panel when Iggy is selected.
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
 - `EventsAdmin`: Entrypoint workspace component mounting events administration.
-- Delivery profile updates and event retry dispatch commands.
+- Host-scoped delivery profile updates.
 
 ### Domain Invariants
-- Event delivery profiles preserve tenant isolation boundaries.
+- Iggy requires a configured connector and an initialized PostgreSQL event journal.
 - Zero business logic inside UI view templates; state mapping lives in `core`.
 - Mutations execute through selected transport without silent error masking.
 
 ### Events / Outbox Side Effects
-- Emits delivery profile mutations and manually triggered event retry requests.
+- Saves the desired profile for activation after a controlled restart.
 
 ### Errors / Failure Codes
 - Validation failures reported cleanly in UI without panics.

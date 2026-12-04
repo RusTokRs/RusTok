@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::native_server_adapter::ApiError;
 use crate::model::{EventDeliveryConfiguration, EventDeliveryUpdate};
 
-const CONFIGURATION_QUERY: &str = "query EventDeliveryConfiguration { eventDeliveryConfiguration { activeProfile desiredProfile iggyMode iggyConfigured restartRequired } }";
+const CONFIGURATION_QUERY: &str = "query EventDeliveryConfiguration { eventDeliveryConfiguration { activeProfile desiredProfile iggyMode iggyConfigured iggyJournalReady restartRequired } }";
 const UPDATE_MUTATION: &str = "mutation UpdateEventDeliveryConfiguration($input: UpdateEventDeliveryConfigurationInput!) { updateEventDeliveryConfiguration(input: $input) { desiredProfile restartRequired } }";
 
 #[derive(Serialize)]
@@ -26,6 +26,8 @@ struct ConfigurationPayload {
     iggy_mode: String,
     #[serde(rename = "iggyConfigured")]
     iggy_configured: bool,
+    #[serde(rename = "iggyJournalReady")]
+    iggy_journal_ready: bool,
     #[serde(rename = "restartRequired")]
     restart_required: bool,
 }
@@ -73,6 +75,7 @@ pub(super) async fn fetch_configuration(
         desired_profile: response.configuration.desired_profile,
         iggy_mode: response.configuration.iggy_mode,
         iggy_configured: response.configuration.iggy_configured,
+        iggy_journal_ready: response.configuration.iggy_journal_ready,
         restart_required: response.configuration.restart_required,
     })
 }

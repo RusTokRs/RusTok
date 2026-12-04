@@ -950,21 +950,30 @@ try {
   const purgeBodyStart = artifactDataOwner.indexOf("impl<A> SeaOrmArtifactDataPurgeService");
   const purgeBodyEnd = artifactDataOwner.indexOf("async fn find_artifact_data_purge_operation", purgeBodyStart);
   const purgeBody = artifactDataOwner.slice(purgeBodyStart, purgeBodyEnd);
+  const authorityLock = purgeBody.indexOf(".lock_purge_authority_on(&transaction, &request)");
   const lifecycleLock = purgeBody.indexOf("lock_artifact_data_installation_on(");
   const replayAfterLock = purgeBody.indexOf("find_artifact_data_purge_operation(", lifecycleLock);
   const targetAfterReplay = purgeBody.indexOf("query_artifact_data_purge_target(", replayAfterLock);
-  const policyOn = purgeBody.indexOf(".authorize_purge_on(&transaction,");
+  const policyOn = purgeBody.indexOf(".authorize_purge_on(", targetAfterReplay);
   const firstDelete = purgeBody.indexOf("DELETE FROM module_artifact_data_index_contracts");
+  const finalAuthorityCheck = purgeBody.indexOf(".ensure_purge_authority_on(&transaction, &request, &authority)", firstDelete);
+  const finalCommit = purgeBody.indexOf("transaction.commit()", finalAuthorityCheck);
+  const purgePolicyCall = purgeBody.slice(policyOn, firstDelete).replace(/\s+/g, " ");
+  const hostAuthorityLock = serverDataPurgeHost.slice(
+    serverDataPurgeHost.indexOf("async fn lock_purge_authority_on("),
+    serverDataPurgeHost.indexOf("async fn authorize_purge_on("),
+  ).replace(/\s+/g, " ");
   if (
     !artifactDataOwner.includes("transaction: &DatabaseTransaction,") ||
-    lifecycleLock < 0 || replayAfterLock < lifecycleLock ||
+    authorityLock < 0 || lifecycleLock < authorityLock || replayAfterLock < lifecycleLock ||
     targetAfterReplay < replayAfterLock || policyOn < targetAfterReplay ||
-    firstDelete < policyOn ||
+    firstDelete < policyOn || finalAuthorityCheck < firstDelete || finalCommit < finalAuthorityCheck ||
+    !purgePolicyCall.includes(".authorize_purge_on( &transaction, &request, &locked_target.authorization, &authority,") ||
     purgeBody.includes("pre_authorization") ||
     purgeBody.includes(".authorize_purge(&request") ||
-    !serverDataPurgeHost.includes("async fn authorize_purge_on(") ||
-    !serverDataPurgeHost.includes("transaction: &DatabaseTransaction,") ||
-    !serverDataPurgeHost.includes("rustok_rbac::authorize_current_permission(") ||
+    !hostAuthorityLock.includes("transaction: &DatabaseTransaction,") ||
+    !hostAuthorityLock.includes(".lock( transaction, tenant_id, request.context.actor_id, None, &[Permission::MODULES_MANAGE],") ||
+    !serverDataPurgeHost.includes(".ensure_deadline(transaction, authority)") ||
     serverDataPurgeHost.includes("&self.db")
   ) {
     fail("data purge must replay after lifecycle serialization before mutable target reads, and current host policy must use the same write transaction before deletion; production revocation and operational fences require separate evidence");
@@ -1245,10 +1254,17 @@ try {
   ) {
     fail("the raw lifecycle executor and host-composed request must remain owner-private");
   }
-  const lifecycleHeartbeat = read("crates/modules/rustok-modules/src/claim_heartbeat.rs");
+  const lifecycleHeartbeat = read("crates/modules/rustok-modules/src/claim_heartbeat.rs")
+    .split("pub(crate) async fn dispatch_lifecycle_with_claim_heartbeat(")[1]
+    ?.replace(/\s+/g, "").replace(/,\)/g, ")") ?? "";
+  const renewal = "renew_lifecycle_claim(db,tenant_id,module_slug,expected_revision,idempotency_key).await?";
+  const firstRenewal = lifecycleHeartbeat.indexOf(renewal);
+  const hookDispatch = lifecycleHeartbeat.indexOf("dispatcher.dispatch_lifecycle(");
+  const heartbeatRelease = lifecycleHeartbeat.indexOf("drop(heartbeat);");
+  const lastRenewal = lifecycleHeartbeat.indexOf(renewal, heartbeatRelease);
   if (
-    (lifecycleHeartbeat.match(/renew_lifecycle_claim\(db, tenant_id, module_slug, expected_revision, idempotency_key\)\.await\?/g) || []).length < 2 ||
-    !lifecycleHeartbeat.includes("drop(heartbeat);")
+    firstRenewal < 0 || hookDispatch <= firstRenewal ||
+    heartbeatRelease <= hookDispatch || lastRenewal <= heartbeatRelease
   ) {
     fail("lifecycle hook dispatch must check claim ownership before and after the hook");
   }

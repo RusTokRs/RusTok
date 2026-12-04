@@ -71,7 +71,7 @@
     }
   ],
   "production_paths": [
-    "SocialGraphIndexConsumer::open",
+    "SocialGraphIndexConsumer::open_standalone",
     "SocialGraphIndexConsumer::receive_delivery",
     "ConsumerPoisonReceiptStore::reserve_and_claim",
     "ConsumedContractDecodeFailure::to_dlq_entry",

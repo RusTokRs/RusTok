@@ -23,7 +23,7 @@
 
 ### Domain Invariants
 - Module kind is `ModuleKind::Core`.
-- The current manifest requires Outbox for both executable profiles.
+- The module manifest has no transport dependency. The host assembles the selected transport.
 - Health status defers concrete readiness checks to server event runtime.
 
 ### Events / Outbox Side Effects

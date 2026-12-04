@@ -2,9 +2,9 @@
 
 Module-owned Leptos admin surface for event delivery profile control.
 
-The selector displays the available routes as **Outbox** and **Outbox → Iggy**.
-The Iggy Connector panel owns bundled or external mode selection. Standalone
-Iggy via the PostgreSQL event journal is pending the server cutover.
+The selector offers **Outbox** and **Iggy**. Saving Iggy requires an initialized
+PostgreSQL event journal and a ready bundled or external connection in the
+Iggy Connector panel. A transition takes effect after a controlled restart.
 
 ## Responsibilities
 

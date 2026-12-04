@@ -23,6 +23,12 @@
 `rustok-reactions` is an optional first-party owner. The shared SQL receipt ledger
 provides operation idempotency. Events delivers subject deletions.
 
+Reads and writes use the owner ports. Reconciliation runs in the owner
+service. The crate currently imports the shared receipt implementation from
+`rustok-outbox-storage`. Its receipt and clock tables are separate from
+`sys_events`. Subject cleanup uses the host's acknowledged `TargetDeleted`
+delivery in either profile.
+
 ## Runtime composition
 
 Module registration initializes immediate and deferred
@@ -100,14 +106,14 @@ default enablement, reputation, achievement or Forum vote migration is included.
 
 ## Verification
 
-The owner-operation regression passed on SQLite and PostgreSQL with the shared
-receipt schema and database clock. It exercised apply, exact command replay,
-drift repair, repair replay and subject cleanup in databases without
-`sys_events`.
+The owner-operation regression exercises apply, exact command replay, drift
+repair and repair replay in a database provisioned with the shared receipt
+schema and clock. It invokes the module's registered `TargetDeleted` handler
+through acknowledged Events dispatch and covers unrelated targets, cross-tenant
+delivery and duplicate deletion. The fixture runs without `sys_events`.
 
 ```bash
 cargo test -p rustok-events reactions
-cargo test -p rustok-reactions-api
 cargo test -p rustok-reactions
 cargo check -p rustok-reactions --all-targets
 node scripts/verify/verify-reactions-foundation.mjs

@@ -16,12 +16,12 @@ evolves in its owning crates.
 
 ## Current State
 
-- `EventsModule` registers the required core module and declares its `outbox`
-  dependency.
+- `EventsModule` registers the required core module. The host selects the
+  delivery transport.
 - The adapter intentionally owns no migrations and delegates concrete runtime
   readiness to the server event runtime.
-- Canonical schemas and validation remain in `rustok-events`; transactional
-  persistence remains in `rustok-outbox`.
+- Canonical schemas and validation remain in `rustok-events`. Outbox owns its
+  transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and
   production Iggy evidence remain in progress under the canonical Events plan.
 - The Next package exposes a client-safe registration entrypoint separately
@@ -86,9 +86,9 @@ evidence are retained.
     shell composition, so server-only page exports cannot enter the client
     module graph;
   - canonical event/runtime verification remains tracked by `rustok-events`;
-  - Events UI exposes only the two durable profiles (`outbox` default and
-    `outbox_iggy`); the removed process-local profile has no transport, UI, or
-    configuration fallback;
+  - Events UI exposes the two target profiles (`outbox` and `iggy`). The
+    connector and journal must be ready to save Iggy. Installations draining
+    `outbox_iggy` can still see that profile in their status;
   - source inspection proves host-global Events and Iggy controls require a
     separate host-owned credential and typed authority context.
 - Last verified at (UTC): 2026-08-05

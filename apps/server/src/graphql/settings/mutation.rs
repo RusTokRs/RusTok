@@ -47,13 +47,18 @@ fn map_event_delivery_settings_error(
     match error {
         EventDeliverySettingsError::InvalidProfile(_) => {
             <FieldError as GraphQLError>::bad_user_input(
-                "Event delivery profile must be one of: outbox, outbox_iggy",
+                "Event delivery profile must be one of: outbox, outbox_iggy, iggy",
             )
         }
         EventDeliverySettingsError::IggyNotConfigured(_) => {
             <FieldError as GraphQLError>::bad_user_input(
-                "Iggy connector must be configured before selecting outbox_iggy",
+                "Configure the Iggy connector before selecting this profile",
             )
+        }
+        EventDeliverySettingsError::JournalUnavailable
+        | EventDeliverySettingsError::OutboxDrainRequired
+        | EventDeliverySettingsError::ReverseCutoverRequired => {
+            <FieldError as GraphQLError>::bad_user_input(&error.to_string())
         }
         EventDeliverySettingsError::Database(error) => {
             graphql_settings_internal_error("Unable to update event delivery configuration", error)
@@ -124,7 +129,7 @@ impl SettingsMutation {
         let profile = crate::common::settings::EventDeliveryProfile::parse(&input.profile)
             .ok_or_else(|| {
                 <FieldError as GraphQLError>::bad_user_input(
-                    "Event delivery profile must be one of: outbox, outbox_iggy",
+                    "Event delivery profile must be one of: outbox, outbox_iggy, iggy",
                 )
             })?;
         crate::services::event_delivery_settings_service::EventDeliverySettingsService::save_profile(
@@ -256,7 +261,7 @@ mod tests {
             ));
         assert_eq!(
             error.message,
-            "Iggy connector must be configured before selecting outbox_iggy"
+            "Configure the Iggy connector before selecting this profile"
         );
     }
 

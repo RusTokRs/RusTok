@@ -62,7 +62,7 @@ function forbidText(name, source, text) {
 requireText(
   "server Cargo feature",
   files.serverCargo,
-  'mod-social_graph = ["rustok-social-graph/graphql", "rustok-social-graph/index-consumer"]',
+  'mod-social_graph = ["dep:rustok-social-graph", "rustok-social-graph/graphql", "rustok-social-graph/index-consumer"]',
 );
 requireText(
   "services module",
@@ -77,9 +77,9 @@ requireText(
 requireText("server bootstrap", files.bootstrap, ".await?;");
 
 for (const marker of [
-  "let iggy_transport = Arc::new(",
-  "ctx.shared_insert(Arc::clone(&iggy_transport));",
-  "let transport: Arc<dyn EventTransport> = iggy_transport;",
+  "let iggy_transport = open_configured_iggy(ctx, &stop).await?;",
+  "let broker = open_configured_iggy(ctx, &stop).await?;",
+  "ctx.shared_insert(Arc::clone(transport));",
   "Creating another bundled transport would start a second native broker",
 ]) {
   requireText("event runtime", files.eventFactory, marker);
@@ -88,10 +88,11 @@ for (const marker of [
 for (const marker of [
   "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED",
   "Err(env::VarError::NotPresent) => Ok(false)",
-  "EventDeliveryProfile::OutboxIggy",
-  "requires rustok.events.delivery_profile=outbox_iggy",
+  "profile.requires_iggy()",
+  "profile == EventDeliveryProfile::Iggy",
+  "SocialGraphIndexConsumer::open_standalone",
   "ctx.shared_get::<Arc<IggyTransport>>()",
-  "outbox_iggy runtime did not publish its configured Iggy transport",
+  "Events runtime did not provide the configured Iggy transport",
   "SocialGraphIndexWorkerHandle",
   "pub fn is_ready(&self) -> bool",
   "StopHandle",
@@ -150,7 +151,7 @@ for (const marker of [
 requireText(
   "readiness endpoint",
   files.health,
-  "checks.push(check_runtime_guardrails(&ctx).await);",
+  "async move { check_runtime_guardrails(&ctx).await }",
 );
 requireText(
   "aggregate guardrail metrics",
@@ -193,6 +194,9 @@ for (const marker of [
   "pub async fn acknowledge_consumed(",
   "pub async fn acknowledge_decode_failure(",
   "pub async fn publish_consumed_to_dlq(",
+  "pub async fn open_standalone(",
+  "SocialGraphIndexConsumerError::MissingTerminalReceipt",
+  "standalone_projection_recovers_terminal_result_without_outbox",
   "pub async fn move_to_dlq_and_acknowledge(",
   "self.consumed_dlq_receipt(consumed).await?",
   "SocialGraphIndexDlqReceiptState::Published",
@@ -210,7 +214,8 @@ for (const marker of [
 for (const marker of [
   "pub enum SocialGraphIndexDlqReceiptState",
   "pub async fn reserve_and_claim(",
-  "pub async fn mark_published(",
+  "pub(crate) async fn mark_published(",
+  "standalone_dlq_publication_preserves_terminal_receipt_without_outbox",
   "pub async fn mark_acknowledged(",
   "SocialGraphIndexDlqPublishClaim::AlreadyPublished",
 ]) {
@@ -250,7 +255,7 @@ if (durableApply < 0 || durableAck <= durableApply) {
   );
 }
 
-const workerDlqPublish = files.worker.indexOf(".publish_consumed_to_dlq(");
+const workerDlqPublish = files.worker.indexOf("let publish_outcome = match publish_dead_lettered_result(");
 const workerDlqAck = files.worker.indexOf(
   "return acknowledge_terminal_result(",
   workerDlqPublish,
@@ -383,5 +388,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  "Social Graph Index worker lifecycle verification passed: default-off host composition, one shared EventRuntime Iggy connector, outbox_iggy gating, StopHandle shutdown, enabled-worker readiness, bounded telemetry, decoded projection/DLQ/ack retries, typed raw delivery, neutral receipt recovery, exact-byte durable publish-before-ack, acknowledgement-only recovery, and owner-table/privacy isolation are locked.",
+  "Social Graph Index worker lifecycle verification passed: default-off host composition, one shared EventRuntime Iggy connector, standalone and transitional routing, enabled-worker readiness, bounded telemetry, durable publish-before-ack, acknowledgement-only recovery, and owner-table/privacy isolation.",
 );

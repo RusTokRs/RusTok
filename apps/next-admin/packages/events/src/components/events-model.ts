@@ -1,3 +1,5 @@
+import type { EventDeliveryConfiguration } from '../api/events';
+
 export const deliveryProfiles = [
   {
     value: 'outbox',
@@ -5,13 +7,20 @@ export const deliveryProfiles = [
     route: 'transport.outboxRoute'
   },
   {
-    value: 'outbox_iggy',
-    label: 'transport.outboxIggy',
-    route: 'transport.outboxIggyRoute'
+    value: 'iggy',
+    label: 'transport.iggy',
+    route: 'transport.iggyRoute'
   }
 ] as const;
 
 export function deliveryProfile(profile: string) {
+  if (profile === 'outbox_iggy') {
+    return {
+      value: 'outbox_iggy',
+      label: 'transport.outboxIggy',
+      route: 'transport.outboxIggyRoute'
+    } as const;
+  }
   return deliveryProfiles.find((option) => option.value === profile);
 }
 
@@ -23,8 +32,19 @@ export function isRestartRequired(
   return serverRestartRequired || selectedProfile !== activeProfile;
 }
 
-export function canSaveProfile(profile: string, iggyReady: boolean): boolean {
-  return profile === 'outbox' || (profile === 'outbox_iggy' && iggyReady);
+export function canSaveProfile(
+  profile: string,
+  configuration: Pick<EventDeliveryConfiguration, 'activeProfile' | 'iggyJournalReady'>,
+  iggyReady: boolean
+): boolean {
+  switch (profile) {
+    case 'outbox':
+      return configuration.activeProfile !== 'iggy';
+    case 'iggy':
+      return configuration.iggyJournalReady && iggyReady;
+    default:
+      return false;
+  }
 }
 
 export function formatSaveOutcomeKey(

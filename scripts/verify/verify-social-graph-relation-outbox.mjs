@@ -81,14 +81,14 @@ const test = readRepo(paths.test);
 
 assertContains(
   modules,
-  'social_graph = { crate = "rustok-social-graph", source = "path", path = "crates/modules/rustok-social-graph", depends_on = ["outbox"] }',
-  `${paths.modules}: Social Graph must declare its required Outbox dependency`,
+  'social_graph = { crate = "rustok-social-graph", source = "path", path = "crates/modules/rustok-social-graph", depends_on = ["index", "events"] }',
+  `${paths.modules}: expected the Social Graph Index and Events dependencies`,
 );
 assertContains(moduleManifest, "[dependencies]", `${paths.moduleManifest}: dependencies section missing`);
 assertContains(
   moduleManifest,
-  'outbox = { version_req = ">=0.1.0" }',
-  `${paths.moduleManifest}: Outbox dependency missing`,
+  'events = { version_req = ">=0.1.0" }',
+  `${paths.moduleManifest}: Events dependency missing`,
 );
 for (const marker of [
   "SocialGraphService::new(DatabaseConnection) creates a read-only owner service",
@@ -147,7 +147,7 @@ for (const marker of [
   assertContains(eventTest, marker, `${paths.eventTest}: contract proof missing: ${marker}`);
 }
 
-for (const dependency of ["rustok-events.workspace = true", "rustok-outbox.workspace = true"]) {
+for (const dependency of ["rustok-events.workspace = true", "rustok-outbox = { workspace = true, optional = true }"]) {
   assertContains(cargo, dependency, `${paths.cargo}: dependency missing: ${dependency}`);
 }
 for (const marker of [
@@ -168,7 +168,7 @@ for (const marker of [
   "state_changed: bool",
   "state_changed: false",
   "state_changed: true",
-  "created_at: Set(now.clone())",
+  "created_at: Set(now)",
 ]) {
   assertContains(service, marker, `${paths.service}: write composition missing: ${marker}`);
 }

@@ -246,7 +246,8 @@ pub(crate) async fn lock_invite_module_policy(
                     },
                 )
             });
-    let (policy, state) = rustok_modules::SeaOrmModulePolicyRevisionConsumer::new(db.clone())
+    let (policy, state) = ModuleControlPlane::new(db.clone())
+        .policy_revision_consumer()
         .lock_and_resolve_static_policy_state_in_transaction(
             tx,
             tenant_id,

@@ -1,8 +1,10 @@
 use async_graphql::{Context, Result};
 use rustok_api::graphql::GraphQLError;
-use rustok_modules::{ArtifactRollbackRequest, ModuleControlPlane, TransitionRollbackRequest};
+use rustok_modules::{ArtifactRollbackRequest, TransitionRollbackRequest};
 
-use crate::graphql::artifact_lifecycle::map_artifact_installation_lifecycle_error;
+use crate::graphql::artifact_lifecycle::{
+    artifact_lifecycle_control_plane, map_artifact_installation_lifecycle_error,
+};
 use crate::graphql::mutations::{
     artifact_lifecycle_expected_revision, artifact_lifecycle_revision,
     ensure_modules_manage_permission, module_command_context, tenant_artifact_scope,
@@ -56,8 +58,7 @@ impl ModuleRollbackMutation {
         let target_capability_grant_revision =
             validate_target_capability_grant_revision(target_capability_grant_revision)?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let result = ModuleControlPlane::new(db.clone())
+        let result = artifact_lifecycle_control_plane(ctx)?
             .installation()
             .rollback_artifact(ArtifactRollbackRequest {
                 installation_id,
@@ -106,8 +107,7 @@ impl ModuleRollbackMutation {
             ));
         }
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let result = ModuleControlPlane::new(db.clone())
+        let result = artifact_lifecycle_control_plane(ctx)?
             .installation()
             .rollback_transition_operation(TransitionRollbackRequest {
                 operation_id,

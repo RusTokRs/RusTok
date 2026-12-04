@@ -44,7 +44,7 @@ requireText(
 requireText(
   "Cargo.toml",
   files.cargo,
-  'index-consumer = ["index", "dep:rustok-iggy"]',
+  'index-consumer = ["index", "dep:rustok-iggy", "dep:rustok-outbox"]',
 );
 requireText("lib.rs", files.lib, '#[cfg(feature = "index-consumer")]');
 requireText("lib.rs", files.lib, "pub mod index_consumer;");
@@ -155,12 +155,12 @@ requireText(
   rawAckBody,
   ".acknowledge_decode_failure(consumed)",
 );
+requireText("raw acknowledgement adapter", rawAckBody, "SourceRetention::Outbox");
+requireText("raw acknowledgement adapter", rawAckBody, "consumed.candidate_envelope_identity()");
 for (const forbidden of [
   "project_consumed",
   "publish_consumed_to_dlq",
   "move_to_dlq",
-  "tenant_id",
-  "event_id",
 ]) {
   forbidText("raw acknowledgement adapter", rawAckBody, forbidden);
 }

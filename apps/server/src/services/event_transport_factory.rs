@@ -12,14 +12,18 @@ use rustok_cache::CacheService;
 use rustok_core::events::ContractEventWriteOnceError;
 use rustok_core::events::{
     EventBus, EventEnvelope, EventTransport, MemoryTransport, ReliabilityLevel,
+    TransactionalEventBus,
 };
 use rustok_events::ContractEventEnvelope;
 #[cfg(test)]
 use rustok_events::ContractEventPayload;
 use rustok_iggy::IggyTransport;
+use rustok_iggy::postgres_journal::{
+    PostgresEventJournal, PostgresJournalTransport, ReplicationConfig, TlsConfig,
+};
 use rustok_modules::{
-    ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ModuleControlPlane,
-    SeaOrmArtifactEventSubscriptionProjector,
+    ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
+    ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
 };
 use rustok_outbox::{
     IggyBrokerDelivery, IggyCutover, MAX_OUTBOX_RETENTION_BATCH_SIZE, OutboxRelay, OutboxRelayPort,
@@ -29,12 +33,12 @@ use rustok_outbox::{
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 use tokio::task::JoinHandle;
 
-use crate::common::settings::EventDeliveryProfile;
+use crate::common::settings::{EventDeliveryProfile, IggyJournalSettings};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::iggy_module_delivery_worker::{
-    IggyModuleDeliveryConfig, IggyModuleDeliveryRoute,
+    IggyJournalPublisherConfig, IggyModuleDeliveryConfig, IggyModuleDeliveryRoute,
 };
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -84,6 +88,7 @@ pub type OutboxRetentionRuntimeConfig =
 const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;
 const MAX_OUTBOX_RETENTION_INTERVAL_SECONDS: u64 = 86_400;
 const UNPUBLISHED_IGGY_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+const JOURNAL_MODULE_GROUP: &str = "rustok-events-journal";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OutboxRelaySupervisorMetricsSnapshot {
@@ -125,6 +130,124 @@ fn event_runtime_shutdown_error() -> Error {
     Error::Message("server shutdown started during event runtime initialization".to_string())
 }
 
+fn iggy_start_error(error: impl std::fmt::Display) -> Error {
+    Error::BadRequest(format!("Iggy event runtime admission failed: {error}"))
+}
+
+pub(crate) fn iggy_journal_replication(
+    settings: &IggyJournalSettings,
+) -> Result<ReplicationConfig> {
+    if [&settings.host, &settings.user, &settings.database]
+        .iter()
+        .any(|value| value.trim().is_empty() || value.trim() != *value)
+        || settings.port == 0
+        || (settings.disable_tls && settings.tls_ca_file.is_some())
+    {
+        return Err(iggy_start_error(
+            "invalid PostgreSQL replication connection settings",
+        ));
+    }
+    let password = settings
+        .password_env
+        .as_ref()
+        .map(|name| {
+            std::env::var(name).map_err(|_| {
+                iggy_start_error("replication password environment variable is unavailable")
+            })
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let tls = if settings.disable_tls {
+        TlsConfig::disabled()
+    } else {
+        TlsConfig::verify_full(settings.tls_ca_file.clone())
+    };
+    let mut replication = ReplicationConfig::new(
+        &settings.host,
+        &settings.user,
+        password,
+        &settings.database,
+        &settings.slot,
+        settings.publication.clone(),
+    )
+    .with_tls(tls);
+    replication.port = settings.port;
+    Ok(replication)
+}
+
+async fn open_configured_iggy(
+    ctx: &ServerRuntimeContext,
+    stop: &StopHandle,
+) -> Result<Arc<IggyTransport>> {
+    let config = await_worker_startup_or_stop(
+        stop,
+        crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::resolved_config(ctx),
+    )
+    .await
+    .ok_or_else(event_runtime_shutdown_error)?
+    .map_err(iggy_start_error)?;
+    let broker = Arc::new(IggyTransport::new(config).await.map_err(iggy_start_error)?);
+    if stop.is_stopping() {
+        shutdown_unpublished_iggy(Some(&broker)).await;
+        return Err(event_runtime_shutdown_error());
+    }
+    Ok(broker)
+}
+
+async fn verify_empty_journal_stream(broker: &IggyTransport) -> rustok_core::Result<()> {
+    use rustok_iggy::producer::event_topic;
+    let topics: std::collections::BTreeSet<_> = rustok_events::event_schemas()
+        .map(|schema| event_topic(schema.event_type))
+        .collect();
+    for topic in topics {
+        broker
+            .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+            .await?
+            .shutdown()
+            .await?;
+        let boundary = broker
+            .capture_cutover_boundary(JOURNAL_MODULE_GROUP, topic)
+            .await?;
+        if boundary.offsets().values().any(Option::is_some) {
+            return Err(rustok_core::Error::Validation(
+                "First journal activation requires an empty dedicated Iggy stream".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A bound journal can contain committed events that are absent from Outbox.
+/// Starting an Outbox profile after that point requires a reverse cutover.
+pub(crate) async fn iggy_journal_is_bound(db: &sea_orm::DatabaseConnection) -> Result<bool> {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    if db.get_database_backend() != DbBackend::Postgres
+        || !sea_orm_migration::SchemaManager::new(db)
+            .has_table("iggy_journal_checkpoint")
+            .await?
+    {
+        return Ok(false);
+    }
+    Ok(db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT 1 FROM iggy_journal_checkpoint WHERE broker_route IS NOT NULL LIMIT 1",
+        ))
+        .await?
+        .is_some())
+}
+
+pub(crate) async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnection) -> Result<()> {
+    if sea_orm_migration::SchemaManager::new(db)
+        .has_table("sys_events")
+        .await?
+    {
+        IggyCutover::verify_standalone_drain(db).await?;
+    }
+    Ok(())
+}
+
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
     let stop = StopHandle::ensure(ctx);
     let initialization = EventRuntimeInitializationLock::ensure(ctx);
@@ -155,8 +278,104 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     // listeners running after bootstrap has failed.
     let mut iggy_transport_handle: Option<Arc<IggyTransport>> = None;
     let mut iggy_module_delivery = None;
+    let mut journal_publisher = None;
     let runtime = match delivery_profile {
+        EventDeliveryProfile::Iggy => {
+            let journal = settings.events.iggy_journal.as_ref().ok_or_else(|| {
+                Error::BadRequest("iggy requires events.iggy_journal configuration".into())
+            })?;
+            let transport = Arc::new(
+                PostgresJournalTransport::new(
+                    ctx.db_clone(),
+                    PostgresEventJournal::new(&journal.slot).map_err(iggy_start_error)?,
+                )
+                .map_err(iggy_start_error)?,
+            );
+            if settings.runtime.runs_background_workers() {
+                verify_outbox_drain_for_iggy(ctx.db())
+                    .await
+                    .map_err(iggy_start_error)?;
+            }
+            let replication = iggy_journal_replication(journal)?;
+            let writer = TransactionalEventBus::new(transport.clone());
+            let infrastructure = ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(writer));
+            let projector = ModuleControlPlane::with_infrastructure(ctx.db_clone(), infrastructure)
+                .artifact_event_projector(ArtifactEventDeliveryConfig::default())
+                .map_err(iggy_start_error)?;
+            let broker = open_configured_iggy(ctx, &stop).await?;
+            let admission = async {
+                let bound = transport
+                    .verify_publisher_route(&journal.publication, &broker)
+                    .await?;
+                if !bound {
+                    if !settings.runtime.runs_background_workers() {
+                        return Err(rustok_core::Error::Validation(
+                            "Start the Iggy journal worker before serving traffic".into(),
+                        ));
+                    }
+                    verify_empty_journal_stream(&broker).await?;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(error) = admission {
+                shutdown_unpublished_iggy(Some(&broker)).await;
+                return Err(iggy_start_error(error));
+            }
+            let listener_bus = MemoryTransport::with_capacity(channel_capacity).event_bus();
+            let delivery_ctx = ctx.clone();
+            let delivery_cache = cache.clone();
+            #[cfg(feature = "mod-notifications")]
+            let intake = crate::services::notification_outbox_intake_worker::outbox_intake_enabled_from_environment();
+            iggy_module_delivery = Some(IggyModuleDeliveryConfig {
+                db: ctx.db_clone(),
+                route: IggyModuleDeliveryRoute::Journal {
+                    broker: broker.clone(),
+                    group: JOURNAL_MODULE_GROUP.into(),
+                },
+                listeners: listener_bus.clone(),
+                decorate: Arc::new(move |downstream| {
+                    let downstream = with_delivery_effects(
+                        &delivery_ctx,
+                        &delivery_cache,
+                        projector.clone(),
+                        downstream,
+                    );
+                    #[cfg(feature = "mod-notifications")]
+                    if intake {
+                        return crate::services::notification_outbox_intake_worker::with_notification_event_intake(
+                            delivery_ctx.db_clone(), downstream,
+                        );
+                    }
+                    downstream
+                }),
+            });
+            journal_publisher = Some(IggyJournalPublisherConfig {
+                transport: transport.clone(),
+                replication,
+                broker: broker.clone(),
+            });
+            let iggy_mode = Some(broker.config().mode.clone());
+            iggy_transport_handle = Some(broker);
+            EventRuntime {
+                delivery_profile,
+                iggy_mode,
+                transport,
+                listener_bus,
+                relay_config: None,
+                outbox_retention: None,
+                channel_capacity,
+                relay_fallback_active: false,
+            }
+        }
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
+            if iggy_journal_is_bound(ctx.db()).await? {
+                return Err(Error::BadRequest(
+                    "The Iggy journal is bound. An Outbox profile requires a reverse cutover."
+                        .into(),
+                ));
+            }
             // Validate local DB-backed components before connecting/starting the external
             // Iggy transport. A bad retention policy or artifact projector must not leave
             // a broker process or connector alive after bootstrap fails.
@@ -209,82 +428,62 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             }
             let local = MemoryTransport::with_capacity(channel_capacity);
             let listener_bus = local.event_bus();
-            let (relay, iggy_mode) = match delivery_profile {
-                EventDeliveryProfile::Outbox => {
-                    if settings.runtime.runs_background_workers() {
-                        await_worker_startup_or_stop(
-                            &stop,
-                            IggyCutover::verify_local_resume(ctx.db()),
-                        )
+            let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {
+                if settings.runtime.runs_background_workers() {
+                    await_worker_startup_or_stop(&stop, IggyCutover::verify_local_resume(ctx.db()))
                         .await
                         .ok_or_else(event_runtime_shutdown_error)?
                         .map_err(|error| Error::BadRequest(error.to_string()))?;
-                    }
-                    let target = with_delivery_effects(
-                        ctx,
-                        &cache,
-                        artifact_projector,
-                        Arc::new(LocalEventDeliveryTransport { local }),
-                    );
-                    (
-                        OutboxRelay::new(ctx.db_clone(), target)
-                            .with_delivery_route("server-local"),
-                        None,
-                    )
                 }
-                EventDeliveryProfile::OutboxIggy => {
-                    let iggy_config = await_worker_startup_or_stop(
-                        &stop,
-                        crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::resolved_config(ctx),
-                    )
-                    .await
-                    .ok_or_else(event_runtime_shutdown_error)?
-                    .map_err(|error| Error::BadRequest(error.to_string()))?;
-                    let iggy_transport = Arc::new(
-                        IggyTransport::new(iggy_config.clone()).await.map_err(|error| {
-                            Error::BadRequest(format!(
-                                "outbox_iggy requires a configured and reachable Iggy deployment: {error}"
-                            ))
-                        })?,
-                    );
-                    // Durable inbound consumers must reuse the exact configured connector.
-                    // Creating another bundled transport would start a second native broker
-                    // process on the same ports and split lifecycle ownership. Register it only
-                    // after the rest of event-runtime construction succeeds.
-                    iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                    let legacy_route = format!(
-                        "server-iggy-fanout:{}",
-                        iggy_transport.admitted_route_fingerprint()
-                    );
-                    let target = Arc::new(IggyBrokerDelivery::new(
-                        iggy_transport,
-                        "server-iggy-broker",
-                    ));
-                    let route = target.delivery_route().to_owned();
-                    let delivery_ctx = ctx.clone();
-                    let delivery_cache = cache.clone();
-                    iggy_module_delivery = Some(IggyModuleDeliveryConfig {
-                        db: ctx.db_clone(),
-                        route: IggyModuleDeliveryRoute::Outbox {
-                            target: target.clone(),
-                            legacy_route,
-                        },
-                        listeners: listener_bus.clone(),
-                        decorate: Arc::new(move |downstream| {
-                            with_delivery_effects(
-                                &delivery_ctx,
-                                &delivery_cache,
-                                artifact_projector.clone(),
-                                downstream,
-                            )
-                        }),
-                    });
-                    (
-                        OutboxRelay::new_broker_only(ctx.db_clone(), target)
-                            .with_delivery_route(route),
-                        Some(iggy_config.mode),
-                    )
-                }
+                let target = with_delivery_effects(
+                    ctx,
+                    &cache,
+                    artifact_projector,
+                    Arc::new(LocalEventDeliveryTransport { local }),
+                );
+                (
+                    OutboxRelay::new(ctx.db_clone(), target).with_delivery_route("server-local"),
+                    None,
+                )
+            } else {
+                let iggy_transport = open_configured_iggy(ctx, &stop).await?;
+                let iggy_mode = iggy_transport.config().mode.clone();
+                // Durable inbound consumers must reuse the exact configured connector.
+                // Creating another bundled transport would start a second native broker
+                // process on the same ports and split lifecycle ownership. Register it only
+                // after the rest of event-runtime construction succeeds.
+                iggy_transport_handle = Some(Arc::clone(&iggy_transport));
+                let legacy_route = format!(
+                    "server-iggy-fanout:{}",
+                    iggy_transport.admitted_route_fingerprint()
+                );
+                let target = Arc::new(IggyBrokerDelivery::new(
+                    iggy_transport,
+                    "server-iggy-broker",
+                ));
+                let route = target.delivery_route().to_owned();
+                let delivery_ctx = ctx.clone();
+                let delivery_cache = cache.clone();
+                iggy_module_delivery = Some(IggyModuleDeliveryConfig {
+                    db: ctx.db_clone(),
+                    route: IggyModuleDeliveryRoute::Outbox {
+                        target: target.clone(),
+                        legacy_route,
+                    },
+                    listeners: listener_bus.clone(),
+                    decorate: Arc::new(move |downstream| {
+                        with_delivery_effects(
+                            &delivery_ctx,
+                            &delivery_cache,
+                            artifact_projector.clone(),
+                            downstream,
+                        )
+                    }),
+                });
+                (
+                    OutboxRelay::new_broker_only(ctx.db_clone(), target).with_delivery_route(route),
+                    Some(iggy_mode),
+                )
             };
             let relay_config = RelayRuntimeConfig {
                 interval: Duration::from_millis(settings.events.relay_interval_ms),
@@ -357,6 +556,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         &runtime,
         iggy_transport_handle.as_ref(),
         iggy_module_delivery,
+        journal_publisher,
     ) {
         shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
         return Err(event_runtime_shutdown_error());
@@ -370,6 +570,7 @@ fn publish_event_runtime(
     runtime: &EventRuntime,
     transport: Option<&Arc<IggyTransport>>,
     module_delivery: Option<IggyModuleDeliveryConfig>,
+    journal_publisher: Option<IggyJournalPublisherConfig>,
 ) -> bool {
     // The async initialization barrier is bounded during shutdown. Use the
     // same synchronous gate as the shutdown take for final publication, even
@@ -388,7 +589,11 @@ fn publish_event_runtime(
     if let Some(config) = module_delivery {
         ctx.shared_insert(config);
     }
+    if let Some(config) = journal_publisher {
+        ctx.shared_insert(config);
+    }
     // Publish the graph last so its consumers also see its prerequisites.
+    ctx.shared_insert(runtime.transport.clone());
     ctx.shared_insert(Arc::new(runtime.clone()));
     true
 }
@@ -1137,7 +1342,9 @@ mod tests {
         let stop = StopHandle::ensure(&ctx);
         stop.stop().await;
 
-        assert!(!publish_event_runtime(&ctx, &stop, &runtime, None, None));
+        assert!(!publish_event_runtime(
+            &ctx, &stop, &runtime, None, None, None
+        ));
         assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
     }
 

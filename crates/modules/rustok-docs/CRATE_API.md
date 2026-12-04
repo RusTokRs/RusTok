@@ -18,7 +18,7 @@
 - Declared as `ModuleKind::Optional`.
 - Self-check returns `HealthStatus::Healthy`.
 - Slug: `docs`.
-- Dependencies: `outbox`, `flex`.
+- Dependency: `flex`.
 - Permissions: `PAGES_CREATE`, `PAGES_READ`, `PAGES_UPDATE`, `PAGES_DELETE`, `PAGES_LIST`, `PAGES_MANAGE`.
 - Search Projection: registers `DocsSearchProjectionSourceFactory` for full-text search indexing.
 
@@ -47,7 +47,7 @@
 - Offline-first conflict resolution: Loro CRDT guarantees eventual consistency without merge conflicts.
 
 ### Events / Outbox Side Effects
-- Emits outbox events upon page creation, update, deletion, and hierarchy movement.
+- Page lifecycle changes persist in owner storage. CRDT deltas persist before the room hub notifies connected WebSocket peers.
 - Bi-directional entity backlinks maintained in `docs_entity_links`.
 
 ### Errors / Failure Codes

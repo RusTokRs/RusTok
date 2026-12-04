@@ -62,7 +62,7 @@ impl AuthLifecycleService {
         .await
     }
 
-    async fn find_user_for_update_in_tx(
+    pub(super) async fn find_user_for_update_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
@@ -152,7 +152,7 @@ impl AuthLifecycleService {
     /// Revalidate the original access ceiling, not just the sliding refresh
     /// lifetime. The caller must hold the user fence and, for operations
     /// requiring active-tenant admission, the preceding tenant fence.
-    pub(super) async fn lock_admitted_direct_session_in_tx(
+    pub(crate) async fn lock_admitted_direct_session_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
@@ -174,7 +174,7 @@ impl AuthLifecycleService {
         Ok((session, now))
     }
 
-    pub(super) fn ensure_admitted_session_live_at(
+    pub(crate) fn ensure_admitted_session_live_at(
         session: &sessions::Model,
         expires_at: chrono::DateTime<Utc>,
         now: chrono::DateTime<Utc>,
@@ -241,7 +241,7 @@ impl AuthLifecycleService {
         db: &DatabaseConnection,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
-        recovery_revision: i32,
+        recovery_revision: i64,
         current_password: &str,
         new_password: &str,
     ) -> Result<(users::Model, String), AuthLifecycleError> {

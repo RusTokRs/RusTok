@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use utoipa::ToSchema;
 
-use crate::common::settings::{EmailProvider, RustokSettings};
+use crate::common::settings::{EmailProvider, EventDeliveryProfile, RustokSettings};
 use crate::middleware::rate_limit::{
     SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter,
 };
@@ -35,6 +35,7 @@ use crate::services::app_lifecycle::{
     RuntimeWorkerLifecycleState, StopHandle, runtime_worker_snapshots,
     serving_runtime_worker_snapshots,
 };
+use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::runtime_guardrails::{
     RuntimeGuardrailSnapshot, RuntimeGuardrailStatus, collect_runtime_guardrail_snapshot,
 };
@@ -386,6 +387,8 @@ async fn collect_readiness(
                 async move { check_runtime_guardrails(&ctx).await },
             ));
         }
+        if crate::services::event_delivery_settings_service::EventDeliverySettingsService::active_profile(&ctx)
+            != crate::common::settings::EventDeliveryProfile::Iggy
         {
             let ctx = ctx.clone();
             pending.push(PendingReadinessCheck::new(
@@ -716,7 +719,8 @@ async fn check_required_database_schema(
     settings: &RustokSettings,
 ) -> std::result::Result<(), String> {
     let backend = ctx.db().get_database_backend();
-    for table in required_database_schema_tables(settings) {
+    let profile = EventDeliverySettingsService::active_profile(ctx);
+    for table in required_database_schema_tables(settings, profile) {
         let stmt = Statement::from_string(backend, format!("SELECT 1 FROM {table} LIMIT 1"));
         if ctx.db().execute_raw(stmt).await.is_err() {
             return Err(format!("required table `{table}` is unavailable"));
@@ -726,10 +730,22 @@ async fn check_required_database_schema(
     Ok(())
 }
 
-fn required_database_schema_tables(settings: &RustokSettings) -> Vec<&'static str> {
+fn required_database_schema_tables(
+    settings: &RustokSettings,
+    profile: EventDeliveryProfile,
+) -> Vec<&'static str> {
     let mut required_tables = vec!["tenants", "users"];
 
-    required_tables.push("sys_events");
+    match profile {
+        EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
+            required_tables.push("sys_events");
+        }
+        EventDeliveryProfile::Iggy => required_tables.extend([
+            "iggy_journal_checkpoint",
+            "iggy_event_publications",
+            "iggy_module_completions",
+        ]),
+    }
 
     if settings.features.search_indexing {
         required_tables.push("search_documents");
@@ -786,11 +802,33 @@ async fn check_event_transport(ctx: &ServerRuntimeContext) -> std::result::Resul
 
     if let Some(runtime) =
         ctx.shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
-        && runtime.relay_fallback_active
     {
-        return Err(
-            "event relay target is degraded: fallback-to-memory mode is active".to_string(),
-        );
+        if runtime.relay_fallback_active {
+            return Err(
+                "event relay target is degraded: fallback-to-memory mode is active".to_string(),
+            );
+        }
+        if runtime.delivery_profile == EventDeliveryProfile::Iggy {
+            use crate::services::iggy_module_delivery_worker::IggyJournalPublisherConfig;
+
+            let publisher = ctx
+                .shared_get::<IggyJournalPublisherConfig>()
+                .ok_or_else(|| "Iggy journal is not initialized".to_string())?;
+            let [publication] = publisher.replication.publication.names() else {
+                return Err("Iggy journal publication is invalid".to_string());
+            };
+            let bound = publisher
+                .transport
+                .verify_publisher_route(publication, &publisher.broker)
+                .await
+                .map_err(|error| {
+                    tracing::debug!(%error, "Iggy journal readiness check failed");
+                    "Iggy journal or broker route is unavailable".to_string()
+                })?;
+            return bound
+                .then_some(())
+                .ok_or_else(|| "Iggy journal has no admitted broker".to_string());
+        }
     }
 
     ctx.shared_get::<Arc<dyn EventTransport>>()
@@ -2596,14 +2634,26 @@ mod tests {
         settings.features.search_indexing = false;
 
         assert_eq!(
-            required_database_schema_tables(&settings),
+            required_database_schema_tables(&settings, EventDeliveryProfile::Outbox),
             vec!["tenants", "users", "sys_events"]
         );
 
         settings.features.search_indexing = true;
         assert_eq!(
-            required_database_schema_tables(&settings),
+            required_database_schema_tables(&settings, EventDeliveryProfile::OutboxIggy),
             vec!["tenants", "users", "sys_events", "search_documents"]
+        );
+
+        assert_eq!(
+            required_database_schema_tables(&settings, EventDeliveryProfile::Iggy),
+            vec![
+                "tenants",
+                "users",
+                "iggy_journal_checkpoint",
+                "iggy_event_publications",
+                "iggy_module_completions",
+                "search_documents",
+            ]
         );
     }
 

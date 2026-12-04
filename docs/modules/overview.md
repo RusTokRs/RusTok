@@ -65,7 +65,7 @@ It is important to distinguish:
 | `index` | `rustok-index` | — |
 | `search` | `rustok-search` | — |
 | `outbox` | `rustok-outbox` | — |
-| `events` | `rustok-events-module` | `outbox` |
+| `events` | `rustok-events-module` | — |
 | `tenant` | `rustok-tenant` | — |
 | `rbac` | `rustok-rbac` | — |
 
@@ -81,7 +81,7 @@ It is important to distinguish:
 | `brand` | `rustok-brand` | `product` |
 | `product_bundles` | `rustok-product-bundles` | `product` |
 | `profiles` | `rustok-profiles` | `media`, `social_graph`, `taxonomy` |
-| `social_graph` | `rustok-social-graph` | `index`, `outbox` |
+| `social_graph` | `rustok-social-graph` | `index`, `events` |
 | `reactions` | `rustok-reactions` | `events` |
 | `groups` | `rustok-groups` | — |
 | `region` | `rustok-region` | — |
@@ -116,15 +116,15 @@ It is important to distinguish:
 | `translation` | `rustok-translation` | — |
 | `alloy` | `alloy` | — |
 | `flex` | `flex` | — |
-| `docs` | `rustok-docs` | `outbox`, `flex` |
+| `docs` | `rustok-docs` | `flex` |
 | `messenger` | `rustok-messenger` | — |
 | `party` | `rustok-party` | `outbox` |
 | `deal` | `rustok-deal` | `outbox` |
 | `billing` | `rustok-billing` | `outbox` |
 | `finance` | `rustok-finance` | `outbox` |
 | `calls` | `rustok-calls` | `outbox` |
-| `calendar` | `rustok-calendar` | `outbox` |
-| `tasks` | `rustok-tasks` | `outbox` |
+| `calendar` | `rustok-calendar` | — |
+| `tasks` | `rustok-tasks` | — |
 
 ### Capability Extensions
 

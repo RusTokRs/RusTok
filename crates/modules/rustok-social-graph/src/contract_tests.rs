@@ -25,4 +25,8 @@ fn module_metadata_matches_contract() {
     let module = crate::SocialGraphModule;
     assert_eq!(module.slug(), "social_graph");
     assert_eq!(module.name(), "Social Graph");
+    #[cfg(feature = "index")]
+    assert_eq!(module.dependencies(), &["index", "events"]);
+    #[cfg(not(feature = "index"))]
+    assert_eq!(module.dependencies(), &["events"]);
 }

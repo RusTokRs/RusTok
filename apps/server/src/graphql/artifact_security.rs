@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     context::TenantContext,
+    graphql::artifact_lifecycle::artifact_lifecycle_control_plane,
     services::{
         artifact_security::{
             ArtifactSecurityAuthorizationError, ArtifactSecurityReceiptView,
@@ -191,7 +192,6 @@ async fn execute_security_command(
 ) -> Result<ArtifactSecurityReceiptGql> {
     let (auth, principal, tenant_id) = authorized_request(ctx)?;
     let runtime_ctx = ctx.data::<ServerRuntimeContext>()?.clone();
-    let db = ctx.data::<DatabaseConnection>()?.clone();
     let provider =
         artifact_security_authority_provider(&runtime_ctx).map_err(map_authorization_error)?;
     let authorizer = ServerArtifactSecurityAuthorizer::new(provider, &auth, principal, tenant_id)
@@ -215,7 +215,7 @@ async fn execute_security_command(
         auth.user_id,
         idempotency_key,
     );
-    let service = ModuleControlPlane::new(db).artifact_security(authorizer);
+    let service = artifact_lifecycle_control_plane(ctx)?.artifact_security(authorizer);
     let receipt = match action {
         SecurityAction::Quarantine => service.quarantine(command).await,
         SecurityAction::ClearQuarantine => service.clear_quarantine(command).await,

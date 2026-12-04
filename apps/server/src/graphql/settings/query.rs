@@ -74,6 +74,7 @@ impl SettingsQuery {
             desired_profile: configuration.desired_profile.as_str().to_string(),
             iggy_mode: iggy.desired_mode,
             iggy_configured: configuration.iggy_configured,
+            iggy_journal_ready: configuration.iggy_journal_ready,
             restart_required: active_profile != configuration.desired_profile,
         })
     }

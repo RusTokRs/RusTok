@@ -1,11 +1,13 @@
 use async_trait::async_trait;
-use rustok_core::{ModuleContext, ModuleKind, ModuleRegistry, RusToKModule};
+use rustok_core::{
+    ModuleContext, ModuleKind, ModuleRegistry, RusToKModule, events::TransactionalEventWriter,
+};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_modules::{
     ModuleCommandContext, ModuleControlPlane, ModuleOperationIssue, ModuleOperationRecoveryAction,
     ModuleOperationStatus,
 };
-use rustok_outbox::SysEventsMigration;
+use rustok_outbox::{OutboxTransport, SysEventsMigration};
 use rustok_server::models::_entities::{module_operations, tenant_modules};
 use rustok_server::modules::ModulesManifest;
 use rustok_server::services::module_lifecycle::{
@@ -14,8 +16,8 @@ use rustok_server::services::module_lifecycle::{
 };
 use rustok_server::services::platform_composition::PlatformCompositionService;
 use sea_orm::{
-    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    EntityTrait, QueryFilter, Statement,
+    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
+    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, Statement,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use std::sync::Arc;
@@ -43,6 +45,7 @@ async fn toggle_with_actor(
     let expected_revision = static_lifecycle_revision(db, tenant_id, module_slug).await;
     OwnerModuleLifecycleService::toggle_module(
         db,
+        Arc::new(OutboxTransport::new(db.clone())),
         registry,
         tenant_id,
         module_slug,
@@ -410,6 +413,7 @@ async fn successful_enable_and_idempotent_retry() {
 
     let enabled = OwnerModuleLifecycleService::toggle_module(
         &db,
+        Arc::new(OutboxTransport::new(db.clone())),
         &registry,
         tenant_id,
         "commerce",
@@ -423,6 +427,7 @@ async fn successful_enable_and_idempotent_retry() {
 
     let second = OwnerModuleLifecycleService::toggle_module(
         &db,
+        Arc::new(OutboxTransport::new(db.clone())),
         &registry,
         tenant_id,
         "commerce",
@@ -610,6 +615,63 @@ async fn successful_toggle_writes_committed_module_operation() {
             ref next_revision,
         } if consumer_key == "module.lifecycle" && next_revision.starts_with("sha256:")
     ));
+}
+
+#[tokio::test]
+async fn successful_toggle_publishes_through_the_selected_writer() {
+    struct FixtureWriter;
+
+    #[async_trait]
+    impl TransactionalEventWriter for FixtureWriter {
+        async fn write_event(
+            &self,
+            transaction: &DatabaseTransaction,
+            envelope: EventEnvelope,
+        ) -> rustok_core::Result<()> {
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO lifecycle_publications (event_type) VALUES (?)",
+                    [envelope.event.event_type().into()],
+                ))
+                .await?;
+            Ok(())
+        }
+    }
+
+    let db = setup_db().await;
+    db.execute_unprepared("CREATE TABLE lifecycle_publications (event_type TEXT NOT NULL)")
+        .await
+        .unwrap();
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let registry = ModuleRegistry::new().register(TestModule::new("pricing"));
+    let result = OwnerModuleLifecycleService::toggle_module(
+        &db,
+        Arc::new(FixtureWriter),
+        &registry,
+        tenant_id,
+        "pricing",
+        true,
+        command_context(tenant_id, Uuid::new_v4(), Uuid::new_v4()),
+        0,
+    )
+    .await
+    .unwrap();
+    assert!(result.enabled);
+    assert!(db.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT 1 FROM lifecycle_publications WHERE event_type = 'module.effective_policy_revision_changed'",
+    )).await.unwrap().is_some());
+    assert!(
+        db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT 1 FROM sys_events LIMIT 1",
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
 }
 
 #[tokio::test]
@@ -1252,6 +1314,7 @@ async fn retry_failed_post_hook_operation_retains_uncertain_hook_fence() {
     ));
     let foreign_retry = OwnerModuleLifecycleService::retry_failed_post_hook_operation(
         &db,
+        Arc::new(OutboxTransport::new(db.clone())),
         &registry,
         foreign_tenant_id,
         failed_operation.id,
@@ -1275,6 +1338,7 @@ async fn retry_failed_post_hook_operation_retains_uncertain_hook_fence() {
         }
         let error = OwnerModuleLifecycleService::retry_failed_post_hook_operation(
             &db,
+            Arc::new(OutboxTransport::new(db.clone())),
             &registry,
             tenant_id,
             failed_operation.id,
@@ -1336,6 +1400,7 @@ async fn retry_failed_post_hook_operation_rejects_pre_hook_failures() {
 
     let err = OwnerModuleLifecycleService::retry_failed_post_hook_operation(
         &db,
+        Arc::new(OutboxTransport::new(db.clone())),
         &registry,
         tenant_id,
         failed_operation.id,
@@ -1374,6 +1439,7 @@ async fn compensation_is_blocked_by_uncertain_post_hook_fence() {
     seed_tenant(&db, foreign_tenant_id).await;
     let foreign_compensation = OwnerModuleLifecycleService::compensate_failed_operation(
         &db,
+        Arc::new(OutboxTransport::new(db.clone())),
         &registry,
         foreign_tenant_id,
         failed_operation.id,
@@ -1398,6 +1464,7 @@ async fn compensation_is_blocked_by_uncertain_post_hook_fence() {
         }
         let error = OwnerModuleLifecycleService::compensate_failed_operation(
             &db,
+            Arc::new(OutboxTransport::new(db.clone())),
             &registry,
             tenant_id,
             failed_operation.id,

@@ -62,7 +62,7 @@ impl AuthLifecycleService {
         .await
     }
 
-    async fn find_user_for_login_in_tx(
+    pub(super) async fn find_user_for_login_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         email: &str,

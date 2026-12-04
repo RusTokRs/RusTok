@@ -17,7 +17,6 @@ use rustok_search::{
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::common::settings::EventDeliveryProfile;
 use crate::error::{Error, Result};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_transport_factory::EventRuntime;
@@ -154,15 +153,13 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;
-    if event_runtime.delivery_profile != EventDeliveryProfile::OutboxIggy {
+    if !event_runtime.delivery_profile.requires_iggy() {
         return Err(Error::Message(format!(
-            "{ENABLE_ENV}=true requires rustok.events.delivery_profile=outbox_iggy"
+            "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
         )));
     }
     let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message(
-            "outbox_iggy runtime did not publish its configured Iggy transport".to_string(),
-        )
+        Error::Message("Events runtime did not provide the configured Iggy transport".to_string())
     })?;
     let ingress = ForumSearchContractIngress::new(ctx.db_clone());
     if !ingress.supports_persistent_ingress() {

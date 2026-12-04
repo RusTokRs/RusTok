@@ -1,9 +1,11 @@
 use chrono::Utc;
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+};
 
-use crate::auth::AuthConfig;
+use crate::auth::{AuthConfig, hash_refresh_token};
 use crate::error::Error;
-use crate::models::{sessions, tenants, users};
+use crate::models::{sessions, users};
 
 use super::AuthLifecycleService;
 use super::recovery::verify_exact_role_settlement;
@@ -19,11 +21,11 @@ pub(crate) enum ProvingSessionUse {
 /// In-transaction witness of exact scoped session revocation.
 #[derive(Debug)]
 pub(crate) struct BulkSessionRevocation {
-    tenant_id: uuid::Uuid,
-    user_id: uuid::Uuid,
-    except_session_id: Option<uuid::Uuid>,
-    expected: Vec<sessions::Model>,
-    preserved: Option<sessions::Model>,
+    pub(super) tenant_id: uuid::Uuid,
+    pub(super) user_id: uuid::Uuid,
+    pub(super) except_session_id: Option<uuid::Uuid>,
+    pub(super) expected: Vec<sessions::Model>,
+    pub(super) preserved: Option<sessions::Model>,
 }
 
 impl BulkSessionRevocation {
@@ -97,7 +99,7 @@ pub struct AuthTokens {
     pub permissions: Vec<String>,
     pub(super) access_deadline: chrono::DateTime<Utc>,
     pub(super) refresh_deadline: chrono::DateTime<Utc>,
-    recovery_rotation: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub(super) recovery_rotation: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 impl AuthTokens {
@@ -122,26 +124,19 @@ impl AuthTokens {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
 
-        let mut query = sessions::Entity::find_by_id(claims.session_id)
-            .inner_join(users::Entity)
-            .inner_join(tenants::Entity)
-            .filter(sessions::Column::TenantId.eq(user.tenant_id))
-            .filter(sessions::Column::UserId.eq(user.id))
-            .filter(users::Column::TenantId.eq(user.tenant_id))
-            .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
-            .filter(users::Column::RecoveryRevision.eq(user.recovery_revision))
-            .filter(tenants::Column::IsActive.eq(true));
         // Registration may intentionally issue an unverified session.
         // Do not turn that into a global email-verification requirement,
         // but never publish using verification that has since been lost.
-        if user.is_email_verified() {
-            query = query.filter(users::Column::EmailVerifiedAt.is_not_null());
-        }
-        let session = query
-            .one(db)
-            .await
-            .map_err(AuthLifecycleError::from)?
-            .ok_or(AuthLifecycleError::InvalidRefreshToken)?;
+        let session = sessions::read_live_direct_session(
+            db,
+            user.tenant_id,
+            user.id,
+            claims.session_id,
+            user.recovery_revision,
+            user.is_email_verified(),
+        )
+        .await?
+        .ok_or(AuthLifecycleError::InvalidRefreshToken)?;
 
         // Recheck local time and the exact JWT after the asynchronous read.
         // Neither the DB observation nor a subsequent rotation can extend
@@ -358,22 +353,21 @@ impl From<AuthLifecycleError> for Error {
 }
 
 /// New-account credentials after canonical validation and Argon2
-/// hashing (see `AuthLifecycleService::prepare_new_user`). Fields are
-/// crate-private so the only way to obtain one is through that
-/// validation point.
+/// hashing (see `AuthLifecycleService::prepare_new_user`). Fields stay
+/// inside the Auth lifecycle implementation.
 #[derive(Clone)]
 pub(crate) struct PreparedNewUser {
-    email: String,
-    name: Option<String>,
-    password_hash: String,
-    email_verified_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub(super) email: String,
+    pub(super) name: Option<String>,
+    pub(super) password_hash: String,
+    pub(super) email_verified_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 impl PreparedNewUser {
     /// Verify the actual committed candidate against validated input, not
     /// INSERT/UPDATE RETURNING. Never infer a missing membership as Customer.
     /// The caller still owns the transaction and its existing identity locks.
-    pub(super) async fn verify_creation_settlement(
+    pub(crate) async fn verify_creation_settlement(
         &self,
         tx: &DatabaseTransaction,
         tenant_id: uuid::Uuid,

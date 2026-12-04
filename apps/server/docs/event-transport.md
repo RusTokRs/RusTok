@@ -10,7 +10,7 @@ The profile is persisted in `event_delivery_settings` and takes effect only at
 the next controlled server restart. This deliberately prevents a live swap of
 the event transport while an outbox relay is processing records. Repeated
 or concurrent initialization reuses the already published delivery graph,
-including its listener bus and canonical transactional outbox transport.
+including its listener bus and selected transactional transport.
 The active profile is read from that graph; persisted desired state does
 not replace it during bootstrap retries.
 
@@ -20,17 +20,17 @@ not replace it during bootstrap retries.
 | --- | --- |
 | `outbox` | Events → database Outbox → local handlers |
 | `outbox_iggy` | Events → database Outbox → Iggy → consumers |
+| `iggy` | Events → PostgreSQL logical WAL → Iggy → acknowledged consumers |
 
 Outbox is the default and runs without an Iggy broker. The server fails startup
 if its selected broker route cannot initialize.
 
-The [accepted standalone Iggy profile](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
-uses Events → PostgreSQL logical WAL → Iggy → acknowledged consumers. Its
-journal and consumers have isolated integration evidence. The standalone route
-will become selectable after host composition, module dependency migration and
-the controlled drain of pending Outbox deliveries. Its first activation needs
-an idle PostgreSQL slot and a durable initial checkpoint. Subsequent startups
-verify the existing slot against the saved checkpoint. See the
+The [standalone Iggy profile](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
+is available in deployment configuration and Events for controlled activation.
+Its first activation needs an idle PostgreSQL slot, a durable initial checkpoint
+and an empty Iggy stream exclusively assigned to the journal. Subsequent startups
+verify the existing slot against the saved checkpoint. The **Outbox → Iggy**
+label remains visible for installations draining that route. See the
 [journal startup contract](../../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
 
 The standalone host worker entrypoints supervise the WAL publisher and the
@@ -43,11 +43,13 @@ and joins them before closing their shared connector.
 ## Operator workflow
 
 1. Open **Events** in the administration interface.
-2. Select **Outbox** or **Outbox → Iggy**.
-3. For **Outbox → Iggy**, use the embedded Iggy Connector panel. Enable the
-   optional bundled Iggy when its artifact is installed, or enter the external
-   broker address and port, username, TLS settings and password secret reference.
-   Check and save external connection settings before saving the profile.
+2. Select **Outbox** or **Iggy**.
+3. For **Iggy**, prepare the PostgreSQL journal and use the embedded Iggy
+   Connector panel. Enable the optional bundled broker when its artifact is
+   installed, or enter the external address and port, username, TLS settings
+   and password secret reference. Check and save the connector settings before
+   saving the delivery profile. An active Iggy installation needs a reverse
+   cutover before switching to Outbox.
 4. Save the desired profile and perform a controlled server restart.
 5. Confirm the active profile in Events. The queue counts returned by
    `eventsStatus` describe Outbox rows.
@@ -75,11 +77,11 @@ settings:
           password: "${IGGY_PASSWORD}"
 ```
 
-`RUSTOK_EVENT_DELIVERY_PROFILE` may provide the bootstrap profile using one of
-`outbox` or `outbox_iggy`. The persisted global setting has
+`RUSTOK_EVENT_DELIVERY_PROFILE` may provide the bootstrap profile using
+`outbox`, `outbox_iggy`, or `iggy`. The persisted global setting has
 priority when the server starts.
 
-For `outbox_iggy`, `external` requires a TCP endpoint, a username, and a
+Both broker-backed profiles use Iggy Connector. `external` requires a TCP endpoint, a username, and a
 password secret reference. The reference is persisted as resolver/key metadata;
 the value is resolved through `rustok-secrets` only inside the server process.
 `bundled` starts the module-installed native `iggy-server` on loopback with
@@ -87,16 +89,59 @@ durable data storage. Iggy upstream does not support Windows server hosts, so
 Windows must use an external Iggy deployment. See the
 [Iggy integration reference](../../../docs/references/iggy/README.md).
 
+For `iggy`, configure `settings.rustok.events.iggy_journal` with the
+replication connection to the same writer primary. The password remains in
+the named environment variable. TLS verifies the certificate and hostname
+by default. The optional `tls_ca_file` selects the CA file. Set
+`disable_tls` only for an isolated local fixture or a trusted Unix socket.
+
+```yaml
+delivery_profile: iggy
+iggy_journal:
+  host: postgres.internal
+  port: 5432
+  database: rustok
+  user: rustok_replication
+  password_env: RUSTOK_JOURNAL_REPLICATION_PASSWORD
+  slot: rustok_events
+  publication: rustok_events_pub
+```
+
+Stop all previous writers before initialization. Saving standalone Iggy as
+the desired profile checks that the writer database has the configured slot
+and an initialized checkpoint and that Outbox obligations are settled. Startup
+checks the drain again and verifies the live replication connection and broker
+route. Start the journal worker host before API-only hosts, and use external
+Iggy for split deployments.
+PostgreSQL permits one active publisher per journal slot. The server
+currently rejects a transition back to an Outbox profile once the journal
+is bound. A reverse cutover must settle the WAL and broker obligations
+before it can be exposed.
+
 ## Runtime path
 
-Business modules publish through `TransactionalEventBus`. In the two current
-profiles the server writes the event to Outbox with the owner transaction.
+Business modules publish through `TransactionalEventBus`. Outbox-backed
+profiles write the event to Outbox with the owner transaction. The Iggy
+profile writes the event to the PostgreSQL transactional logical journal.
+Its runtime creates neither an Outbox relay nor an Outbox retention worker.
+Its readiness checks the bound broker and journal, plus both delivery workers
+on worker hosts. Outbox queue counts are absent from Iggy status.
+
+The Events module manifest is independent of the selected transport. GraphQL
+module lifecycle commands and REST and GraphQL artifact security commands use
+the host-selected writer in their owner transactions.
 
 - In `outbox`, the relay awaits registered local handlers before completing the
   Outbox row.
 - In `outbox_iggy`, the relay records Iggy acceptance. The independent broker
   consumer awaits local effects and records its completion separately. A
   handler failure leaves the broker delivery pending for retry.
+
+The optional Forum Search, Product Index refresh, and Social Graph Index
+workers open their own persistent Iggy groups when enabled. They accept the
+`iggy` and transitional `outbox_iggy` profiles and settle results through owner
+persistence and broker offsets. Social Graph also settles its exact Outbox
+retention obligations when consuming the transitional route.
 
 On worker hosts, Events checks the Iggy consumer whenever the selected profile
 requires Iggy. Outbox relay startup follows the presence of a relay in the

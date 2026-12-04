@@ -35,7 +35,7 @@
 ## Domain Collaborations
 
 - **`rustok-profiles` / `rustok-users`**: Consumers of relation and privacy states.
-- **Events** defines `social_graph.relation.state_changed`. The current indexing worker consumes the Iggy stream from the Outbox → Iggy profile.
+- **Events** defines `social_graph.relation.state_changed`. The indexing worker consumes it directly from the configured Iggy stream.
 - **`rustok-index`**: Index projection and schema registration target.
 - **`rustok-iggy`**: Durable event relay and consumer positioning.
 
@@ -187,6 +187,10 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - `SocialGraphIndexProjector` registers the owner schema, persists or exactly recognizes the
   tenant contract through `PostgresSchemaRegistrationStore`, and applies through
   `PostgresMutationStore`.
+- `SocialGraphIndexConsumer::open_standalone` uses the existing `domain` cursor
+  group and settles the cursor from durable Index or DLQ receipts. It performs no
+  Outbox reads, writes, or registration. In `outbox_iggy`, source retention is
+  additionally enforced as described below.
 - `SocialGraphIndexConsumer::open` registers required Outbox consumer
   `rustok-social-graph-index` for the exact event type
   `social_graph.relation.state_changed` before opening persistent group
@@ -238,8 +242,8 @@ receipt, broker, or lag state.
   publication retries.
 - Published or acknowledged receipts skip projection and republication and enter
   acknowledgement-only recovery.
-- The exact Outbox retention ACK is committed before the source cursor. The later
-  acknowledged DLQ bookkeeping remains best-effort and cannot reverse a committed cursor.
+- The transitional route commits the exact Outbox retention ACK before the
+  broker cursor. The later acknowledged DLQ bookkeeping remains best-effort.
 - Broker success before durable `published` remains an explicit duplicate ambiguity; no
   exactly-once claim is made without retained broker deduplication evidence.
 - Raw deserialization failures retain exact bytes and coordinates without inventing tenant
@@ -251,7 +255,7 @@ receipt, broker, or lag state.
 
 - `mod-social_graph` composes `index-consumer`, but execution remains default-off until
   `RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED=true`.
-- Explicit worker enablement requires a worker-capable host and effective `outbox_iggy`.
+- Explicit worker enablement requires a worker-capable host and effective `iggy` or `outbox_iggy`.
 - The shared configured `IggyTransport` is used by outbound relay, inbound consumer, and
   identified DLQ publication; the worker never starts or stops another broker process.
 - Projection, DLQ publication, receipt transitions, and acknowledgement use bounded retry.

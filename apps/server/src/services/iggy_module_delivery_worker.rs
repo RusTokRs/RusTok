@@ -159,12 +159,40 @@ pub struct IggyJournalPublisherHandle {
 }
 
 impl IggyJournalPublisherHandle {
+    pub(crate) fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+
     pub fn is_ready(&self) -> bool {
         !self.task.is_finished() && self.ready.load(Ordering::Acquire)
     }
 
     pub fn into_task(self) -> JoinHandle<rustok_core::Result<()>> {
         self.task
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct IggyJournalPublisherConfig {
+    pub transport: Arc<PostgresJournalTransport>,
+    pub replication: ReplicationConfig,
+    pub broker: Arc<IggyTransport>,
+}
+
+impl IggyJournalPublisherConfig {
+    pub(crate) async fn start(
+        &self,
+        stop: watch::Receiver<bool>,
+    ) -> Result<IggyJournalPublisherHandle> {
+        start_iggy_journal_publisher(
+            self.transport.clone(),
+            self.replication.clone(),
+            self.broker.clone(),
+            NonZeroUsize::new(128).expect("positive journal batch size"),
+            Duration::from_millis(25),
+            stop,
+        )
+        .await
     }
 }
 

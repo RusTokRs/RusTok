@@ -8,7 +8,7 @@ for the event capability. Canonical event contracts remain in
 
 ## Responsibilities
 
-- Register the required `events` core module. The current host profiles both require Outbox.
+- Register the required `events` core module independently of the selected delivery route.
 - Own the Events module manifest and module-owned Leptos/Next admin packages.
 - Preserve the dependency direction when `rustok-core` consumes event
   contracts.
@@ -30,12 +30,10 @@ for the event capability. Canonical event contracts remain in
 
 ## Known Limitations / Pending Implementation
 
-The current Iggy profile still uses the Outbox transaction writer, relay, and
-consumer source evidence. A standalone Iggy profile is tracked in the
-[separate delivery profiles decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
-Its target database matrix is PostgreSQL for both profiles and SQLite
-for Outbox. The existing profile selector activates the current runtime
-until the coordinated cutover is ready.
+The admin selector offers Outbox and standalone Iggy. Iggy requires PostgreSQL
+with an initialized journal. Outbox supports SQLite and PostgreSQL. See the
+[operator guide](../../../apps/server/docs/event-transport.md)
+and the [separate delivery profiles decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
 
 ## Documentation
 

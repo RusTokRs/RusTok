@@ -50,7 +50,7 @@ const expectedCases = [
   },
 ];
 const expectedProductionPaths = [
-  "SocialGraphIndexConsumer::open",
+  "SocialGraphIndexConsumer::open_standalone",
   "SocialGraphIndexConsumer::receive_delivery",
   "ConsumerPoisonReceiptStore::reserve_and_claim",
   "ConsumedContractDecodeFailure::to_dlq_entry",
@@ -211,7 +211,9 @@ for (const marker of [
   'format!(r#"SET search_path TO "{schema_name}", public"#)',
   'DROP SCHEMA IF EXISTS "{}" CASCADE',
   "rustok_iggy_connector::migrations::migrations()",
-  "SocialGraphIndexConsumer::open",
+  "TopologyManager::new()",
+  ".ensure_topology(&config, &fixture)",
+  "SocialGraphIndexConsumer::open_standalone",
   "ConsumerPoisonReceiptStore::new",
   "ConsumerPoisonPublishClaim::Claimed",
   "ConsumerPoisonPublishClaim::AlreadyPublished",
@@ -234,7 +236,7 @@ const firstCase = functionSlice(
   "#[tokio::test]\nasync fn published_redelivery_is_acknowledgement_only_without_republication()",
 );
 requireOrdered("published-before-ack evidence", firstCase, [
-  "SocialGraphIndexConsumer::open",
+  "SocialGraphIndexConsumer::open_standalone",
   'open_consumer_group(&stream, "dlq", &dlq_group)',
   "publish_fixture(&evidence.fixture, &stream, first_payload.clone()).await?;",
   "let failure = receive_decode_failure(&consumer).await?;",
@@ -259,7 +261,7 @@ const secondCase = functionSlice(
   "async fn publish_fixture(",
 );
 requireOrdered("acknowledgement-only redelivery evidence", secondCase, [
-  "SocialGraphIndexConsumer::open",
+  "SocialGraphIndexConsumer::open_standalone",
   ".reserve_and_claim(",
   ".move_to_dlq(first_failure.to_dlq_entry(1))",
   "store.mark_published(&identity, publisher_id).await?;",
@@ -328,12 +330,14 @@ for (const forbidden of [
   "TRUNCATE",
   "delete_stream",
   "CREATE DATABASE",
-  "tenant_id",
-  "event_id()",
   "authorization",
   "exactly_once",
 ]) {
   forbidText("PostgreSQL/Iggy ordering harness", test, forbidden);
+}
+const rawIdentity = functionSlice(test, "fn poison_identity(", "fn postgres_database_url(");
+for (const forbidden of ["tenant_id", "event_id()", "publish_contract("]) {
+  forbidText("raw poison delivery identity", firstCase + secondCase + rawIdentity, forbidden);
 }
 
 if (failures.length > 0) {

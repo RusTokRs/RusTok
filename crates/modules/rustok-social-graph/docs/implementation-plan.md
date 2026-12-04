@@ -152,7 +152,7 @@ runtime evidence remain maintainer-run or pending.
   result-first decoded and raw paths.
 - Execution is default-off until
   `RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED=true` and then requires a worker host
-  plus effective `outbox_iggy` delivery.
+  plus effective `iggy` or transitional `outbox_iggy` delivery.
 - `EventRuntime` publishes the configured shared `Arc<IggyTransport>`; relay and
   consumer reuse it and never start a second bundled broker process.
 - Projection, decoded DLQ, neutral receipt, raw DLQ, and source acknowledgement use

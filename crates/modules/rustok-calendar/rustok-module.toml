@@ -12,9 +12,6 @@ recommended_admin_surfaces = ["leptos-admin"]
 category = "collaboration"
 tags = ["calendar"]
 
-[dependencies]
-outbox = { version_req = ">=0.1.0" }
-
 [crate]
 entry_type = "CalendarModule"
 

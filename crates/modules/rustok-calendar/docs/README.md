@@ -10,7 +10,7 @@ The `calendar` module provides canonical Calendar & Appointment Scheduling domai
 
 ## Integration
 - Core runtime registration in `apps/server` via `RusToKModule`
-- Delivery will use the platform Events profile once the module wires its event descriptors
+- Current operations use owner transactions. Event descriptors are reserved for future publication through Events when a consumer is wired.
 - Full-text search discovery projection via `rustok-core`
 - Client surfaces in `admin/` and `storefront/`
 

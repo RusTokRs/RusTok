@@ -34,10 +34,6 @@ impl RusToKModule for EventsModule {
         ModuleKind::Core
     }
 
-    fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
-    }
-
     async fn health(&self) -> HealthStatus {
         // Concrete readiness is reported by the server event runtime because
         // this module-level hook has no host runtime context.

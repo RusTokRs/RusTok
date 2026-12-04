@@ -3,7 +3,7 @@ use rustok_auth::lock_active_auth_tenant;
 use rustok_events::DomainEvent;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait, QueryFilter,
-    Statement,
+    QuerySelect, Statement, sea_query::Expr,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::instrument;

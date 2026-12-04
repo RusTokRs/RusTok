@@ -58,6 +58,7 @@ pub async fn event_delivery_configuration_native()
             desired_profile: snapshot.desired_profile,
             iggy_mode: snapshot.iggy_mode,
             iggy_configured: snapshot.iggy_configured,
+            iggy_journal_ready: snapshot.iggy_journal_ready,
             restart_required: snapshot.restart_required,
         })
     }

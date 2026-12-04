@@ -74,11 +74,22 @@ async fn initialized_journal_refuses_writes_before_first_broker_admission() -> T
         "SELECT pg_catalog.pg_create_logical_replication_slot('unbound_journal', 'pgoutput')",
     )
     .await?;
-    let journal = Arc::new(PostgresJournalTransport::new(
-        db.clone(),
-        PostgresEventJournal::new(SLOT)?,
-    )?);
+    let writer = PostgresEventJournal::new(SLOT)?;
+    assert!(
+        writer
+            .verify_initialized_checkpoint(&db, SLOT)
+            .await
+            .is_err()
+    );
+    let journal = Arc::new(PostgresJournalTransport::new(db.clone(), writer.clone())?);
     journal.initialize_checkpoint(SLOT).await?;
+    writer.verify_initialized_checkpoint(&db, SLOT).await?;
+    assert!(
+        writer
+            .verify_initialized_checkpoint(&db, "missing_publication")
+            .await
+            .is_err()
+    );
     let before = position(&db, SLOT).await?;
     let nonce = Uuid::new_v4();
     db.execute_unprepared("CREATE TABLE journal_owner_fixture (id uuid PRIMARY KEY)")

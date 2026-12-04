@@ -214,9 +214,18 @@ Contract tests cover public event-contract use cases.
    publisher and consumer support a host stop signal, checkpointing admitted
    work and closing their cursors. Host startup now checks Iggy consumer
    admission independently of Outbox relay startup. The standalone publisher
-   and topic consumers have host worker entrypoints with independent retry,
-   readiness and shutdown handles. Wire those handles into profile selection,
-   host readiness and drain before exposing the profile in the settings UI.
+   and topic consumers have independent retry, readiness and shutdown handles.
+   The server composes them with the `iggy` deployment profile, which checks
+   the legacy drain, the checkpoint and an empty stream on first activation.
+   Events registration no longer requires a specific transport module. Server
+   GraphQL module and artifact lifecycle commands and both artifact security
+   transports now pass the selected writer to the owner transaction. Saving
+   `iggy` checks the writer-side slot and initialized checkpoint.
+   Both settings clients expose Outbox and Iggy for controlled cutover.
+   Iggy saving requires the initialized journal and a ready connector.
+   The reverse transition remains gated. Verify the selected runtime against
+   real brokers, complete the remaining domain writers and implement reverse
+   cutover.
    The journal verifies the replication connection against the writer database
    and the slot position during startup. A durable checkpoint covers slot
    continuity across publisher stops and is written before WAL feedback. The

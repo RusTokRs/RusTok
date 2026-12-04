@@ -85,6 +85,11 @@ to remove reactions when the source owner deletes the subject.
 The historical `ReactionsEvent` families remain registered in Events for retained
 messages and replay. See the [Reactions publication cutover](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#reactions-publication-cutover).
 
+The owner contract regression passed on SQLite and PostgreSQL without a
+`sys_events` table. It covers apply and replay, aggregate repair and replay,
+tenant-scoped `TargetDeleted` handling, and repeated cleanup. The fixture
+delivers deletions through the acknowledged in-process dispatcher.
+
 ## Bounded reconciliation boundary
 
 `ReactionsService` exposes owner-only inspect and repair methods for one exact
@@ -128,7 +133,7 @@ registered without materializing a Reactions owner runtime.
 
 Blog is the second real producer for the neutral contract. It registers a
 `ReactionSubjectProviderFactory` for `post` while depending only on
-`rustok-reactions-api`. The provider:
+the `rustok_reactions::api` contracts. The provider:
 
 - validates exact tenant/source/kind identity;
 - uses the Blog-owned positive `blog_posts.version` as subject revision;
@@ -301,14 +306,12 @@ and aggregate drift.
 
 ```bash
 cargo test -p rustok-events reactions
-cargo test -p rustok-reactions-api
 cargo test -p rustok-reactions
 cargo test -p rustok-reactions --features graphql graphql
 cargo test -p rustok-reactions-storefront
 cargo test -p rustok-forum reaction_subject
 cargo test -p rustok-blog reaction_subject
 cargo test -p rustok-e2e-rust --test leptos_storefront_forum_reactions -- --nocapture
-cargo check -p rustok-reactions-api --all-targets
 cargo check -p rustok-reactions --all-targets
 cargo check -p rustok-reactions --features graphql --all-targets
 cargo check -p rustok-reactions-storefront --all-targets

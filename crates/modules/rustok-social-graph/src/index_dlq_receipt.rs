@@ -441,6 +441,24 @@ impl SocialGraphIndexDlqReceiptStore {
         {
             return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
         }
+        self.finish_publication(identity, publisher_id, Some((consumer_key, envelope)))
+            .await
+    }
+
+    pub(crate) async fn mark_published(
+        &self,
+        identity: &SocialGraphIndexDlqIdentity,
+        publisher_id: Uuid,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        self.finish_publication(identity, publisher_id, None).await
+    }
+
+    async fn finish_publication(
+        &self,
+        identity: &SocialGraphIndexDlqIdentity,
+        publisher_id: Uuid,
+        outbox_source: Option<(&str, &ContractEventEnvelope)>,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
         let transaction = self.db.begin().await.map_err(storage_error)?;
@@ -475,15 +493,15 @@ impl SocialGraphIndexDlqReceiptStore {
                 }
             }
 
-            // A decoded poison result is terminal only after both the owner DLQ
-            // receipt and the exact source retention ACK are durable together.
-            OutboxConsumer::acknowledge_contract_envelope_in_transaction(
-                &transaction,
-                consumer_key,
-                envelope,
-            )
-            .await
-            .map_err(storage_error)?;
+            if let Some((consumer_key, envelope)) = outbox_source {
+                OutboxConsumer::acknowledge_contract_envelope_in_transaction(
+                    &transaction,
+                    consumer_key,
+                    envelope,
+                )
+                .await
+                .map_err(storage_error)?;
+            }
 
             let row = transaction
                 .query_one_raw(Statement::from_sql_and_values(
@@ -786,11 +804,16 @@ mod tests {
     }
 
     async fn sqlite_store() -> (DatabaseConnection, SocialGraphIndexDlqReceiptStore) {
-        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let (db, store) = standalone_sqlite_store().await;
         SysEventsMigration
             .up(&SchemaManager::new(&db))
             .await
             .unwrap();
+        (db, store)
+    }
+
+    async fn standalone_sqlite_store() -> (DatabaseConnection, SocialGraphIndexDlqReceiptStore) {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE social_graph_index_dlq_receipts (\
                 tenant_id TEXT NOT NULL,\
@@ -921,6 +944,43 @@ mod tests {
                 .await
                 .expect("other consumer has no terminal receipts")
                 .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn standalone_dlq_publication_preserves_terminal_receipt_without_outbox() {
+        let (db, store) = standalone_sqlite_store().await;
+        let envelope = relation_envelope();
+        let identity = identity(envelope.tenant_id(), envelope.id(), vec![1, 2, 3]);
+        let publisher_id = Uuid::new_v4();
+        assert_eq!(
+            store
+                .reserve_and_claim(
+                    &identity,
+                    "social_graph.index.envelope_invalid",
+                    1,
+                    publisher_id,
+                    Duration::from_secs(30),
+                )
+                .await
+                .unwrap(),
+            SocialGraphIndexDlqPublishClaim::Claimed
+        );
+        assert!(matches!(
+            store.mark_published(&identity, Uuid::new_v4()).await,
+            Err(SocialGraphIndexDlqReceiptError::ClaimLost)
+        ));
+        store.mark_published(&identity, publisher_id).await.unwrap();
+        let restarted = SocialGraphIndexDlqReceiptStore::new(db.clone());
+        assert_eq!(
+            restarted.find(&identity).await.unwrap().unwrap().state,
+            SocialGraphIndexDlqReceiptState::Published
+        );
+        assert!(
+            !SchemaManager::new(&db)
+                .has_table("sys_events")
+                .await
+                .unwrap()
         );
     }
 

@@ -282,11 +282,11 @@ const systemGuard = between(
   'System GraphQL host authority helper',
 );
 requireOrder(
-  systemGuard,
+  systemGuard.replace(/\s+/g, ' '),
   [
     'current_host_authority()',
     '.filter(|authority| authority.allows(required))',
-    'permission_denied("host-global authority required")',
+    'permission_denied( "host-global authority required",',
   ],
   'System GraphQL typed authority consumption',
 );
@@ -327,7 +327,7 @@ requireText(systemSource, 'rustok_api::authorizes_host_or_permission(', 'shared 
 for (const [value, label] of [
   ['current_host_authority()', 'Settings GraphQL typed host authority'],
   ['fn require_host_actor', 'Iggy tenant secret-owner helper'],
-  ['ctx.data::<crate::context::AuthContext>()', 'Iggy tenant authentication'],
+  ['.data::<crate::context::AuthContext>()', 'Iggy tenant authentication'],
   ['ctx.data::<crate::context::TenantContext>()', 'Iggy routed tenant owner'],
   ['require_tenant_settings_scope(auth, tenant.id)?;', 'Iggy tenant equality'],
 ]) {

@@ -59,10 +59,11 @@ covered by durable broker acknowledgements. The next startup stops on an
 unrecognized slot or a position beyond that evidence. See the
 [journal contract](../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
 
-The server currently exposes `outbox` and `outbox_iggy`. The second route still
-writes `sys_events`, then sends to Iggy. Standalone Iggy has integration evidence
-in bundled and external modes. Runtime composition, remaining module
-dependencies and cutover of pending deliveries are tracked in the
+Both admin clients offer `outbox` and `iggy`. The transitional `outbox_iggy`
+route writes `sys_events`, then sends to Iggy. Installations draining that route
+can see it in their status. The standalone journal has integration evidence in
+bundled and external modes. Server verification, remaining module dependencies
+and cutover of pending deliveries are tracked in the
 [Events implementation plan](../../crates/libs/rustok-events/docs/implementation-plan.md).
 
 The profile applies to the deployment. Operators save the desired profile in

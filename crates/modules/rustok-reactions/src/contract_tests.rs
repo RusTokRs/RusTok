@@ -36,10 +36,14 @@ async fn postgres_apply_replay_repair_and_cleanup_work_without_event_storage() {
 }
 
 async fn verify_owner_operations_without_event_storage(db: sea_orm::DatabaseConnection) {
-    use std::{sync::Arc, time::Duration};
+    use std::time::Duration;
 
     use rustok_api::{PortActor, PortContext};
-    use rustok_core::events::{EventEnvelope, EventHandler};
+    use rustok_core::events::{EventBus, EventDispatcher, EventEnvelope};
+    use rustok_core::{
+        ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions,
+        RusToKModule,
+    };
     use rustok_events::DomainEvent;
     use rustok_outbox_storage::migration::{
         create_outbox_owner_receipt_integrity, create_outbox_temporal_clock,
@@ -50,7 +54,6 @@ async fn verify_owner_operations_without_event_storage(db: sea_orm::DatabaseConn
     use uuid::Uuid;
 
     use crate::entities::{actor_state, aggregate, subject};
-    use crate::target_lifecycle::ReactionTargetDeletionHandler;
     use crate::*;
 
     struct Subjects;
@@ -107,10 +110,14 @@ async fn verify_owner_operations_without_event_storage(db: sea_orm::DatabaseConn
     for migration in migrations::migrations() {
         migration.up(&schema).await.unwrap();
     }
-    let mut registry = ReactionSubjectRegistry::default();
-    registry.register(Subjects).unwrap();
-    let registry = Arc::new(registry);
-    let reactions = ReactionsService::new(db.clone(), registry.clone());
+    let module = ReactionsModule::new();
+    let mut extensions = ModuleRuntimeExtensions::default();
+    module.register_runtime_extensions(&mut extensions).unwrap();
+    register_reaction_subject_provider(&mut extensions, Subjects).unwrap();
+    let reactions = ReactionsService::new(
+        db.clone(),
+        reaction_subject_registry_from_extensions(&extensions).unwrap(),
+    );
 
     let tenant = Uuid::new_v4();
     let user = Uuid::new_v4();
@@ -187,18 +194,44 @@ async fn verify_owner_operations_without_event_storage(db: sea_orm::DatabaseConn
         .unwrap();
     assert_eq!(snapshot.aggregates()[0].count, 1);
 
-    let deletion = ReactionTargetDeletionHandler::new(db.clone(), registry);
-    deletion
-        .handle(&EventEnvelope::new(
-            tenant,
-            None,
-            DomainEvent::TargetDeleted {
-                target_type: "forum_topic".to_string(),
-                target_id: topic,
-            },
-        ))
+    let mut listeners = ModuleEventListenerRegistry::new();
+    module.register_event_listeners(
+        &mut listeners,
+        &ModuleEventListenerContext {
+            db: db.clone(),
+            extensions: &extensions,
+        },
+    );
+    let handlers = listeners.into_handlers();
+    assert_eq!(handlers.len(), 1);
+    let unrelated_deletion = DomainEvent::TargetDeleted {
+        target_type: "blog_post".to_string(),
+        target_id: topic,
+    };
+    assert!(!handlers[0].handles(&unrelated_deletion));
+
+    let bus = EventBus::new();
+    let mut dispatcher = EventDispatcher::new(bus.clone());
+    for handler in handlers {
+        dispatcher.register_boxed(handler);
+    }
+    let dispatcher = dispatcher.start_with_contract_delivery().unwrap();
+    let deletion = DomainEvent::TargetDeleted {
+        target_type: "forum_topic".to_string(),
+        target_id: topic,
+    };
+    bus.publish_root_envelope_and_wait(EventEnvelope::new(Uuid::new_v4(), None, deletion.clone()))
         .await
         .unwrap();
+    assert_eq!(subject::Entity::find().count(&db).await.unwrap(), 1);
+
+    let envelope = EventEnvelope::new(tenant, None, deletion);
+    bus.publish_root_envelope_and_wait(envelope.clone())
+        .await
+        .unwrap();
+    bus.publish_root_envelope_and_wait(envelope).await.unwrap();
+    dispatcher.stop().await.unwrap();
+
     assert_eq!(subject::Entity::find().count(&db).await.unwrap(), 0);
     assert_eq!(actor_state::Entity::find().count(&db).await.unwrap(), 0);
     assert_eq!(aggregate::Entity::find().count(&db).await.unwrap(), 0);

@@ -1,7 +1,23 @@
-use async_graphql::{ErrorExtensions, FieldError};
+use std::sync::Arc;
 
+use async_graphql::{Context, ErrorExtensions, FieldError, Result};
 use rustok_api::graphql::GraphQLError;
-use rustok_modules::ModuleInstallationError;
+use rustok_core::events::{TransactionalEventBus, TransactionalEventWriter};
+use rustok_modules::{ControlPlaneInfrastructure, ModuleControlPlane, ModuleInstallationError};
+use sea_orm::DatabaseConnection;
+
+pub(crate) fn lifecycle_event_writer(
+    ctx: &Context<'_>,
+) -> Result<Arc<dyn TransactionalEventWriter>> {
+    Ok(Arc::new(ctx.data::<TransactionalEventBus>()?.clone()))
+}
+
+pub(crate) fn artifact_lifecycle_control_plane(ctx: &Context<'_>) -> Result<ModuleControlPlane> {
+    let db = ctx.data::<DatabaseConnection>()?.clone();
+    let infrastructure = ControlPlaneInfrastructure::default()
+        .with_transactional_event_writer(lifecycle_event_writer(ctx)?);
+    Ok(ModuleControlPlane::with_infrastructure(db, infrastructure))
+}
 
 fn conflict(code: &'static str, message: &'static str) -> FieldError {
     FieldError::new(message).extend_with(|_, extensions| {

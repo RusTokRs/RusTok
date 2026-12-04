@@ -12,12 +12,16 @@ pub struct EventDeliveryConfiguration {
     pub active_profile: EventDeliveryProfile,
     pub desired_profile: EventDeliveryProfile,
     pub iggy_configured: bool,
+    pub iggy_journal_ready: bool,
 }
 
 #[derive(Debug)]
 pub enum EventDeliverySettingsError {
     InvalidProfile(String),
     IggyNotConfigured(String),
+    JournalUnavailable,
+    OutboxDrainRequired,
+    ReverseCutoverRequired,
     Database(sea_orm::DbErr),
 }
 
@@ -26,12 +30,28 @@ impl std::fmt::Display for EventDeliverySettingsError {
         match self {
             Self::InvalidProfile(value) => write!(
                 formatter,
-                "invalid event delivery profile `{value}`; expected outbox or outbox_iggy"
+                "invalid event delivery profile `{value}`; expected outbox, outbox_iggy, or iggy"
             ),
             Self::IggyNotConfigured(reason) => write!(
                 formatter,
-                "Configure Iggy before selecting outbox_iggy: {reason}"
+                "Configure the Iggy connector before selecting this profile: {reason}"
             ),
+            Self::JournalUnavailable => write!(
+                formatter,
+                "Configure the PostgreSQL journal and initialize its checkpoint before selecting Iggy"
+            ),
+            Self::OutboxDrainRequired => {
+                write!(
+                    formatter,
+                    "Finish processing pending Outbox deliveries before selecting Iggy"
+                )
+            }
+            Self::ReverseCutoverRequired => {
+                write!(
+                    formatter,
+                    "Returning from Iggy to Outbox requires a reverse cutover"
+                )
+            }
             Self::Database(error) => {
                 write!(formatter, "event delivery settings database error: {error}")
             }
@@ -56,6 +76,7 @@ impl EventDeliverySettingsService {
         Ok(EventDeliveryConfiguration {
             active_profile,
             desired_profile,
+            iggy_journal_ready: verify_iggy_journal(ctx).await.is_ok(),
             iggy_configured:
                 crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::readiness_error(ctx)
                     .await
@@ -83,12 +104,30 @@ impl EventDeliverySettingsService {
         profile: EventDeliveryProfile,
         actor_id: Uuid,
     ) -> Result<(), EventDeliverySettingsError> {
+        if profile == EventDeliveryProfile::Iggy {
+            verify_iggy_journal(ctx).await.map_err(|error| {
+                tracing::warn!(%error, "Iggy profile requires an initialized PostgreSQL checkpoint");
+                EventDeliverySettingsError::JournalUnavailable
+            })?;
+        } else if Self::active_profile(ctx) == EventDeliveryProfile::Iggy {
+            return Err(EventDeliverySettingsError::ReverseCutoverRequired);
+        }
         if profile.requires_iggy()
             && let Some(reason) =
                 crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::readiness_error(ctx)
                     .await
         {
             return Err(EventDeliverySettingsError::IggyNotConfigured(reason));
+        }
+        if profile == EventDeliveryProfile::Iggy
+            && Self::active_profile(ctx) != EventDeliveryProfile::Iggy
+        {
+            crate::services::event_transport_factory::verify_outbox_drain_for_iggy(ctx.db())
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "Outbox drain check refused Iggy activation");
+                    EventDeliverySettingsError::OutboxDrainRequired
+                })?;
         }
 
         let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
@@ -112,6 +151,22 @@ impl EventDeliverySettingsService {
         .await?;
         Ok(())
     }
+}
+
+async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result<()> {
+    let journal = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
+        crate::error::Error::BadRequest("PostgreSQL event journal configuration is missing".into())
+    })?;
+    if ctx.db().get_database_backend() != sea_orm::DbBackend::Postgres {
+        return Err(crate::error::Error::BadRequest(
+            "The Iggy event journal requires PostgreSQL".into(),
+        ));
+    }
+    crate::services::event_transport_factory::iggy_journal_replication(journal)?;
+    rustok_iggy::postgres_journal::PostgresEventJournal::new(&journal.slot)?
+        .verify_initialized_checkpoint(ctx.db(), &journal.publication)
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]

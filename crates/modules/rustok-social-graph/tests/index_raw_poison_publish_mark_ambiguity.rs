@@ -9,7 +9,7 @@ use std::time::Duration;
 use iggy::prelude::{Client, Identifier, IggyClient, TopicClient};
 use rustok_iggy::{
     ConsumedContractDecodeFailure, ExternalConfig, IggyConfig, IggyMode, IggyTransport,
-    PersistentContractDelivery, SerializationFormat, TopologyConfig,
+    PersistentContractDelivery, SerializationFormat, TopologyConfig, TopologyManager,
 };
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptError,
@@ -101,7 +101,18 @@ impl PostgresIggyAmbiguityEvidence {
         }
 
         let fixture = ExternalConnector::new();
-        if let Err(error) = fixture.connect(&ConnectorConfig::from(&config)).await {
+        let fixture_startup = async {
+            fixture.connect(&ConnectorConfig::from(&config)).await?;
+            TopologyManager::new()
+                .ensure_topology(&config, &fixture)
+                .await?;
+            Ok::<(), Box<dyn Error + Send + Sync>>(())
+        }
+        .await;
+        if let Err(error) = fixture_startup {
+            if let Err(shutdown_error) = fixture.shutdown().await {
+                tracing::warn!(%shutdown_error, "Social Graph fixture connector shutdown failed");
+            }
             drop(
                 control
                     .execute_unprepared(&format!(
@@ -109,7 +120,7 @@ impl PostgresIggyAmbiguityEvidence {
                     ))
                     .await,
             );
-            return Err(error.into());
+            return Err(error);
         }
 
         Ok(Some(Self {
@@ -165,8 +176,11 @@ async fn exercise_publish_mark_ambiguity(
 
     let stream = evidence.config.topology.stream_name.clone();
     let first_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let first_consumer =
-        SocialGraphIndexConsumer::open(Arc::clone(&first_transport), evidence.db.clone()).await?;
+    let first_consumer = SocialGraphIndexConsumer::open_standalone(
+        Arc::clone(&first_transport),
+        evidence.db.clone(),
+    )
+    .await?;
     let observer = connect_observer(&evidence.config).await?;
 
     let first_payload = match expected_retry_count {
@@ -232,9 +246,11 @@ async fn exercise_publish_mark_ambiguity(
     tokio::time::sleep(LEASE_RECLAIM_WAIT).await;
 
     let recovery_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let recovery_consumer =
-        SocialGraphIndexConsumer::open(Arc::clone(&recovery_transport), evidence.db.clone())
-            .await?;
+    let recovery_consumer = SocialGraphIndexConsumer::open_standalone(
+        Arc::clone(&recovery_transport),
+        evidence.db.clone(),
+    )
+    .await?;
     let redelivered = receive_decode_failure(&recovery_consumer).await?;
     assert_eq!(redelivered.offset(), first_offset);
     assert_eq!(redelivered.delivery_id(), first_delivery_id);

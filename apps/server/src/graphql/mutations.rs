@@ -6,6 +6,7 @@ use crate::common::RequestContext;
 use crate::context::{AuthContext, TenantContext};
 use crate::error::Error as ServerError;
 use crate::graphql::artifact_lifecycle::{
+    artifact_lifecycle_control_plane, lifecycle_event_writer,
     map_artifact_installation_lifecycle_error, map_artifact_tenant_lifecycle_error,
 };
 use crate::graphql::queries::ensure_modules_read_permission;
@@ -52,7 +53,7 @@ use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions, UserRole};
 use rustok_modules::{
     ArtifactActivationRequest, ArtifactDeactivationRequest, ArtifactTenantDisableRequest,
     ArtifactTenantEnableRequest, ArtifactUninstallRequest, GovernedArtifactTransitionCommand,
-    ModuleCommandContext, ModuleCompositionError, ModuleControlPlane, ModuleInstallationScope,
+    ModuleCommandContext, ModuleCompositionError, ModuleInstallationScope,
 };
 use rustok_modules::{
     ArtifactDataError, ArtifactDataPurgeRequest, ArtifactSettingsPurgeRequest,
@@ -1173,6 +1174,7 @@ impl RootMutation {
 
         let module = ModuleLifecycleService::toggle_module(
             db,
+            lifecycle_event_writer(ctx)?,
             registry,
             tenant.id,
             &module_slug,
@@ -1223,8 +1225,7 @@ impl RootMutation {
                 "Artifact tenant lifecycle revision is outside the supported range",
             )
         })?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let installation = ModuleControlPlane::new(db.clone()).installation();
+        let installation = artifact_lifecycle_control_plane(ctx)?.installation();
         let command_context =
             module_command_context(auth.user_id, Some(tenant.id), idempotency_key);
         let revision = if enabled {
@@ -1288,8 +1289,7 @@ impl RootMutation {
             &reason,
             idempotency_key,
         )?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let result = ModuleControlPlane::new(db.clone())
+        let result = artifact_lifecycle_control_plane(ctx)?
             .installation()
             .activate_artifact(ArtifactActivationRequest {
                 installation_id,
@@ -1338,8 +1338,7 @@ impl RootMutation {
             &reason,
             idempotency_key,
         )?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let result = ModuleControlPlane::new(db.clone())
+        let result = artifact_lifecycle_control_plane(ctx)?
             .installation()
             .deactivate_artifact(ArtifactDeactivationRequest {
                 installation_id,
@@ -1383,8 +1382,7 @@ impl RootMutation {
             &reason,
             idempotency_key,
         )?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let result = ModuleControlPlane::new(db.clone())
+        let result = artifact_lifecycle_control_plane(ctx)?
             .installation()
             .uninstall_artifact(ArtifactUninstallRequest {
                 installation_id,
@@ -1662,8 +1660,7 @@ impl RootMutation {
                 "Data purge requires an installation ID, non-nil idempotency key, and a positive namespace revision",
             ));
         }
-        let db = ctx.data::<DatabaseConnection>()?;
-        let control_plane = ModuleControlPlane::new(db.clone());
+        let control_plane = artifact_lifecycle_control_plane(ctx)?;
         let authority = ctx
             .data_opt::<rustok_rbac::graphql::RbacMutationAuthorityHandle>()
             .cloned()
@@ -1744,6 +1741,7 @@ impl RootMutation {
 
         let plan = ModuleLifecycleService::retry_failed_post_hook_operation(
             db,
+            lifecycle_event_writer(ctx)?,
             registry,
             tenant.id,
             operation_id,
@@ -1791,6 +1789,7 @@ impl RootMutation {
 
         let module = ModuleLifecycleService::compensate_failed_operation(
             db,
+            lifecycle_event_writer(ctx)?,
             registry,
             tenant.id,
             operation_id,
@@ -1852,10 +1851,7 @@ impl RootMutation {
 
         let module = ModuleLifecycleService::update_module_settings(
             db,
-            std::sync::Arc::new(
-                ctx.data::<rustok_core::events::TransactionalEventBus>()?
-                    .clone(),
-            ),
+            lifecycle_event_writer(ctx)?,
             registry,
             tenant.id,
             &module_slug,
@@ -1965,8 +1961,7 @@ impl RootMutation {
                 "Transition finalization requires non-nil operation and idempotency identities plus a positive expected revision",
             ));
         }
-        let db = ctx.data::<DatabaseConnection>()?;
-        let receipt = ModuleControlPlane::new(db.clone())
+        let receipt = artifact_lifecycle_control_plane(ctx)?
             .transitions()
             .finalize(rustok_modules::ModuleTransitionFinalizeCommand {
                 operation_id,
@@ -2041,8 +2036,7 @@ impl RootMutation {
                     error,
                 )
             })?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let receipt = ModuleControlPlane::new(db.clone())
+        let receipt = artifact_lifecycle_control_plane(ctx)?
             .transitions()
             .start_governed_automatic_artifact_transition(
                 GovernedArtifactTransitionCommand {

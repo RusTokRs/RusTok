@@ -18,6 +18,7 @@ import {
   isRestartRequired,
   canSaveProfile,
   deliveryProfile,
+  deliveryProfiles,
   formatSaveOutcomeKey
 } from './components/events-model.ts';
 
@@ -71,10 +72,11 @@ test('eventsNavItems specifies admin access and correct dashboard route', () => 
   assert.equal(root.items[0].url, '/dashboard/events');
 });
 
-test('delivery profiles expose the routes available in the running server', () => {
+test('the selector offers standalone routes and labels the transition profile', () => {
+  assert.deepEqual(deliveryProfiles.map(({ value }) => value), ['outbox', 'iggy']);
   assert.equal(deliveryProfile('outbox').route, 'transport.outboxRoute');
   assert.equal(deliveryProfile('outbox_iggy').route, 'transport.outboxIggyRoute');
-  assert.equal(deliveryProfile('iggy'), undefined);
+  assert.equal(deliveryProfile('iggy').route, 'transport.iggyRoute');
 });
 
 test('isRestartRequired correctly evaluates profile drift and server flag', () => {
@@ -90,12 +92,16 @@ test('isRestartRequired correctly evaluates profile drift and server flag', () =
   assert.equal(isRestartRequired('outbox_iggy', 'outbox', true), true);
 });
 
-test('saving the Iggy profile requires a ready connector', () => {
-  assert.equal(canSaveProfile('outbox', false), true);
-  assert.equal(canSaveProfile('outbox', true), true);
-  assert.equal(canSaveProfile('outbox_iggy', false), false);
-  assert.equal(canSaveProfile('outbox_iggy', true), true);
-  assert.equal(canSaveProfile('unknown', true), false);
+test('Iggy needs an initialized journal and a ready connector', () => {
+  const configuration = { activeProfile: 'outbox', iggyJournalReady: false };
+  assert.equal(canSaveProfile('outbox', configuration, false), true);
+  assert.equal(canSaveProfile('iggy', configuration, true), false);
+  configuration.iggyJournalReady = true;
+  assert.equal(canSaveProfile('iggy', configuration, false), false);
+  assert.equal(canSaveProfile('iggy', configuration, true), true);
+  assert.equal(canSaveProfile('outbox_iggy', configuration, true), false);
+  configuration.activeProfile = 'iggy';
+  assert.equal(canSaveProfile('outbox', configuration, true), false);
 });
 
 test('formatSaveOutcomeKey distinguishes restart required from no restart', () => {
@@ -126,6 +132,7 @@ test('GraphQL queries expose the required schema fields', () => {
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /desiredProfile/);
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /iggyMode/);
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /iggyConfigured/);
+  assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /iggyJournalReady/);
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /restartRequired/);
 
   // Mutation fields
@@ -157,22 +164,22 @@ test('saveEventDeliveryProfile sends profile input and returns clean update outc
     calledTenant = tenant;
     return {
       updateEventDeliveryConfiguration: {
-        desiredProfile: 'outbox_iggy',
+        desiredProfile: 'iggy',
         restartRequired: true
       }
     };
   };
 
   const api = createApiModule(mockGraphqlRequest);
-  const result = await api.saveEventDeliveryProfile('outbox_iggy', {
+  const result = await api.saveEventDeliveryProfile('iggy', {
     expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'test-tenant'
   });
 
-  assert.equal(result.desiredProfile, 'outbox_iggy');
+  assert.equal(result.desiredProfile, 'iggy');
   assert.equal(result.restartRequired, true);
   assert.match(calledQuery, /updateEventDeliveryConfiguration/);
-  assert.deepEqual(calledVars, { input: { profile: 'outbox_iggy' } });
+  assert.deepEqual(calledVars, { input: { profile: 'iggy' } });
   assert.equal(calledSession, '11111111-1111-4111-8111-111111111111');
   assert.equal(calledTenant, 'test-tenant');
 });

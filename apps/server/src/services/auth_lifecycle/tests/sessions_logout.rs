@@ -872,13 +872,91 @@ async fn sqlite_session_reads_compare_offset_instants_before_limiting() {
     );
 
     let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
-    let history = AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, 4)
-        .await
-        .expect("retained history");
+    let authority = rustok_auth::CredentialAuthority::DirectSession {
+        session_id: ids[1],
+        expires_at: now + Duration::minutes(5),
+        recovery_revision: user.recovery_revision,
+    };
+    let history =
+        AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, authority, 4)
+            .await
+            .expect("retained history");
     assert_eq!(
         history.iter().map(|row| row.id).collect::<Vec<_>>(),
         vec![ids[3], ids[2], ids[1], ids[0]],
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn self_service_session_reads_reject_stale_or_revoked_authority() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant = tenants::ActiveModel::new("Session view", "session-view")
+        .insert(&db)
+        .await
+        .unwrap();
+    let user = users::ActiveModel::new(tenant.id, "session-view@example.test", "hash")
+        .insert(&db)
+        .await
+        .unwrap();
+    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let authority = profile_authority(&db, &user).await;
+    let rustok_auth::CredentialAuthority::DirectSession {
+        session_id,
+        expires_at,
+        recovery_revision,
+    } = authority.clone()
+    else {
+        panic!("direct session fixture");
+    };
+    let rows = AuthLifecycleService::list_sessions_runtime(
+        &ctx,
+        tenant.id,
+        user.id,
+        authority.clone(),
+        50,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, session_id);
+    for evidence in [
+        rustok_auth::CredentialAuthority::TrustedInternal,
+        rustok_auth::CredentialAuthority::DirectSession {
+            session_id,
+            expires_at,
+            recovery_revision: recovery_revision + 1,
+        },
+        rustok_auth::CredentialAuthority::DirectSession {
+            session_id,
+            expires_at: Utc::now() - Duration::seconds(1),
+            recovery_revision,
+        },
+    ] {
+        let rows =
+            AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, evidence, 50)
+                .await;
+        assert!(matches!(
+            rows,
+            Err(AuthLifecycleError::InvalidCredentials | AuthLifecycleError::SessionExpired)
+        ));
+    }
+
+    let mut active: sessions::ActiveModel = rows.into_iter().next().unwrap().into();
+    active.revoked_at = Set(Some(Utc::now().into()));
+    active.update(&db).await.unwrap();
+    let list = AuthLifecycleService::list_sessions_runtime(
+        &ctx,
+        tenant.id,
+        user.id,
+        authority.clone(),
+        50,
+    )
+    .await;
+    let history =
+        AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, authority, 50).await;
+    assert!(matches!(list, Err(AuthLifecycleError::SessionExpired)));
+    assert!(matches!(history, Err(AuthLifecycleError::SessionExpired)));
 }
 
 #[tokio::test]

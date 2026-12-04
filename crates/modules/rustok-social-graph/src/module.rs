@@ -48,11 +48,11 @@ impl RusToKModule for SocialGraphModule {
     fn dependencies(&self) -> &[&'static str] {
         #[cfg(feature = "index")]
         {
-            &["index", "outbox"]
+            &["index", "events"]
         }
         #[cfg(not(feature = "index"))]
         {
-            &["outbox"]
+            &["events"]
         }
     }
 

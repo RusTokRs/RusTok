@@ -6,7 +6,9 @@ use axum::{
     routing::{get, post},
 };
 use rustok_api::{AuthContext, AuthPrincipalContext};
-use rustok_modules::{ArtifactReleaseRef, ModuleArtifactSecurityError, ModuleControlPlane};
+use rustok_modules::{
+    ArtifactReleaseRef, ControlPlaneInfrastructure, ModuleArtifactSecurityError, ModuleControlPlane,
+};
 use rustok_web::json_response;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
@@ -22,6 +24,7 @@ use crate::{
             artifact_security_authority_provider, authorize_artifact_security_operator,
             build_module_artifact_security_command,
         },
+        event_bus::transactional_event_bus_from_context,
         server_runtime_context::ServerRuntimeContext,
     },
 };
@@ -227,7 +230,11 @@ async fn execute_security_command(
         input.idempotency_key,
     );
 
-    let service = ModuleControlPlane::new(db).artifact_security(authorizer);
+    let events = std::sync::Arc::new(transactional_event_bus_from_context(&ctx));
+    let infrastructure =
+        ControlPlaneInfrastructure::default().with_transactional_event_writer(events);
+    let service =
+        ModuleControlPlane::with_infrastructure(db, infrastructure).artifact_security(authorizer);
     let receipt = match action {
         SecurityAction::Quarantine => service.quarantine(command).await,
         SecurityAction::ClearQuarantine => service.clear_quarantine(command).await,

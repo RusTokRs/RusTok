@@ -156,6 +156,7 @@ pub enum UpdateModuleSettingsError {
 impl ModuleLifecycleService {
     pub async fn toggle_module(
         db: &DatabaseConnection,
+        events: Arc<dyn TransactionalEventWriter>,
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         module_slug: &str,
@@ -168,7 +169,9 @@ impl ModuleLifecycleService {
             .map_err(|error| ToggleModuleError::Policy(error.to_string()))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)
             .map_err(|error| ToggleModuleError::Policy(error.to_string()))?;
-        let mut writer = ModuleControlPlane::new(db.clone())
+        let infrastructure =
+            ControlPlaneInfrastructure::default().with_transactional_event_writer(events);
+        let mut writer = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites);
         if enabled {
@@ -247,6 +250,7 @@ impl ModuleLifecycleService {
 
     pub async fn retry_failed_post_hook_operation(
         db: &DatabaseConnection,
+        events: Arc<dyn TransactionalEventWriter>,
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         operation_id: uuid::Uuid,
@@ -258,7 +262,9 @@ impl ModuleLifecycleService {
             .map_err(|error| ModuleOperationRecoveryError::Policy(error.to_string()))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)
             .map_err(|error| ModuleOperationRecoveryError::Policy(error.to_string()))?;
-        let retry_operation = ModuleControlPlane::new(db.clone())
+        let infrastructure =
+            ControlPlaneInfrastructure::default().with_transactional_event_writer(events);
+        let retry_operation = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites)
             .retry_post_hook(ModuleLifecycleRecoveryCommand {
@@ -274,6 +280,7 @@ impl ModuleLifecycleService {
 
     pub async fn compensate_failed_operation(
         db: &DatabaseConnection,
+        events: Arc<dyn TransactionalEventWriter>,
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         operation_id: uuid::Uuid,
@@ -285,7 +292,9 @@ impl ModuleLifecycleService {
             .map_err(|error| ModuleOperationRecoveryError::Policy(error.to_string()))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)
             .map_err(|error| ModuleOperationRecoveryError::Policy(error.to_string()))?;
-        let mut writer = ModuleControlPlane::new(db.clone())
+        let infrastructure =
+            ControlPlaneInfrastructure::default().with_transactional_event_writer(events);
+        let mut writer = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites);
         let plan = writer
@@ -1063,6 +1072,7 @@ mod tests {
 
         ModuleLifecycleService::toggle_module(
             &db,
+            Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
@@ -1251,6 +1261,7 @@ show_summaries = { type = "boolean", default = true }
 
         ModuleLifecycleService::toggle_module(
             &db,
+            Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",

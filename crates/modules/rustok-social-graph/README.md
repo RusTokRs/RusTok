@@ -10,8 +10,8 @@ UI remain deferred until matching owner contracts are implemented.
 
 - depends on platform tenant/user identity only through migration ordering and
   tenant-composite foreign keys;
-- declares `outbox` in both root and module manifests because relation writes
-  require transactional `sys_events` persistence;
+- publishes relation changes through the transactional Events writer selected by
+  the host;
 - exposes neutral command, privacy read, revision-bearing follow-state read,
   owner-only receipt maintenance, and bounded relation-event replay ports from
   this crate;
@@ -63,7 +63,7 @@ UI remain deferred until matching owner contracts are implemented.
 - bounded relation-event replay is enabled only after all active writers use the
   atomic live event path. The UUID cursor therefore covers the fixed historical
   backlog; concurrent new writes already publish their own event;
-- dry-run returns selected count and the next UUID cursor without writing Outbox;
+- dry-run returns the selected count and next UUID cursor without publishing;
   a live page appends every selected event in one transaction, so one failed insert
   rolls the whole page back;
 - replay is at-least-once and may repeat the same relation revision. An approved
@@ -103,6 +103,9 @@ UI remain deferred until matching owner contracts are implemented.
 
 ## Known Limitations / Pending Implementation
 
+- With the standalone `iggy` profile the Index consumer settles deliveries
+  through durable Index or DLQ receipts and Iggy offsets. Source-row retention
+  and the startup acknowledgement backfill below apply to `outbox_iggy`.
 - Raw contract deserialization failures have no trusted candidate envelope identity or
   canonical payload. The neutral poison receipt can preserve exact broker bytes and the
   worker can commit the exact Iggy cursor after its terminal poison result, but it cannot

@@ -25,5 +25,5 @@ fn tasks_module_contract_metadata_matches() {
     assert_eq!(module.slug(), "tasks");
     assert_eq!(module.name(), "Team Issues & Tasks");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

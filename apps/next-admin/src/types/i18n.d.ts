@@ -816,8 +816,14 @@ export type AppMessageKey =
   | 'events.transport.active'
   | 'events-transport-help'
   | 'events.transport.help'
+  | 'events-transport-iggy'
+  | 'events.transport.iggy'
   | 'events-transport-iggyDeployment'
   | 'events.transport.iggyDeployment'
+  | 'events-transport-iggyJournalRequired'
+  | 'events.transport.iggyJournalRequired'
+  | 'events-transport-iggyRoute'
+  | 'events.transport.iggyRoute'
   | 'events-transport-label'
   | 'events.transport.label'
   | 'events-transport-moduleDisabledWarning'
@@ -832,6 +838,8 @@ export type AppMessageKey =
   | 'events.transport.outboxRoute'
   | 'events-transport-restartRequired'
   | 'events.transport.restartRequired'
+  | 'events-transport-reverseCutoverRequired'
+  | 'events.transport.reverseCutoverRequired'
   | 'iggy-active-mode'
   | 'iggy.active.mode'
   | 'iggy-addresses'
@@ -3486,8 +3494,14 @@ export interface AppMessageArgs {
   'events.transport.active'?: Record<string, never>;
   'events-transport-help'?: Record<string, never>;
   'events.transport.help'?: Record<string, never>;
+  'events-transport-iggy'?: Record<string, never>;
+  'events.transport.iggy'?: Record<string, never>;
   'events-transport-iggyDeployment': { 'mode': string | number | Date };
   'events.transport.iggyDeployment': { 'mode': string | number | Date };
+  'events-transport-iggyJournalRequired'?: Record<string, never>;
+  'events.transport.iggyJournalRequired'?: Record<string, never>;
+  'events-transport-iggyRoute'?: Record<string, never>;
+  'events.transport.iggyRoute'?: Record<string, never>;
   'events-transport-label'?: Record<string, never>;
   'events.transport.label'?: Record<string, never>;
   'events-transport-moduleDisabledWarning'?: Record<string, never>;
@@ -3502,6 +3516,8 @@ export interface AppMessageArgs {
   'events.transport.outboxRoute'?: Record<string, never>;
   'events-transport-restartRequired'?: Record<string, never>;
   'events.transport.restartRequired'?: Record<string, never>;
+  'events-transport-reverseCutoverRequired'?: Record<string, never>;
+  'events.transport.reverseCutoverRequired'?: Record<string, never>;
   'iggy-active-mode'?: Record<string, never>;
   'iggy.active.mode'?: Record<string, never>;
   'iggy-addresses'?: Record<string, never>;
@@ -6157,8 +6173,14 @@ export interface AppMessages {
   'events.transport.active': Record<string, never>;
   'events-transport-help': Record<string, never>;
   'events.transport.help': Record<string, never>;
+  'events-transport-iggy': Record<string, never>;
+  'events.transport.iggy': Record<string, never>;
   'events-transport-iggyDeployment': { 'mode': string | number | Date };
   'events.transport.iggyDeployment': { 'mode': string | number | Date };
+  'events-transport-iggyJournalRequired': Record<string, never>;
+  'events.transport.iggyJournalRequired': Record<string, never>;
+  'events-transport-iggyRoute': Record<string, never>;
+  'events.transport.iggyRoute': Record<string, never>;
   'events-transport-label': Record<string, never>;
   'events.transport.label': Record<string, never>;
   'events-transport-moduleDisabledWarning': Record<string, never>;
@@ -6173,6 +6195,8 @@ export interface AppMessages {
   'events.transport.outboxRoute': Record<string, never>;
   'events-transport-restartRequired': Record<string, never>;
   'events.transport.restartRequired': Record<string, never>;
+  'events-transport-reverseCutoverRequired': Record<string, never>;
+  'events.transport.reverseCutoverRequired': Record<string, never>;
   'iggy-active-mode': Record<string, never>;
   'iggy.active.mode': Record<string, never>;
   'iggy-addresses': Record<string, never>;

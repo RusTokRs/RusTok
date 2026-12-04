@@ -21,7 +21,7 @@ rustok-core.workspace = true
 rustok-events.workspace = true
 rustok-iggy = { workspace = true, optional = true }
 rustok-index = { workspace = true, optional = true }
-rustok-outbox.workspace = true
+rustok-outbox = { workspace = true, optional = true }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true
@@ -36,11 +36,12 @@ uuid.workspace = true
 default = []
 graphql = ["dep:async-graphql", "rustok-api/server"]
 index = ["dep:rustok-index"]
-index-consumer = ["index", "dep:rustok-iggy"]
+index-consumer = ["index", "dep:rustok-iggy", "dep:rustok-outbox"]
 
 [dev-dependencies]
 iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
+rustok-outbox.workspace = true
 
 [lints]
 workspace = true

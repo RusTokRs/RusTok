@@ -2,16 +2,25 @@ use crate::i18n;
 use crate::model::EventDeliveryConfiguration;
 
 pub const PROFILE_OUTBOX: &str = "outbox";
+pub const PROFILE_IGGY: &str = "iggy";
 pub const PROFILE_OUTBOX_IGGY: &str = "outbox_iggy";
 
-pub const KNOWN_PROFILES: [&str; 2] = [PROFILE_OUTBOX, PROFILE_OUTBOX_IGGY];
+pub const KNOWN_PROFILES: [&str; 2] = [PROFILE_OUTBOX, PROFILE_IGGY];
 
 pub fn is_known_profile(value: &str) -> bool {
     KNOWN_PROFILES.contains(&value)
 }
 
-pub fn can_save_profile(profile: &str, iggy_ready: bool) -> bool {
-    profile == PROFILE_OUTBOX || (profile == PROFILE_OUTBOX_IGGY && iggy_ready)
+pub fn can_save_profile(
+    profile: &str,
+    configuration: &EventDeliveryConfiguration,
+    iggy_ready: bool,
+) -> bool {
+    match profile {
+        PROFILE_OUTBOX => configuration.active_profile != PROFILE_IGGY,
+        PROFILE_IGGY => configuration.iggy_journal_ready && iggy_ready,
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,9 +48,10 @@ impl EventDeliverySummaryViewModel {
 pub struct EventsAdminLabels {
     pub title: String,
     pub subtitle: String,
-    pub header_eyebrow: String,
     pub profile_outbox: String,
     pub profile_outbox_description: String,
+    pub profile_iggy: String,
+    pub profile_iggy_description: String,
     pub profile_outbox_iggy: String,
     pub profile_outbox_iggy_description: String,
     pub active_profile: String,
@@ -54,6 +64,8 @@ pub struct EventsAdminLabels {
     pub saved_restart_required: String,
     pub saved_already_active: String,
     pub iggy_configuration_required: String,
+    pub iggy_journal_required: String,
+    pub reverse_cutover_required: String,
 }
 
 impl EventsAdminLabels {
@@ -63,14 +75,19 @@ impl EventsAdminLabels {
             subtitle: i18n::t(
                 locale,
                 "events-subtitle",
-                "Choose a delivery profile for the server. Saved changes apply after restart. Standalone Iggy via the PostgreSQL event journal is pending cutover.",
+                "Choose a delivery profile for the server. Saved changes apply after a controlled restart.",
             ),
-            header_eyebrow: i18n::t(locale, "events-header-eyebrow", "Platform module"),
             profile_outbox: i18n::t(locale, "events-profile-outbox", "Outbox"),
             profile_outbox_description: i18n::t(
                 locale,
                 "events-profile-outbox-description",
                 "Events → Outbox → local handlers",
+            ),
+            profile_iggy: i18n::t(locale, "events-profile-iggy", "Iggy"),
+            profile_iggy_description: i18n::t(
+                locale,
+                "events-profile-iggy-description",
+                "Events → PostgreSQL event journal → Iggy → consumers",
             ),
             profile_outbox_iggy: i18n::t(locale, "events-profile-outbox-iggy", "Outbox → Iggy"),
             profile_outbox_iggy_description: i18n::t(
@@ -104,12 +121,23 @@ impl EventsAdminLabels {
                 "events-iggy-configuration-required",
                 "Enable bundled Iggy or check and save the external connection before saving this delivery profile.",
             ),
+            iggy_journal_required: i18n::t(
+                locale,
+                "events-iggy-journal-required",
+                "Configure the PostgreSQL event journal and initialize its checkpoint to save this profile.",
+            ),
+            reverse_cutover_required: i18n::t(
+                locale,
+                "events-reverse-cutover-required",
+                "Returning to Outbox requires a reverse cutover of the active Iggy stream.",
+            ),
         }
     }
 
     pub fn profile_label<'a>(&'a self, profile_id: &'a str) -> &'a str {
         match profile_id {
             PROFILE_OUTBOX => &self.profile_outbox,
+            PROFILE_IGGY => &self.profile_iggy,
             PROFILE_OUTBOX_IGGY => &self.profile_outbox_iggy,
             _ => profile_id,
         }
@@ -118,6 +146,7 @@ impl EventsAdminLabels {
     pub fn profile_description(&self, profile_id: &str) -> &str {
         match profile_id {
             PROFILE_OUTBOX => &self.profile_outbox_description,
+            PROFILE_IGGY => &self.profile_iggy_description,
             PROFILE_OUTBOX_IGGY => &self.profile_outbox_iggy_description,
             _ => "",
         }
@@ -148,19 +177,31 @@ mod tests {
     #[test]
     fn test_known_and_unknown_profiles() {
         assert!(is_known_profile(PROFILE_OUTBOX));
-        assert!(is_known_profile(PROFILE_OUTBOX_IGGY));
+        assert!(is_known_profile(PROFILE_IGGY));
+        assert!(!is_known_profile(PROFILE_OUTBOX_IGGY));
         assert!(!is_known_profile("direct"));
         assert!(!is_known_profile("kafka"));
         assert!(!is_known_profile(""));
     }
 
     #[test]
-    fn saving_the_iggy_profile_requires_a_ready_connector() {
-        assert!(can_save_profile(PROFILE_OUTBOX, false));
-        assert!(can_save_profile(PROFILE_OUTBOX, true));
-        assert!(!can_save_profile(PROFILE_OUTBOX_IGGY, false));
-        assert!(can_save_profile(PROFILE_OUTBOX_IGGY, true));
-        assert!(!can_save_profile("unknown", true));
+    fn saving_the_iggy_profile_requires_the_connector_and_journal() {
+        let mut config = EventDeliveryConfiguration {
+            active_profile: PROFILE_OUTBOX.to_string(),
+            desired_profile: PROFILE_IGGY.to_string(),
+            iggy_mode: "external".to_string(),
+            iggy_configured: true,
+            iggy_journal_ready: false,
+            restart_required: true,
+        };
+        assert!(can_save_profile(PROFILE_OUTBOX, &config, false));
+        assert!(!can_save_profile(PROFILE_IGGY, &config, true));
+        config.iggy_journal_ready = true;
+        assert!(!can_save_profile(PROFILE_IGGY, &config, false));
+        assert!(can_save_profile(PROFILE_IGGY, &config, true));
+        assert!(!can_save_profile(PROFILE_OUTBOX_IGGY, &config, true));
+        config.active_profile = PROFILE_IGGY.to_string();
+        assert!(!can_save_profile(PROFILE_OUTBOX, &config, true));
     }
 
     #[test]
@@ -170,6 +211,7 @@ mod tests {
             desired_profile: "outbox_iggy".to_string(),
             iggy_mode: "external".to_string(),
             iggy_configured: true,
+            iggy_journal_ready: false,
             restart_required: true,
         };
         let labels = EventsAdminLabels::resolve(Some("en"));
@@ -185,6 +227,7 @@ mod tests {
         assert_eq!(labels_en.title, "Events");
         assert_eq!(labels_en.save_profile, "Save profile");
         assert_eq!(labels_en.profile_label(PROFILE_OUTBOX), "Outbox");
+        assert_eq!(labels_en.profile_label(PROFILE_IGGY), "Iggy");
         assert_eq!(
             labels_en.profile_description(PROFILE_OUTBOX),
             "Events → Outbox → local handlers"

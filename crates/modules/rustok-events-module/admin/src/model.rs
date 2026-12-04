@@ -6,6 +6,7 @@ pub struct EventDeliveryConfiguration {
     pub desired_profile: String,
     pub iggy_mode: String,
     pub iggy_configured: bool,
+    pub iggy_journal_ready: bool,
     pub restart_required: bool,
 }
 

@@ -467,6 +467,7 @@ fn observer_mode(
 ) -> Result<EventDlqDuplicateAlertObserverMode> {
     match profile {
         EventDeliveryProfile::Outbox => Ok(EventDlqDuplicateAlertObserverMode::NotApplicableOutbox),
+        EventDeliveryProfile::Iggy => Ok(EventDlqDuplicateAlertObserverMode::Disabled),
         EventDeliveryProfile::OutboxIggy => match iggy_mode {
             Some(IggyMode::Bundled) => Ok(EventDlqDuplicateAlertObserverMode::IggyBundled),
             Some(IggyMode::External) => Ok(EventDlqDuplicateAlertObserverMode::IggyExternal),

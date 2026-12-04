@@ -23,7 +23,6 @@ use rustok_index::{
 use rustok_telemetry::runtime_consumer_metrics;
 use tokio::task::JoinHandle;
 
-use crate::common::settings::EventDeliveryProfile;
 use crate::error::{Error, Result};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_transport_factory::EventRuntime;
@@ -197,15 +196,13 @@ pub async fn start_product_index_refresh_worker_if_enabled(
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;
-    if event_runtime.delivery_profile != EventDeliveryProfile::OutboxIggy {
+    if !event_runtime.delivery_profile.requires_iggy() {
         return Err(Error::Message(format!(
-            "{ENABLE_ENV}=true requires rustok.events.delivery_profile=outbox_iggy"
+            "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
         )));
     }
     let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message(
-            "outbox_iggy runtime did not publish its configured Iggy transport".to_string(),
-        )
+        Error::Message("Events runtime did not provide the configured Iggy transport".to_string())
     })?;
 
     let extensions = require_index_runtime_extensions(ctx)?;

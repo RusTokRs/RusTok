@@ -12,7 +12,8 @@
 
 ## Integration
 
-- Outbox integration for transactional event persistence;
+- Transactional event publication through the host-selected Events writer;
+- Optional Iggy Index consumption with durable Index or DLQ receipts;
 - Neutral read/write ports consumed by GraphQL, Profiles, and Notifications.
 
 ## Verification

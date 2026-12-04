@@ -686,6 +686,87 @@ async fn profile_update_rejects_stale_direct_authority_without_mutation() {
 }
 
 #[tokio::test]
+async fn profile_update_rolls_back_if_name_or_credential_state_does_not_settle() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant = tenants::ActiveModel::new("Profile settlement", "profile-settlement")
+        .insert(&db)
+        .await
+        .unwrap();
+    let user = AuthLifecycleService::create_user_db(
+        &db,
+        tenant.id,
+        "profile-settlement@example.test",
+        "Password123!",
+        Some("Original".to_string()),
+        rustok_core::UserRole::Customer,
+        None,
+        rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+    )
+    .await
+    .unwrap();
+    let authority = profile_authority(&db, &user).await;
+    let rustok_auth::CredentialAuthority::DirectSession { session_id, .. } = &authority else {
+        panic!("direct session fixture");
+    };
+    let session = sessions::Entity::find_by_id(*session_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+
+    for effect in [
+        "UPDATE users SET name = OLD.name WHERE id = NEW.id;",
+        "UPDATE users SET password_hash = 'unexpected-fixture-hash' WHERE id = NEW.id;",
+        "UPDATE sessions SET revoked_at = created_at WHERE user_id = NEW.id;",
+    ] {
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER rewrite_profile AFTER UPDATE OF name ON users
+             WHEN NEW.name = 'Changed' BEGIN {effect} END;"
+        ))
+        .await
+        .unwrap();
+
+        let result = AuthLifecycleService::update_profile_runtime(
+            &ctx,
+            tenant.id,
+            user.id,
+            authority.clone(),
+            Some("Changed".to_string()),
+        )
+        .await;
+        assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+        let persisted = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(persisted, user);
+        let persisted_session = sessions::Entity::find_by_id(*session_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(persisted_session == session);
+
+        db.execute_unprepared("DROP TRIGGER rewrite_profile")
+            .await
+            .unwrap();
+    }
+
+    let updated = AuthLifecycleService::update_profile_runtime(
+        &ctx,
+        tenant.id,
+        user.id,
+        authority,
+        Some("Changed".to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.name.as_deref(), Some("Changed"));
+}
+
+#[tokio::test]
 async fn profile_update_rolls_back_when_registered_event_transport_fails() {
     use rustok_core::events::{EventTransport, ReliabilityLevel};
     use rustok_events::EventEnvelope;

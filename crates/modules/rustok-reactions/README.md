@@ -9,7 +9,7 @@ revisioned subjects owned by other RusToK modules.
 
 The module now provides:
 
-- source-owned subject authorization through `rustok-reactions-api`;
+- source-owned subject authorization through the `rustok_reactions::api` contracts;
 - PostgreSQL/SQLite-compatible SeaORM migrations for tenant-composite owner state;
 - immutable catalog snapshots bound to an explicit catalog revision;
 - one bounded actor state per tenant, subject, and actor;
@@ -25,6 +25,12 @@ authorizes the subject through its provider, serializes the subject row, and
 applies actor state, aggregate changes and receipt completion in one transaction.
 Apply and repair produce no outgoing events. A terminal command failure is
 recorded after rollback when needed.
+
+Reactions runs with either Events delivery profile. Its only runtime dependency
+on Events is receiving the subject owner's `TargetDeleted`. The current Rust
+dependency on `rustok-outbox-storage` provides shared SQL command receipts and
+their database clock. Reaction reads, writes and cleanup work without
+`sys_events` or an Outbox relay.
 
 Reconciliation requires exact tenant scope plus `reactions:reconcile`. Inspection
 is read-only. Repair is idempotent, bounded to one stored subject and rebuilds
@@ -45,9 +51,10 @@ Comments, Profiles, Media, Groups or Commerce private tables).
 
 ## Deliberate limits
 
-This slice does not add a background reconciliation worker, scheduler, second
-producer adapter, GraphQL, REST, native server functions, UI packages, default
-enablement, Forum vote migration, reputation or achievements.
+Reconciliation runs on demand through the owner service. The manifest exposes
+GraphQL read and write operations, and `storefront/` provides the embeddable
+reaction bar. Blog and Forum retain ownership of subject visibility, lifecycle,
+and reaction policy. Forum votes remain a separate capability.
 
 The initial catalog revision is the producer-authorized subject revision. A
 future independent catalog-revision contract requires an explicit API change and
@@ -71,7 +78,7 @@ declared policy; consumers must not fabricate a zero count. See
 
 - `ReactionsModule`
 - `ReactionsService`
-- `rustok_reactions_api::{ReactionReadPort, ReactionWritePort}`
+- `rustok_reactions::api::{ReactionReadPort, ReactionWritePort}`
 - `ReactionReconciliationRequest`
 - `RepairReactionSubjectCommand`
 - `migrations::migrations()`

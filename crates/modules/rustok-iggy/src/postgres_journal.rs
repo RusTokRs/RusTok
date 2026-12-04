@@ -1,6 +1,6 @@
 //! Transactional PostgreSQL handoff to Iggy. This adapter is independent of Outbox.
 
-pub use pgwire_replication::config::ReplicationConfig;
+pub use pgwire_replication::config::{ReplicationConfig, TlsConfig};
 use pgwire_replication::{
     client::{ReplicationClient, ReplicationEvent},
     lsn::Lsn,
@@ -232,12 +232,38 @@ impl PostgresEventJournal {
         })
     }
 
+    /// Checks the writer-side slot and retained position before selecting the profile.
+    /// Full route admission still verifies the live replication session and broker.
+    pub async fn verify_initialized_checkpoint(
+        &self,
+        db: &DatabaseConnection,
+        publication: &str,
+    ) -> Result<()> {
+        validate_replication_identifier(publication)?;
+        let slot = self.read_slot(db, publication).await?;
+        self.checkpoint_broker_route(db, &slot).await.map(|_| ())
+    }
+
     async fn verify_checkpoint(
         &self,
         db: &DatabaseConnection,
         slot: &JournalSlot,
         route: &str,
     ) -> Result<bool> {
+        match self.checkpoint_broker_route(db, slot).await?.as_deref() {
+            None => Ok(false),
+            Some(saved) if saved == route => Ok(true),
+            Some(_) => Err(Error::Validation(
+                "Iggy broker route differs from the saved journal checkpoint".into(),
+            )),
+        }
+    }
+
+    async fn checkpoint_broker_route(
+        &self,
+        db: &DatabaseConnection,
+        slot: &JournalSlot,
+    ) -> Result<Option<String>> {
         let row = db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -259,16 +285,7 @@ impl PostgresEventJournal {
                     "PostgreSQL event journal slot is outside its initialized checkpoint".into(),
                 )
             })?;
-        match row
-            .try_get::<Option<String>>("", "broker_route")?
-            .as_deref()
-        {
-            None => Ok(false),
-            Some(saved) if saved == route => Ok(true),
-            Some(_) => Err(Error::Validation(
-                "Iggy broker route differs from the saved journal checkpoint".into(),
-            )),
-        }
+        Ok(row.try_get("", "broker_route")?)
     }
 
     async fn bind_broker_route(
@@ -443,6 +460,21 @@ impl PostgresJournalTransport {
         broker: Arc<IggyTransport>,
     ) -> Result<PostgresJournalPublisher> {
         self.journal.open_publisher(&self.db, config, broker).await
+    }
+
+    /// Checks the current route without competing for the worker's replication slot.
+    /// Returns whether the initial broker binding already exists.
+    pub async fn verify_publisher_route(
+        &self,
+        publication: &str,
+        broker: &IggyTransport,
+    ) -> Result<bool> {
+        validate_replication_identifier(publication)?;
+        let slot = self.journal.read_slot(&self.db, publication).await?;
+        broker.verify_admitted_route().await?;
+        self.journal
+            .verify_checkpoint(&self.db, &slot, broker.admitted_route_fingerprint())
+            .await
     }
 }
 

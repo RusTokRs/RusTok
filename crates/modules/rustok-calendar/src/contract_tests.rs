@@ -25,5 +25,5 @@ fn calendar_module_contract_metadata_matches() {
     assert_eq!(module.slug(), "calendar");
     assert_eq!(module.name(), "Calendar & Appointment Scheduling");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

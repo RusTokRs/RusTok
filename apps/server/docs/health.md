@@ -71,8 +71,9 @@ their selected surface.
   503, even if the process is alive. No key or generation metadata is exposed;
 - `database_schema` — critical check for mandatory runtime schema tables:
   `tenants`, `users`, `sys_events` when the active delivery profile is
-  `outbox` or `outbox_iggy`, and
-  `search_documents` when `rustok.features.search_indexing = true`;
+  `outbox` or `outbox_iggy`, and the journal checkpoint, publication evidence
+  and module completion tables when the active profile is `iggy`.
+  `search_documents` is required when `rustok.features.search_indexing = true`;
 - `cache_backend` — basic check of tenant cache path. Its public readiness reason includes the pending-generation count but never echoes raw Redis/recovery error text;
 - `marketplace_providers` — non-critical snapshot of configured catalog
   providers. Local-only operation composes no synthetic remote provider; every

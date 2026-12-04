@@ -12,7 +12,6 @@ category = "productivity"
 tags = ["docs", "wiki", "crdt", "collaboration", "notion"]
 
 [dependencies]
-outbox = { version_req = ">=0.1.0" }
 flex = { version_req = ">=0.1.0" }
 
 [crate]

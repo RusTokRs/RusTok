@@ -43,7 +43,7 @@ impl RusToKModule for DocsModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["outbox", "flex"]
+        &["flex"]
     }
 
     fn permissions(&self) -> Vec<Permission> {
@@ -96,7 +96,7 @@ mod tests {
         assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert_eq!(module.health().await, HealthStatus::Healthy);
-        assert_eq!(module.dependencies(), &["outbox", "flex"]);
+        assert_eq!(module.dependencies(), &["flex"]);
     }
 
     #[test]
