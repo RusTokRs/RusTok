@@ -7,7 +7,7 @@ use crate::model::{
     UpsertTranslationPayload,
 };
 
-const MEDIA_QUERY: &str = "query MediaLibrary($pagination: PaginationInput!) { media(pagination: $pagination) { items { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } total } }";
+const MEDIA_QUERY: &str = "query MediaLibrary($pagination: PaginationInput!, $publicImagesOnly: Boolean!) { media(pagination: $pagination, publicImagesOnly: $publicImagesOnly) { items { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } total } }";
 const MEDIA_ITEM_QUERY: &str = "query MediaItem($tenantId: UUID!, $id: UUID!) { mediaItem(tenantId: $tenantId, id: $id) { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } }";
 const MEDIA_TRANSLATIONS_QUERY: &str = "query MediaTranslations($tenantId: UUID!, $mediaId: UUID!) { mediaTranslations(tenantId: $tenantId, mediaId: $mediaId) { id mediaId locale title altText caption } }";
 const MEDIA_USAGE_QUERY: &str = "query MediaUsage($tenantId: UUID!) { mediaUsage(tenantId: $tenantId) { tenantId fileCount totalBytes } }";
@@ -103,6 +103,8 @@ struct GraphqlMediaUsage {
 #[derive(Debug, Serialize)]
 struct MediaLibraryVariables {
     pagination: PaginationInput,
+    #[serde(rename = "publicImagesOnly")]
+    public_images_only: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -246,11 +248,13 @@ pub(super) async fn fetch_media_library_graphql(
     per_page: i32,
     token: Option<String>,
     tenant_slug: Option<String>,
+    public_images_only: bool,
 ) -> Result<MediaListPayload, ApiError> {
     let response: MediaLibraryResponse = graphql_request(
         MEDIA_QUERY,
         Some(MediaLibraryVariables {
             pagination: library_pagination(page, per_page),
+            public_images_only,
         }),
         token,
         tenant_slug,

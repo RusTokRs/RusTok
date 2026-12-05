@@ -213,3 +213,104 @@ async fn missing_public_base_image_gets_owner_capability_url_and_immutable_body(
         .expect_err("nil media must return not found");
     assert_eq!(nil_read_media.kind, PortErrorKind::NotFound);
 }
+
+#[tokio::test]
+async fn public_image_pages_filter_before_counting_and_offset() {
+    let (database, storage, _directory, tenant_id) = setup().await;
+    let other_tenant = Uuid::new_v4();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [other_tenant.into()],
+        ))
+        .await
+        .expect("second tenant should exist");
+
+    let service = MediaService::new(database.clone(), storage);
+    let mut image_ids = Vec::new();
+    for (tenant, filename) in [
+        (tenant_id, "one.png"),
+        (tenant_id, "two.png"),
+        (tenant_id, "pending.png"),
+        (tenant_id, "disabled.png"),
+        (other_tenant, "foreign.png"),
+    ] {
+        let asset = service
+            .upload(UploadInput {
+                tenant_id: tenant,
+                uploaded_by: None,
+                original_name: filename.to_owned(),
+                content_type: "image/png".into(),
+                data: png_bytes(),
+                owner_module: None,
+            })
+            .await
+            .expect("upload fixture image");
+        match filename {
+            "one.png" | "two.png" => image_ids.push(asset.id),
+            "pending.png" => {
+                database
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Sqlite,
+                        "UPDATE media_blobs SET state = 'pending' WHERE asset_id = ?",
+                        [asset.id.into()],
+                    ))
+                    .await
+                    .expect("seed a non-ready active blob");
+            }
+            "disabled.png" => {
+                database
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Sqlite,
+                        "UPDATE media_assets SET lifecycle_state = 'delete_pending' WHERE id = ?",
+                        [asset.id.into()],
+                    ))
+                    .await
+                    .expect("seed an inactive image asset");
+            }
+            _ => {}
+        }
+    }
+
+    let document = service
+        .upload(UploadInput {
+            tenant_id,
+            uploaded_by: None,
+            original_name: "document.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: Bytes::from_static(b"%PDF-1.7\n"),
+            owner_module: None,
+        })
+        .await
+        .expect("upload a newer non-image fixture");
+    // Ties in timestamps must have the same ordering on every page.
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE media_assets SET created_at = '2026-12-01T10:00:00+00:00' WHERE id IN (?, ?)",
+            [image_ids[0].into(), image_ids[1].into()],
+        ))
+        .await
+        .expect("seed identical timestamps");
+    image_ids.sort_unstable_by(|a, b| b.cmp(a));
+
+    let (all_assets, all_total) = service.list(tenant_id, 10, 0).await.unwrap();
+    assert_eq!(all_total, 4);
+    assert!(all_assets.iter().any(|asset| asset.id == document.id));
+
+    for (offset, id) in image_ids.into_iter().enumerate() {
+        let (items, total) = service
+            .list_public_images(tenant_id, 1, offset as u64)
+            .await
+            .unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, id);
+        assert_eq!(items[0].tenant_id, tenant_id);
+        assert!(!items[0].public_url.is_empty());
+    }
+    let (out_of_range, total) = service.list_public_images(tenant_id, 1, 2).await.unwrap();
+    assert!(out_of_range.is_empty());
+    assert_eq!(total, 2);
+}

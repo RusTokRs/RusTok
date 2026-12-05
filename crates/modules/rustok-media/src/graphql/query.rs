@@ -32,12 +32,13 @@ impl MediaQuery {
         })
     }
 
-    /// List media assets for the current tenant.
+    /// List media assets for the current tenant, optionally only ready public image candidates.
     async fn media(
         &self,
         ctx: &Context<'_>,
         tenant_id: Option<Uuid>,
         #[graphql(default)] pagination: PaginationInput,
+        #[graphql(default)] public_images_only: bool,
     ) -> Result<GqlMediaList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let tenant_id = match tenant_id {
@@ -50,10 +51,12 @@ impl MediaQuery {
 
         let service = MediaService::new(db.clone(), storage.clone());
         let (offset, limit) = pagination.normalize()?;
-        let (items, total) = service
-            .list(tenant_id, limit as u64, offset as u64)
-            .await
-            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+        let (items, total) = if public_images_only {
+            service.list_public_images(tenant_id, limit as u64, offset as u64).await
+        } else {
+            service.list(tenant_id, limit as u64, offset as u64).await
+        }
+        .map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
         Ok(GqlMediaList {
             items: items.into_iter().map(Into::into).collect(),

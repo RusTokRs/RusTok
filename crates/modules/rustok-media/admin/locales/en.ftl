@@ -47,5 +47,5 @@ media-usage-totalBytes = Total Bytes
 media-picker-open = Choose from Media
 media-picker-close = Close image library
 media-picker-loading = Loading images…
-media-picker-empty = No eligible images on this page. You can browse other pages.
+media-picker-empty = No selectable images on this page.
 media-picker-retry = Retry

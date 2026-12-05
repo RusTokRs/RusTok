@@ -62,7 +62,7 @@ function MediaImagePickerPage({
   const t = useTranslations('media');
   const [page, setPage] = useState(1);
   const load = useCallback(async () => {
-    const library = await listMedia(session, { page, perPage: PAGE_SIZE });
+    const library = await listMedia(session, { page, perPage: PAGE_SIZE, publicImagesOnly: true });
     if (!Array.isArray(library?.items) || !Number.isSafeInteger(library.total) || library.total < 0)
       throw new Error('Invalid Media library response');
     return library;

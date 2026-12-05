@@ -1392,14 +1392,54 @@ impl MediaService {
         limit: u64,
         offset: u64,
     ) -> Result<(Vec<MediaItem>, u64)> {
+        self.list_active_assets(tenant_id, limit, offset, false).await
+    }
+
+    /// Lists image candidates by their active, ready blob. The same predicates drive
+    /// the count and the page, so mixed libraries do not produce pages of other files.
+    pub async fn list_public_images(
+        &self,
+        tenant_id: Uuid,
+        limit: u64,
+        offset: u64,
+    ) -> Result<(Vec<MediaItem>, u64)> {
+        self.list_active_assets(tenant_id, limit, offset, true).await
+    }
+
+    async fn list_active_assets(
+        &self,
+        tenant_id: Uuid,
+        limit: u64,
+        offset: u64,
+        public_images_only: bool,
+    ) -> Result<(Vec<MediaItem>, u64)> {
         if tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
         }
         let limit = std::cmp::min(limit, 1000);
-        let query = AssetEntity::find()
+        let mut query = AssetEntity::find()
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-            .order_by_desc(AssetCol::CreatedAt);
+            .order_by_desc(AssetCol::CreatedAt)
+            .order_by_desc(AssetCol::Id);
+        if public_images_only {
+            use sea_orm::sea_query::{Expr, Query};
+
+            // Only the active blob can make an asset selectable: older renditions
+            // and other assets' blobs never qualify it.
+            let ready_images = Query::select()
+                .column(BlobCol::Id)
+                .from(BlobEntity)
+                .and_where(BlobCol::TenantId.eq(tenant_id))
+                .and_where(
+                    Expr::col((BlobEntity, BlobCol::AssetId))
+                        .equals((AssetEntity, AssetCol::Id)),
+                )
+                .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
+                .and_where(BlobCol::MimeType.like("image/%"))
+                .to_owned();
+            query = query.filter(AssetCol::ActiveBlobId.in_subquery(ready_images));
+        }
 
         let total = query.clone().count(&self.db).await?;
         let rows = query

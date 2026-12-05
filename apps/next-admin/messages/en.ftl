@@ -1522,7 +1522,7 @@ reset-confirmationUnconfirmed = We could not confirm whether your password chang
 reset-passwordMismatch = Passwords do not match.
 
 media-picker-close = Close image library
-media-picker-empty = No eligible images on this page. You can browse other pages.
+media-picker-empty = No selectable images on this page.
 media-picker-loading = Loading images…
 media-picker-next = Next
 media-picker-open = Choose from Media

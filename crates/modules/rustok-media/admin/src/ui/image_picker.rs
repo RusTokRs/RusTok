@@ -20,7 +20,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
     let labels = StoredValue::new((
         label(
             "media.picker.empty",
-            "No eligible images on this page. You can browse other pages.",
+            "No selectable images on this page.",
         ),
         label("media.pagination.prev", "Previous"),
         label("media.pagination.next", "Next"),
@@ -36,7 +36,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
             if !open {
                 return Ok(None);
             }
-            transport::fetch_media_library(selected_page, PAGE_SIZE, token, tenant)
+            transport::fetch_media_images(selected_page, PAGE_SIZE, token, tenant)
                 .await
                 .map(|payload| Some((selected_page, payload)))
         },

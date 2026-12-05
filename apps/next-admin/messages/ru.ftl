@@ -1512,7 +1512,7 @@ reset-confirmationUnconfirmed = Не удалось подтвердить см�
 reset-passwordMismatch = Пароли не совпадают.
 
 media-picker-close = Закрыть медиатеку
-media-picker-empty = На этой странице нет подходящих изображений. Можно открыть другие страницы.
+media-picker-empty = На этой странице нет доступных для выбора изображений.
 media-picker-loading = Загрузка изображений…
 media-picker-next = Далее
 media-picker-open = Выбрать из медиатеки

@@ -42,8 +42,8 @@ export function formatBytes(bytes: number): string {
 }
 
 export const MEDIA_LIST_QUERY = `
-query MediaList($tenantId: UUID!, $pagination: PaginationInput!) {
-  media(tenantId: $tenantId, pagination: $pagination) {
+query MediaList($tenantId: UUID!, $pagination: PaginationInput!, $publicImagesOnly: Boolean! = false) {
+  media(tenantId: $tenantId, pagination: $pagination, publicImagesOnly: $publicImagesOnly) {
     items {
       id tenantId ownerModule filename originalName mimeType size
       publicUrl width height createdAt
@@ -74,17 +74,21 @@ function requireTenantId(opts: GqlOpts): string {
 
 export async function listMedia(
   opts: GqlOpts = {},
-  pagination: { page?: number; perPage?: number } = {}
+  pagination: { page?: number; perPage?: number; publicImagesOnly?: boolean } = {}
 ): Promise<MediaListResponse> {
   const tenantId = requireTenantId(opts);
   const page = Math.max(1, pagination.page ?? 1);
   const limit = Math.min(100, Math.max(1, pagination.perPage ?? 24));
   const data = await graphqlRequest<
-    { tenantId: string; pagination: { offset: number; limit: number } },
+    { tenantId: string; pagination: { offset: number; limit: number }; publicImagesOnly?: boolean },
     { media: MediaListResponse }
   >(
     MEDIA_LIST_QUERY,
-    { tenantId, pagination: { offset: (page - 1) * limit, limit } },
+    {
+      tenantId,
+      pagination: { offset: (page - 1) * limit, limit },
+      ...(pagination.publicImagesOnly ? { publicImagesOnly: true } : {}),
+    },
     opts.token,
     opts.tenantSlug,
     { expectedSessionId: opts.expectedSessionId }
