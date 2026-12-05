@@ -39,6 +39,7 @@ impl MediaQuery {
         tenant_id: Option<Uuid>,
         #[graphql(default)] pagination: PaginationInput,
         #[graphql(default)] public_images_only: bool,
+        filename_search: Option<String>,
     ) -> Result<GqlMediaList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let tenant_id = match tenant_id {
@@ -51,12 +52,21 @@ impl MediaQuery {
 
         let service = MediaService::new(db.clone(), storage.clone());
         let (offset, limit) = pagination.normalize()?;
-        let (items, total) = if public_images_only {
-            service.list_public_images(tenant_id, limit as u64, offset as u64).await
-        } else {
-            service.list(tenant_id, limit as u64, offset as u64).await
-        }
-        .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+        let (items, total) = service
+            .list_with_filters(
+                tenant_id,
+                limit as u64,
+                offset as u64,
+                public_images_only,
+                filename_search.as_deref(),
+            )
+            .await
+            .map_err(|error| match error {
+                crate::MediaError::InvalidFilenameSearch => {
+                    <FieldError as GraphQLError>::bad_user_input(error.to_string())
+                }
+                _ => async_graphql::Error::new(error.to_string()),
+            })?;
 
         Ok(GqlMediaList {
             items: items.into_iter().map(Into::into).collect(),

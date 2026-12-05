@@ -70,6 +70,29 @@ fn next_translation_revision(media_id: Uuid, locale: &str, revision: i64) -> Res
         })
 }
 
+fn filename_search_condition(search: &str) -> Result<Condition> {
+    use sea_orm::sea_query::{Expr, Func, LikeExpr};
+
+    if search.chars().take(256).count() > 255 || search.chars().any(char::is_control) {
+        return Err(MediaError::InvalidFilenameSearch);
+    }
+    let mut pattern = String::with_capacity(search.len() + 2);
+    pattern.push('%');
+    for character in search.chars() {
+        if matches!(character, '!' | '%' | '_') {
+            pattern.push('!');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+
+    let name = Expr::col((AssetEntity, AssetCol::OriginalName));
+    // Keep an exact-case path for engines whose lower() only folds ASCII.
+    Ok(Condition::any()
+        .add(name.clone().like(LikeExpr::new(pattern.clone()).escape('!')))
+        .add(Func::lower(name).like(LikeExpr::new(pattern.to_lowercase()).escape('!'))))
+}
+
 pub(crate) fn media_resource_revision(asset: &crate::entities::asset::Model) -> String {
     asset
         .updated_at
@@ -1392,26 +1415,18 @@ impl MediaService {
         limit: u64,
         offset: u64,
     ) -> Result<(Vec<MediaItem>, u64)> {
-        self.list_active_assets(tenant_id, limit, offset, false).await
+        self.list_with_filters(tenant_id, limit, offset, false, None).await
     }
 
-    /// Lists image candidates by their active, ready blob. The same predicates drive
-    /// the count and the page, so mixed libraries do not produce pages of other files.
-    pub async fn list_public_images(
-        &self,
-        tenant_id: Uuid,
-        limit: u64,
-        offset: u64,
-    ) -> Result<(Vec<MediaItem>, u64)> {
-        self.list_active_assets(tenant_id, limit, offset, true).await
-    }
-
-    async fn list_active_assets(
+    /// Match the optional literal original filename and active/ready image scope
+    /// before both counting and paging. The general library does not set either filter.
+    pub async fn list_with_filters(
         &self,
         tenant_id: Uuid,
         limit: u64,
         offset: u64,
         public_images_only: bool,
+        filename_search: Option<&str>,
     ) -> Result<(Vec<MediaItem>, u64)> {
         if tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
@@ -1439,6 +1454,10 @@ impl MediaService {
                 .and_where(BlobCol::MimeType.like("image/%"))
                 .to_owned();
             query = query.filter(AssetCol::ActiveBlobId.in_subquery(ready_images));
+        }
+
+        if let Some(search) = filename_search.map(str::trim).filter(|term| !term.is_empty()) {
+            query = query.filter(filename_search_condition(search)?);
         }
 
         let total = query.clone().count(&self.db).await?;

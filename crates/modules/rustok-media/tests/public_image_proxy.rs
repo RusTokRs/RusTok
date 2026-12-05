@@ -230,8 +230,8 @@ async fn public_image_pages_filter_before_counting_and_offset() {
     let service = MediaService::new(database.clone(), storage);
     let mut image_ids = Vec::new();
     for (tenant, filename) in [
-        (tenant_id, "one.png"),
-        (tenant_id, "two.png"),
+        (tenant_id, "Герб_100%!.png"),
+        (tenant_id, "ГербX100Y!.png"),
         (tenant_id, "pending.png"),
         (tenant_id, "disabled.png"),
         (other_tenant, "foreign.png"),
@@ -248,7 +248,7 @@ async fn public_image_pages_filter_before_counting_and_offset() {
             .await
             .expect("upload fixture image");
         match filename {
-            "one.png" | "two.png" => image_ids.push(asset.id),
+            "Герб_100%!.png" | "ГербX100Y!.png" => image_ids.push(asset.id),
             "pending.png" => {
                 database
                     .execute_raw(Statement::from_sql_and_values(
@@ -299,9 +299,9 @@ async fn public_image_pages_filter_before_counting_and_offset() {
     assert_eq!(all_total, 4);
     assert!(all_assets.iter().any(|asset| asset.id == document.id));
 
-    for (offset, id) in image_ids.into_iter().enumerate() {
+    for (offset, id) in image_ids.iter().copied().enumerate() {
         let (items, total) = service
-            .list_public_images(tenant_id, 1, offset as u64)
+            .list_with_filters(tenant_id, 1, offset as u64, true, None)
             .await
             .unwrap();
         assert_eq!(total, 2);
@@ -310,7 +310,40 @@ async fn public_image_pages_filter_before_counting_and_offset() {
         assert_eq!(items[0].tenant_id, tenant_id);
         assert!(!items[0].public_url.is_empty());
     }
-    let (out_of_range, total) = service.list_public_images(tenant_id, 1, 2).await.unwrap();
+    let (out_of_range, total) = service
+        .list_with_filters(tenant_id, 1, 2, true, None)
+        .await
+        .unwrap();
     assert!(out_of_range.is_empty());
     assert_eq!(total, 2);
+
+    for (term, expected) in [
+        (" Герб ", 2),
+        (".PNG", 2),
+        ("_", 1),
+        ("%!", 1),
+        ("!", 2),
+        ("document", 0),
+    ] {
+        let (items, total) = service
+            .list_with_filters(tenant_id, 10, 0, true, Some(term))
+            .await
+            .unwrap();
+        assert_eq!(total, expected, "literal filename filter: {term:?}");
+        assert_eq!(items.len() as u64, expected);
+    }
+    let (page_two, search_total) = service
+        .list_with_filters(tenant_id, 1, 1, true, Some("Герб"))
+        .await
+        .unwrap();
+    assert_eq!(search_total, 2);
+    assert_eq!(page_two[0].id, image_ids[1]);
+
+    assert!(matches!(
+        service
+            .list_with_filters(tenant_id, 1, 0, true, Some(&"x".repeat(256)))
+            .await,
+        Err(rustok_media::MediaError::InvalidFilenameSearch),
+    ));
+
 }

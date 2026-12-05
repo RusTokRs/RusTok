@@ -918,6 +918,8 @@ export type AppMessageKey =
   | 'media.picker.close'
   | 'media-picker-empty'
   | 'media.picker.empty'
+  | 'media-picker-filename'
+  | 'media.picker.filename'
   | 'media-picker-loading'
   | 'media.picker.loading'
   | 'media-picker-next'
@@ -928,6 +930,8 @@ export type AppMessageKey =
   | 'media.picker.previous'
   | 'media-picker-retry'
   | 'media.picker.retry'
+  | 'media-picker-search'
+  | 'media.picker.search'
   | 'media-picker-unavailable'
   | 'media.picker.unavailable'
   | 'modules-always_active'
@@ -3674,6 +3678,8 @@ export interface AppMessageArgs {
   'media.picker.close'?: Record<string, never>;
   'media-picker-empty'?: Record<string, never>;
   'media.picker.empty'?: Record<string, never>;
+  'media-picker-filename'?: Record<string, never>;
+  'media.picker.filename'?: Record<string, never>;
   'media-picker-loading'?: Record<string, never>;
   'media.picker.loading'?: Record<string, never>;
   'media-picker-next'?: Record<string, never>;
@@ -3684,6 +3690,8 @@ export interface AppMessageArgs {
   'media.picker.previous'?: Record<string, never>;
   'media-picker-retry'?: Record<string, never>;
   'media.picker.retry'?: Record<string, never>;
+  'media-picker-search'?: Record<string, never>;
+  'media.picker.search'?: Record<string, never>;
   'media-picker-unavailable'?: Record<string, never>;
   'media.picker.unavailable'?: Record<string, never>;
   'modules-always_active'?: Record<string, never>;
@@ -6431,6 +6439,8 @@ export interface AppMessages {
   'media.picker.close': Record<string, never>;
   'media-picker-empty': Record<string, never>;
   'media.picker.empty': Record<string, never>;
+  'media-picker-filename': Record<string, never>;
+  'media.picker.filename': Record<string, never>;
   'media-picker-loading': Record<string, never>;
   'media.picker.loading': Record<string, never>;
   'media-picker-next': Record<string, never>;
@@ -6441,6 +6451,8 @@ export interface AppMessages {
   'media.picker.previous': Record<string, never>;
   'media-picker-retry': Record<string, never>;
   'media.picker.retry': Record<string, never>;
+  'media-picker-search': Record<string, never>;
+  'media.picker.search': Record<string, never>;
   'media-picker-unavailable': Record<string, never>;
   'media.picker.unavailable': Record<string, never>;
   'modules-always_active': Record<string, never>;

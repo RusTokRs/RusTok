@@ -36,5 +36,7 @@ Leptos admin UI package for the `rustok-media` module.
 
 The Leptos image picker reuses the Media library read and can be embedded in other admin
 modules. Media filters active, ready images before counting and paginating, so unrelated
-files do not consume picker slots. The picker returns only a Media UUID; the consuming
+files do not consume picker slots. Filename search applies on the server across the
+whole filtered library and returns to page one when the search is applied. The picker
+returns only a Media UUID; the consuming
 owner must still validate that reference before writing it.

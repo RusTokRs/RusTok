@@ -1523,9 +1523,11 @@ reset-passwordMismatch = Passwords do not match.
 
 media-picker-close = Close image library
 media-picker-empty = No selectable images on this page.
+media-picker-filename = Search by filename
 media-picker-loading = Loading images…
 media-picker-next = Next
 media-picker-open = Choose from Media
 media-picker-previous = Previous
 media-picker-retry = Retry
+media-picker-search = Search
 media-picker-unavailable = The image library is unavailable. Check Media access or try again.

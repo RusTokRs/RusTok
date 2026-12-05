@@ -755,6 +755,10 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
             "media.file_too_large",
             format!("file too large: {size} bytes; max {max} bytes"),
         ),
+        MediaError::InvalidFilenameSearch => PortError::validation(
+            "media.invalid_filename_search",
+            MediaError::InvalidFilenameSearch.to_string(),
+        ),
         MediaError::InvalidLocale(locale) => {
             PortError::validation("media.invalid_locale", format!("invalid locale: {locale}"))
         }

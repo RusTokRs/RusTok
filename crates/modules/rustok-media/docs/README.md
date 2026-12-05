@@ -25,7 +25,9 @@
 - `rustok-media-ports` tonic adapter and conformance sources for metadata/control and public-image descriptors. Binary bodies remain outside gRPC; current-revision execution and production deployment evidence are separate gates;
 - GraphQL and REST adapters of the module. GraphQL `media(publicImagesOnly: true)`
   and the admin native picker list active assets with ready, image-type active blobs;
-  count and page use the same tenant-scoped predicate. General media lists are unchanged.
+  count and page use the same tenant-scoped predicate. Optional `filenameSearch` matches a
+  literal substring of the original filename, not the storage key; blank terms clear the filter.
+  General media lists are unchanged when no filters are supplied.
 - upload validation by size/MIME policy, module-scoped storage namespace (`media/{zone}/tenants/{tenant_id}/modules/{owner_module}/...`), and tenant isolation before accessing storage;
 - module-scoped media management: `owner_module` tracking, filtering with `list_by_module`, and cascading cleanup with `purge_module_media` on module deactivation/uninstallation;
 - module-owned admin UI package `rustok-media-admin`;

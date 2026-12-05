@@ -47,6 +47,7 @@ pub(super) async fn media_library_native(
     page: i32,
     per_page: i32,
     public_images_only: bool,
+    filename_search: Option<String>,
 ) -> Result<MediaListPayload, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -76,12 +77,16 @@ pub(super) async fn media_library_native(
         let service = media_service()?;
         let limit = per_page.clamp(1, 100) as u64;
         let offset = u64::from((page.max(1) - 1) as u32).saturating_mul(limit);
-        let (items, total) = if public_images_only {
-            service.list_public_images(tenant.id, limit, offset).await
-        } else {
-            service.list(tenant.id, limit, offset).await
-        }
-        .map_err(ServerFnError::new)?;
+        let (items, total) = service
+            .list_with_filters(
+                tenant.id,
+                limit,
+                offset,
+                public_images_only,
+                filename_search.as_deref(),
+            )
+            .await
+            .map_err(ServerFnError::new)?;
 
         Ok(MediaListPayload {
             items: items
@@ -106,7 +111,7 @@ pub(super) async fn media_library_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (page, per_page, public_images_only);
+        let _ = (page, per_page, public_images_only, filename_search);
         Err(ServerFnError::new(
             "media/library requires the `ssr` feature",
         ))

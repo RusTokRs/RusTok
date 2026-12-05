@@ -65,7 +65,7 @@ pub async fn fetch_media_library(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<MediaListPayload, ApiError> {
-    fetch_media_page(page, per_page, token, tenant_slug, false).await
+    fetch_media_page(page, per_page, token, tenant_slug, false, None).await
 }
 
 pub(crate) async fn fetch_media_images(
@@ -73,8 +73,9 @@ pub(crate) async fn fetch_media_images(
     per_page: i32,
     token: Option<String>,
     tenant_slug: Option<String>,
+    filename_search: Option<String>,
 ) -> Result<MediaListPayload, ApiError> {
-    fetch_media_page(page, per_page, token, tenant_slug, true).await
+    fetch_media_page(page, per_page, token, tenant_slug, true, filename_search).await
 }
 
 async fn fetch_media_page(
@@ -83,12 +84,20 @@ async fn fetch_media_page(
     token: Option<String>,
     tenant_slug: Option<String>,
     public_images_only: bool,
+    filename_search: Option<String>,
 ) -> Result<MediaListPayload, ApiError> {
+    let native_search = filename_search.clone();
     execute_selected_transport(
         "media_admin",
         selected_transport_path(),
-        move || native_server_adapter::media_library_native(page, per_page, public_images_only),
-        move || graphql_adapter::fetch_media_library_graphql(page, per_page, token, tenant_slug, public_images_only),
+        move || {
+            native_server_adapter::media_library_native(page, per_page, public_images_only, native_search)
+        },
+        move || {
+            graphql_adapter::fetch_media_library_graphql(
+                page, per_page, token, tenant_slug, public_images_only, filename_search,
+            )
+        },
     )
     .await
     .map_err(ApiError::from)

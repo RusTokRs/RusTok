@@ -21,6 +21,9 @@ pub enum MediaError {
     #[error("Invalid locale: {0}")]
     InvalidLocale(String),
 
+    #[error("Filename search must be at most 255 characters and contain no control characters")]
+    InvalidFilenameSearch,
+
     #[error("Invalid media translation revision: {0}")]
     InvalidTranslationRevision(i64),
 
@@ -102,6 +105,7 @@ impl From<MediaError> for rustok_core::Error {
             | MediaError::InvalidMediaContent { .. }
             | MediaError::FileTooLarge { .. }
             | MediaError::InvalidLocale(_)
+            | MediaError::InvalidFilenameSearch
             | MediaError::InvalidTranslationRevision(_)
             | MediaError::InvalidRenditionPurpose(_)
             | MediaError::InvalidOwnerModule(_)

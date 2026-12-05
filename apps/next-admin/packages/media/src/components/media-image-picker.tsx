@@ -11,6 +11,7 @@ import { useTranslations } from '@rustok/next-fluent/client';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { Button } from '@/shared/ui/shadcn/button';
+import { Input } from '@/shared/ui/shadcn/input';
 import { listMedia, type GqlOpts } from '../api/media';
 import { mediaImageCandidates } from './media-image-candidates';
 
@@ -60,18 +61,53 @@ function MediaImagePickerPage({
   session, tenantId, onPick, disabled,
 }: MediaImagePickerProps & { session: GqlOpts; tenantId: string }) {
   const t = useTranslations('media');
-  const [page, setPage] = useState(1);
+  const [draftSearch, setDraftSearch] = useState('');
+  const [query, setQuery] = useState({ page: 1, filenameSearch: '' });
+  const { page, filenameSearch } = query;
   const load = useCallback(async () => {
-    const library = await listMedia(session, { page, perPage: PAGE_SIZE, publicImagesOnly: true });
+    const library = await listMedia(session, {
+      page, perPage: PAGE_SIZE, publicImagesOnly: true, filenameSearch,
+    });
     if (!Array.isArray(library?.items) || !Number.isSafeInteger(library.total) || library.total < 0)
       throw new Error('Invalid Media library response');
     return library;
-  }, [session, page]);
+  }, [session, page, filenameSearch]);
   const { result, reload } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>{t('picker.loading')}</p>;
+  const applySearch = () => {
+    if (disabled) return;
+    const term = draftSearch.trim();
+    if (page !== 1 || term !== filenameSearch)
+      setQuery({ page: 1, filenameSearch: term });
+  };
+  const search = (
+    <div className='flex flex-wrap gap-2'>
+      <Input
+        type='search'
+        maxLength={255}
+        aria-label={t('picker.filename')}
+        placeholder={t('picker.filename')}
+        value={draftSearch}
+        disabled={disabled}
+        onChange={(event) => setDraftSearch(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            applySearch();
+          }
+        }}
+        className='min-w-0 flex-1'
+      />
+      <Button type='button' variant='outline' size='sm' disabled={disabled} onClick={applySearch}>
+        {t('picker.search')}
+      </Button>
+    </div>
+  );
+  if (result.status === 'loading') return <div className='space-y-2'>{search}<p role='status'>{t('picker.loading')}</p></div>;
   if (result.status === 'error') {
     return (
-      <div>
+      <div className='space-y-2'>
+        {search}
         <p role='alert'>{t('picker.unavailable')}</p>
         <Button type='button' variant='link' disabled={disabled} onClick={reload}>
           {t('picker.retry')}
@@ -83,6 +119,7 @@ function MediaImagePickerPage({
   const images = mediaImageCandidates(result.data.items, tenantId);
   return (
     <div className='space-y-2 rounded-md border p-2'>
+      {search}
       {images.length === 0 && <p role='status'>{t('picker.empty')}</p>}
       <ul className='grid max-h-56 grid-cols-2 gap-2 overflow-auto sm:grid-cols-3'>
         {images.map((image) => (
@@ -99,10 +136,10 @@ function MediaImagePickerPage({
       </ul>
       <div className='flex items-center gap-2'>
         <Button type='button' size='sm' variant='outline' disabled={disabled || page === 1}
-          onClick={() => setPage((value) => Math.max(1, value - 1))}>{t('picker.previous')}</Button>
+          onClick={() => setQuery((value) => ({ ...value, page: Math.max(1, value.page - 1) }))}>{t('picker.previous')}</Button>
         <span className='text-sm'>{page}</span>
         <Button type='button' size='sm' variant='outline' disabled={disabled || page * PAGE_SIZE >= result.data.total}
-          onClick={() => setPage((value) => value + 1)}>{t('picker.next')}</Button>
+          onClick={() => setQuery((value) => ({ ...value, page: value.page + 1 }))}>{t('picker.next')}</Button>
       </div>
     </div>
   );
