@@ -19,6 +19,30 @@ const loadTopics = (gateway) =>
     ['graphqlRequest']
   )(gateway);
 
+const categorySource = source
+  .slice(
+    source.indexOf('const ADMIN_CATEGORY_PAGE_SIZE'),
+    source.indexOf('export async function getForumTopic(')
+  )
+  .replace('export async function', 'async function');
+const loadCategories = (gateway) =>
+  compileFunction(
+    `${stripTypeScriptTypes(categorySource)}\nreturn listForumCategories;`,
+    ['graphqlRequest']
+  )(gateway);
+
+const replySource = source
+  .slice(
+    source.indexOf('/** Upper bound for admin operations that need a whole thread. Above it the load is refused. */'),
+    source.indexOf('export async function createForumReply(')
+  )
+  .replace('export async function', 'async function');
+const loadReplies = (gateway) =>
+  compileFunction(
+    `${stripTypeScriptTypes(replySource)}\nreturn listForumTopicReplies;`,
+    ['graphqlRequest']
+  )(gateway);
+
 test('admin selectors load all topics beyond 100 with the same tenant, auth and locale', async () => {
   const all = Array.from({ length: 237 }, (_, n) => ({ id: `topic-${n}` }));
   const calls = [];
@@ -89,3 +113,184 @@ test('a failure after the first page propagates instead of silently returning 10
   });
   await assert.rejects(list(), /owner unavailable/);
 });
+
+test('category selector loads every category beyond 100 with the same tenant, auth and locale', async () => {
+  const all = Array.from({ length: 237 }, (_, n) => ({
+    id: `category-${n}`, name: `Category ${n}`, effectiveLocale: 'ru'
+  }));
+  const calls = [];
+  const list = loadCategories(async (query, variables, bearer, tenant, options) => {
+    assert.match(query, /pageInfo/);
+    assert.match(query, /hasNextPage/);
+    assert.match(query, /endCursor/);
+    assert.equal(variables.tenantId, 'tenant-id');
+    assert.equal(variables.locale, 'ru');
+    assert.equal(variables.pagination.first, 100);
+    assert.equal(bearer, undefined);
+    assert.deepEqual(options, { tenantId: 'tenant-id', expectedSessionId: 'session-id' });
+    assert.equal(tenant, 'tenant-slug');
+    calls.push(variables.pagination.after);
+    const offset = variables.pagination.after === null
+      ? 0
+      : Number(variables.pagination.after.slice('cursor-'.length)) + 1;
+    const pageItems = all.slice(offset, offset + variables.pagination.first);
+    return {
+      forumCategories: {
+        items: pageItems,
+        pageInfo: {
+          totalCount: all.length,
+          hasNextPage: offset + pageItems.length < all.length,
+          endCursor: pageItems.length ? `cursor-${offset + pageItems.length - 1}` : null
+        }
+      }
+    };
+  });
+  assert.deepEqual(
+    await list(
+      { tenantId: 'tenant-id', expectedSessionId: 'session-id', tenantSlug: 'tenant-slug' },
+      { locale: 'ru' }
+    ),
+    all
+  );
+  assert.deepEqual(calls, [null, 'cursor-99', 'cursor-199']);
+});
+
+test('empty category lists return an empty selector', async () => {
+  const list = loadCategories(async () => ({
+    forumCategories: {
+      items: [],
+      pageInfo: { totalCount: 0, hasNextPage: false, endCursor: null }
+    }
+  }));
+  assert.deepEqual(await list(), []);
+});
+
+test('category pagination rejects incomplete, changing, duplicated and oversized pages', async () => {
+  const incomplete = loadCategories(async () => ({
+    forumCategories: {
+      items: Array.from({ length: 99 }, (_, n) => ({ id: String(n) })),
+      pageInfo: { totalCount: 101, hasNextPage: true, endCursor: 'cursor-98' }
+    }
+  }));
+  await assert.rejects(incomplete(), /page is incomplete/);
+
+  let changedPage = 0;
+  const changing = loadCategories(async () => {
+    const first = changedPage++ === 0;
+    return {
+      forumCategories: {
+        items: Array.from({ length: first ? 100 : 2 }, (_, n) => ({ id: String(n) })),
+        pageInfo: {
+          totalCount: first ? 101 : 102,
+          hasNextPage: true,
+          endCursor: `cursor-${changedPage}`
+        }
+      }
+    };
+  });
+  await assert.rejects(changing(), /total changed/);
+
+  let duplicatePage = 0;
+  const duplicate = loadCategories(async () => {
+    const first = duplicatePage++ === 0;
+    return {
+      forumCategories: {
+        items: first
+          ? Array.from({ length: 100 }, (_, n) => ({ id: String(n) }))
+          : [{ id: '99' }],
+        pageInfo: {
+          totalCount: 101,
+          hasNextPage: first,
+          endCursor: first ? 'cursor-99' : null
+        }
+      }
+    };
+  });
+  await assert.rejects(duplicate(), /duplicate category/);
+
+  const oversized = loadCategories(async () => ({
+    forumCategories: {
+      items: [],
+      pageInfo: { totalCount: 2049, hasNextPage: false, endCursor: null }
+    }
+  }));
+  await assert.rejects(oversized(), /exceeds the owner limit/);
+});
+
+test('admin fork and split selectors load all replies beyond 100 with a stable cursor', async () => {
+  const all = Array.from({ length: 237 }, (_, n) => ({
+    id: `reply-${n}`,
+    contentPreview: `Reply ${n}`,
+    status: 'approved',
+    parentReplyId: null,
+    createdAt: '2026-12-05T00:00:00Z'
+  }));
+  const calls = [];
+  const list = loadReplies(async (query, variables, bearer, tenant, options) => {
+    assert.match(query, /forumReplies/);
+    assert.equal(variables.tenantId, 'tenant-id');
+    assert.equal(variables.topicId, 'topic-id');
+    assert.equal(variables.locale, 'ru');
+    assert.equal(variables.perPage, 100);
+    assert.equal(bearer, undefined);
+    assert.deepEqual(options, { tenantId: 'tenant-id', expectedSessionId: 'session-id' });
+    assert.equal(tenant, 'tenant-slug');
+    calls.push(variables.after);
+    const offset = Number(variables.after ?? 0);
+    return {
+      forumReplies: {
+        items: all.slice(offset, offset + 100),
+        nextCursor: offset + 100 < all.length ? String(offset + 100) : null
+      }
+    };
+  });
+  assert.deepEqual(
+    await list(
+      'topic-id',
+      { tenantId: 'tenant-id', expectedSessionId: 'session-id', tenantSlug: 'tenant-slug' },
+      { locale: 'ru' }
+    ),
+    { items: all }
+  );
+  assert.deepEqual(calls, [null, '100', '200']);
+});
+
+test('reply pagination rejects empty, missing and repeated cursors instead of hanging', async () => {
+  for (const nextCursor of ['stuck', '', undefined]) {
+    const list = loadReplies(async () => ({
+      forumReplies: { items: [{ id: 'reply-a' }], nextCursor }
+    }));
+    await assert.rejects(list('topic-id'), /pagination did not advance/);
+  }
+  const emptyIntermediate = loadReplies(async () => ({
+    forumReplies: { items: [], nextCursor: 'next' }
+  }));
+  await assert.rejects(emptyIntermediate('topic-id'), /pagination did not advance/);
+
+  let calls = 0;
+  const repeated = loadReplies(async () => ({
+    forumReplies: {
+      items: [{ id: `reply-${calls++}` }],
+      nextCursor: 'same-cursor'
+    }
+  }));
+  await assert.rejects(repeated('topic-id'), /pagination did not advance/);
+});
+
+test('reply pagination rejects duplicate identities and propagates later-page failures', async () => {
+  let duplicatePage = 0;
+  const duplicate = loadReplies(async () => ({
+    forumReplies: duplicatePage++ === 0
+      ? { items: [{ id: 'reply-a' }], nextCursor: 'next' }
+      : { items: [{ id: 'reply-a' }], nextCursor: null }
+  }));
+  await assert.rejects(duplicate('topic-id'), /duplicate reply/);
+
+  let call = 0;
+  const failed = loadReplies(async () => {
+    if (++call === 2) throw new Error('owner unavailable');
+    return { forumReplies: { items: [{ id: 'reply-a' }], nextCursor: 'next' } };
+  });
+  await assert.rejects(failed('topic-id'), /owner unavailable/);
+});
+

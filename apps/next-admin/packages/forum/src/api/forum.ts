@@ -107,10 +107,18 @@ const FORUM_TOPIC_FIELDS = `
   updatedAt
 `;
 
+const ADMIN_CATEGORY_PAGE_SIZE = 100;
+const MAX_ADMIN_FORUM_CATEGORIES = 2048;
+
 export async function listForumCategories(
   opts: GqlOpts = {},
   input: { locale?: string; first?: number } = {}
 ): Promise<ForumCategoryOption[]> {
+  const requestedPageSize = input.first ?? ADMIN_CATEGORY_PAGE_SIZE;
+  if (!Number.isSafeInteger(requestedPageSize) || requestedPageSize <= 0) {
+    throw new Error('Forum category page size must be a positive integer');
+  }
+  const pageSize = Math.min(requestedPageSize, ADMIN_CATEGORY_PAGE_SIZE);
   const query = `
     query ForumCategories($tenantId: UUID, $locale: String, $pagination: PaginationInput!) {
       forumCategories(tenantId: $tenantId, locale: $locale, pagination: $pagination) {
@@ -119,30 +127,101 @@ export async function listForumCategories(
           name
           effectiveLocale
         }
+        pageInfo {
+          totalCount
+          hasNextPage
+          endCursor
+        }
       }
     }
   `;
 
-  const data = await graphqlRequest<
-    {
-      tenantId?: string | null;
-      locale?: string;
-      pagination: { first: number };
-    },
-    { forumCategories: { items: ForumCategoryOption[] } }
-  >(
-    query,
-    {
-      tenantId: opts.tenantId,
-      locale: input.locale,
-      pagination: { first: input.first ?? 100 }
-    },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
+  const items: ForumCategoryOption[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let totalCount: number | null = null;
+  let after: string | null = null;
 
-  return data.forumCategories.items;
+  for (;;) {
+    const data = await graphqlRequest<
+      {
+        tenantId?: string | null;
+        locale?: string;
+        pagination: { first: number; after: string | null };
+      },
+      {
+        forumCategories: {
+          items: ForumCategoryOption[];
+          pageInfo: { totalCount: number; hasNextPage: boolean; endCursor: string | null };
+        };
+      }
+    >(
+      query,
+      {
+        tenantId: opts.tenantId,
+        locale: input.locale,
+        pagination: { first: pageSize, after }
+      },
+      undefined,
+      opts.tenantSlug,
+      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    );
+
+    const page = data.forumCategories;
+    if (!page || !Array.isArray(page.items) || !page.pageInfo) {
+      throw new Error('Forum category pagination returned an invalid page');
+    }
+
+    const pageTotal = page.pageInfo.totalCount;
+    if (!Number.isSafeInteger(pageTotal) || pageTotal < 0) {
+      throw new Error('Forum category pagination returned an invalid total');
+    }
+    if (pageTotal > MAX_ADMIN_FORUM_CATEGORIES) {
+      throw new Error('Forum category count exceeds the owner limit');
+    }
+    if (totalCount !== null && pageTotal !== totalCount) {
+      throw new Error('Forum category total changed during pagination');
+    }
+    totalCount = pageTotal;
+
+    const expectedLength = Math.min(pageSize, Math.max(0, pageTotal - items.length));
+    if (page.items.length !== expectedLength) {
+      throw new Error('Forum category page is incomplete');
+    }
+
+    for (const item of page.items) {
+      if (!item || typeof item.id !== 'string' || item.id.length === 0) {
+        throw new Error('Forum category page contains an invalid category');
+      }
+      if (seenIds.has(item.id)) {
+        throw new Error('Forum category page contains a duplicate category');
+      }
+      seenIds.add(item.id);
+      items.push(item);
+    }
+
+    if (typeof page.pageInfo.hasNextPage !== 'boolean') {
+      throw new Error('Forum category pagination returned invalid page info');
+    }
+    if (!page.pageInfo.hasNextPage) {
+      if (items.length !== pageTotal) {
+        throw new Error('Forum category page is incomplete');
+      }
+      return items;
+    }
+
+    const nextCursor = page.pageInfo.endCursor;
+    if (
+      typeof nextCursor !== 'string' ||
+      nextCursor.length === 0 ||
+      page.items.length === 0 ||
+      seenCursors.has(nextCursor)
+    ) {
+      throw new Error('Forum category pagination did not advance');
+    }
+    seenCursors.add(nextCursor);
+    after = nextCursor;
+  }
 }
 
 export async function getForumTopic(
@@ -285,6 +364,7 @@ export async function listForumTopics(
 
 /** Upper bound for admin operations that need a whole thread. Above it the load is refused. */
 const ADMIN_REPLY_LOAD_LIMIT = 5000;
+const ADMIN_REPLY_PAGE_SIZE = 100;
 
 export async function listForumTopicReplies(
   topicId: string,
@@ -319,7 +399,11 @@ export async function listForumTopicReplies(
   `;
 
   // Split and fork need every reply, so walk the keyset cursor to the end.
+  // A repeated cursor, empty intermediate page or duplicate identity means the
+  // result is not a stable complete thread and must never reach a destructive command.
   const items: ForumTopicSplitReplyPage['items'] = [];
+  const seenReplyIds = new Set<string>();
+  const seenCursors = new Set<string>();
   let after: string | null = null;
 
   type ForumRepliesQueryResult = {
@@ -346,23 +430,51 @@ export async function listForumTopicReplies(
         topicId,
         locale: input.locale,
         after,
-        perPage: 100
+        perPage: ADMIN_REPLY_PAGE_SIZE
       },
       undefined,
       opts.tenantSlug,
       { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
     );
 
-    items.push(...data.forumReplies.items);
+    const page = data.forumReplies;
+    if (!page || !Array.isArray(page.items)) {
+      throw new Error('Forum reply pagination returned an invalid page');
+    }
+    if (page.items.length > ADMIN_REPLY_PAGE_SIZE) {
+      throw new Error('Forum reply page exceeded the owner limit');
+    }
+
+    for (const reply of page.items) {
+      if (!reply || typeof reply.id !== 'string' || reply.id.length === 0) {
+        throw new Error('Forum reply page contains an invalid reply');
+      }
+      if (seenReplyIds.has(reply.id)) {
+        throw new Error('Forum reply pagination contains a duplicate reply');
+      }
+      seenReplyIds.add(reply.id);
+      items.push(reply);
+    }
     if (items.length > ADMIN_REPLY_LOAD_LIMIT) {
       throw new Error(
         `Topic has more than ${ADMIN_REPLY_LOAD_LIMIT} replies and cannot be loaded for this operation`
       );
     }
-    if (!data.forumReplies.nextCursor) {
+
+    const nextCursor = page.nextCursor;
+    if (nextCursor === null) {
       return { items };
     }
-    after = data.forumReplies.nextCursor;
+    if (
+      typeof nextCursor !== 'string' ||
+      nextCursor.length === 0 ||
+      page.items.length === 0 ||
+      seenCursors.has(nextCursor)
+    ) {
+      throw new Error('Forum reply pagination did not advance');
+    }
+    seenCursors.add(nextCursor);
+    after = nextCursor;
   }
 }
 
