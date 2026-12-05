@@ -3,7 +3,16 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { compileFunction } from 'node:vm';
-import { isCanonicalSessionId, isSameOriginRequest } from '../../../../../shared/api/auth-session.ts';
+import {
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  ADMIN_SESSION_STATE_HEADER,
+  RUSTOK_EXPECTED_SESSION_ID_HEADER,
+  isCanonicalSessionId,
+  isSameOriginRequest,
+  markAdminSessionAdmissionFailure,
+  notifyAdminSignInRequired,
+  subscribeAdminSignInRequired
+} from '../../../../../shared/api/auth-session.ts';
 
 const source = stripTypeScriptTypes(
   readFileSync(new URL('./route.ts', import.meta.url), 'utf8')
@@ -15,7 +24,7 @@ const otherSessionId = '22222222-2222-4222-8222-222222222222';
 const subscription = 'subscription AiSessionEvents { aiSessionEvents { sessionId } }';
 const origin = 'https://admin.example.test';
 
-function route() {
+function route(failure) {
   const sockets = [];
   const admissions = [];
   class Socket extends EventTarget {
@@ -43,14 +52,15 @@ function route() {
 
   const POST = compileFunction(source + '\nreturn POST;', [
     'AI_SESSION_EVENTS_SUBSCRIPTION', 'isCanonicalSessionId', 'isSameOriginRequest',
-    'gatewaySessionHeaders', 'readBoundedBody', 'RUSTOK_API_BASE_URL', 'WebSocket'
+    'markAdminSessionAdmissionFailure', 'gatewaySessionHeaders', 'readBoundedBody', 'RUSTOK_API_BASE_URL', 'WebSocket'
   ])(
-    subscription, isCanonicalSessionId, isSameOriginRequest,
+    subscription, isCanonicalSessionId, isSameOriginRequest, markAdminSessionAdmissionFailure,
     async (request, options) => {
       admissions.push(options);
       if (request.headers.get('x-rustok-expected-session-id') !== sessionId) {
         return { error: { status: 409, code: 'SESSION_LINEAGE_MISMATCH', message: 'Scope changed' } };
       }
+      if (failure) return { error: failure };
       return { headers: new Headers({ authorization: 'Bearer server-token', 'x-tenant-slug': 'example' }) };
     },
     (request) => request.text(),
@@ -119,4 +129,63 @@ test('AI session events fence other owner sessions even on an admitted connectio
   } });
   assert.deepEqual(JSON.parse(await response.text()), { error: 'AI event stream returned an invalid session.' });
   assert.equal(socket.readyState, 2);
+});
+
+
+test('the AI reader reports an admission refusal for its own session before opening a stream', async () => {
+  const local = route({ status: 401, code: 'UNAUTHORIZED', message: 'Sign in again', retryable: false });
+  const denied = await local.POST(request());
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get(ADMIN_SESSION_STATE_HEADER), ADMIN_SESSION_SIGN_IN_REQUIRED);
+  assert.equal(denied.headers.get('set-cookie'), null);
+  assert.equal(local.sockets.length, 0);
+
+  const readerSource = stripTypeScriptTypes(
+    readFileSync(new URL('../../../../../../packages/rustok-ai/src/api/read-session-events.ts', import.meta.url), 'utf8')
+      .replace(/^import[\s\S]+?;\n/gm, '')
+      .replace('export async function readAiSessionEvents', 'async function readAiSessionEvents')
+  );
+  let response = denied;
+  let opens = 0;
+  let prompts = 0;
+  const read = compileFunction(readerSource + '\nreturn readAiSessionEvents;', [
+    'RUSTOK_EXPECTED_SESSION_ID_HEADER', 'notifyAdminSignInRequired', 'fetch'
+  ])(
+    RUSTOK_EXPECTED_SESSION_ID_HEADER, notifyAdminSignInRequired,
+    async (url, init) => {
+      opens++;
+      assert.equal(url, '/api/rustok/ai/session-events');
+      assert.equal(init.headers.get(RUSTOK_EXPECTED_SESSION_ID_HEADER), sessionId);
+      assert.equal(init.redirect, 'error');
+      return response;
+    }
+  );
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  globalThis.window = {};
+  const unsubscribe = subscribeAdminSignInRequired(sessionId, () => { prompts++; });
+  const unsubscribeOther = subscribeAdminSignInRequired(otherSessionId, () => assert.fail('wrong lineage'));
+  const load = (signal) => read({
+    sessionId: otherSessionId,
+    expectedSessionId: sessionId,
+    tenantId: 'tenant',
+    tenantSlug: 'example',
+    signal,
+    onEvent: () => assert.fail('no stream was admitted')
+  });
+  try {
+    await assert.rejects(load(new AbortController().signal), /stream unavailable/);
+    assert.equal(prompts, 1);
+    response = Response.json({ code: 'UNAUTHORIZED' }, { status: 401 });
+    await assert.rejects(load(new AbortController().signal), /stream unavailable/);
+    assert.equal(prompts, 1);
+    response = denied;
+    await assert.rejects(load(AbortSignal.abort()), /stream unavailable/);
+    assert.equal(prompts, 1);
+    assert.equal(opens, 3, 'one fetch per explicit call, no automatic reconnect');
+  } finally {
+    unsubscribe();
+    unsubscribeOther();
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  }
 });

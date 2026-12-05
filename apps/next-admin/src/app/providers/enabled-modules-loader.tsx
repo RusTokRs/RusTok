@@ -2,10 +2,8 @@
 
 import * as React from 'react';
 import { DashboardProfileProvider } from '@/entities/user/dashboard-profile';
-import {
-  AdminSignInRequiredError,
-  subscribeAdminSignInRequired
-} from '@/shared/api/graphql';
+import { subscribeAdminSignInRequired } from '@/shared/api/auth-session';
+import { AdminSignInRequiredError } from '@/shared/api/graphql';
 import { fetchEnabledModules } from '@/shared/api/modules';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { EnabledModulesClientProvider } from '@/shared/lib/enabled-modules-context';

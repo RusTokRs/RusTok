@@ -9,13 +9,15 @@ import {
   ADMIN_SESSION_STATE_HEADER,
   RUSTOK_AUTH_ADMISSION_HEADER,
   RUSTOK_DIRECT_SESSION_UNAVAILABLE,
-  isSameOriginRequest
+  isSameOriginRequest,
+  markAdminSessionAdmissionFailure,
+  markAdminSignInRequired,
+  subscribeAdminSignInRequired
 } from './auth-session.ts';
 import {
   AdminGraphqlGatewayError,
   AdminSignInRequiredError,
-  graphqlRequest,
-  subscribeAdminSignInRequired
+  graphqlRequest
 } from './graphql.ts';
 
 const query =
@@ -220,8 +222,8 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
     let forwards = 0;
     const post = compileFunction(routeSource + '\nreturn POST;', [
       'ADMIN_GRAPHQL_DISPATCH_HEADER',
-      'ADMIN_SESSION_SIGN_IN_REQUIRED',
-      'ADMIN_SESSION_STATE_HEADER',
+      'markAdminSessionAdmissionFailure',
+      'markAdminSignInRequired',
       'RUSTOK_AUTH_ADMISSION_HEADER',
       'RUSTOK_DIRECT_SESSION_UNAVAILABLE',
       'isSameOriginRequest',
@@ -232,8 +234,8 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
       'fetch'
     ])(
       ADMIN_GRAPHQL_DISPATCH_HEADER,
-      ADMIN_SESSION_SIGN_IN_REQUIRED,
-      ADMIN_SESSION_STATE_HEADER,
+      markAdminSessionAdmissionFailure,
+      markAdminSignInRequired,
       RUSTOK_AUTH_ADMISSION_HEADER,
       RUSTOK_DIRECT_SESSION_UNAVAILABLE,
       isSameOriginRequest,

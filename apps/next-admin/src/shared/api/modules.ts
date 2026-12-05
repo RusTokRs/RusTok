@@ -1,3 +1,7 @@
+import {
+  notifyAdminSignInRequired,
+  RUSTOK_EXPECTED_SESSION_ID_HEADER
+} from './auth-session';
 import { graphqlRequest, type GqlOpts } from './graphql';
 import { readHttpError } from './http';
 export type { GqlOpts };
@@ -1387,15 +1391,16 @@ async function governanceRestRequest<B, T>(
   opts: GqlOpts = {},
   idempotencyKey?: string
 ): Promise<T> {
-  if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
+  const { expectedSessionId, tenantSlug, tenantId } = opts;
+  if (!expectedSessionId || !tenantSlug || !tenantId) {
     throw new Error('Sign in to manage registry operations.');
   }
   const url = '/api/rustok/registry/' + path;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'X-Tenant-Slug': opts.tenantSlug,
-    'X-Tenant-ID': opts.tenantId,
-    'X-Rustok-Expected-Session-ID': opts.expectedSessionId
+    'X-Tenant-Slug': tenantSlug,
+    'X-Tenant-ID': tenantId,
+    [RUSTOK_EXPECTED_SESSION_ID_HEADER]: expectedSessionId
   };
   if (method !== 'GET') {
     headers['Idempotency-Key'] = idempotencyKey ?? crypto.randomUUID();
@@ -1411,6 +1416,7 @@ async function governanceRestRequest<B, T>(
   });
 
   if (!response.ok) {
+    notifyAdminSignInRequired(response, expectedSessionId);
     throw await readHttpError(
       response,
       `Registry request failed with status ${response.status}`

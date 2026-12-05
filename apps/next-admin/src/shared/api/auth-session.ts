@@ -14,6 +14,70 @@ export const RUSTOK_AUTH_ADMISSION_HEADER = 'x-rustok-auth-admission';
 export const RUSTOK_DIRECT_SESSION_UNAVAILABLE = 'direct-session-unavailable';
 export const RUSTOK_ACCESS_REFRESH_SKEW_MS = 60_000;
 
+const adminSessionEvents = new EventTarget();
+
+/** Set only on a trusted gateway-generated response, never an upstream pass-through. */
+export function markAdminSignInRequired(response: Response): Response {
+  response.headers.set(
+    ADMIN_SESSION_STATE_HEADER,
+    ADMIN_SESSION_SIGN_IN_REQUIRED
+  );
+  return response;
+}
+
+/** The gateway is the authority for its own pre-dispatch admission result. */
+export function markAdminSessionAdmissionFailure(
+  response: Response,
+  failure: { code: string; retryable: boolean }
+): Response {
+  return response.status === 401 &&
+    failure.code === 'UNAUTHORIZED' &&
+    failure.retryable === false
+    ? markAdminSignInRequired(response)
+    : response;
+}
+
+export function isAdminSignInRequiredResponse(response: Response): boolean {
+  return (
+    response.status === 401 &&
+    !response.redirected &&
+    response.headers.get(ADMIN_SESSION_STATE_HEADER) ===
+      ADMIN_SESSION_SIGN_IN_REQUIRED
+  );
+}
+
+/** Document-local UI notification only; it cannot grant or revoke authority. */
+export function subscribeAdminSignInRequired(
+  expectedSessionId: string,
+  onSignInRequired: () => void
+): () => void {
+  if (!isCanonicalSessionId(expectedSessionId)) return () => {};
+  const listener = (event: Event) => {
+    if ((event as CustomEvent<string>).detail === expectedSessionId) {
+      onSignInRequired();
+    }
+  };
+  adminSessionEvents.addEventListener(ADMIN_SESSION_SIGN_IN_REQUIRED, listener);
+  return () =>
+    adminSessionEvents.removeEventListener(ADMIN_SESSION_SIGN_IN_REQUIRED, listener);
+}
+
+/** Call only for the fixed, same-origin admin gateway response. */
+export function notifyAdminSignInRequired(
+  response: Response,
+  expectedSessionId: unknown
+): void {
+  if (
+    typeof window !== 'undefined' &&
+    isCanonicalSessionId(expectedSessionId) &&
+    isAdminSignInRequiredResponse(response)
+  ) {
+    adminSessionEvents.dispatchEvent(
+      new CustomEvent(ADMIN_SESSION_SIGN_IN_REQUIRED, { detail: expectedSessionId })
+    );
+  }
+}
+
 const MAX_SESSION_COOKIE_AGE_SECONDS = 90 * 24 * 60 * 60;
 
 /** Auth-owned HttpOnly envelope. The BFF relays both components unchanged. */

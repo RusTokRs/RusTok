@@ -160,11 +160,16 @@ and surface read errors. Runtime and browser verification remain required.
   same-origin registry route for the existing REST governance operations.
   The registry route admits only publish-request status, review decisions and
   release governance commands. It validates the session with the same server
-  adapter and forwards the original idempotency key on writes.
+  adapter and forwards the original idempotency key on writes. Only a
+  confirmed rejection by local session admission can prompt sign-in;
+  Registry owner 401s are not interpreted as session loss.
 - The AI workspace opens the owner’s `aiSessionEvents` subscription through a
   same-origin stream route. The route validates the session and uses the
   server-held access token for the upstream WebSocket. The browser receives
-  newline-delimited events for its selected AI session.
+  newline-delimited events for its selected AI session. A confirmed local
+  session refusal before stream creation prompts sign-in for the displayed
+  session. Abort, upstream disconnect, and stream errors remain stream
+  outcomes, not authentication signals.
 - Confirmed logout revokes the expected backend refresh lineage before clearing
   Auth.js and Rustok host cookies. Generic Auth.js signout is not forwarded.
   The Auth backend derives a generation-specific HMAC-SHA256 operation proof

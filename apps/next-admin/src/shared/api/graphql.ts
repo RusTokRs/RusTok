@@ -8,10 +8,9 @@ import {
 import type { OperationVariables } from '@apollo/client/core';
 import {
   ADMIN_GRAPHQL_DISPATCH_HEADER,
-  ADMIN_SESSION_SIGN_IN_REQUIRED,
-  ADMIN_SESSION_STATE_HEADER,
   RUSTOK_EXPECTED_SESSION_ID_HEADER,
-  isCanonicalSessionId,
+  isAdminSignInRequiredResponse,
+  notifyAdminSignInRequired,
   type AdminGraphqlDispatch
 } from './auth-session.ts';
 
@@ -118,25 +117,6 @@ export class AdminSignInRequiredError extends AdminGraphqlGatewayError {
   }
 }
 
-const sessionEvents = new EventTarget();
-const SIGN_IN_REQUIRED_EVENT = 'sign-in-required';
-
-/** Document-local UI notification only; the Rust owner still decides admission. */
-export function subscribeAdminSignInRequired(
-  expectedSessionId: string,
-  onSignInRequired: () => void
-): () => void {
-  if (!isCanonicalSessionId(expectedSessionId)) return () => {};
-  const listener = (event: Event) => {
-    if ((event as CustomEvent<string>).detail === expectedSessionId) {
-      onSignInRequired();
-    }
-  };
-  sessionEvents.addEventListener(SIGN_IN_REQUIRED_EVENT, listener);
-  return () =>
-    sessionEvents.removeEventListener(SIGN_IN_REQUIRED_EVENT, listener);
-}
-
 function readGatewayError(error: ServerError): AdminGraphqlGatewayError | null {
   if (error.response.redirected) return null;
 
@@ -144,8 +124,7 @@ function readGatewayError(error: ServerError): AdminGraphqlGatewayError | null {
   const dispatch = headers.get(ADMIN_GRAPHQL_DISPATCH_HEADER);
   if (
     (dispatch === 'not-forwarded' || dispatch === 'not-executed') &&
-    error.statusCode === 401 &&
-    headers.get(ADMIN_SESSION_STATE_HEADER) === ADMIN_SESSION_SIGN_IN_REQUIRED
+    isAdminSignInRequiredResponse(error.response)
   ) {
     return new AdminSignInRequiredError(dispatch);
   }
@@ -343,13 +322,8 @@ export async function graphqlRequest<V, T>(
   // Keep proven gateway dispatch distinct from any owner outcome.
   if (!isServerRequest && ServerError.is(result.error)) {
     const gatewayError = readGatewayError(result.error);
-    if (
-      gatewayError instanceof AdminSignInRequiredError &&
-      isCanonicalSessionId(expectedSessionId)
-    ) {
-      sessionEvents.dispatchEvent(
-        new CustomEvent(SIGN_IN_REQUIRED_EVENT, { detail: expectedSessionId })
-      );
+    if (gatewayError instanceof AdminSignInRequiredError) {
+      notifyAdminSignInRequired(result.error.response, expectedSessionId);
     }
     if (gatewayError) throw gatewayError;
   }

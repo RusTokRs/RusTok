@@ -1,5 +1,9 @@
 import { AI_SESSION_EVENTS_SUBSCRIPTION } from '@rustok/ai-admin/session-events';
-import { isCanonicalSessionId, isSameOriginRequest } from '@/shared/api/auth-session';
+import {
+  isCanonicalSessionId,
+  isSameOriginRequest,
+  markAdminSessionAdmissionFailure
+} from '@/shared/api/auth-session';
 import { gatewaySessionHeaders, readBoundedBody, RUSTOK_API_BASE_URL } from '@/shared/api/gateway-server';
 
 export const runtime = 'nodejs';
@@ -150,7 +154,10 @@ export async function POST(request: Request): Promise<Response> {
   const admission = await gatewaySessionHeaders(request, { requireSession: true });
   if ('error' in admission) {
     const { status, code, message } = admission.error;
-    return errorResponse(status, code, message);
+    return markAdminSessionAdmissionFailure(
+      errorResponse(status, code, message),
+      admission.error
+    );
   }
   return new Response(streamEvents(request, admission.headers, input.sessionId), {
     headers: {

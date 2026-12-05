@@ -1,10 +1,10 @@
 import {
   ADMIN_GRAPHQL_DISPATCH_HEADER,
-  ADMIN_SESSION_SIGN_IN_REQUIRED,
-  ADMIN_SESSION_STATE_HEADER,
   RUSTOK_AUTH_ADMISSION_HEADER,
   RUSTOK_DIRECT_SESSION_UNAVAILABLE,
   isSameOriginRequest,
+  markAdminSessionAdmissionFailure,
+  markAdminSignInRequired,
   type AdminGraphqlDispatch
 } from '@/shared/api/auth-session';
 import {
@@ -35,14 +35,6 @@ function graphQLError(
       }
     }
   );
-}
-
-function signInRequired(response: Response): Response {
-  response.headers.set(
-    ADMIN_SESSION_STATE_HEADER,
-    ADMIN_SESSION_SIGN_IN_REQUIRED
-  );
-  return response;
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -111,9 +103,7 @@ export async function POST(request: Request): Promise<Response> {
       'not-forwarded',
       retryable
     );
-    return status === 401 && code === 'UNAUTHORIZED' && !retryable
-      ? signInRequired(response)
-      : response;
+    return markAdminSessionAdmissionFailure(response, admission.error);
   }
   let upstream: Response;
   try {
@@ -142,7 +132,7 @@ export async function POST(request: Request): Promise<Response> {
       RUSTOK_DIRECT_SESSION_UNAVAILABLE
   ) {
     void upstream.body?.cancel().catch(() => undefined);
-    return signInRequired(
+    return markAdminSignInRequired(
       graphQLError(
         'UNAUTHORIZED',
         'The session is no longer active. Sign in again.',
