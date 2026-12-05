@@ -9,20 +9,10 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import { GraphqlError } from '../../../src/shared/api/graphql.ts';
 import { UNKNOWN_PRODUCT_WRITE } from './write-attempt.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
-
-const transport = read('../../../src/shared/api/graphql.ts');
-const GraphqlError = vm.runInNewContext(
-  stripTypeScriptTypes(
-    transport.slice(
-      transport.indexOf('export class GraphqlError'),
-      transport.indexOf('/** Read the host-resolved')
-    )
-  ).replace('export class', 'class') + '\nGraphqlError;',
-  { Error }
-);
 
 const executable = (source) =>
   stripTypeScriptTypes(
