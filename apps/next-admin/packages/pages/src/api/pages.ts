@@ -19,6 +19,7 @@ export interface PageListItem {
   template: string;
   title: string | null;
   slug: string | null;
+  effectiveLocale: string | null;
   channelSlugs: string[];
   updatedAt: string;
 }
@@ -93,6 +94,7 @@ export const PAGE_LIST_FIELDS = `
   template
   title
   slug
+  effectiveLocale
   channelSlugs
   updatedAt
 `;

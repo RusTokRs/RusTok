@@ -375,6 +375,10 @@ pub struct PageResponse {
     /// effective locale, `false` means the document, if any, is withheld from this reader.
     #[serde(default)]
     pub document_readable: bool,
+    /// Exact locale identities of persisted working drafts, when the source read included them.
+    /// None means they were withheld or the route only requested published/current state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_draft_locales: Option<Vec<String>>,
     pub channel_slugs: Vec<String>,
     pub metadata: Value,
 }
@@ -407,6 +411,8 @@ pub struct PageListItem {
     pub template: String,
     pub title: Option<String>,
     pub slug: Option<String>,
+    /// Locale that actually supplied the title and slug, after fallback.
+    pub effective_locale: Option<String>,
     pub channel_slugs: Vec<String>,
     pub updated_at: String,
 }

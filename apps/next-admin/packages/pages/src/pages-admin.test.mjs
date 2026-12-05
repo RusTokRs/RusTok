@@ -80,7 +80,11 @@ const { pagesNavItems } = navModule;
 
 test('builderUrlForPage constructs deep link to Leptos admin editor', () => {
   const url = builderUrlForPage('http://localhost:5150', 'page-123');
-  assert.equal(url, 'http://localhost:5150/modules/pages?pageId=page-123');
+  assert.equal(url, 'http://localhost:5150/modules/pages?page_id=page-123');
+  assert.equal(
+    builderUrlForPage('http://localhost:5150', 'page-123', 'fr-CA'),
+    'http://localhost:5150/modules/pages?page_id=page-123&pages_document_locale=fr-CA'
+  );
 
   const urlWithTrailingSlash = builderUrlForPage(
     'http://localhost:5150/',
@@ -88,7 +92,7 @@ test('builderUrlForPage constructs deep link to Leptos admin editor', () => {
   );
   assert.equal(
     urlWithTrailingSlash,
-    'http://localhost:5150/modules/pages?pageId=page-456'
+    'http://localhost:5150/modules/pages?page_id=page-456'
   );
 });
 

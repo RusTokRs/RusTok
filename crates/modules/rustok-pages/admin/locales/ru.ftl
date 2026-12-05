@@ -149,3 +149,4 @@ pages-builder-noDocumentLocale = Выберите существующий пе�
 pages-builder-wrongDraftLocale = Не удалось подтвердить, что черновик относится к этому переводу. Редактирование остановлено. Скопируйте JSON черновика, затем откройте сохранённый перевод.
 pages-builder-openSavedTranslation = Открыть сохранённый перевод
 pages-symbolUsage-openTranslation = Открыть в Pages
+pages-builder-savedDraft = Неопубликованные правки

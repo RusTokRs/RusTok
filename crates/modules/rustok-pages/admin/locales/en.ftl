@@ -153,3 +153,4 @@ pages-builder-noDocumentLocale = Select an existing page translation to open the
 pages-builder-wrongDraftLocale = This draft has no verified match with this translation. Editing is stopped; copy the draft JSON before reopening the saved translation.
 pages-builder-openSavedTranslation = Open saved translation
 pages-symbolUsage-openTranslation = Open in Pages
+pages-builder-savedDraft = Unpublished edits

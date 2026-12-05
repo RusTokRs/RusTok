@@ -890,15 +890,7 @@ fn PageWorkspace(
         .map(|translation| translation.locale.clone())
         .or_else(|| page.body.as_ref().map(|body| body.locale.clone()))
         .unwrap_or_else(|| default_locale.clone());
-    let locale_links = page.available_locales.iter().map(|available| {
-        let current = core::document_locale(&page) == Some(available.as_str());
-        let href = core::page_document_href(&page.id, available);
-        let label = available.clone();
-        view! { <a href=href rel="external" aria-current=current.then_some("page") class="text-primary underline">{label}</a> }
-    }).collect_view();
     let revision = builder::page_revision(&page);
-    // The principal may see the page record without its authoring document. The workspace
-    // then names that state instead of opening the starter document in its place.
     let document_readable = page.document_readable;
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let translations_label = t(
@@ -906,6 +898,25 @@ fn PageWorkspace(
         "pages.builder.documentTranslations",
         "Document translations",
     );
+    let saved_draft_label = t(
+        ui_locale.as_deref(),
+        "pages.builder.savedDraft",
+        "Unpublished edits",
+    );
+    let locale_links = page.available_locales.iter().map(|available| {
+        let current = core::document_locale(&page) == Some(available.as_str());
+        let href = core::page_document_href(&page.id, available);
+        let label = available.clone();
+        let draft = document_readable && page.saved_draft_locales.as_ref()
+            .is_some_and(|drafts| drafts.contains(available));
+        let badge = draft.then(|| saved_draft_label.clone());
+        view! {
+            <a href=href rel="external" aria-current=current.then_some("page") class="inline-flex items-center gap-2 text-primary">
+                <span class="underline">{label}</span>
+                {badge.map(|text| view! { <span class="rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground">{text}</span> })}
+            </a>
+        }
+    }).collect_view();
     let document_unavailable_title = t(
         ui_locale.as_deref(),
         "pages.document.unavailableTitle",
@@ -2040,6 +2051,7 @@ mod tests {
                 template: "default".to_string(),
                 updated_at: "2026-11-13T00:00:00Z".to_string(),
                 available_locales: vec!["en".to_string()],
+                saved_draft_locales: None,
                 channel_slugs: vec!["web".to_string()],
                 translation: None,
                 body: Some(PageBody {

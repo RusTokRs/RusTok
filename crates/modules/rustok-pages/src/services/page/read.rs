@@ -425,6 +425,7 @@ impl PageService {
                 template: page.template.clone(),
                 title: resolved.translation.map(|item| item.title.clone()),
                 slug: resolved.translation.map(|item| item.slug.clone()),
+                effective_locale: resolved.translation.map(|_| resolved.effective_locale),
                 channel_slugs: channel_slugs_map.get(&page.id).cloned().unwrap_or_default(),
                 updated_at: page.updated_at.to_string(),
             });
@@ -679,13 +680,27 @@ impl PageService {
         let effective_locale = translation
             .translation
             .map(|_| translation.effective_locale.clone());
+        let available_locales = available_locales(&translations);
+        // Use the same source permission as the body. A route that did not read drafts
+        // must not tell clients there are none. Locale identities never use fallback.
+        let saved_draft_locales = (document_readable && include_drafts).then(|| {
+            let draft_locales: std::collections::BTreeSet<_> = drafts
+                .iter()
+                .filter_map(|draft| rustok_api::normalize_locale_tag(&draft.locale))
+                .collect();
+            available_locales
+                .iter()
+                .filter(|locale| draft_locales.contains(locale.as_str()))
+                .cloned()
+                .collect()
+        });
         Ok(PageResponse {
             id: page.id,
             version: page.version,
             status: storage_to_status(&page.status)?,
             requested_locale: Some(parts.locale),
             effective_locale,
-            available_locales: available_locales(&translations),
+            available_locales,
             template: page.template,
             created_at: page.created_at.to_string(),
             updated_at: page.updated_at.to_string(),
@@ -694,6 +709,7 @@ impl PageService {
             translations: translations.iter().map(page_translation_response).collect(),
             body: response_body,
             document_readable,
+            saved_draft_locales,
             channel_slugs: parts.channel_slugs,
             metadata: page.metadata,
         })

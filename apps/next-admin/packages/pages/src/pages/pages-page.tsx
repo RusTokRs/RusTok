@@ -113,7 +113,7 @@ export default function PagesPage({
                 <td>
                   {builderBaseUrl ? (
                     <a
-                      href={builderUrlForPage(builderBaseUrl, page.id)}
+                      href={builderUrlForPage(builderBaseUrl, page.id, page.effectiveLocale)}
                       target='_blank'
                       rel='noreferrer'
                     >
@@ -130,7 +130,7 @@ export default function PagesPage({
                         ? storefrontUrlForPage(
                             storefrontBaseUrl,
                             page.slug,
-                            locale,
+                            page.effectiveLocale ?? locale,
                             page.status
                           )
                         : null

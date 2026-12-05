@@ -79,6 +79,9 @@ the reported document locale without carrying a draft from another translation.
 ## Editing translations
 
 “Document translations” opens an existing translation in the same workspace.
+A badge marks each locale with saved, unpublished document edits on a
+published page. It comes from the existing authorized working-copy read,
+not from browser sessions, the selected locale or publication status guesses.
 The standalone SSR editor binds the route, browser caches, pending operations,
 peer-write notices, server draft, preview, conditional document save and save
 receipt to that exact document locale. Changing the interface language or Fly

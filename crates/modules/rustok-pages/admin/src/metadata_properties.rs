@@ -389,6 +389,7 @@ mod tests {
             template: "default".to_string(),
             updated_at: "2026-07-23T00:00:00Z".to_string(),
             available_locales: vec!["en".to_string()],
+            saved_draft_locales: None,
             channel_slugs: vec!["web".to_string()],
             document_readable: true,
             translation: Some(PageTranslation {

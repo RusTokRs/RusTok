@@ -1122,6 +1122,7 @@ mod document_gate_tests {
             template: "default".to_string(),
             updated_at: "2026-11-10T00:00:00Z".to_string(),
             available_locales: vec!["en".to_string()],
+            saved_draft_locales: None,
             channel_slugs: Vec::new(),
             translation: None,
             body: None,

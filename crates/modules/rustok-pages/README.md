@@ -223,6 +223,11 @@ These are gaps in what the runtime actually does, not accepted design:
   newer than the saved page body. Editors must reload, save and re-review a page
   after a shared symbol changes; scheduled publishes also fail closed on drift.
   Already published artifacts update only when their page is re-published.
+  Authoring page reads expose `savedDraftLocales` as a source-authorized,
+  exact-locale summary of persisted draft bodies; `null` means the draft state
+  was not read, not that the page is clean. Page lists expose `effectiveLocale`
+  for the displayed title and slug so authoring deep links match the translation
+  actually resolved by Pages.
   `siteSymbolUsage` (GraphQL) reports page IDs for saved Fly bodies and assigned
   layouts, including nested symbol dependencies. `siteSymbolUsagePages` adds
   exact-locale titles from the same report. The Leptos catalog shows the report after

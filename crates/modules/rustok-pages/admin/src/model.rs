@@ -149,6 +149,8 @@ pub struct PageDetail {
     /// is withheld: the editor must not present a starter document as if it were the page's.
     #[serde(rename = "documentReadable")]
     pub document_readable: bool,
+    #[serde(rename = "savedDraftLocales", default)]
+    pub saved_draft_locales: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
