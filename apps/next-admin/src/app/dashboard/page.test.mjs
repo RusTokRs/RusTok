@@ -8,7 +8,7 @@ import * as jsx from 'react/jsx-runtime';
 const require = createRequire(import.meta.url);
 const { transformSync } = require('next/dist/compiled/babel/core');
 
-async function dashboard({ enabledModules = [], error } = {}) {
+async function dashboard({ enabledModules = [], error, profile = null } = {}) {
   const calls = [];
   let request;
   let result = { status: 'loading' };
@@ -16,7 +16,12 @@ async function dashboard({ enabledModules = [], error } = {}) {
   const mocks = {
     'next/link': { default: component },
     react: { default: React, useCallback: (fn) => fn },
-    'next-auth/react': { useSession: () => ({ data: { user: { name: 'Admin' } } }) },
+    'next-auth/react': { useSession: () => ({
+      data: { user: { name: 'Old sign-in name', email: 'admin@example.test' } }
+    }) },
+    '@/entities/user/dashboard-profile': {
+      useDashboardProfile: () => ({ observation: { profile } })
+    },
     '@/shared/hooks/use-dashboard-session-scope': {
       useDashboardSessionScope: () => ({ scope: { key: 'key', tenantSlug: 'tenant', tenantId: 'tenant-id', sessionId: 'session-id' } })
     },
@@ -125,4 +130,17 @@ test('dashboard renders the validated enabled module count', async () => {
   assert.match(content, /2\s+modules currently enabled/);
   assert.match(content, /forum/);
   assert.match(content, /blog/);
+});
+
+
+test('dashboard greeting uses the observed profile instead of the sign-in name', async () => {
+  const { page } = await dashboard({
+    profile: { name: 'Current profile name', email: 'owner@example.test' }
+  });
+  assert.equal((await page()).props.pageTitle, 'Welcome back, Current profile name');
+});
+
+test('dashboard falls back to email while the profile has not been observed', async () => {
+  const { page } = await dashboard();
+  assert.equal((await page()).props.pageTitle, 'Welcome back, admin@example.test');
 });

@@ -148,7 +148,12 @@ and surface read errors. Runtime and browser verification remain required.
   observed session ID and tenant scope. A scope change drops the previous
   forms, session list and pending UI results. The profile uses the verified
   owner's `me` query and update receipt, not a browser-supplied Auth.js
-  profile patch. The shell's sign-in identity projection is not a live profile.
+  profile patch. The dashboard shares this read between Profile, the header,
+  sidebar, and greeting for the active session. A confirmed profile write
+  updates those views without rewriting the Auth.js identity projection or
+  accepting a late read from the previous observation. A replacement login starts a new
+  observation; a missing name falls back to the email address, not the
+  sign-in name. This is a per-tab projection, not a way to authorize requests.
   Session revocation requires a confirmed receipt; if the result is unknown,
   refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a

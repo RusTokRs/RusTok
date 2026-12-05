@@ -1,4 +1,8 @@
 'use client';
+import {
+  type DashboardProfile,
+  useDashboardProfile
+} from '@/entities/user/dashboard-profile';
 import { PageContainer } from '@/widgets/app-shell';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
@@ -17,24 +21,9 @@ import {
 } from '@/shared/hooks/use-dashboard-session-scope';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useConfirmedSignOut } from '@/shared/hooks/use-confirmed-sign-out';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { SessionsCard, type ProfileGraphqlRequest } from './sessions-card';
-
-type OwnerProfile = {
-  id: string;
-  email: string;
-  name: string | null;
-  role: string;
-};
-
-const PROFILE_QUERY = `query AdminProfile { me { id email name role } }`;
 
 const UPDATE_PROFILE_MUTATION = `
 mutation UpdateProfile($input: UpdateProfileInput!) {
@@ -103,10 +92,10 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
     [scope]
   );
 
-  const [user, setUser] = useState<OwnerProfile | null>(null);
-  const [loadError, setLoadError] = useState(false);
-  const [observation, setObservation] = useState(0);
-  const [name, setName] = useState('');
+  const { observation, retry, accept } = useDashboardProfile();
+  const user = observation.profile;
+  const [draftName, setDraftName] = useState<string | null>(null);
+  const name = draftName ?? user?.name ?? '';
   const pending = useRef(false);
   const [operation, setOperation] = useState<
     'profile' | 'request-email' | 'confirm-email' | 'password' | null
@@ -118,23 +107,6 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
   const [emailChangeToken, setEmailChangeToken] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
-
-  useEffect(() => {
-    let observing = true;
-    void request<undefined, { me: OwnerProfile }>(PROFILE_QUERY)
-      .then(({ me }) => {
-        if (!observing) return;
-        if (me?.id !== scope.actorId) throw new Error('Unconfirmed profile');
-        setUser(me);
-        setName(me.name ?? '');
-      })
-      .catch(() => {
-        if (observing) setLoadError(true);
-      });
-    return () => {
-      observing = false;
-    };
-  }, [request, scope.actorId, observation]);
 
   async function submit(
     kind: NonNullable<typeof operation>,
@@ -166,13 +138,11 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
     await submit('profile', async () => {
       const { updateProfile } = await request<
         object,
-        { updateProfile: OwnerProfile }
+        { updateProfile: DashboardProfile }
       >(UPDATE_PROFILE_MUTATION, { input: { name: name.trim() || null } });
       if (!mounted.current) return;
-      if (updateProfile?.id !== scope.actorId)
-        throw new Error('Unconfirmed profile');
-      setUser(updateProfile);
-      setName(updateProfile.name ?? '');
+      if (!accept(updateProfile)) throw new Error('Unconfirmed profile');
+      setDraftName(null);
       toast.success(t('saved'));
     });
   };
@@ -220,9 +190,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       }
       setEmailChangeToken('');
       setEmailChangePassword('');
-      setUser((previous) =>
-        previous ? { ...previous, email: confirmEmailChange.email } : previous
-      );
+      if (user) accept({ ...user, email: confirmEmailChange.email });
       toast.success(
         'Email changed to ' +
           confirmEmailChange.email +
@@ -254,17 +222,10 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
   };
 
   if (!user) {
-    return loadError ? (
+    return observation.kind === 'failed' ? (
       <div role='alert'>
         <p>{t('loadError')}</p>
-        <Button
-          onClick={() => {
-            setLoadError(false);
-            setObservation((previous) => previous + 1);
-          }}
-        >
-          {t('retry')}
-        </Button>
+        <Button onClick={retry}>{t('retry')}</Button>
       </div>
     ) : (
       <p className='text-muted-foreground text-sm'>{t('loading')}</p>
@@ -287,7 +248,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               <Input
                 id='profile-name'
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => setDraftName(e.target.value)}
                 placeholder='Your name'
                 disabled={busy}
               />

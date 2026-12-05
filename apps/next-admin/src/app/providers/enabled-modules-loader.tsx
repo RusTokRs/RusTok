@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { DashboardProfileProvider } from '@/entities/user/dashboard-profile';
 import { AdminSignInRequiredError } from '@/shared/api/graphql';
 import { fetchEnabledModules } from '@/shared/api/modules';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
@@ -69,7 +70,9 @@ export function EnabledModulesLoader({
     return <ModulePolicyError onRetry={retry} />;
   return (
     <EnabledModulesClientProvider initialModules={observation.result.modules}>
-      {children}
+      <DashboardProfileProvider scope={request.scope}>
+        {children}
+      </DashboardProfileProvider>
     </EnabledModulesClientProvider>
   );
 }

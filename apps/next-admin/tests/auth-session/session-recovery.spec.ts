@@ -525,6 +525,9 @@ test('profile writes carry the displayed session and an unconfirmed revocation i
   await name.fill('Requested name');
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(name).toHaveValue('Owner-confirmed name');
+  await expect(
+    page.locator('header').getByText('Owner-confirmed name', { exact: true })
+  ).toBeVisible();
   expect(authProjectionWrites).toBe(0);
   for (const operation of ['AdminProfile', 'Sessions']) {
     const observations = scopes.get(operation) ?? [];
@@ -591,6 +594,9 @@ test('profile writes carry the displayed session and an unconfirmed revocation i
       .poll(() => scopes.get('AdminProfile')?.at(-1))
       .toBe(replacement.lineage);
     await expect(draft).toHaveValue('');
+    await expect(
+      page.locator('header').getByText('Owner-confirmed name', { exact: true })
+    ).toHaveCount(0);
     await expect(
       page.getByRole('button', {
         name: 'Sign Out All Other Sessions',

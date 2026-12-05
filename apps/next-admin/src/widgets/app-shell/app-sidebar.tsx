@@ -38,6 +38,7 @@ import {
   IconLogout,
   IconUserCircle
 } from '@tabler/icons-react';
+import { useDashboardProfile } from '@/entities/user/dashboard-profile';
 import { useSession } from 'next-auth/react';
 import { useConfirmedSignOut } from '@/shared/hooks/use-confirmed-sign-out';
 import { useTranslations } from '@rustok/next-fluent/client';
@@ -109,12 +110,12 @@ export default function AppSidebar() {
 
   const { signOut, isSigningOut } = useConfirmedSignOut(session?.user.rustokSessionId);
 
-  // Adapt the session shape to the sidebar avatar component.
+  const { observation: { profile } } = useDashboardProfile();
   const avatarUser = session?.user
     ? {
-        email: session.user.email ?? '',
-        name: session.user.name ?? null,
-        role: session.user.role
+        email: profile?.email ?? session.user.email ?? '',
+        name: profile?.name?.trim() || null,
+        role: profile?.role || session.user.role
       }
     : null;
 
