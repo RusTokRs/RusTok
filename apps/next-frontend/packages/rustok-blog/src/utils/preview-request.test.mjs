@@ -30,7 +30,9 @@ test('deduplicates an in-flight token and lets the newest token win', () => {
   guard.complete(first);
   assert.equal(guard.isCurrent(sameTokenInAnotherLocale), true);
   guard.complete(second);
-  assert.equal(guard.begin('second-token') !== null, true);
+  assert.equal(guard.isCurrent(sameTokenInAnotherLocale), true);
+  guard.complete(sameTokenInAnotherLocale);
+  assert.equal(guard.begin('tenant-a|ru|second-token') !== null, true);
 });
 
 test('clearing the fragment invalidates any late response', () => {
