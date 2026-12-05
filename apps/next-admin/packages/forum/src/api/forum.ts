@@ -108,6 +108,7 @@ const FORUM_TOPIC_FIELDS = `
 `;
 
 const ADMIN_CATEGORY_PAGE_SIZE = 100;
+/** Mirrors MAX_FORUM_CATEGORY_TREE_NODES in the Rust Forum owner contract. */
 const MAX_ADMIN_FORUM_CATEGORIES = 2048;
 
 export async function listForumCategories(
@@ -877,6 +878,9 @@ export interface UpdateAdminCategoryInput {
   allowsTopics?: boolean | null;
 }
 
+/** Mirrors the owner's maximum zero-based category depth. */
+const ADMIN_CATEGORY_TREE_MAX_DEPTH = 16;
+
 function buildCategoryTreeFields(remainingDepth: number): string {
   const fields =
     'id parentId depth position requestedLocale effectiveLocale name slug description icon color moderated allowsTopics archivedAt isArchived topicCount replyCount';
@@ -894,7 +898,7 @@ export async function fetchAdminCategoryTree(
         totalNodes
         maxDepth
         roots {
-          ${buildCategoryTreeFields(6)}
+          ${buildCategoryTreeFields(ADMIN_CATEGORY_TREE_MAX_DEPTH)}
         }
       }
     }
@@ -902,10 +906,42 @@ export async function fetchAdminCategoryTree(
 
   const data = await graphqlRequest<
     { locale?: string },
-    { forumCategoryTree: { roots: AdminCategoryTreeNode[] } }
+    {
+      forumCategoryTree: {
+        roots: AdminCategoryTreeNode[];
+        totalNodes: number;
+        maxDepth: number;
+      };
+    }
   >(query, { locale }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
 
-  return data.forumCategoryTree?.roots ?? [];
+  const tree = data.forumCategoryTree;
+  if (
+    !tree ||
+    !Array.isArray(tree.roots) ||
+    !Number.isSafeInteger(tree.totalNodes) ||
+    tree.totalNodes < 0 ||
+    tree.totalNodes > MAX_ADMIN_FORUM_CATEGORIES ||
+    !Number.isSafeInteger(tree.maxDepth) ||
+    tree.maxDepth < 0 ||
+    tree.maxDepth > ADMIN_CATEGORY_TREE_MAX_DEPTH
+  ) {
+    throw new Error('Forum category tree returned invalid metadata');
+  }
+
+  const categories = flattenCategoryTree(tree.roots);
+  if (categories.length !== tree.totalNodes) {
+    throw new Error('Forum category tree is incomplete');
+  }
+  const observedMaxDepth = categories.reduce(
+    (maxDepth, category) => Math.max(maxDepth, category.depth),
+    0
+  );
+  if (observedMaxDepth !== tree.maxDepth) {
+    throw new Error('Forum category tree depth is incomplete');
+  }
+
+  return tree.roots;
 }
 
 export function flattenCategoryTree(
@@ -939,7 +975,7 @@ export async function createAdminCategory(
   `;
 
   const data = await graphqlRequest<
-    { input: Omit<CreateAdminCategoryInput, 'allowsTopics'> },
+    { input: CreateAdminCategoryInput },
     { createForumCategory: ForumCategoryOption }
   >(
     mutation,
@@ -953,7 +989,8 @@ export async function createAdminCategory(
         color: input.color,
         parentId: input.parentId,
         position: input.position,
-        moderated: input.moderated
+        moderated: input.moderated,
+        allowsTopics: input.allowsTopics
       }
     },
     undefined,
@@ -961,16 +998,7 @@ export async function createAdminCategory(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
-  const created = data.createForumCategory;
-  if (input.allowsTopics !== undefined) {
-    try {
-      await setAdminCategoryTopicPolicy(created.id, input.allowsTopics, opts);
-    } catch {
-      // Best effort for topic policy initial flag
-    }
-  }
-
-  return created;
+  return data.createForumCategory;
 }
 
 export async function updateAdminCategory(
@@ -989,7 +1017,7 @@ export async function updateAdminCategory(
   `;
 
   const data = await graphqlRequest<
-    { id: string; input: Omit<UpdateAdminCategoryInput, 'allowsTopics'> },
+    { id: string; input: UpdateAdminCategoryInput },
     { updateForumCategory: ForumCategoryOption }
   >(
     mutation,
@@ -1003,21 +1031,14 @@ export async function updateAdminCategory(
         icon: input.icon,
         color: input.color,
         position: input.position,
-        moderated: input.moderated
+        moderated: input.moderated,
+        allowsTopics: input.allowsTopics
       }
     },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-
-  if (input.allowsTopics !== undefined && input.allowsTopics !== null) {
-    try {
-      await setAdminCategoryTopicPolicy(id, input.allowsTopics, opts);
-    } catch {
-      // Best effort
-    }
-  }
 
   return data.updateForumCategory;
 }

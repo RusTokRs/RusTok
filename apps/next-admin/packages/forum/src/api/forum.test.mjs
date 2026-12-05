@@ -31,6 +31,35 @@ const loadCategories = (gateway) =>
     ['graphqlRequest']
   )(gateway);
 
+
+const categoryTreeSource = [
+  'const MAX_ADMIN_FORUM_CATEGORIES = 2048;',
+  source.slice(
+    source.indexOf('const ADMIN_CATEGORY_TREE_MAX_DEPTH'),
+    source.indexOf('export async function createAdminCategory(')
+  )
+]
+  .join('\n')
+  .replace('export async function', 'async function')
+  .replace('export function', 'function');
+const loadCategoryTree = (gateway) =>
+  compileFunction(
+    `${stripTypeScriptTypes(categoryTreeSource)}\nreturn fetchAdminCategoryTree;`,
+    ['graphqlRequest']
+  )(gateway);
+
+const categoryWritesSource = source
+  .slice(
+    source.indexOf('export async function createAdminCategory('),
+    source.indexOf('export async function moveAdminCategory(')
+  )
+  .replace('export async function', 'async function');
+const loadCategoryWrites = (gateway) =>
+  compileFunction(
+    `${stripTypeScriptTypes(categoryWritesSource)}\nreturn { createAdminCategory, updateAdminCategory };`,
+    ['graphqlRequest']
+  )(gateway);
+
 const replySource = source
   .slice(
     source.indexOf('/** Upper bound for admin operations that need a whole thread. Above it the load is refused. */'),
@@ -292,5 +321,93 @@ test('reply pagination rejects duplicate identities and propagates later-page fa
     return { forumReplies: { items: [{ id: 'reply-a' }], nextCursor: 'next' } };
   });
   await assert.rejects(failed('topic-id'), /owner unavailable/);
+});
+
+
+test('admin category tree reads all 16 supported levels and rejects incomplete hierarchies', async () => {
+  const makeNode = (depth) => ({
+    id: `category-${depth}`,
+    parentId: depth === 0 ? null : `category-${depth - 1}`,
+    depth,
+    children: depth < 16 ? [makeNode(depth + 1)] : []
+  });
+  let capturedQuery = '';
+  const fetchTree = loadCategoryTree(async (query, variables) => {
+    capturedQuery = query;
+    assert.equal(variables.locale, 'ru');
+    return {
+      forumCategoryTree: {
+        roots: [makeNode(0)],
+        totalNodes: 17,
+        maxDepth: 16
+      }
+    };
+  });
+  const roots = await fetchTree(
+    { tenantId: 'tenant-id', expectedSessionId: 'session-id', tenantSlug: 'tenant-slug' },
+    'ru'
+  );
+  assert.equal((capturedQuery.match(/children\s*\{/g) ?? []).length, 16);
+  let deepest = roots[0];
+  for (let depth = 1; depth <= 16; depth += 1) {
+    deepest = deepest.children[0];
+  }
+  assert.equal(deepest.depth, 16);
+
+  const truncated = loadCategoryTree(async () => ({
+    forumCategoryTree: {
+      roots: [{ id: 'root', depth: 0, children: [] }],
+      totalNodes: 17,
+      maxDepth: 16
+    }
+  }));
+  await assert.rejects(truncated(), /category tree is incomplete/);
+});
+
+test('category create and update send topic policy in the same GraphQL mutation', async () => {
+  const calls = [];
+  const writes = loadCategoryWrites(async (query, variables) => {
+    calls.push({ query, variables });
+    if (query.includes('CreateForumCategory')) {
+      return {
+        createForumCategory: { id: 'category-id', name: 'New category', effectiveLocale: 'en' }
+      };
+    }
+    return {
+      updateForumCategory: { id: 'category-id', name: 'Updated category', effectiveLocale: 'en' }
+    };
+  });
+  const opts = {
+    tenantId: 'tenant-id',
+    expectedSessionId: 'session-id',
+    tenantSlug: 'tenant-slug'
+  };
+
+  await writes.createAdminCategory(
+    {
+      locale: 'en',
+      name: 'New category',
+      slug: 'new-category',
+      moderated: false,
+      allowsTopics: false
+    },
+    opts
+  );
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].query, /CreateForumCategory/);
+  assert.equal(calls[0].variables.input.allowsTopics, false);
+
+  await writes.updateAdminCategory(
+    'category-id',
+    {
+      locale: 'en',
+      name: 'Updated category',
+      allowsTopics: true
+    },
+    opts
+  );
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].query, /UpdateForumCategory/);
+  assert.equal(calls[1].variables.input.allowsTopics, true);
 });
 

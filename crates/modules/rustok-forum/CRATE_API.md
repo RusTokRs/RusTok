@@ -86,6 +86,8 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - `CategoryService::restore_subtree(tenant_id, category_id, security) -> CategorySubtreeLifecycleResponse`
 - `CategoryService::topic_policy(tenant_id, category_id, security) -> CategoryTopicPolicyResponse`
 - `CategoryService::set_topic_policy(tenant_id, category_id, security, UpdateCategoryTopicPolicyInput) -> CategoryTopicPolicyResponse`
+- `CategoryService::create_with_topic_policy(tenant_id, security, CreateCategoryInput, Option<bool>) -> CategoryResponse` — commits category metadata, its Taxonomy projection and an optional initial `allows_topics` value in one transaction; an explicit policy requires `forum_categories:manage`.
+- `CategoryService::update_with_topic_policy(tenant_id, category_id, security, UpdateCategoryInput, Option<bool>) -> CategoryResponse` — commits metadata and an optional `allows_topics` change in one transaction; an explicit policy requires `forum_categories:manage`.
 - `pub struct ForumCategoryTopicCreateAudiencePolicyService`
 - `ForumCategoryTopicCreateAudiencePolicyService::get(tenant_id, category_id, security) -> ForumCategoryTopicCreateAudiencePolicy`
 - `ForumCategoryTopicCreateAudiencePolicyService::set(tenant_id, category_id, security, SetForumCategoryTopicCreateAudiencePolicyInput) -> ForumCategoryTopicCreateAudiencePolicy`
@@ -137,7 +139,7 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - Added: `parent_id: Option<Uuid>`, `requested_locale: String`, `effective_locale: String`, `available_locales: Vec<String>`, `is_subscribed: bool`
 ### Category tree
 - Added: `CategoryTreeQuery`, `CategoryBreadcrumb`, `CategoryTreeNode`, `CategoryTreeResponse`.
-- The canonical tree returns the complete tenant hierarchy in deterministic `(position, id)` sibling order through one owner call bounded to 512 nodes and zero-based depth 16.
+- The canonical tree returns the complete tenant hierarchy in deterministic `(position, id)` sibling order through one owner call bounded to 2048 nodes and zero-based depth 16.
 - Each node includes `parent_id`, `depth`, direct `children_count`, `has_children`, localized breadcrumbs, `allows_topics`, `archived_at`, `is_archived` and nested children.
 - REST entry point: `GET /api/forum/categories/tree`.
 - GraphQL entry point: `forumCategoryTree(tenantId, locale, fallbackLocale)` on the merged `ForumQuery`.
@@ -164,6 +166,7 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - GraphQL entry points: `forumCategoryTopicPolicy` and `setForumCategoryTopicPolicy`.
 - PostgreSQL and SQLite reject direct `forum_topics` inserts or category moves into a category whose policy disables topic creation.
 - Existing topics remain unchanged when a category policy is disabled; the policy controls new topic placement only.
+- GraphQL category create/update inputs accept optional `allowsTopics`; when supplied, the policy is committed with category metadata and its Taxonomy projection rather than through a best-effort follow-up mutation.
 ### Category topic-create audience policy
 - `ForumCategoryTopicCreateAudiencePolicyService` stores a separate normalized topic-create audience rule; it does not mutate content visibility.
 - Effective topic-create audience is the root-to-category conjunction of every non-empty local layer.

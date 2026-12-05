@@ -556,7 +556,7 @@ wrappers. Each one has an owner decision or a follow-up task in
   additionally scan a bounded number of pages (see
   `DECISIONS/2026-10-11-forum-reply-anchor-route-contract.md`). The category rail,
   overview and composer fetch all audience-visible categories in aligned 100-item
-  GraphQL pages (up to the owner's 512-node bound) using `pageInfo.totalCount`;
+  GraphQL pages (up to the owner's 2048-node bound) using `pageInfo.totalCount`;
   the overview also includes deeper descendants. A search match on a root
   category retains its complete visible branch, including siblings whose own
   names/slugs do not match. The composer requires an explicit category when opened from the unfiltered feed: it never silently

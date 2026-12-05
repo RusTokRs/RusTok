@@ -3,10 +3,10 @@ use std::sync::Arc;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait,
-    ActiveValue::Set,
+    ActiveValue::{NotSet, Set},
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
-    sea_query::{Expr, ExprTrait},
+    sea_query::{Expr, ExprTrait, OnConflict},
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -16,7 +16,7 @@ use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
 
 use crate::dto::{CreateCategoryInput, UpdateCategoryInput};
-use crate::entities::forum_category;
+use crate::entities::{forum_category, forum_category_policy};
 use crate::error::{ForumError, ForumResult};
 use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
 use crate::services::rbac::enforce_scope;
@@ -60,6 +60,33 @@ fn normalize_slug(value: &str) -> String {
         }
     }
     normalized.trim_matches('-').to_string()
+}
+
+async fn upsert_category_topic_policy_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    category_id: Uuid,
+    allows_topics: bool,
+) -> ForumResult<()> {
+    forum_category_policy::Entity::insert(forum_category_policy::ActiveModel {
+        category_id: Set(category_id),
+        tenant_id: Set(tenant_id),
+        allows_topics: Set(allows_topics),
+        visibility_override: NotSet,
+        updated_at: Set(Utc::now().into()),
+    })
+    .on_conflict(
+        OnConflict::column(forum_category_policy::Column::CategoryId)
+            .update_columns([
+                forum_category_policy::Column::TenantId,
+                forum_category_policy::Column::AllowsTopics,
+                forum_category_policy::Column::UpdatedAt,
+            ])
+            .to_owned(),
+    )
+    .exec_without_returning(txn)
+    .await?;
+    Ok(())
 }
 
 /// Crate-private persistence seam shared by Forum category owner commands.
@@ -347,7 +374,21 @@ impl CategoryProjectionOwnerService {
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> ForumResult<Uuid> {
+        self.create_with_topic_policy(tenant_id, security, input, None).await
+    }
+
+    #[instrument(skip(self, security, input))]
+    pub(super) async fn create_with_topic_policy(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        input: CreateCategoryInput,
+        allows_topics: Option<bool>,
+    ) -> ForumResult<Uuid> {
         enforce_scope(&security, Resource::ForumCategories, Action::Create)?;
+        if allows_topics.is_some() {
+            enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
+        }
         validate_category_name(&input.name)?;
         let locale = normalize_locale(&input.locale)?;
         let slug = normalize_required_slug(&input.slug)?;
@@ -396,6 +437,10 @@ impl CategoryProjectionOwnerService {
         .insert(&txn)
         .await?;
 
+        if let Some(allows_topics) = allows_topics {
+            upsert_category_topic_policy_in_tx(&txn, tenant_id, id, allows_topics).await?;
+        }
+
         taxonomy_sync::sync_category_copy_in_tx(
             &*self.port,
             &txn,
@@ -439,7 +484,22 @@ impl CategoryProjectionOwnerService {
         security: SecurityContext,
         input: UpdateCategoryInput,
     ) -> ForumResult<()> {
+        self.update_with_topic_policy(tenant_id, category_id, security, input, None).await
+    }
+
+    #[instrument(skip(self, security, input))]
+    pub(super) async fn update_with_topic_policy(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        security: SecurityContext,
+        input: UpdateCategoryInput,
+        allows_topics: Option<bool>,
+    ) -> ForumResult<()> {
         enforce_scope(&security, Resource::ForumCategories, Action::Update)?;
+        if allows_topics.is_some() {
+            enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
+        }
         if input.position.is_some() {
             return Err(ForumError::Validation(
                 "Category position must be changed through move/reorder commands".to_string(),
@@ -460,6 +520,10 @@ impl CategoryProjectionOwnerService {
             active.moderated = Set(moderated);
         }
         active.update(&txn).await?;
+
+        if let Some(allows_topics) = allows_topics {
+            upsert_category_topic_policy_in_tx(&txn, tenant_id, category_id, allows_topics).await?;
+        }
 
         let taxonomy_category = taxonomy_sync::load_category_owner_snapshot_in_tx(
             &*self.port,

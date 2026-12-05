@@ -1133,7 +1133,7 @@ impl ForumContentMutation {
         let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
         let service = super::forum_graphql_runtime(ctx).category_service(db.clone());
         let category = service
-            .create(
+            .create_with_topic_policy(
                 tenant_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -1150,6 +1150,7 @@ impl ForumContentMutation {
                     position: input.position,
                     moderated: input.moderated,
                 },
+                input.allows_topics,
             )
             .await?;
 
@@ -1175,7 +1176,7 @@ impl ForumContentMutation {
         let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
         let category = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
-            .update(
+            .update_with_topic_policy(
                 tenant_id,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
@@ -1192,6 +1193,7 @@ impl ForumContentMutation {
                     position: input.position,
                     moderated: input.moderated,
                 },
+                input.allows_topics,
             )
             .await?;
 

@@ -237,6 +237,140 @@ END
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_category_topic_policy_is_atomic_with_category_create_and_update() -> TestResult<()> {
+    let db = setup_sqlite().await?;
+    let service = CategoryService::new(db.clone());
+    let tenant_id = Uuid::new_v4();
+
+    execute(
+        &db,
+        r#"
+CREATE TRIGGER forum_test_reject_category_policy_insert
+BEFORE INSERT ON forum_category_policies
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'forced category policy insert failure');
+END
+"#,
+    )
+    .await?;
+
+    let failed_create = service
+        .create_with_topic_policy(
+            tenant_id,
+            admin_security(),
+            create_input("Atomic policy", "atomic-policy", 0),
+            Some(false),
+        )
+        .await;
+    assert!(
+        failed_create.is_err(),
+        "a category must not be committed when its initial topic policy fails"
+    );
+    assert!(
+        forum_category::Entity::find()
+            .filter(forum_category::Column::TenantId.eq(tenant_id))
+            .all(&db)
+            .await?
+            .is_empty(),
+        "category insert must roll back with its failed topic policy"
+    );
+
+    execute(&db, "DROP TRIGGER forum_test_reject_category_policy_insert").await?;
+
+    let category = service
+        .create_with_topic_policy(
+            tenant_id,
+            admin_security(),
+            create_input("Original category", "original-category", 0),
+            Some(false),
+        )
+        .await?;
+    assert!(
+        !service
+            .topic_policy(tenant_id, category.id, admin_security())
+            .await?
+            .allows_topics
+    );
+
+    execute(
+        &db,
+        r#"
+CREATE TRIGGER forum_test_reject_category_policy_update
+BEFORE UPDATE ON forum_category_policies
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'forced category policy update failure');
+END
+"#,
+    )
+    .await?;
+
+    let update_input = || UpdateCategoryInput {
+        locale: "en".to_string(),
+        name: Some("Changed category".to_string()),
+        slug: Some("changed-category".to_string()),
+        description: Some("changed description".to_string()),
+        icon: None,
+        color: None,
+        position: None,
+        moderated: Some(true),
+    };
+    let failed_update = service
+        .update_with_topic_policy(
+            tenant_id,
+            category.id,
+            admin_security(),
+            update_input(),
+            Some(true),
+        )
+        .await;
+    assert!(
+        failed_update.is_err(),
+        "category metadata must not commit when its topic policy update fails"
+    );
+
+    let persisted = load_category(&db, tenant_id, category.id).await?;
+    assert!(!persisted.moderated);
+    let category_view = service
+        .get(tenant_id, admin_security(), category.id, "en")
+        .await?;
+    assert_eq!(category_view.name, "Original category");
+    assert!(
+        !service
+            .topic_policy(tenant_id, category.id, admin_security())
+            .await?
+            .allows_topics,
+        "the old topic policy must survive the failed update"
+    );
+
+    execute(&db, "DROP TRIGGER forum_test_reject_category_policy_update").await?;
+
+    service
+        .update_with_topic_policy(
+            tenant_id,
+            category.id,
+            admin_security(),
+            update_input(),
+            Some(true),
+        )
+        .await?;
+    let updated = service
+        .get(tenant_id, admin_security(), category.id, "en")
+        .await?;
+    assert_eq!(updated.name, "Changed category");
+    assert!(updated.moderated);
+    assert!(
+        service
+            .topic_policy(tenant_id, category.id, admin_security())
+            .await?
+            .allows_topics
+    );
+
+    Ok(())
+}
+
 fn create_input(name: &str, slug: &str, position: i32) -> CreateCategoryInput {
     CreateCategoryInput {
         locale: "en".to_string(),
