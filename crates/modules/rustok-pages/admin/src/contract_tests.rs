@@ -86,7 +86,7 @@ fn selected_starter_requires_an_exact_catalog_key() {
         revision: Some("revision".into()),
     };
     assert_eq!(
-        crate::core::selected_page_starter(&[item.clone()], "team"),
+        crate::core::selected_page_starter(std::slice::from_ref(&item), "team"),
         Some(item)
     );
     assert!(crate::core::selected_page_starter(&[], "blank").is_none());
@@ -203,14 +203,14 @@ fn changing_page_clears_only_the_route_draft_in_the_same_update() {
 #[cfg(feature = "ssr")]
 #[test]
 fn symbol_report_link_names_the_document_locale_and_no_editor_session() {
-    use crate::core::symbol_usage_preview_href;
+    use crate::core::saved_translation_preview_href;
     let page = "7d4c48cf-f10e-46cf-9755-fbb1d33a7217";
     assert_eq!(
-        symbol_usage_preview_href(page, "pt_BR").as_deref(),
+        saved_translation_preview_href(page, "pt_BR").as_deref(),
         Some("/api/admin/pages/7d4c48cf-f10e-46cf-9755-fbb1d33a7217/preview?locale=pt-BR"),
     );
-    assert!(symbol_usage_preview_href("../preview", "pt-BR").is_none());
-    assert!(symbol_usage_preview_href(page, "en&draft=some-token").is_none());
+    assert!(saved_translation_preview_href("../preview", "pt-BR").is_none());
+    assert!(saved_translation_preview_href(page, "en&draft=some-token").is_none());
 }
 
 #[test]

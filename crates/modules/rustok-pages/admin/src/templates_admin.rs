@@ -1229,7 +1229,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
 #[component]
 fn SymbolUsagePageLink(page: SiteSymbolUsagePage, locale: String) -> impl IntoView {
     #[cfg(feature = "ssr")]
-    let href = core::symbol_usage_preview_href(&page.id, &locale);
+    let href = core::saved_translation_preview_href(&page.id, &locale);
     #[cfg(not(feature = "ssr"))]
     let href = None::<String>;
     let editor_href = core::page_document_href(&page.id, &locale);

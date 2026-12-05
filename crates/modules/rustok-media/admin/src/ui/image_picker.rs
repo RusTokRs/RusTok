@@ -138,7 +138,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                                         opened.set(false);
                                                     }>
                                                     <img src=image.public_url alt="" loading="lazy"
-                                                        attr:referrerpolicy="no-referrer" class="h-14 w-full object-contain" />
+                                                        referrerpolicy="no-referrer" class="h-14 w-full object-contain" />
                                                     <span class="block break-words">{name}</span>
                                                 </button>
                                             </li>

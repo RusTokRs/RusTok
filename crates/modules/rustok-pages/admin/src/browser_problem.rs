@@ -3,7 +3,7 @@ use crate::contribution_browser_intent::PagesBrowserIntentAccessError;
 use fly_ui::EditorCapability;
 use rustok_page_builder_admin::{
     BROWSER_CAPABILITY_DENIAL_CODE, BrowserCapabilityAccessError, BrowserIntentDispatchError,
-    MAX_DRAFT_OPERATION_RECEIPT_BYTES, PageBuilderAdminFacadeError, SsrDraftSessionError,
+    PageBuilderAdminFacadeError, SsrDraftSessionError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -278,6 +278,7 @@ fn dispatch_status(error: &BrowserIntentDispatchError) -> u16 {
 mod tests {
     use super::*;
     use fly_browser::BrowserIntentKind;
+    use rustok_page_builder_admin::MAX_DRAFT_OPERATION_RECEIPT_BYTES;
     use rustok_page_builder_admin::{BrowserCapabilityDenial, PageBuilderAdminFacadeError};
     use serde_json::json;
 

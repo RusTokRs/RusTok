@@ -1641,6 +1641,59 @@ fn PublishSchedulePanel(
     }
 }
 
+// A saved translation is an independent, authorized, read-only preview.
+// Opening it cannot replace the failing draft address or touch tab recovery.
+fn saved_translation_recovery_link(
+    page: &PageDetail,
+    document_locale: &str,
+    ui_locale: Option<&str>,
+) -> AnyView {
+    #[cfg(feature = "ssr")]
+    {
+        let href = if page.document_readable
+            && crate::preview::exact_preview_body(page, document_locale).is_ok()
+        {
+            core::saved_translation_preview_href(&page.id, document_locale)
+        } else {
+            None
+        };
+        href.map(|href| {
+            let label = t(
+                ui_locale,
+                "pages.builder.openSavedTranslation",
+                "View saved translation",
+            );
+            view! {
+                <a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer"
+                    data-pages-saved-translation-preview="true">{label}</a>
+            }
+        }).into_any()
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (page, document_locale, ui_locale);
+        ().into_any()
+    }
+}
+
+fn unavailable_draft_notice(page: &PageDetail, document_locale: &str) -> AnyView {
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let message = t(
+        ui_locale.as_deref(),
+        "pages.builder.draftLoadError",
+        "The draft could not be loaded. Editing is paused to avoid replacing it.",
+    );
+    let saved_translation =
+        saved_translation_recovery_link(page, document_locale, ui_locale.as_deref());
+    view! {
+        <div class="space-y-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            role="alert" data-pages-draft-load-error="true">
+            <p>{message}</p>
+            {saved_translation}
+        </div>
+    }.into_any()
+}
+
 #[component]
 fn PagesFlyBuilder(
     page: PageDetail,
@@ -1720,21 +1773,7 @@ fn PagesFlyBuilder(
     ) {
         Ok(Some(draft)) => Some(draft),
         Ok(None) if draft_token.is_none() => None,
-        result => {
-            let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-            let label = t(
-                ui_locale.as_deref(),
-                "pages.builder.draftLoadError",
-                "The draft could not be loaded. The editor is stopped to avoid replacing it. Open the saved page in a private window using an address without fly_draft.",
-            );
-            let message = match result {
-                Err(error) => format!("{label}: {error}"),
-                Ok(_) => label,
-            };
-            return view! {
-                <div class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert" data-pages-draft-load-error="true">{message}</div>
-            }.into_any();
-        }
+        _ => return unavailable_draft_notice(&page, &document_locale).into_any(),
     };
     if let Some(draft) = route_draft.as_ref()
         && crate::browser_intent::ensure_draft_locale(draft, Some(&document_locale)).is_err()
@@ -1743,15 +1782,11 @@ fn PagesFlyBuilder(
         let message = t(
             ui_locale.as_deref(),
             "pages.builder.wrongDraftLocale",
-            "This draft has no verified match with this translation. Editing is stopped; copy the draft JSON before reopening the saved translation.",
+            "This draft has no verified match with this translation. Editing is paused. You can copy the draft JSON separately.",
         );
         let project = draft_recovery_project(&draft.controller);
-        let saved_href = core::page_document_href(&page.id, &document_locale);
-        let saved = t(
-            ui_locale.as_deref(),
-            "pages.builder.openSavedTranslation",
-            "Open saved translation",
-        );
+        let saved_translation =
+            saved_translation_recovery_link(&page, &document_locale, ui_locale.as_deref());
         return view! {
             <div class="space-y-3 rounded-xl border border-border bg-card p-4" role="alert">
                 <p>{message}</p>
@@ -1759,7 +1794,7 @@ fn PagesFlyBuilder(
                     Ok(project) => view! { <textarea class="w-full font-mono" readonly rows=8 aria-label="Draft project JSON">{project}</textarea> }.into_any(),
                     Err(error) => view! { <p>{error}</p> }.into_any(),
                 }}
-                <a class="text-primary underline" href=saved_href rel="external">{saved}</a>
+                {saved_translation}
             </div>
         }.into_any();
     }
@@ -2102,6 +2137,57 @@ mod tests {
             }),
         )
         .expect("controller")
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn unavailable_draft_offers_only_an_exact_read_only_saved_translation() {
+        let mut page = PageDetail {
+            id: "7d4c48cf-f10e-46cf-9755-fbb1d33a7217".to_string(),
+            version: 1,
+            status: "draft".to_string(),
+            template: "default".to_string(),
+            updated_at: "2026-11-13T00:00:00Z".to_string(),
+            available_locales: vec!["fr-CA".to_string(), "en".to_string()],
+            saved_draft_locales: None,
+            channel_slugs: vec!["web".to_string()],
+            translation: None,
+            body: Some(crate::model::PageBody {
+                locale: "fr-CA".to_string(),
+                format: rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string(),
+                content: String::new(),
+                content_json: None,
+                updated_at: "2026-11-13T00:00:00Z".to_string(),
+                state: "draft".to_string(),
+            }),
+            document_readable: true,
+        };
+        let owner = Owner::new();
+        let html = owner.with(|| unavailable_draft_notice(&page, "fr-CA").to_html());
+        assert!(
+            html.contains("data-pages-draft-load-error=\"true\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("href=\"/api/admin/pages/7d4c48cf-f10e-46cf-9755-fbb1d33a7217/preview?locale=fr-CA\""),
+            "{html}"
+        );
+        assert!(html.contains("target=\"_blank\""), "{html}");
+        assert!(html.contains("rel=\"noopener noreferrer\""), "{html}");
+        assert!(!html.contains("fly_draft"), "{html}");
+        for locale in ["en", ""] {
+            let html = owner.with(|| unavailable_draft_notice(&page, locale).to_html());
+            assert!(
+                !html.contains("data-pages-saved-translation-preview"),
+                "{html}"
+            );
+        }
+        page.document_readable = false;
+        let html = owner.with(|| unavailable_draft_notice(&page, "fr-CA").to_html());
+        assert!(
+            !html.contains("data-pages-saved-translation-preview"),
+            "{html}"
+        );
     }
 
     #[test]

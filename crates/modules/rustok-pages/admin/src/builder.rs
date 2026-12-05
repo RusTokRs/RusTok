@@ -484,6 +484,7 @@ fn page_locale(page: &PageDetail, default_locale: String) -> String {
 
 /// A receipt acknowledges the revision produced by that exact request, not whichever
 /// revision happens to be current when the browser refreshes its surrounding page state.
+#[cfg(any(not(feature = "ssr"), test))]
 fn ensure_publish_receipt_is_current(
     receipt_revision: &str,
     current_revision: &str,

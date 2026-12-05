@@ -63,7 +63,7 @@ impl MediaQuery {
             .await
             .map_err(|error| match error {
                 crate::MediaError::InvalidFilenameSearch => {
-                    <FieldError as GraphQLError>::bad_user_input(error.to_string())
+                    <FieldError as GraphQLError>::bad_user_input(&error.to_string())
                 }
                 _ => async_graphql::Error::new(error.to_string()),
             })?;

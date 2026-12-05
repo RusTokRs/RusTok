@@ -1,5 +1,5 @@
 pages-badge = pages
-pages-builder-draftLoadError = The draft could not be loaded. The editor is stopped to avoid replacing it. Open the saved page in a private window using an address without fly_draft.
+pages-builder-draftLoadError = The draft could not be loaded. Editing is paused to avoid replacing it.
 pages-builder-loadError = Failed to load the selected page for visual editing
 pages-builder-loading = Loading visual editor...
 pages-builder-missing = Select an existing page to open the Fly visual editor.
@@ -150,8 +150,8 @@ pages-symbolUsage-locale = Document locale
 
 pages-builder-documentTranslations = Document translations
 pages-builder-noDocumentLocale = Select an existing page translation to open the editor.
-pages-builder-wrongDraftLocale = This draft has no verified match with this translation. Editing is stopped; copy the draft JSON before reopening the saved translation.
-pages-builder-openSavedTranslation = Open saved translation
+pages-builder-wrongDraftLocale = This draft has no verified match with this translation. Editing is paused. You can copy the draft JSON separately.
+pages-builder-openSavedTranslation = View saved translation
 pages-symbolUsage-openTranslation = Open in Pages
 pages-builder-savedDraft = Unpublished edits
 

@@ -679,27 +679,7 @@ pub async fn patch_page_metadata(patch: PageMetadataPatch) -> Result<PageDetail,
     Ok(response.patch_page_metadata)
 }
 
-pub async fn save_page_document(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    id: String,
-    expected_revision: String,
-    locale: String,
-    project_data: Value,
-) -> Result<PageDetail, ApiError> {
-    save_page_document_with_key(
-        token,
-        tenant_slug,
-        id,
-        expected_revision,
-        locale,
-        project_data,
-        None,
-    )
-    .await
-}
-
-/// Submit a stable request key for a replayable Pages-owned save receipt.
+/// Submit the Pages-owned save, retaining any stable retry identity.
 pub async fn save_page_document_with_key(
     token: Option<String>,
     tenant_slug: Option<String>,

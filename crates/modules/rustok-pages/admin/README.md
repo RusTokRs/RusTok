@@ -134,9 +134,11 @@ metadata. Unknown receipts remain read-only and do not resubmit operations.
   Compilation and behavioral verification remain pending.
 - **A draft that cannot be loaded is reported, not recovered.** A missing, expired or refused
   route draft stops the editor instead of opening a different document under that token. The intent
-  endpoint returns `DRAFT_UNAVAILABLE` for a missing token, and preview fails closed too. The error is not logged (no `tracing`
-  dependency); reopening the saved page requires an address without `fly_draft` in a separate
-  private window to avoid the existing tab's stored session token. When the saved-page render
+  endpoint returns `DRAFT_UNAVAILABLE` for a missing token, and draft preview fails closed too.
+  If the exact translation has a saved visual document, the alert links to its authorized,
+  read-only saved preview in a new tab. This needs no private window, starts no editing
+  session, and leaves the original URL, draft and pending operation alone. Do not offer a
+  fallback language, or keep backend store diagnostics in the user-facing alert. When the saved-page render
   finds a cached draft, the browser now stops editing and offers a route to restore it; first
   requests use the generation of the SSR-rendered snapshot. Page changes clear the previous
   route token in the same query update without deleting its session. Store outage/eviction

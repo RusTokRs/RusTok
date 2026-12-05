@@ -161,7 +161,7 @@ pub async fn render_saved_locale_preview(
 }
 
 #[cfg(feature = "ssr")]
-fn exact_preview_body<'a>(
+pub(crate) fn exact_preview_body<'a>(
     page: &'a PageDetail,
     locale: &str,
 ) -> Result<&'a crate::model::PageBody, PagesBrowserIntentError> {

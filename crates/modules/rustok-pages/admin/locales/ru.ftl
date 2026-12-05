@@ -1,5 +1,5 @@
 pages-badge = страницы
-pages-builder-draftLoadError = Не удалось загрузить черновик. Редактор остановлен, чтобы не заменить его. Откройте сохранённую страницу в приватном окне по адресу без fly_draft.
+pages-builder-draftLoadError = Не удалось загрузить черновик. Редактирование приостановлено, чтобы не заменить его.
 pages-builder-loadError = Не удалось загрузить выбранную страницу для визуального редактирования
 pages-builder-loading = Загрузка визуального редактора...
 pages-builder-missing = Выберите существующую страницу, чтобы открыть визуальный редактор Fly.
@@ -146,8 +146,8 @@ pages-symbolUsage-locale = Локаль документа
 
 pages-builder-documentTranslations = Переводы страницы
 pages-builder-noDocumentLocale = Выберите существующий перевод, чтобы открыть редактор.
-pages-builder-wrongDraftLocale = Не удалось подтвердить, что черновик относится к этому переводу. Редактирование остановлено. Скопируйте JSON черновика, затем откройте сохранённый перевод.
-pages-builder-openSavedTranslation = Открыть сохранённый перевод
+pages-builder-wrongDraftLocale = Не удалось подтвердить, что черновик относится к этому переводу. Редактирование приостановлено. JSON черновика можно скопировать отдельно.
+pages-builder-openSavedTranslation = Посмотреть сохранённый перевод
 pages-symbolUsage-openTranslation = Открыть в Pages
 pages-builder-savedDraft = Неопубликованные правки
 

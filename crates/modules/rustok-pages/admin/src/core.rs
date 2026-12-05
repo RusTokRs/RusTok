@@ -28,7 +28,7 @@ pub(crate) fn page_document_selection_query_update(
 
 /// Points to the saved-document preview, never an editor session or a fallback locale.
 #[cfg(feature = "ssr")]
-pub(crate) fn symbol_usage_preview_href(page_id: &str, locale: &str) -> Option<String> {
+pub(crate) fn saved_translation_preview_href(page_id: &str, locale: &str) -> Option<String> {
     let page_id = uuid::Uuid::parse_str(page_id)
         .ok()
         .filter(|id| !id.is_nil())?;

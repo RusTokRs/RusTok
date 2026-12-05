@@ -194,27 +194,7 @@ pub async fn patch_page_metadata(request: PageMetadataPatch) -> Result<PageDetai
     graphql_adapter::patch_page_metadata(request).await
 }
 
-pub async fn save_page_document(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    id: String,
-    expected_revision: String,
-    locale: String,
-    project_data: Value,
-) -> Result<PageDetail, TransportError> {
-    graphql_adapter::save_page_document(
-        token,
-        tenant_slug,
-        id,
-        expected_revision,
-        locale,
-        project_data,
-    )
-    .await
-}
-
-/// Same save as `save_page_document`, but retryable by an explicit
-/// persisted operation identity (never generate the key inside transport).
+/// Submit the Pages-owned save, retaining any stable retry identity.
 pub async fn save_page_document_with_key(
     token: Option<String>,
     tenant_slug: Option<String>,
