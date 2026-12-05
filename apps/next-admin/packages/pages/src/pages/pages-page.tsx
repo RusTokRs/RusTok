@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { useCallback, useMemo, useState } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import type { GqlOpts } from '../api/pages';
 import {
@@ -13,6 +14,8 @@ import {
 } from '../api/pages';
 import { PageActions } from '../components/page-actions';
 import { StarterCatalogManager } from '../components/starter-catalog-manager';
+
+const PAGES_PER_PAGE = 50;
 
 interface PagesPageProps {
   expectedSessionId?: string | null;
@@ -39,6 +42,9 @@ export default function PagesPage({
   storefrontBaseUrl,
   locale = 'en'
 }: PagesPageProps) {
+  const t = useTranslations('pages');
+  const [page, setPage] = useState(1);
+  const [unpublishedOnly, setUnpublishedOnly] = useState(false);
   const opts = useMemo<GqlOpts>(
     () => ({ expectedSessionId, tenantSlug, tenantId }),
     [expectedSessionId, tenantSlug, tenantId]
@@ -47,35 +53,60 @@ export default function PagesPage({
     if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
       throw new Error('Sign in to manage pages.');
     }
+    return listPages({ locale, page, perPage: PAGES_PER_PAGE, hasUnpublishedEdits: unpublishedOnly }, opts);
+  }, [opts, locale, page, unpublishedOnly]);
+  const loadCatalog = useCallback(async () => {
+    if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
+      throw new Error('Sign in to manage pages.');
+    }
     return Promise.allSettled([
-      listPages({ locale, page: 1, perPage: 50 }, opts),
       listPageStarters(opts),
       listPageLayoutKeys(locale, opts),
       canManagePageStarters(opts)
     ]);
   }, [opts, locale]);
-  const { result, reload } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>Loading pages…</p>;
-  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  const { result, reload: reloadList } = useAdminQuery(load);
+  const { result: catalogResult, reload: reloadCatalog } = useAdminQuery(loadCatalog);
+  const reload = useCallback(() => {
+    reloadList();
+    reloadCatalog();
+  }, [reloadList, reloadCatalog]);
 
-  const [pages, catalog, layouts, access] = result.data;
-  const items = pages.status === 'fulfilled' ? pages.value.items : [];
-  const starters = catalog.status === 'fulfilled' ? catalog.value : [];
-  const layoutKeys = layouts.status === 'fulfilled' ? layouts.value : [];
-  const canManageStarters = access.status === 'fulfilled' && access.value;
-  const loadError = readError(pages, 'Failed to load pages');
-  const starterError = readError(catalog, 'Failed to load starters');
-  const layoutError = readError(layouts, 'Failed to load layouts');
+  const items = result.status === 'ready' ? result.data.items : [];
+  const total = result.status === 'ready' ? result.data.total : 0;
+  const lastPage = Math.max(1, Math.ceil(total / PAGES_PER_PAGE));
+  const [catalog, layouts, access] =
+    catalogResult.status === 'ready' ? catalogResult.data : [];
+  const starters = catalog?.status === 'fulfilled' ? catalog.value : [];
+  const layoutKeys = layouts?.status === 'fulfilled' ? layouts.value : [];
+  const canManageStarters = access?.status === 'fulfilled' && access.value;
+  const starterError = catalog ? readError(catalog, 'Failed to load starters') : null;
+  const layoutError = layouts ? readError(layouts, 'Failed to load layouts') : null;
 
   return (
     <section>
       <h1>Pages</h1>
-      <PageActions opts={opts} onChanged={reload} locale={locale} starters={starters} starterError={starterError} layoutKeys={layoutKeys} layoutError={layoutError} />
+      {catalogResult.status === 'ready' ? (
+        <PageActions opts={opts} onChanged={reload} locale={locale} starters={starters} starterError={starterError} layoutKeys={layoutKeys} layoutError={layoutError} />
+      ) : null}
       {canManageStarters ? <StarterCatalogManager opts={opts} onChanged={reload} starters={starters} error={starterError} /> : null}
-      {loadError ? (
-        <p role='alert'>Pages could not be loaded: {loadError}</p>
+      <label className='my-3 flex items-center gap-2'>
+        <input
+          type='checkbox'
+          checked={unpublishedOnly}
+          onChange={(event) => {
+            setUnpublishedOnly(event.currentTarget.checked);
+            setPage(1);
+          }}
+        />
+        {t('list.unpublished')}
+      </label>
+      {result.status === 'loading' ? (
+        <p role='status'>{t('list.loading')}</p>
+      ) : result.status === 'error' ? (
+        <p role='alert'>Pages could not be loaded: {result.message}</p>
       ) : items.length === 0 ? (
-        <p>No pages yet. Create the first draft above.</p>
+        <p role='status'>{t(total > 0 ? 'list.emptyPage' : unpublishedOnly ? 'list.noDraftMatches' : 'list.empty')}</p>
       ) : (
         <table>
           <thead>
@@ -153,6 +184,14 @@ export default function PagesPage({
           </tbody>
         </table>
       )}
+      {result.status === 'ready' && (page > 1 || page < lastPage) ? (
+        <nav className='my-3 flex gap-3' aria-label={t('list.pagination')}>
+          <button type='button' disabled={page <= 1}
+            onClick={() => setPage(Math.min(page - 1, lastPage))}>{t('list.previous')}</button>
+          <button type='button' disabled={page >= lastPage}
+            onClick={() => setPage(page + 1)}>{t('list.next')}</button>
+        </nav>
+      ) : null}
       <p>
         Publishing uses the builder&apos;s reviewed publish flow and is not
         offered here on purpose.

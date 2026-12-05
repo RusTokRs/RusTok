@@ -171,6 +171,7 @@ async fn public_list_respects_explicit_tenant_fallback_locale() {
         .list_public_visible_with_locale_fallback(
             tenant_id,
             ListPagesFilter {
+                has_unpublished_edits: false,
                 status: Some(ContentStatus::Published),
                 template: None,
                 locale: Some("FR".to_string()),

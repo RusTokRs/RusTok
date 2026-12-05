@@ -301,6 +301,9 @@ pub struct SchedulePagePublishInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema, utoipa::IntoParams)]
 pub struct ListPagesFilter {
+    /// Include only pages with a persisted draft the caller may review.
+    #[serde(default)]
+    pub has_unpublished_edits: bool,
     pub status: Option<ContentStatus>,
     pub template: Option<String>,
     pub locale: Option<String>,

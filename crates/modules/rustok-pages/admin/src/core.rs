@@ -44,9 +44,30 @@ pub(crate) fn document_locale(page: &PageDetail) -> Option<&str> {
         .map(|translation| translation.locale.as_str())
 }
 
-pub(crate) fn page_selection_href(page_id: &str) -> String {
-    let query = rustok_ui_core::encode_ui_query_pairs(&[(AdminQueryKey::PageId.as_str(), page_id)]);
-    format!("?{query}")
+pub(crate) const LIST_PAGE_QUERY_KEY: &str = "pages_list_page";
+pub(crate) const UNPUBLISHED_EDITS_QUERY_KEY: &str = "pages_unpublished_edits";
+pub(crate) const LIST_PAGE_SIZE: u32 = 20;
+
+pub(crate) fn list_page_number(value: Option<&str>) -> u32 {
+    value
+        .and_then(|page| page.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1)
+}
+
+pub(crate) fn page_list_href(page: u32, unpublished_only: bool, selected: Option<&str>) -> String {
+    let page = page.to_string();
+    let mut pairs = Vec::with_capacity(3);
+    if let Some(selected) = selected {
+        pairs.push((AdminQueryKey::PageId.as_str(), selected));
+    }
+    if page != "1" {
+        pairs.push((LIST_PAGE_QUERY_KEY, page.as_str()));
+    }
+    if unpublished_only {
+        pairs.push((UNPUBLISHED_EDITS_QUERY_KEY, "true"));
+    }
+    format!("?{}", rustok_ui_core::encode_ui_query_pairs(&pairs))
 }
 
 pub(crate) fn page_document_href(page_id: &str, locale: &str) -> String {

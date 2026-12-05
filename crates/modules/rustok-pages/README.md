@@ -228,6 +228,9 @@ These are gaps in what the runtime actually does, not accepted design:
   was not read, not that the page is clean. Page lists expose `effectiveLocale`
   for the displayed title and slug so authoring deep links match the translation
   actually resolved by Pages.
+  The authoring-only `hasUnpublishedEdits` list filter matches reviewable saved
+  drafts in any exact translation before counting and paging. It does not expose
+  private draft existence to public or read-only callers.
   `siteSymbolUsage` (GraphQL) reports page IDs for saved Fly bodies and assigned
   layouts, including nested symbol dependencies. `siteSymbolUsagePages` adds
   exact-locale titles from the same report. The Leptos catalog shows the report after

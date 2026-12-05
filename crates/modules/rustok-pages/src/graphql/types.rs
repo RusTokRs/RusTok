@@ -250,6 +250,8 @@ pub struct GqlPageBodyInput {
 
 #[derive(InputObject)]
 pub struct ListGqlPagesFilter {
+    /// Filter by reviewable saved drafts before pagination. No matches for public readers.
+    pub has_unpublished_edits: Option<bool>,
     pub locale: Option<String>,
     pub template: Option<String>,
     pub page: Option<u64>,

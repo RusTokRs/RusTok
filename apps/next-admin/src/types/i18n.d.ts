@@ -1042,6 +1042,22 @@ export type AppMessageKey =
   | 'pages.layout.suggestionMissing'
   | 'pages-layout-unavailable'
   | 'pages.layout.unavailable'
+  | 'pages-list-empty'
+  | 'pages.list.empty'
+  | 'pages-list-emptyPage'
+  | 'pages.list.emptyPage'
+  | 'pages-list-loading'
+  | 'pages.list.loading'
+  | 'pages-list-next'
+  | 'pages.list.next'
+  | 'pages-list-noDraftMatches'
+  | 'pages.list.noDraftMatches'
+  | 'pages-list-pagination'
+  | 'pages.list.pagination'
+  | 'pages-list-previous'
+  | 'pages.list.previous'
+  | 'pages-list-unpublished'
+  | 'pages.list.unpublished'
   | 'pages-starter-builtin'
   | 'pages.starter.builtin'
   | 'pages-starter-cancel'
@@ -3744,6 +3760,22 @@ export interface AppMessageArgs {
   'pages.layout.suggestionMissing'?: Record<string, never>;
   'pages-layout-unavailable'?: Record<string, never>;
   'pages.layout.unavailable'?: Record<string, never>;
+  'pages-list-empty'?: Record<string, never>;
+  'pages.list.empty'?: Record<string, never>;
+  'pages-list-emptyPage'?: Record<string, never>;
+  'pages.list.emptyPage'?: Record<string, never>;
+  'pages-list-loading'?: Record<string, never>;
+  'pages.list.loading'?: Record<string, never>;
+  'pages-list-next'?: Record<string, never>;
+  'pages.list.next'?: Record<string, never>;
+  'pages-list-noDraftMatches'?: Record<string, never>;
+  'pages.list.noDraftMatches'?: Record<string, never>;
+  'pages-list-pagination'?: Record<string, never>;
+  'pages.list.pagination'?: Record<string, never>;
+  'pages-list-previous'?: Record<string, never>;
+  'pages.list.previous'?: Record<string, never>;
+  'pages-list-unpublished'?: Record<string, never>;
+  'pages.list.unpublished'?: Record<string, never>;
   'pages-starter-builtin'?: Record<string, never>;
   'pages.starter.builtin'?: Record<string, never>;
   'pages-starter-cancel'?: Record<string, never>;
@@ -6447,6 +6479,22 @@ export interface AppMessages {
   'pages.layout.suggestionMissing': Record<string, never>;
   'pages-layout-unavailable': Record<string, never>;
   'pages.layout.unavailable': Record<string, never>;
+  'pages-list-empty': Record<string, never>;
+  'pages.list.empty': Record<string, never>;
+  'pages-list-emptyPage': Record<string, never>;
+  'pages.list.emptyPage': Record<string, never>;
+  'pages-list-loading': Record<string, never>;
+  'pages.list.loading': Record<string, never>;
+  'pages-list-next': Record<string, never>;
+  'pages.list.next': Record<string, never>;
+  'pages-list-noDraftMatches': Record<string, never>;
+  'pages.list.noDraftMatches': Record<string, never>;
+  'pages-list-pagination': Record<string, never>;
+  'pages.list.pagination': Record<string, never>;
+  'pages-list-previous': Record<string, never>;
+  'pages.list.previous': Record<string, never>;
+  'pages-list-unpublished': Record<string, never>;
+  'pages.list.unpublished': Record<string, never>;
   'pages-starter-builtin': Record<string, never>;
   'pages.starter.builtin': Record<string, never>;
   'pages-starter-cancel': Record<string, never>;

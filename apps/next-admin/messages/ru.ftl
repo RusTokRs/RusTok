@@ -1383,6 +1383,15 @@ blog-detail-publishedAt = Опубликовано { $date }
 
 blog-editor-creationUnknown = Результат создания не подтверждён. Нажмите «Сохранить», чтобы повторить исходный запрос.
 blog-editor-creationStorage = Восстановление команды создания недоступно. Перезагрузите вкладку, чтобы попробовать снова.
+pages-list-unpublished = Есть неопубликованные правки
+pages-list-emptyPage = На этой странице нет результатов.
+pages-list-noDraftMatches = Нет страниц с доступными для проверки неопубликованными правками.
+pages-list-empty = Страниц пока нет.
+pages-list-previous = Назад
+pages-list-next = Далее
+pages-list-pagination = Страницы результатов
+pages-list-loading = Загрузка страниц…
+
 pages-starter-label = Стартовый шаблон
 pages-starter-unavailable = Каталог шаблонов недоступен
 pages-starter-selectionError = Каталог недоступен или выбранный шаблон изменился. Обновите страницу и повторите попытку.

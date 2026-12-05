@@ -175,6 +175,7 @@ impl PagesQuery {
         )?;
 
         let filter = filter.unwrap_or(ListGqlPagesFilter {
+            has_unpublished_edits: None,
             locale: None,
             template: None,
             page: Some(1),
@@ -203,6 +204,7 @@ impl PagesQuery {
                 tenant_id,
                 security,
                 crate::ListPagesFilter {
+                    has_unpublished_edits: filter.has_unpublished_edits.unwrap_or(false),
                     status: None,
                     template: filter.template,
                     locale: Some(locale),
@@ -576,6 +578,7 @@ async fn list_public_visible_pages(
         .list_public_visible_with_locale_fallback(
             tenant_id,
             crate::ListPagesFilter {
+                has_unpublished_edits: filter.has_unpublished_edits.unwrap_or(false),
                 status: Some(rustok_content::entities::node::ContentStatus::Published),
                 template: filter.template.clone(),
                 locale: Some(locale),

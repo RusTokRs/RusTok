@@ -150,3 +150,13 @@ pages-builder-wrongDraftLocale = Не удалось подтвердить, ч�
 pages-builder-openSavedTranslation = Открыть сохранённый перевод
 pages-symbolUsage-openTranslation = Открыть в Pages
 pages-builder-savedDraft = Неопубликованные правки
+
+pages-list-all = Все страницы
+pages-list-unpublished = Есть неопубликованные правки
+pages-list-filter = Фильтр страниц
+pages-list-emptyPage = На этой странице нет результатов.
+pages-list-noDraftMatches = Нет страниц с доступными для проверки неопубликованными правками.
+pages-list-empty = Страниц пока нет.
+pages-list-previous = Назад
+pages-list-next = Далее
+pages-list-pagination = Страницы результатов

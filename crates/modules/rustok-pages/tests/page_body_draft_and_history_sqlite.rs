@@ -1208,6 +1208,149 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn saved_draft_filter_is_source_scoped_and_runs_before_pagination() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db().await?;
+    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let owner_id = Uuid::new_v4();
+    let (own, own_revision) = seed_published_page(&db, tenant_id).await?;
+    // The seed helper uses the same English slug for each page; release it before seeding again.
+    let english = page_translation::Entity::find()
+        .filter(page_translation::Column::PageId.eq(own))
+        .one(&db)
+        .await?
+        .expect("seeded English translation");
+    let mut english: page_translation::ActiveModel = english.into();
+    english.slug = Set("own-page".into());
+    english.update(&db).await?;
+    let (other, _) = seed_published_page(&db, tenant_id).await?;
+    let english = page_translation::Entity::find()
+        .filter(page_translation::Column::PageId.eq(other))
+        .one(&db)
+        .await?
+        .expect("seeded English translation");
+    let mut english: page_translation::ActiveModel = english.into();
+    english.slug = Set("other-page".into());
+    english.update(&db).await?;
+    let mut own_page: page::ActiveModel = page_model(&db, own).await?.into();
+    own_page.author_id = Set(Some(owner_id));
+    own_page.update(&db).await?;
+    let (clean, _) = seed_published_page(&db, tenant_id).await?;
+    let mut clean_page: page::ActiveModel = page_model(&db, clean).await?.into();
+    clean_page.updated_at = Set((Utc::now() + chrono::Duration::seconds(1)).into());
+    clean_page.update(&db).await?;
+
+    for (page_id, slug) in [(own, "accueil"), (other, "autre")] {
+        page_translation::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant_id),
+            page_id: Set(page_id),
+            locale: Set("fr".into()),
+            title: Set("Accueil".into()),
+            slug: Set(slug.into()),
+            meta_title: Set(None),
+            meta_description: Set(None),
+            revision: Set(1),
+        }
+        .insert(&db)
+        .await?;
+    }
+    service
+        .save_document(
+            tenant_id,
+            admin.clone(),
+            own,
+            SavePageDocumentInput {
+                expected_revision: own_revision,
+                body: builder_body("Edited English"),
+            },
+        )
+        .await?;
+    service
+        .save_document(
+            tenant_id,
+            admin.clone(),
+            own,
+            SavePageDocumentInput {
+                expected_revision: format!("page:{own}:initial"),
+                body: PageBodyInput {
+                    locale: "fr".into(),
+                    document: builder_document("Edited French"),
+                },
+            },
+        )
+        .await?;
+    service
+        .save_document(
+            tenant_id,
+            admin.clone(),
+            other,
+            SavePageDocumentInput {
+                expected_revision: format!("page:{other}:initial"),
+                body: PageBodyInput {
+                    locale: "fr".into(),
+                    document: builder_document("Edited other page"),
+                },
+            },
+        )
+        .await?;
+
+    let filter = rustok_pages::ListPagesFilter {
+        has_unpublished_edits: true,
+        locale: Some("en".into()),
+        per_page: 1,
+        ..Default::default()
+    };
+    let (first, total) = service
+        .list(tenant_id, admin.clone(), filter.clone())
+        .await?;
+    let (second, second_total) = service
+        .list(
+            tenant_id,
+            admin,
+            rustok_pages::ListPagesFilter {
+                page: 2,
+                ..filter.clone()
+            },
+        )
+        .await?;
+    assert_eq!((total, second_total), (2, 2));
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_ne!(first[0].id, second[0].id);
+    assert!([own, other].contains(&first[0].id) && [own, other].contains(&second[0].id));
+
+    let owner = SecurityContext::from_permissions(
+        UserRole::Customer,
+        Some(owner_id),
+        [
+            Permission::PAGES_LIST,
+            Permission::PAGES_READ,
+            Permission::PAGES_UPDATE,
+        ],
+    );
+    let (items, total) = service.list(tenant_id, owner, filter.clone()).await?;
+    assert_eq!(total, 1);
+    assert_eq!(items[0].id, own);
+
+    let reader = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_LIST, Permission::PAGES_READ],
+    );
+    assert_eq!(service.list(tenant_id, reader, filter.clone()).await?.1, 0);
+    assert_eq!(
+        service
+            .list_public_visible(tenant_id, filter, None)
+            .await?
+            .1,
+        0
+    );
+    Ok(())
+}
+
 fn builder_body(title: &str) -> PageBodyInput {
     PageBodyInput {
         locale: "en".to_string(),

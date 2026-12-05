@@ -35,6 +35,9 @@ this package links to it per page ("Open in builder", configured with
 from this surface: publish uses the builder's reviewed runtime flow, and the
 GraphQL `createPage` mutation rejects `publish: true` by design.
 
+The “With unpublished edits” filter uses the owner GraphQL list and applies to
+all result pages and all translations the signed-in operator can review.
+
 Host wiring (already done in `apps/next-admin`):
 
 - `package.json`: `"@rustok/pages-admin": "file:./packages/pages"`

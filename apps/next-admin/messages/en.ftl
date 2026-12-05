@@ -1393,6 +1393,15 @@ blog-detail-publishedAt = Published { $date }
 
 blog-editor-creationUnknown = Creation is unconfirmed. Save again to retry the original request.
 blog-editor-creationStorage = Post creation recovery is unavailable. Reload this tab to try again.
+pages-list-unpublished = With unpublished edits
+pages-list-emptyPage = No results on this page.
+pages-list-noDraftMatches = No pages with reviewable unpublished edits.
+pages-list-empty = No pages yet.
+pages-list-previous = Previous
+pages-list-next = Next
+pages-list-pagination = Result pages
+pages-list-loading = Loading pages…
+
 pages-starter-label = Starter template
 pages-starter-unavailable = Starter catalog unavailable
 pages-starter-selectionError = Starter catalog is unavailable or the selection changed. Reload and try again.

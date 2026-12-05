@@ -194,6 +194,7 @@ export async function listPages(
     template?: string;
     page?: number;
     perPage?: number;
+    hasUnpublishedEdits?: boolean;
   } = {},
   opts: GqlOpts = {}
 ): Promise<PageListResponse> {

@@ -182,7 +182,7 @@ test('GraphQL queries and mutations expose required schema fields', () => {
 
 const expectedSessionId = '11111111-1111-4111-8111-111111111111';
 
-test('listPages clamps pagination bounds and forwards tenant context', async () => {
+test('listPages clamps pagination and forwards the draft filter with tenant context', async () => {
   let capturedVars = null;
   let capturedToken = null;
   let capturedSlug = null;
@@ -213,7 +213,7 @@ test('listPages clamps pagination bounds and forwards tenant context', async () 
   });
 
   const res = await api.listPages(
-    { locale: 'en', page: -2, perPage: 250 },
+    { locale: 'en', page: -2, perPage: 250, hasUnpublishedEdits: true },
     { expectedSessionId, tenantSlug: 'demo', tenantId: 'tenant-1' }
   );
 
@@ -221,7 +221,7 @@ test('listPages clamps pagination bounds and forwards tenant context', async () 
   assert.equal(res.items[0].version, 7);
   assert.equal(res.total, 1);
   assert.deepEqual(capturedVars, {
-    filter: { locale: 'en', page: 1, perPage: 100 },
+    filter: { locale: 'en', page: 1, perPage: 100, hasUnpublishedEdits: true },
     tenantId: 'tenant-1'
   });
   assert.equal(capturedToken, undefined);

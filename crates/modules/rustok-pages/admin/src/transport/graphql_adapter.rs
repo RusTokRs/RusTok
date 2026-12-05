@@ -272,10 +272,11 @@ struct PagesVariables {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ListPagesFilter {
-    page: u64,
-    #[serde(rename = "perPage")]
-    per_page: u64,
+    page: u32,
+    per_page: u32,
+    has_unpublished_edits: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -559,13 +560,16 @@ pub async fn instantiate_page_starter(
 pub async fn fetch_pages(
     token: Option<String>,
     tenant_slug: Option<String>,
+    page: u32,
+    has_unpublished_edits: bool,
 ) -> Result<PageList, ApiError> {
     let response: PagesResponse = request(
         PAGES_QUERY,
         PagesVariables {
             filter: ListPagesFilter {
-                page: 1,
-                per_page: 20,
+                page,
+                per_page: crate::core::LIST_PAGE_SIZE,
+                has_unpublished_edits,
             },
         },
         token,

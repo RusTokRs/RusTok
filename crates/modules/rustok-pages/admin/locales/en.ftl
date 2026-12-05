@@ -154,3 +154,13 @@ pages-builder-wrongDraftLocale = This draft has no verified match with this tran
 pages-builder-openSavedTranslation = Open saved translation
 pages-symbolUsage-openTranslation = Open in Pages
 pages-builder-savedDraft = Unpublished edits
+
+pages-list-all = All pages
+pages-list-unpublished = With unpublished edits
+pages-list-filter = Filter pages
+pages-list-emptyPage = No results on this page.
+pages-list-noDraftMatches = No pages with reviewable unpublished edits.
+pages-list-empty = No pages yet.
+pages-list-previous = Previous
+pages-list-next = Next
+pages-list-pagination = Result pages

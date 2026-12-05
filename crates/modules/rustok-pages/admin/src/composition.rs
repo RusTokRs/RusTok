@@ -63,6 +63,10 @@ pub fn PagesAdmin() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let selected_page_query = use_route_query_value(AdminQueryKey::PageId.as_str());
     let draft_query = use_route_query_value(core::FLY_DRAFT_QUERY_KEY);
+    let list_page_query = use_route_query_value(core::LIST_PAGE_QUERY_KEY);
+    let list_filter_query = use_route_query_value(core::UNPUBLISHED_EDITS_QUERY_KEY);
+    let unpublished_only =
+        Signal::derive(move || list_filter_query.get().as_deref() == Some("true"));
     let document_query = use_route_query_value(core::DOCUMENT_LOCALE_QUERY_KEY);
     let query_writer = use_route_query_writer();
     let token = use_token();
@@ -86,10 +90,16 @@ pub fn PagesAdmin() -> impl IntoView {
             (
                 list_token.get(),
                 list_tenant.get(),
+                core::list_page_number(list_page_query.get().as_deref()),
+                unpublished_only.get(),
                 refresh_generation.get(),
             )
         },
-        move |(token, tenant, _generation)| async move { transport::fetch_pages(token, tenant).await },
+        move |(token, tenant, page, unpublished_only, _generation)| async move {
+            transport::fetch_pages(token, tenant, page, unpublished_only)
+                .await
+                .map(|pages| (pages, page, unpublished_only))
+        },
     );
 
     let workspace_token = token;
@@ -267,6 +277,7 @@ pub fn PagesAdmin() -> impl IntoView {
                                     <h2 class="font-semibold text-card-foreground">"Documents"</h2>
                                     <span class="text-xs text-muted-foreground">"current contract"</span>
                                 </div>
+                                <PagesListFilter unpublished_only />
                                 <Suspense fallback=|| view! {
                                     <div class="space-y-2" aria-label="Loading pages">
                                         <div class="h-16 animate-pulse rounded-xl bg-muted"></div>
@@ -275,9 +286,11 @@ pub fn PagesAdmin() -> impl IntoView {
                                 }>
                                     {move || {
                                         pages_resource.get().map(|result| match result {
-                                            Ok(pages) => view! {
+                                            Ok((pages, list_page, filtered)) => view! {
                                                 <PagesNavigator
                                                     pages
+                                                    list_page
+                                                    filtered
                                                     selected_page_id=selected_page_query.get()
                                                 />
                                             }.into_any(),
@@ -795,18 +808,68 @@ fn CreatePageCard(
 }
 
 #[component]
-fn PagesNavigator(pages: PageList, selected_page_id: Option<String>) -> impl IntoView {
-    if pages.items.is_empty() {
-        return view! {
-            <div class="rounded-xl border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
-                "No pages yet. Create the first current Fly document above."
-            </div>
-        }
-        .into_any();
+fn PagesListFilter(unpublished_only: Signal<bool>) -> impl IntoView {
+    let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let all = t(ui.as_deref(), "pages.list.all", "All pages");
+    let edits = t(
+        ui.as_deref(),
+        "pages.list.unpublished",
+        "With unpublished edits",
+    );
+    let label = t(ui.as_deref(), "pages.list.filter", "Filter pages");
+    view! {
+        <nav aria-label=label class="mb-3 flex flex-wrap gap-2 text-sm text-primary">
+            <a class="underline aria-[current=true]:font-semibold" href=core::page_list_href(1, false, None) rel="external"
+                aria-current=move || (!unpublished_only.get()).then_some("true")>{all}</a>
+            <a class="underline aria-[current=true]:font-semibold" href=core::page_list_href(1, true, None) rel="external"
+                aria-current=move || unpublished_only.get().then_some("true")>{edits}</a>
+        </nav>
     }
+}
 
+#[component]
+fn PagesNavigator(
+    pages: PageList,
+    list_page: u32,
+    filtered: bool,
+    selected_page_id: Option<String>,
+) -> impl IntoView {
+    let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let empty = t(
+        ui.as_deref(),
+        if pages.total > 0 {
+            "pages.list.emptyPage"
+        } else if filtered {
+            "pages.list.noDraftMatches"
+        } else {
+            "pages.list.empty"
+        },
+        if pages.total > 0 {
+            "No results on this page."
+        } else if filtered {
+            "No pages with reviewable unpublished edits."
+        } else {
+            "No pages yet."
+        },
+    );
+    let previous = t(ui.as_deref(), "pages.list.previous", "Previous");
+    let next = t(ui.as_deref(), "pages.list.next", "Next");
+    let pagination_label = t(ui.as_deref(), "pages.list.pagination", "Result pages");
+    let pagination =
+        rustok_ui_core::UiPaginationState::new(list_page, core::LIST_PAGE_SIZE, Some(pages.total));
+    let last_page = pagination.total_pages().unwrap_or(1);
+    let previous_href = pagination
+        .has_previous()
+        .then(|| core::page_list_href(list_page.saturating_sub(1).min(last_page), filtered, None));
+    let next_href = pagination
+        .next_page()
+        .map(|next| core::page_list_href(next.page, filtered, None));
+    let is_empty = pages.items.is_empty();
     view! {
         <div class="space-y-2">
+            {is_empty.then(|| view! {
+                <p role="status" class="rounded-xl border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">{empty}</p>
+            })}
             {pages.items.into_iter().map(|page| {
                 let selected = selected_page_id.as_deref() == Some(page.id.as_str());
                 let title = page.title.clone().filter(|value| !value.trim().is_empty())
@@ -814,7 +877,7 @@ fn PagesNavigator(pages: PageList, selected_page_id: Option<String>) -> impl Int
                 let slug = page.slug.clone().filter(|value| !value.trim().is_empty())
                     .unwrap_or_else(|| page.id.clone());
                 let status = page.status.clone();
-                let href = (!selected).then(|| core::page_selection_href(&page.id));
+                let href = (!selected).then(|| core::page_list_href(list_page, filtered, Some(&page.id)));
                 view! {
                     <a
                         href=href
@@ -839,9 +902,14 @@ fn PagesNavigator(pages: PageList, selected_page_id: Option<String>) -> impl Int
                     </a>
                 }
             }).collect_view()}
+            {(previous_href.is_some() || next_href.is_some()).then(|| view! {
+                <nav aria-label=pagination_label class="flex flex-wrap gap-3 text-sm text-primary">
+                    {previous_href.map(|href| view! { <a href=href rel="external" class="underline">{previous}</a> })}
+                    {next_href.map(|href| view! { <a href=href rel="external" class="underline">{next}</a> })}
+                </nav>
+            })}
         </div>
     }
-    .into_any()
 }
 
 #[component]

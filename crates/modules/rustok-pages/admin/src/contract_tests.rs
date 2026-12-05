@@ -220,3 +220,19 @@ fn translation_link_sets_document_scope_without_another_translations_draft() {
         "?page_id=home&pages_document_locale=fr-CA"
     );
 }
+
+#[test]
+fn page_list_links_preserve_filter_and_pagination_without_carrying_a_draft() {
+    use crate::core::{list_page_number, page_list_href};
+    assert_eq!(list_page_number(Some("0")), 1);
+    assert_eq!(list_page_number(Some("4294967296")), 1);
+    assert_eq!(list_page_number(Some("2")), 2);
+    assert_eq!(
+        page_list_href(1, true, None),
+        "?pages_unpublished_edits=true"
+    );
+    assert_eq!(
+        page_list_href(2, true, Some("example")),
+        "?page_id=example&pages_list_page=2&pages_unpublished_edits=true"
+    );
+}

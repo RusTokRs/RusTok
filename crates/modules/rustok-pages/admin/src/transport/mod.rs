@@ -78,8 +78,10 @@ pub async fn instantiate_page_starter(
 pub async fn fetch_pages(
     token: Option<String>,
     tenant_slug: Option<String>,
+    page: u32,
+    has_unpublished_edits: bool,
 ) -> Result<PageList, TransportError> {
-    graphql_adapter::fetch_pages(token, tenant_slug).await
+    graphql_adapter::fetch_pages(token, tenant_slug, page, has_unpublished_edits).await
 }
 
 pub async fn fetch_page(

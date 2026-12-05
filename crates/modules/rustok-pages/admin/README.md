@@ -79,6 +79,9 @@ the reported document locale without carrying a draft from another translation.
 ## Editing translations
 
 “Document translations” opens an existing translation in the same workspace.
+The “With unpublished edits” list filter finds pages with a saved draft in any
+translation you can review. Its pagination runs against the filtered result, not
+just the current list page. It does not include unsaved browser sessions.
 A badge marks each locale with saved, unpublished document edits on a
 published page. It comes from the existing authorized working-copy read,
 not from browser sessions, the selected locale or publication status guesses.
