@@ -127,6 +127,10 @@ exact token and generation that produced the rendered controller (or an explicit
 render with no session). Pages supplies this binding. The browser uses the rendered generation,
 not a potentially newer sessionStorage value. If a saved-page render finds a cached draft, or the
 route and render disagree, editing stops and a same-origin recovery link preserves the token.
+An unresolved operation takes precedence over a cached draft pointer. If the current address
+explicitly selects another session, the editor keeps that address and offers a link back to the
+operation's original session for the same document language. Only a read-only receipt check
+runs after reopening that session; the operation is never retried automatically.
 Out-of-order responses cannot rewrite the route, and a history-write failure stops editing and
 offers recovery instead of reloading the wrong document. For this binding, the host checks the
 pathname, `page_id`, document locale, draft token and connected root before dispatching an intent,

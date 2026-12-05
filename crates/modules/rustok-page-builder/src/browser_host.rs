@@ -170,7 +170,8 @@ const __flyBindSsrAdapter = (adapter) => {
     const generation = typeof rawGeneration === "string" && /^[1-9][0-9]*$/.test(rawGeneration)
       ? Number(rawGeneration) : NaN;
     const pendingRequest = adapter.pendingOperation?.request;
-    const pendingToken = pendingRequest?.page_id === adapter.pageId
+    const pendingToken = pendingRequest?.page_id === adapter.pageId &&
+      typeof pendingRequest.draft_token === "string" && pendingRequest.draft_token.trim()
       ? pendingRequest.draft_token
       : null;
     const cachedDraftToken = (() => {
@@ -188,27 +189,20 @@ const __flyBindSsrAdapter = (adapter) => {
         return null;
       }
     })();
-    const recoveryToken = adapter.draftSession?.token || pendingToken || cachedDraftToken;
-    if (
-      rendered &&
-      routeDraft === null &&
-      pendingRequest?.page_id === adapter.pageId &&
-      typeof pendingToken === "string" &&
-      pendingToken &&
-      pendingToken !== rendered
-    ) {
-      // The route token may have been removed after an uncertain write. Restore
-      // the exact owner-bound session from the persisted request before probing;
-      // querying the newly-created empty session would falsely report "unknown".
-      if (!__flyWriteDraftRoute(adapter, pendingToken)) {
-        __flyStopForDraftRecovery(adapter, pendingToken);
+    const recoveryToken = pendingToken || adapter.draftSession?.token || cachedDraftToken;
+    if (pendingToken && pendingToken !== rendered) {
+      // Only the original session can reconcile a pending operation. With
+      // no explicit route token, restore it as before. If the route names a
+      // session, offer a recovery link instead of silently replacing it.
+      if (rendered && routeDraft === null && __flyWriteDraftRoute(adapter, pendingToken)) {
+        globalThis.location.reload();
         return adapter;
       }
-      globalThis.location.reload();
+      __flyStopForDraftRecovery(adapter, pendingToken);
       return adapter;
     }
     if (rendered) {
-      if (routeDraft === null && cachedDraftToken && cachedDraftToken !== rendered) {
+      if (routeDraft === null && !pendingToken && cachedDraftToken && cachedDraftToken !== rendered) {
         // Returning to this document scope must not overwrite its cached draft
         // just because SSR created a new empty session before seeing tab storage.
         __flyStopForDraftRecovery(adapter, cachedDraftToken);
@@ -502,7 +496,7 @@ mod tests {
         assert!(source.contains(
             "boundUrl.searchParams.get(localeKey) === currentUrl.searchParams.get(localeKey)"
         ));
-        assert!(source.contains("adapter.pendingOperation?.request?.page_id === adapter.pageId"));
+        assert!(source.contains("pendingRequest?.page_id === adapter.pageId"));
         assert!(source.contains("__flyWriteDraftRoute(adapter, pendingToken)"));
         assert!(source.contains("if (adapter.pendingOperation)"));
         assert!(source.contains("adapter.resolvePendingOperation()"));

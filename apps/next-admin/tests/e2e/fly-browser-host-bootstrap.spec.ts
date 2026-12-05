@@ -503,11 +503,7 @@ test('loading the module again does not bind the forms twice', async ({
 // bootstrap adopts the token of the route and writes the token of a response back into it.
 const editorOrigin = 'http://fly-editor.test';
 
-async function openEditorRoute(
-  page: Page,
-  search: string,
-  options: Parameters<typeof mountHost>[1] = {}
-) {
+async function openEditorDocument(page: Page, search: string) {
   await page.route(`${editorOrigin}/**`, (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -515,6 +511,14 @@ async function openEditorRoute(
     })
   );
   await page.goto(`${editorOrigin}/admin/pages/home${search}`);
+}
+
+async function openEditorRoute(
+  page: Page,
+  search: string,
+  options: Parameters<typeof mountHost>[1] = {}
+) {
+  await openEditorDocument(page, search);
   await mountHost(page, options);
 }
 
@@ -722,6 +726,58 @@ test('a cached draft is offered for recovery rather than used with a saved-page 
   expect(await requests(page)).toHaveLength(0);
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('fly:ssr-draft:home') ?? 'null')))
     .toEqual({ token: 'cached-draft', generation: 7 });
+});
+
+test('a replaced locale draft links back to the pending operation without posting it', async ({ page }) => {
+  await openEditorDocument(page, '?fly_draft=fr-replacement&pages_document_locale=fr&locale=en&tab=builder');
+  const frenchScope = JSON.stringify(['home', 'fr']);
+  const englishScope = JSON.stringify(['home', 'en']);
+  const pendingKey = `fly:ssr-pending-operation:${frenchScope}`;
+  const englishKey = `fly:ssr-pending-operation:${englishScope}`;
+  const original = {
+    protocol: 'fly_iframe', instance_id: 'editor', intent: 'save', payload: {},
+    page_id: 'home', revision: 'rev-1', project_hash: 'hash-1',
+    draft_token: 'fr-original', draft_generation: 3, operation_id: 'fr-op'
+  };
+  const english = { ...original, draft_token: 'en-original', operation_id: 'en-op' };
+  const storedOperation = (request: typeof original) => JSON.stringify({ at: Date.now(), request });
+  const frenchRecord = storedOperation(original);
+  const englishRecord = storedOperation(english);
+  await page.evaluate(({ pendingKey, englishKey, frenchRecord, englishRecord }) => {
+    sessionStorage.setItem(pendingKey, frenchRecord);
+    sessionStorage.setItem(englishKey, englishRecord);
+  }, { pendingKey, englishKey, frenchRecord, englishRecord });
+  await mountHost(page, {
+    strictDraft: true, documentLocale: 'fr',
+    renderedDraft: { token: 'fr-replacement', generation: '1' },
+    expectRecovery: true
+  });
+
+  expect(await requests(page)).toHaveLength(0);
+  expect(new URL(page.url()).searchParams.get('fly_draft')).toBe('fr-replacement');
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)).toBe(frenchRecord);
+  const recovery = page.locator('[data-fly-draft-recovery] a');
+  const href = await recovery.getAttribute('href');
+  expect(href).not.toBeNull();
+  const target = new URL(href!);
+  expect(target.searchParams.get('fly_draft')).toBe('fr-original');
+  expect(target.searchParams.get('pages_document_locale')).toBe('fr');
+  expect(target.searchParams.get('locale')).toBe('en');
+
+  await Promise.all([page.waitForURL(target.toString()), recovery.click()]);
+  await mountHost(page, {
+    strictDraft: true, documentLocale: 'fr',
+    renderedDraft: { token: 'fr-original', generation: '3' }
+  });
+  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-rendered-draft-generation', '4');
+  const sent = await requests(page);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].body).toMatchObject({
+    intent: 'resolve_operation', operation_id: 'fr-op', draft_token: 'fr-original'
+  });
+  expect(new URL(sent[0].input, editorOrigin).searchParams.get('pages_document_locale')).toBe('fr');
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)).toBeNull();
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), englishKey)).toBe(englishRecord);
 });
 
 test('an out-of-order response cannot replace the draft in the route', async ({ page }) => {
