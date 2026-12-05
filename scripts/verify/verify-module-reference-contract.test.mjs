@@ -168,6 +168,21 @@ const regressions = [
     diagnostic: /missing reference invariant marker post.requested_locale == draft.locale/,
   },
   {
+    name: "post lifecycle no-ops stop confirming the current snapshot",
+    path: `${blog}/src/services/post/commands.rs`,
+    before: "Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?",
+    after: "Ok(())",
+    all: true,
+    diagnostic: /missing reference invariant marker Self::confirm_post_snapshot_in_tx/,
+  },
+  {
+    name: "pin no-ops stop confirming the prior pin state",
+    path: `${blog}/src/services/post/pin.rs`,
+    before: "confirm_pin_state_in_tx(&txn, tenant_id, &post).await?",
+    after: "Ok(())",
+    diagnostic: /missing reference invariant marker confirm_pin_state_in_tx/,
+  },
+  {
     name: "post command drops predecessor CAS",
     path: `${blog}/src/services/post/commands.rs`,
     before: ".filter(blog_post::Column::Version.eq(version))",

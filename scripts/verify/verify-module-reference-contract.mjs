@@ -133,8 +133,10 @@ forbid("crates/modules/rustok-blog/src/dto/post.rs", [
 ]);
 
 requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Update)?;", "let post = self.find_post(tenant_id, post_id).await?;");
-requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;", "let post = self.find_post(tenant_id, post_id).await?");
-requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Delete)?;", "let post = self.find_post(tenant_id, post_id).await?");
+requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;", "let preflight = self.find_post(tenant_id, post_id).await?");
+requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Delete)?;", "let preflight = self.find_post(tenant_id, post_id).await?");
+requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "let preflight = self.find_post(tenant_id, post_id).await?;", "let txn = self.db.begin().await.map_err(BlogError::from)?;");
+requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "let txn = self.db.begin().await.map_err(BlogError::from)?;", "Self::lock_post_in_tx(&txn, tenant_id, post_id).await?");
 
 requireAll("crates/modules/rustok-blog/src/services/post/commands.rs", [
   "Column::Version.eq(version)",
@@ -153,6 +155,24 @@ forbid("crates/modules/rustok-blog/src/services/post/commands.rs", [
   'expect("localized change requires a canonical locale")',
   'expect("tag mutation requires a canonical locale")',
   'expect("localized-only update requires a canonical locale")',
+]);
+
+requireAll("crates/modules/rustok-blog/src/services/post/repository.rs", [
+  "pub(super) async fn lock_post_in_tx(",
+  "pub(super) async fn confirm_post_snapshot_in_tx(",
+  ".filter(blog_post::Column::AuthorId.eq(post.author_id))",
+  ".filter(blog_post::Column::Status.eq(post.status.clone()))",
+  ".filter(blog_post::Column::Version.eq(post.version))",
+]);
+requireAll("crates/modules/rustok-blog/src/services/post/commands.rs", [
+  "Self::lock_post_in_tx(&txn, tenant_id, post_id).await?",
+  "Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?",
+]);
+requireAll("crates/modules/rustok-blog/src/services/post/pin.rs", [
+  "confirm_pin_state_in_tx(&txn, tenant_id, &post).await?",
+  "fn validate_persisted_pin_state(",
+  "blog_post::Column::IsPinned.eq(post.is_pinned)",
+  "blog_post::Column::PinnedAt.eq(previous_pinned_at.clone())",
 ]);
 
 requireAll("crates/modules/rustok-blog/src/controllers/mod.rs", [
