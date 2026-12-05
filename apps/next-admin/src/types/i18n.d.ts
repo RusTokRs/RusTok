@@ -1506,6 +1506,10 @@ export type AppMessageKey =
   | 'profile.badge'
   | 'profile-emailLabel'
   | 'profile.emailLabel'
+  | 'profile-loadError'
+  | 'profile.loadError'
+  | 'profile-loading'
+  | 'profile.loading'
   | 'profile-localeEn'
   | 'profile.localeEn'
   | 'profile-localeHint'
@@ -1520,10 +1524,14 @@ export type AppMessageKey =
   | 'profile.notificationsStatus'
   | 'profile-notificationsTitle'
   | 'profile.notificationsTitle'
+  | 'profile-operationUnconfirmed'
+  | 'profile.operationUnconfirmed'
   | 'profile-preferencesSubtitle'
   | 'profile.preferencesSubtitle'
   | 'profile-preferencesTitle'
   | 'profile.preferencesTitle'
+  | 'profile-retry'
+  | 'profile.retry'
   | 'profile-save'
   | 'profile.save'
   | 'profile-saved'
@@ -1532,6 +1540,20 @@ export type AppMessageKey =
   | 'profile.sectionSubtitle'
   | 'profile-sectionTitle'
   | 'profile.sectionTitle'
+  | 'profile-sessionAlreadyEnded'
+  | 'profile.sessionAlreadyEnded'
+  | 'profile-sessionChanged'
+  | 'profile.sessionChanged'
+  | 'profile-sessionListError'
+  | 'profile.sessionListError'
+  | 'profile-sessionOperationNotSent'
+  | 'profile.sessionOperationNotSent'
+  | 'profile-sessionRevocationUnconfirmed'
+  | 'profile.sessionRevocationUnconfirmed'
+  | 'profile-sessionRevoked'
+  | 'profile.sessionRevoked'
+  | 'profile-sessionsRevoked'
+  | 'profile.sessionsRevoked'
   | 'profile-subtitle'
   | 'profile.subtitle'
   | 'profile-timezoneLabel'
@@ -4224,6 +4246,10 @@ export interface AppMessageArgs {
   'profile.badge'?: Record<string, never>;
   'profile-emailLabel'?: Record<string, never>;
   'profile.emailLabel'?: Record<string, never>;
+  'profile-loadError'?: Record<string, never>;
+  'profile.loadError'?: Record<string, never>;
+  'profile-loading'?: Record<string, never>;
+  'profile.loading'?: Record<string, never>;
   'profile-localeEn'?: Record<string, never>;
   'profile.localeEn'?: Record<string, never>;
   'profile-localeHint'?: Record<string, never>;
@@ -4238,10 +4264,14 @@ export interface AppMessageArgs {
   'profile.notificationsStatus'?: Record<string, never>;
   'profile-notificationsTitle'?: Record<string, never>;
   'profile.notificationsTitle'?: Record<string, never>;
+  'profile-operationUnconfirmed'?: Record<string, never>;
+  'profile.operationUnconfirmed'?: Record<string, never>;
   'profile-preferencesSubtitle'?: Record<string, never>;
   'profile.preferencesSubtitle'?: Record<string, never>;
   'profile-preferencesTitle'?: Record<string, never>;
   'profile.preferencesTitle'?: Record<string, never>;
+  'profile-retry'?: Record<string, never>;
+  'profile.retry'?: Record<string, never>;
   'profile-save'?: Record<string, never>;
   'profile.save'?: Record<string, never>;
   'profile-saved'?: Record<string, never>;
@@ -4250,6 +4280,20 @@ export interface AppMessageArgs {
   'profile.sectionSubtitle'?: Record<string, never>;
   'profile-sectionTitle'?: Record<string, never>;
   'profile.sectionTitle'?: Record<string, never>;
+  'profile-sessionAlreadyEnded'?: Record<string, never>;
+  'profile.sessionAlreadyEnded'?: Record<string, never>;
+  'profile-sessionChanged'?: Record<string, never>;
+  'profile.sessionChanged'?: Record<string, never>;
+  'profile-sessionListError'?: Record<string, never>;
+  'profile.sessionListError'?: Record<string, never>;
+  'profile-sessionOperationNotSent'?: Record<string, never>;
+  'profile.sessionOperationNotSent'?: Record<string, never>;
+  'profile-sessionRevocationUnconfirmed'?: Record<string, never>;
+  'profile.sessionRevocationUnconfirmed'?: Record<string, never>;
+  'profile-sessionRevoked'?: Record<string, never>;
+  'profile.sessionRevoked'?: Record<string, never>;
+  'profile-sessionsRevoked'?: Record<string, never>;
+  'profile.sessionsRevoked'?: Record<string, never>;
   'profile-subtitle'?: Record<string, never>;
   'profile.subtitle'?: Record<string, never>;
   'profile-timezoneLabel'?: Record<string, never>;
@@ -6943,6 +6987,10 @@ export interface AppMessages {
   'profile.badge': Record<string, never>;
   'profile-emailLabel': Record<string, never>;
   'profile.emailLabel': Record<string, never>;
+  'profile-loadError': Record<string, never>;
+  'profile.loadError': Record<string, never>;
+  'profile-loading': Record<string, never>;
+  'profile.loading': Record<string, never>;
   'profile-localeEn': Record<string, never>;
   'profile.localeEn': Record<string, never>;
   'profile-localeHint': Record<string, never>;
@@ -6957,10 +7005,14 @@ export interface AppMessages {
   'profile.notificationsStatus': Record<string, never>;
   'profile-notificationsTitle': Record<string, never>;
   'profile.notificationsTitle': Record<string, never>;
+  'profile-operationUnconfirmed': Record<string, never>;
+  'profile.operationUnconfirmed': Record<string, never>;
   'profile-preferencesSubtitle': Record<string, never>;
   'profile.preferencesSubtitle': Record<string, never>;
   'profile-preferencesTitle': Record<string, never>;
   'profile.preferencesTitle': Record<string, never>;
+  'profile-retry': Record<string, never>;
+  'profile.retry': Record<string, never>;
   'profile-save': Record<string, never>;
   'profile.save': Record<string, never>;
   'profile-saved': Record<string, never>;
@@ -6969,6 +7021,20 @@ export interface AppMessages {
   'profile.sectionSubtitle': Record<string, never>;
   'profile-sectionTitle': Record<string, never>;
   'profile.sectionTitle': Record<string, never>;
+  'profile-sessionAlreadyEnded': Record<string, never>;
+  'profile.sessionAlreadyEnded': Record<string, never>;
+  'profile-sessionChanged': Record<string, never>;
+  'profile.sessionChanged': Record<string, never>;
+  'profile-sessionListError': Record<string, never>;
+  'profile.sessionListError': Record<string, never>;
+  'profile-sessionOperationNotSent': Record<string, never>;
+  'profile.sessionOperationNotSent': Record<string, never>;
+  'profile-sessionRevocationUnconfirmed': Record<string, never>;
+  'profile.sessionRevocationUnconfirmed': Record<string, never>;
+  'profile-sessionRevoked': Record<string, never>;
+  'profile.sessionRevoked': Record<string, never>;
+  'profile-sessionsRevoked': Record<string, never>;
+  'profile.sessionsRevoked': Record<string, never>;
   'profile-subtitle': Record<string, never>;
   'profile.subtitle': Record<string, never>;
   'profile-timezoneLabel': Record<string, never>;

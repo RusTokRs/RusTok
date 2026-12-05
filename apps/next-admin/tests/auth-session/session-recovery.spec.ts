@@ -437,6 +437,173 @@ test('a server-revoked session prompts sign-in while the other session survives'
   }
 });
 
+test('profile writes carry the displayed session and an unconfirmed revocation is never replayed', async ({
+  page,
+  faultProxy
+}) => {
+  const email = await signIn(page);
+  const identity = await currentIdentity(page);
+  if (!identity) throw new Error('No direct session established');
+
+  const scopes = new Map<string, (string | null)[]>();
+  let authProjectionWrites = 0;
+  page.on('request', (request) => {
+    if (
+      new URL(request.url()).pathname === '/api/auth/session' &&
+      request.method() === 'POST'
+    ) {
+      authProjectionWrites++;
+    }
+  });
+  await page.route('**/api/rustok/graphql', async (route) => {
+    const request = route.request();
+    const document =
+      (request.postDataJSON() as { query?: string } | null)?.query ?? '';
+    const operation = document.match(
+      /^\s*(?:query|mutation)\s+(AdminProfile|Sessions|UpdateProfile|RevokeAllSessions)\b/
+    )?.[1];
+    if (!operation) return route.continue();
+    const scopesForOperation = scopes.get(operation) ?? [];
+    scopesForOperation.push(
+      await request.headerValue('x-rustok-expected-session-id')
+    );
+    scopes.set(operation, scopesForOperation);
+
+    if (operation === 'AdminProfile') return route.continue();
+    // The test observes the ordinary UI request and never sends the mock
+    // writes to the disposable owner or mutates any real session.
+    if (operation === 'Sessions') {
+      return route.fulfill({
+        json: {
+          data: {
+            sessions: {
+              sessions: [
+                {
+                  id: 'a0f45123-7a13-4157-a8c0-4ea6df7cb3d1',
+                  current: false,
+                  createdAt: '2026-01-01T10:00:00Z'
+                }
+              ]
+            }
+          }
+        }
+      });
+    }
+    if (operation === 'UpdateProfile') {
+      return route.fulfill({
+        json: {
+          data: {
+            updateProfile: {
+              id: identity.subject,
+              name: 'Owner-confirmed name',
+              email,
+              role: 'ADMIN'
+            }
+          }
+        }
+      });
+    }
+    return route.fulfill({
+      status: 503,
+      headers: { [ADMIN_GRAPHQL_DISPATCH_HEADER]: 'unknown' },
+      json: {
+        errors: [
+          {
+            message: 'Response unavailable',
+            extensions: {
+              code: 'SERVICE_UNAVAILABLE',
+              retryable: false
+            }
+          }
+        ]
+      }
+    });
+  });
+
+  await page.goto('/dashboard/profile?locale=en');
+  const name = page.getByLabel('Name', { exact: true });
+  await name.fill('Requested name');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(name).toHaveValue('Owner-confirmed name');
+  expect(authProjectionWrites).toBe(0);
+  for (const operation of ['AdminProfile', 'Sessions']) {
+    const observations = scopes.get(operation) ?? [];
+    expect(observations.length).toBeGreaterThan(0);
+    expect(new Set(observations)).toEqual(new Set([identity.lineage]));
+  }
+  expect(scopes.get('UpdateProfile')).toEqual([identity.lineage]);
+  const observedLists = scopes.get('Sessions')?.length ?? 0;
+
+  await page
+    .getByRole('button', { name: 'Sign Out All Other Sessions', exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      'Sign-out could not be confirmed. Refresh the session list before trying again.',
+      { exact: true }
+    )
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      'The active session list could not be verified. Refresh it to check the current state.',
+      { exact: true }
+    )
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', {
+      name: 'Sign Out All Other Sessions',
+      exact: true
+    })
+  ).toHaveCount(0);
+  expect(scopes.get('RevokeAllSessions')).toEqual([identity.lineage]);
+  expect(faultProxy.snapshot().logoutStatuses).toEqual([]);
+
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(
+    page.getByRole('button', {
+      name: 'Sign Out All Other Sessions',
+      exact: true
+    })
+  ).toBeVisible();
+  expect(scopes.get('Sessions')).toEqual(
+    Array(observedLists + 1).fill(identity.lineage)
+  );
+  expect(scopes.get('RevokeAllSessions')).toEqual([identity.lineage]);
+
+  // Replacing a login in another tab must discard drafts even when it is
+  // the same account and workspace. No stale action is replayed.
+  const draft = page.getByLabel('New Email Address', { exact: true });
+  await draft.fill('unsaved@example.test');
+  const secondTab = await page.context().newPage();
+  try {
+    await signIn(secondTab);
+    const replacement = await currentIdentity(secondTab);
+    if (!replacement)
+      throw new Error('No replacement direct session established');
+    expect(replacement.subject).toBe(identity.subject);
+    expect(replacement.lineage).not.toBe(identity.lineage);
+
+    await page.bringToFront();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange'))
+    );
+    await expect
+      .poll(() => scopes.get('AdminProfile')?.at(-1))
+      .toBe(replacement.lineage);
+    await expect(draft).toHaveValue('');
+    await expect(
+      page.getByRole('button', {
+        name: 'Sign Out All Other Sessions',
+        exact: true
+      })
+    ).toBeVisible();
+    expect(scopes.get('Sessions')?.at(-1)).toBe(replacement.lineage);
+    expect(scopes.get('RevokeAllSessions')).toEqual([identity.lineage]);
+  } finally {
+    await secondTab.close();
+  }
+});
+
 test('an email verification receipt preserves sign-in and keeps the token out of referrers', async ({
   page,
   context,

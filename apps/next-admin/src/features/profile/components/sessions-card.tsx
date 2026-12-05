@@ -10,7 +10,8 @@ import {
 } from '@/shared/ui/shadcn/card';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
-import { graphqlRequest } from '@/shared/api/graphql';
+import { AdminGraphqlGatewayError } from '@/shared/api/graphql';
+import { useTranslations } from '@rustok/next-fluent/client';
 import {
   IconDeviceLaptop,
   IconDeviceMobile,
@@ -70,9 +71,13 @@ mutation RevokeAllSessions {
 }
 `;
 
-interface SessionsCardProps {
-  tenantSlug?: string | null;
-}
+export type ProfileGraphqlRequest = <V, T>(
+  query: string,
+  variables?: V
+) => Promise<T>;
+
+type SessionList =
+  { kind: 'loading' | 'failed' } | { kind: 'ready'; sessions: SessionRecord[] };
 
 function parseUserAgent(ua: string | null): {
   device: string;
@@ -96,85 +101,141 @@ function parseUserAgent(ua: string | null): {
   return { device: `${browser} on ${os}`, isMobile };
 }
 
-export function SessionsCard({ tenantSlug }: SessionsCardProps) {
-  const [sessions, setSessions] = React.useState<SessionRecord[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [revokingId, setRevokingId] = React.useState<string | null>(null);
-  const [isRevokingAll, setIsRevokingAll] = React.useState(false);
+export function SessionsCard({
+  request,
+  profileBusy
+}: {
+  request: ProfileGraphqlRequest;
+  profileBusy: boolean;
+}) {
+  const t = useTranslations('profile');
+  const [list, setList] = React.useState<SessionList>({ kind: 'loading' });
+  const [revoking, setRevoking] = React.useState<{ id: string | null } | null>(
+    null
+  );
+  const lease = React.useRef<symbol | null>(null);
+  const inFlight = React.useRef(false);
+
+  React.useLayoutEffect(() => {
+    lease.current = Symbol();
+    return () => {
+      lease.current = null;
+      inFlight.current = false;
+    };
+  }, []);
 
   const fetchSessions = React.useCallback(async () => {
-    setIsLoading(true);
+    const currentLease = lease.current;
+    if (!currentLease || inFlight.current) return;
+    inFlight.current = true;
+    setList({ kind: 'loading' });
     try {
-      const data = await graphqlRequest<{ limit?: number }, SessionsResponse>(
+      const data = await request<{ limit: number }, SessionsResponse>(
         SESSIONS_QUERY,
-        { limit: 50 },
-        undefined,
-        tenantSlug
+        { limit: 50 }
       );
-      setSessions(data.sessions.sessions || []);
+      if (lease.current !== currentLease) return;
+      if (!Array.isArray(data.sessions?.sessions))
+        throw new Error('Unconfirmed session list');
+      setList({ kind: 'ready', sessions: data.sessions.sessions });
     } catch {
-      toast.error('Failed to load active sessions');
+      if (lease.current === currentLease) setList({ kind: 'failed' });
     } finally {
-      setIsLoading(false);
+      if (lease.current === currentLease) inFlight.current = false;
     }
-  }, [tenantSlug]);
+  }, [request]);
 
   React.useEffect(() => {
-    fetchSessions();
+    void fetchSessions();
   }, [fetchSessions]);
 
-  const handleRevoke = async (sessionId: string) => {
-    setRevokingId(sessionId);
+  async function revoke(id: string | null) {
+    const currentLease = lease.current;
+    if (
+      !currentLease ||
+      inFlight.current ||
+      profileBusy ||
+      list.kind !== 'ready'
+    )
+      return;
+    if (
+      !list.sessions.some(
+        (session) => !session.current && (id === null || session.id === id)
+      )
+    )
+      return;
+
+    inFlight.current = true;
+    setRevoking({ id });
+    let refreshList = false;
     try {
-      const data = await graphqlRequest<
-        { sessionId: string },
-        { revokeSession: { success: boolean; revoked: boolean } }
-      >(REVOKE_SESSION_MUTATION, { sessionId }, undefined, tenantSlug);
-
-      if (data.revokeSession.success && data.revokeSession.revoked) {
-        toast.success('Session revoked successfully');
-        setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      } else {
-        toast.error(
-          data.revokeSession.success
-            ? 'Session was not active anymore; refreshing the session list'
-            : 'Could not revoke session'
-        );
-        await fetchSessions();
-      }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Failed to revoke session: ${message}`);
-    } finally {
-      setRevokingId(null);
-    }
-  };
-
-  const handleRevokeAllOther = async () => {
-    setIsRevokingAll(true);
-    try {
-      const data = await graphqlRequest<
-        Record<string, never>,
-        { revokeAllSessions: { success: boolean; revokedCount: number } }
-      >(REVOKE_ALL_SESSIONS_MUTATION, {}, undefined, tenantSlug);
-
-      if (data.revokeAllSessions.success) {
+      if (id === null) {
+        const { revokeAllSessions } = await request<
+          undefined,
+          {
+            revokeAllSessions: { success: boolean; revokedCount: number };
+          }
+        >(REVOKE_ALL_SESSIONS_MUTATION);
+        if (lease.current !== currentLease) return;
+        if (
+          revokeAllSessions?.success !== true ||
+          !Number.isSafeInteger(revokeAllSessions.revokedCount) ||
+          revokeAllSessions.revokedCount < 0
+        )
+          throw new Error('Unconfirmed revocation');
         toast.success(
-          `Revoked ${data.revokeAllSessions.revokedCount} other sessions`
+          t(
+            revokeAllSessions.revokedCount > 0
+              ? 'sessionsRevoked'
+              : 'sessionAlreadyEnded'
+          )
         );
-        fetchSessions();
       } else {
-        toast.error('Failed to revoke all sessions');
+        const { revokeSession } = await request<
+          { sessionId: string },
+          {
+            revokeSession: { success: boolean; revoked: boolean };
+          }
+        >(REVOKE_SESSION_MUTATION, { sessionId: id });
+        if (lease.current !== currentLease) return;
+        if (
+          revokeSession?.success !== true ||
+          typeof revokeSession.revoked !== 'boolean'
+        ) {
+          throw new Error('Unconfirmed revocation');
+        }
+        toast.success(
+          t(revokeSession.revoked ? 'sessionRevoked' : 'sessionAlreadyEnded')
+        );
       }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Revoke failed: ${message}`);
+      refreshList = true;
+    } catch (error) {
+      if (lease.current !== currentLease) return;
+      setList({ kind: 'failed' });
+      toast.error(
+        t(
+          error instanceof AdminGraphqlGatewayError &&
+            error.dispatch !== 'unknown'
+            ? 'sessionOperationNotSent'
+            : 'sessionRevocationUnconfirmed'
+        )
+      );
     } finally {
-      setIsRevokingAll(false);
+      if (lease.current === currentLease) {
+        inFlight.current = false;
+        setRevoking(null);
+        if (refreshList) void fetchSessions();
+      }
     }
-  };
+  }
 
-  const otherSessionsCount = sessions.filter((s) => !s.current).length;
+  const sessions = list.kind === 'ready' ? list.sessions : [];
+  const isLoading = list.kind === 'loading';
+  const actionsDisabled = isLoading || revoking !== null || profileBusy;
+  const isRevokingAll = revoking !== null && revoking.id === null;
+  const otherSessionsCount = sessions.filter(
+    (session) => !session.current
+  ).length;
 
   return (
     <Card className='col-span-full'>
@@ -182,7 +243,8 @@ export function SessionsCard({ tenantSlug }: SessionsCardProps) {
         <div>
           <CardTitle className='flex items-center gap-2 text-base font-semibold'>
             <IconShieldLock className='text-primary h-4 w-4' />
-            Active Sessions ({sessions.length})
+            Active Sessions
+            {list.kind === 'ready' ? ` (${sessions.length})` : ''}
           </CardTitle>
           <CardDescription>
             Devices and locations currently authenticated with your account.
@@ -192,8 +254,8 @@ export function SessionsCard({ tenantSlug }: SessionsCardProps) {
           <Button
             variant='outline'
             size='sm'
-            onClick={fetchSessions}
-            disabled={isLoading}
+            onClick={() => void fetchSessions()}
+            disabled={actionsDisabled}
             className='h-8 px-2.5 text-xs'
           >
             <IconRefresh
@@ -205,8 +267,8 @@ export function SessionsCard({ tenantSlug }: SessionsCardProps) {
             <Button
               variant='destructive'
               size='sm'
-              onClick={handleRevokeAllOther}
-              disabled={isRevokingAll}
+              onClick={() => void revoke(null)}
+              disabled={actionsDisabled}
               className='h-8 px-2.5 text-xs'
             >
               <IconTrash className='mr-1 h-3.5 w-3.5' />
@@ -220,6 +282,13 @@ export function SessionsCard({ tenantSlug }: SessionsCardProps) {
           <div className='text-muted-foreground animate-pulse py-8 text-center text-sm'>
             Loading active sessions...
           </div>
+        ) : list.kind === 'failed' ? (
+          <div
+            role='alert'
+            className='text-muted-foreground py-8 text-center text-sm'
+          >
+            {t('sessionListError')}
+          </div>
         ) : sessions.length === 0 ? (
           <div className='text-muted-foreground py-8 text-center text-sm'>
             No active sessions found.
@@ -229,7 +298,7 @@ export function SessionsCard({ tenantSlug }: SessionsCardProps) {
             {sessions.map((session) => {
               const { device, isMobile } = parseUserAgent(session.userAgent);
               const isCurrent = session.current;
-              const isRevoking = revokingId === session.id;
+              const isRevoking = revoking?.id === session.id;
 
               return (
                 <div
@@ -285,8 +354,8 @@ export function SessionsCard({ tenantSlug }: SessionsCardProps) {
                       <Button
                         variant='ghost'
                         size='sm'
-                        onClick={() => handleRevoke(session.id)}
-                        disabled={isRevoking}
+                        onClick={() => void revoke(session.id)}
+                        disabled={actionsDisabled}
                         className='text-destructive hover:bg-destructive/10 h-8 px-2.5 text-xs'
                       >
                         {isRevoking ? 'Revoking...' : 'Revoke Session'}

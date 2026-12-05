@@ -144,6 +144,13 @@ and surface read errors. Runtime and browser verification remain required.
   operations, and Product workspaces use the GraphQL gateway.
   Requests carry tenant scope and the expected session ID so the gateway can
   reject actions prepared before an account switch.
+- Account profile, password, email, and active-session operations use the same
+  observed session ID and tenant scope. A scope change drops the previous
+  forms, session list and pending UI results. The profile uses the verified
+  owner's `me` query and update receipt, not a browser-supplied Auth.js
+  profile patch. The shell's sign-in identity projection is not a live profile.
+  Session revocation requires a confirmed receipt; if the result is unknown,
+  refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a
   same-origin registry route for the existing REST governance operations.
   The registry route admits only publish-request status, review decisions and

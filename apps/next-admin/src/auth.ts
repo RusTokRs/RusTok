@@ -106,7 +106,7 @@ const { handlers, signIn, auth } = NextAuth({
     })
   ],
   callbacks: {
-    jwt({ token, user, trigger, session }) {
+    jwt({ token, user }) {
       if (user) {
         token.id = user.id ?? '';
         token.credentialAttemptId = isCanonicalSessionId(user.credentialAttemptId)
@@ -119,14 +119,6 @@ const { handlers, signIn, auth } = NextAuth({
         token.tenantId =
           typeof user.tenantId === 'string' ? user.tenantId : null;
         token.rustokSessionId = typeof user.rustokSessionId === 'string' ? user.rustokSessionId : null;
-      }
-
-      if (
-        trigger === 'update' &&
-        session &&
-        typeof (session as { name?: unknown }).name === 'string'
-      ) {
-        token.name = (session as { name: string }).name;
       }
 
       return token;
