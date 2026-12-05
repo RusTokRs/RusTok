@@ -550,7 +550,11 @@ gate are pending maintainer verification.
 - `npm run verify:auth:ui-boundary` and `npm run test:verify:auth:ui-boundary`
 - `cargo test --locked -p rustok-auth-ui --lib` and `--features ssr`
 - `npm run verify:auth:admin-boundary`
-  (`scripts/verify/verify-auth-admin-boundary.mjs`)
+  (`scripts/verify/verify-auth-admin-boundary.mjs`). The two boundary
+  commands check source and Cargo metadata only. The admin guard follows
+  current transaction owners for OAuth, credential-bound reset, and user
+  writes; the shared UI guard checks explicit FFA imports and CSR Auth provider
+  composition with props. Neither command is runtime evidence.
 - `npm run verify:ai:fba-baseline`
 - `cargo xtask module validate auth`
 - `cargo xtask module test auth`

@@ -70,6 +70,41 @@ export function validateMetadata(metadata) {
   return failures;
 }
 
+// The root may be used through an explicit layer or a Rust grouped import
+// naming only those same layers. A root wildcard, self or facade item fails.
+const explicitLayer = /^(?:core|model|transport|ui)\b(?=\s*(?:::|as\b|[,};]|$))/;
+
+function usesExplicitLayers(source) {
+  if (/\buse\s+(?:::\s*)?rustok_auth_ui\s*(?:as\b|;)/.test(source)) return false;
+  for (const match of source.matchAll(/\brustok_auth_ui\s*::\s*/g)) {
+    const tail = source.slice(match.index + match[0].length);
+    if (!tail.startsWith("{")) {
+      if (!explicitLayer.test(tail)) return false;
+      continue;
+    }
+
+    let depth = 1;
+    let start = 1;
+    let entries = 0;
+    for (let i = 1; i < tail.length; i++) {
+      const character = tail[i];
+      if (character === "{") depth++;
+      if (character === "}") depth--;
+      if (depth === 0 || (depth === 1 && character === ",")) {
+        const item = tail.slice(start, i).trim();
+        if (item) {
+          if (!explicitLayer.test(item)) return false;
+          entries++;
+        }
+        start = i + 1;
+      }
+      if (depth === 0) break;
+    }
+    if (depth !== 0 || entries === 0) return false;
+  }
+  return true;
+}
+
 export function validateSources(files) {
   const failures = [];
   const text = new Map(files.map(({ name, content }) => [name, content]));
@@ -84,7 +119,7 @@ export function validateSources(files) {
     if (name.endsWith(".rs") && /\bleptos_auth\b/.test(content)) {
       failures.push(`${name}: retired Rust namespace remains`);
     }
-    if (name.endsWith(".rs") && /\brustok_auth_ui::(?!(?:core|model|transport|ui)::)/.test(content)) {
+    if (name.endsWith(".rs") && !usesExplicitLayers(content)) {
       failures.push(`${name}: use the explicit Auth FFA layer, not a flat compatibility facade`);
     }
     if (name.endsWith("Cargo.toml") && /(?:^|\n)\s*leptos-auth\s*[.=]|["']leptos-auth\//.test(content)) {
@@ -114,12 +149,15 @@ export function validateSources(files) {
   const csrStart = storefront.indexOf('#[cfg(feature = "csr")]\nfn main()');
   const csrEnd = storefront.indexOf('\n#[cfg(', csrStart + 1);
   const csr = csrStart < 0 ? "" : storefront.slice(csrStart, csrEnd < 0 ? undefined : csrEnd);
-  const open = csr.indexOf("<AuthProvider>");
-  const close = csr.indexOf("</AuthProvider>");
-  const page = csr.indexOf("<StorefrontModulePage");
-  const shell = csr.indexOf("<StorefrontShell");
+  const opens = [...csr.matchAll(/<AuthProvider(?=\s|>)/g)];
+  const closes = [...csr.matchAll(/<\/AuthProvider\s*>/g)];
+  const insideProvider = (tag) => {
+    const routes = [...csr.matchAll(new RegExp(`<${tag}(?=\\s|/|>)`, "g"))];
+    return routes.length === 1 && opens.length === 1 && closes.length === 1 &&
+      routes[0].index > opens[0].index && routes[0].index < closes[0].index;
+  };
   if (!csr.includes("use rustok_auth_ui::ui::leptos::AuthProvider;") ||
-      open < 0 || page < open || shell < open || close < page || close < shell) {
+      !insideProvider("StorefrontModulePage") || !insideProvider("StorefrontShell")) {
     failures.push("storefront CSR route branches must be composed under the Auth-owned provider");
   }
   const adapter = text.get(`${owner}/src/transport/native_server_adapter.rs`) ?? "";

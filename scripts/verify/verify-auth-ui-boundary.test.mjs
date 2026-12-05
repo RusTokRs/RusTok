@@ -36,7 +36,7 @@ function sourcesFixture() {
   files.find((file) => file.name.endsWith("/src/ui/leptos/context.rs")).content = "pub fn AuthProvider() {}";
   files.push({
     name: "apps/storefront/src/main.rs",
-    content: '#[cfg(feature = "csr")]\nfn main() { use rustok_auth_ui::ui::leptos::AuthProvider; <AuthProvider><StorefrontModulePage /><StorefrontShell /></AuthProvider> }\n#[cfg(feature = "ssr")]\nfn other() {}',
+    content: '#[cfg(feature = "csr")]\nfn main() { use rustok_auth_ui::ui::leptos::AuthProvider; <AuthProvider tenant_slug=tenant_slug.clone()><StorefrontModulePage /><StorefrontShell /></AuthProvider> }\n#[cfg(feature = "ssr")]\nfn other() {}',
   });
   files.find((file) => file.name.endsWith("/src/transport/native_server_adapter.rs")).content =
     ["sign-in", "sign-up", "sign-out", "refresh-token", "accept-invite", "forgot-password", "current-user"]
@@ -97,5 +97,29 @@ test("rejects a CSR route rendered outside the Auth provider", () => {
     "<StorefrontShell /></AuthProvider>",
     "</AuthProvider><StorefrontShell />",
   );
+  assert.match(validateSources(files).join("\n"), /storefront CSR route branches/);
+});
+
+
+test("accepts grouped explicit layer imports without allowing flat items", () => {
+  const files = sourcesFixture();
+  const host = {
+    name: "apps/storefront/src/lib.rs",
+    content: "use rustok_auth_ui::{model::{AuthSession, AuthUser}, ui::leptos::{AuthContext}};",
+  };
+  files.push(host);
+  assert.deepEqual(validateSources(files), []);
+  for (const item of ["AuthContext", "*", "self as auth"]) {
+    host.content = `use rustok_auth_ui::{model::{AuthSession, AuthUser}, ${item}};`;
+    assert.match(validateSources(files).join("\n"), /explicit Auth FFA layer/);
+  }
+  host.content = "use rustok_auth_ui as auth;";
+  assert.match(validateSources(files).join("\n"), /explicit Auth FFA layer/);
+});
+
+test("rejects a second CSR route outside the parameterized provider", () => {
+  const files = sourcesFixture();
+  const host = files.find((file) => file.name === "apps/storefront/src/main.rs");
+  host.content = host.content.replace("</AuthProvider>", "</AuthProvider><StorefrontShell />");
   assert.match(validateSources(files).join("\n"), /storefront CSR route branches/);
 });

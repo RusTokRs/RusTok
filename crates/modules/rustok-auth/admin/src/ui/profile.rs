@@ -5,7 +5,10 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Select, SelectOption};
 
-use crate::core::{initial_profile_preferred_locale, prepare_profile_name};
+use crate::core::{
+    initial_profile_preferred_locale, prepare_email_change_confirmation,
+    prepare_email_change_request, prepare_profile_name,
+};
 use crate::i18n::{auth_transport_error_message, t};
 use crate::transport::{confirm_email_change, request_email_change, update_profile};
 use crate::ui::components::{Button, Input, PageHeader};
@@ -95,34 +98,32 @@ where
     });
 
     let on_request_email_change = Callback::new(move |_| {
-        let token_value = token.get();
-        let tenant_value = tenant.get();
-        let requested_email = new_email.get().trim().to_string();
-        let current_password = email_change_password.get();
-        if token_value.is_none() || tenant_value.is_none() {
+        let (Some(token_value), Some(tenant_value)) = (token.get(), tenant.get()) else {
             set_email_change_error.set(Some(t_local(
                 "errors.auth.unauthorized",
                 "You are not authorized to perform this action.",
             )));
             return;
-        }
-        if requested_email.is_empty() || current_password.is_empty() {
+        };
+        let Some(request) =
+            prepare_email_change_request(new_email.get(), email_change_password.get())
+        else {
             set_email_change_error.set(Some(t_local(
                 "profile.emailChangeRequired",
                 "Enter a new email address and your current password.",
             )));
             return;
-        }
+        };
 
         set_email_change_busy.set(true);
         set_email_change_error.set(None);
         set_email_change_success.set(None);
         spawn_local(async move {
             let result = request_email_change(
-                token_value.unwrap_or_default(),
-                tenant_value.unwrap_or_default(),
-                requested_email,
-                current_password,
+                token_value,
+                tenant_value,
+                request.email,
+                request.current_password,
             )
             .await;
             match result {
@@ -145,27 +146,23 @@ where
     });
 
     let on_confirm_email_change = Callback::new(move |_| {
-        let tenant_value = tenant.get();
         let token_value = token.get();
-        let confirmation_token = email_change_token.get().trim().to_string();
-        if tenant_value.is_none() || confirmation_token.is_empty() {
+        let (Some(tenant_value), Some(confirmation_token)) = (
+            tenant.get(),
+            prepare_email_change_confirmation(email_change_token.get()),
+        ) else {
             set_email_change_error.set(Some(t_local(
                 "profile.emailChangeTokenRequired",
                 "Enter the confirmation token from your email.",
             )));
             return;
-        }
+        };
 
         set_email_change_busy.set(true);
         set_email_change_error.set(None);
         set_email_change_success.set(None);
         spawn_local(async move {
-            let result = confirm_email_change(
-                token_value,
-                tenant_value.unwrap_or_default(),
-                confirmation_token,
-            )
-            .await;
+            let result = confirm_email_change(token_value, tenant_value, confirmation_token).await;
             match result {
                 Ok(confirmed_email) => {
                     set_email.set(confirmed_email);
