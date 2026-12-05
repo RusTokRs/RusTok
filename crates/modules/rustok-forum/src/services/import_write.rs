@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use rustok_api::{Action, Resource};
 use rustok_content::normalize_locale_code;
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;

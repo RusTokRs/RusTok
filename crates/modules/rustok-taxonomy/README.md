@@ -18,12 +18,13 @@ See [CRATE_API.md](CRATE_API.md) for the verified public crate API specification
 - Publish `TaxonomyTranslationTargetProvider` as the registered `taxonomy/term`
   exact-locale provider. It owns snapshots, field policy, validation,
   revision/CAS apply, exact progress, and an append-only owner change cursor.
-- Use the generic Outbox receipt ledger under owner slug `taxonomy` for
+- Use the shared SQL receipt ledger under owner slug `taxonomy` for
   Translation-target apply while retaining Taxonomy authorization, validation,
   and business-write ownership.
-- Mutations of global Tags publish a tenant-scoped `ReindexRequested` search event
-  inside the same transaction, so downstream projections such as Blog Search cannot
-  retain stale names or slugs after a shared Taxonomy Tag changes.
+- Global Tag label and slug changes and deletions publish targeted Search reindex
+  requests for attached Blog posts and Forum topics. The owner ports resolve
+  attachment IDs before deletion can cascade. Search also refreshes a topic's
+  dependent reply documents.
 
 ## Interactions
 
@@ -31,9 +32,10 @@ See [CRATE_API.md](CRATE_API.md) for the verified public crate API specification
 - Uses `rustok-api::locale` for normalization and fallback. Reindex events use
   the host-selected transactional publisher. Owner-operation receipts still use
   `rustok-outbox-storage` in the Taxonomy transaction.
-- Depends on the Core Outbox receipt primitive but not on the Translation
-  control-plane crate; Translation reaches Taxonomy only through
-  `rustok-translation-targets`.
+- The PostgreSQL host composes global Tag writes with the selected Events writer
+  and the registered Search source ports.
+  Lookups and module-scoped term operations can use `TaxonomyService::new`.
+  Translation reaches Taxonomy through `rustok-translation-targets`.
 - Already backs forum topic tags through forum-owned `forum_topic_tags`.
 - Already backs blog tags through blog-owned `blog_post_tags`.
 - Already backs product tags through product-owned `product_tags`.

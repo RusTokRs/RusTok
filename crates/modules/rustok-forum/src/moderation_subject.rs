@@ -11,7 +11,7 @@ use rustok_moderation::{
     ModerationSubjectAdapterKey, ModerationSubjectCommandPort, ModerationSubjectKind,
     ModerationVisibilityState,
 };
-use rustok_outbox::idempotency;
+use rustok_outbox_storage::idempotency;
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     IsolationLevel, Statement, TransactionTrait,

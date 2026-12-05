@@ -327,9 +327,8 @@ pub mod module_event_dispatcher {
 
         #[cfg(feature = "mod-flex")]
         {
-            let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-                rustok_outbox::OutboxTransport::new(db.clone()),
-            ));
+            let event_bus =
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
             let owner = Arc::new(
                 super::flex_schema_translation_owner::ServerFlexSchemaTranslationOwner::new(
                     db.clone(),
@@ -356,9 +355,8 @@ pub mod module_event_dispatcher {
                 ))
             })?;
 
-            let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-                rustok_outbox::OutboxTransport::new(db.clone()),
-            ));
+            let event_bus =
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
             let standalone_owner = Arc::new(
                 super::flex_standalone_translation_owner::ServerFlexStandaloneTranslationOwner::new(
                     db.clone(),
@@ -393,9 +391,8 @@ pub mod module_event_dispatcher {
 
             #[cfg(feature = "mod-taxonomy")]
             {
-                let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-                    rustok_outbox::OutboxTransport::new(db.clone()),
-                ));
+                let event_bus =
+                    crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
                 let owner = Arc::new(
                     super::flex_attached_translation_owner::ServerFlexTaxonomyCategoryTranslationOwner::new(
                         db.clone(),
@@ -488,9 +485,8 @@ pub mod module_event_dispatcher {
 
         #[cfg(feature = "mod-seo")]
         {
-            let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-                rustok_outbox::OutboxTransport::new(db.clone()),
-            ));
+            let event_bus =
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
             rustok_seo::register_seo_translation_target_provider(
                 &mut extensions,
                 db.clone(),

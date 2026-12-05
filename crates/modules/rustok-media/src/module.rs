@@ -40,10 +40,6 @@ impl RusToKModule for MediaModule {
         HealthStatus::Healthy
     }
 
-    fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
-    }
-
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::new(Resource::Media, Action::Create),
@@ -78,7 +74,7 @@ mod tests {
         assert_eq!(module.name(), "Media");
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert_eq!(module.health().await, HealthStatus::Healthy);
-        assert_eq!(module.dependencies(), &["outbox"]);
+        assert!(module.dependencies().is_empty());
         assert!(!module.permissions().is_empty());
     }
 }

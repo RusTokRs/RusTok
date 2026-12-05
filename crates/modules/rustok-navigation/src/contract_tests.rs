@@ -28,5 +28,5 @@ fn module_contract_metadata_matches() {
     assert_eq!(module.slug(), "navigation");
     assert_eq!(module.name(), "Navigation");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["channel", "outbox"]);
+    assert_eq!(module.dependencies(), &["channel"]);
 }

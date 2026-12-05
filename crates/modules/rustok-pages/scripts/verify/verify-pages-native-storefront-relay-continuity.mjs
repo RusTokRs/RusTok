@@ -145,9 +145,8 @@ ordered(harness, [
   "events.published_id",
   "PageCacheGenerationSnapshot::new(5, 7, 8)",
   "let after_rotation = call_storefront",
-  "let new_key = refilled.put_keys[1].clone()",
-  "assert_ne!(new_key, old_key)",
-  "let hit = call_storefront"
+  "assert_eq!(cached.generation_reads, 0)",
+  "assert_eq!(cached.put_keys, vec![old_key.clone()])"
 ], "continuity ordering");
 
 ordered(reviewed, [
@@ -164,15 +163,13 @@ need(cache, "Self::Published | Self::Unpublished | Self::Deleted => &PAGE_CACHE_
 ordered(relay, [
   "self.target.publish(envelope).await",
   "Ok(()) =>",
-  "self.mark_dispatched(model).await?"
+  "self.mark_dispatched(model, attempt_id).await?"
 ], "relay target acknowledgement ordering");
 ordered(adapter, [
-  "is_module_enabled(channel_id, MODULE_SLUG)",
-  "generation_snapshot(tenant_id).await",
-  "storefront_pages_cache_key(",
-  "get_json::<StorefrontPagesData>(cache_key)",
+  "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "get_by_slug_with_locale_fallback(",
   "load_public_bound_artifact_with_fallback(",
-  "put_json(cache_key, &data).await"
+  "list_public_visible_with_locale_fallback("
 ], "native route ordering");
 
 const artifactBodyGuard = '#[cfg(feature = "ssr")]\nfn published_landing(';
@@ -188,12 +185,12 @@ forbid(
 for (const marker of [
   "EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy",
   "TenantGenerationDeliveryGate::new",
-  "OutboxRelay::new(ctx.db_clone(), relay_target)"
+  "OutboxRelay::new(ctx.db_clone(), target)"
 ]) need(serverFactory, marker, "production server transport topology");
 ordered(deliveryGate, [
-  "self.ensure_local_listener_ready().await?",
-  "self.pages_handler.handles(&envelope.event)",
-  "self.pages_handler.handle(&envelope).await?",
+  "handler.handles(&envelope.event)",
+  "handler.handle(&envelope).await?",
+  "self.ensure_listener_ready().await?",
   "self.inner.publish(envelope).await"
 ], "production Pages delivery gate");
 ordered(serverPort, [
@@ -201,9 +198,9 @@ ordered(serverPort, [
   "is_duplicate(request.event_id)",
   "self.generations.bump(&namespace).await",
   "receipt.validate_for(&request)?",
-  "self.successful_invalidations.observe(request.event_id)"
+  "successful_invalidations.observe(request.event_id)"
 ], "production Pages invalidation dedupe");
-need(serverPort, "OnceLock<Arc<BoundedCacheEventDedupe>>", "production Pages invalidation dedupe");
+need(serverPort, "Weak<BoundedCacheEventDedupe>", "production Pages invalidation dedupe");
 ordered(moduleDispatcher, [
   ".listener_bus",
   "build_module_event_dispatcher(registry, bus, db, extensions.as_ref())",

@@ -102,10 +102,13 @@ The relay step does not:
 - expose a public repair transport;
 - alter the concrete-repair evidence gate.
 
-Delivery after commit belongs to the selected Events profile. The standalone
-daemon currently runs the Outbox writer and supports draining pre-migration rows.
-`ProductIndexRefreshRelayStep::with_event_bus` selects a publisher that requires
-Product-owned causal evidence.
+Delivery after commit belongs to the selected Events profile. The standalone daemon
+supplies the same Events writer to its command runtime and its Index refresh step.
+`ProductIndexRefreshRelayStep::with_event_bus` requires Product-owned causal
+evidence. `ProductIndexRefreshRelayStep::for_outbox_drain` can recover the root
+actor from historical Outbox rows while that route drains. Before admitting the
+Iggy journal, finish those legacy rows and the resulting Outbox deliveries.
+Iggy startup checks the pending cursor ranges of the configured refresh tenants.
 
 ## Wire-contract admission
 

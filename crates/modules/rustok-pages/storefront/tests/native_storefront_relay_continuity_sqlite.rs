@@ -223,8 +223,7 @@ struct PublicationEvents {
 }
 
 #[tokio::test]
-async fn reviewed_node_published_relay_rotates_registered_native_route_key_before_refill()
--> TestResult<()> {
+async fn reviewed_node_published_relay_preserves_the_immutable_artifact_cache() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
@@ -308,7 +307,7 @@ async fn reviewed_node_published_relay_rotates_registered_native_route_key_befor
         old_cache.generations,
         PageCacheGenerationSnapshot::new(4, 6, 7)
     );
-    assert_eq!(old_cache.generation_reads, 1);
+    assert_eq!(old_cache.generation_reads, 0);
     assert_eq!(old_cache.get_keys.len(), 1);
     assert_eq!(old_cache.put_keys.len(), 1);
     assert_eq!(old_cache.get_keys[0], old_cache.put_keys[0]);
@@ -366,36 +365,11 @@ async fn reviewed_node_published_relay_rotates_registered_native_route_key_befor
     assert_eq!(after_rotation.status, StatusCode::OK);
     assert_eq!(after_rotation.body, before_published_delivery.body);
     assert_published_landing(&after_rotation.body, &fixture)?;
-    let refilled = cache.snapshot();
-    assert_eq!(
-        refilled.generations,
-        PageCacheGenerationSnapshot::new(5, 7, 8)
-    );
-    assert_eq!(refilled.generation_reads, 2);
-    assert_eq!(refilled.get_keys.len(), 2);
-    assert_eq!(refilled.put_keys.len(), 2);
-    let new_key = refilled.put_keys[1].clone();
-    assert_eq!(refilled.get_keys[1], new_key);
-    assert_ne!(new_key, old_key);
-    assert!(refilled.keys.contains(&old_key));
-    assert!(refilled.keys.contains(&new_key));
-    assert_eq!(
-        refilled.put_ttls,
-        vec![
-            Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS),
-            Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS),
-        ]
-    );
-
-    let hit = call_storefront(&app, &tenant, &channel).await?;
-    assert_eq!(hit.status, StatusCode::OK);
-    assert_eq!(hit.body, after_rotation.body);
-    let final_cache = cache.snapshot();
-    assert_eq!(final_cache.generation_reads, 3);
-    assert_eq!(final_cache.get_keys.len(), 3);
-    assert_eq!(final_cache.get_keys[2], new_key);
-    assert_eq!(final_cache.put_keys.len(), 2);
-    assert_eq!(final_cache.keys.len(), 2);
+    let cached = cache.snapshot();
+    assert_eq!(cached.generation_reads, 0);
+    assert_eq!(cached.get_keys, vec![old_key.clone(); 2]);
+    assert_eq!(cached.put_keys, vec![old_key.clone()]);
+    assert_eq!(cached.keys, vec![old_key]);
     let metrics = relay.metrics();
     assert_eq!(metrics.success_total, 3);
     assert_eq!(metrics.failure_total, 0);

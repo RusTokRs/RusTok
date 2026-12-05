@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_storage::StorageRuntime;
 use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use rustok_translation_targets::TranslationTargetRegistry;

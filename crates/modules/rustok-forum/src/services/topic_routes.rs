@@ -9,7 +9,7 @@
 use chrono::Utc;
 use rustok_content::normalize_locale_code;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     Set,

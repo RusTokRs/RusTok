@@ -912,7 +912,7 @@ mod tests {
         CategoryService, CreateCategoryInput, CreateTopicInput, TopicService,
         migrations as forum_migrations,
     };
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
     use rustok_taxonomy::migrations as taxonomy_migrations;
     use rustok_tenant::entities::tenant_module;
     use sea_orm::ActiveModelTrait;

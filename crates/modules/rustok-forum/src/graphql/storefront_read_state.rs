@@ -1,7 +1,7 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale};
 use rustok_api::{AuthContext, Permission, RequestContext, TenantContext};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

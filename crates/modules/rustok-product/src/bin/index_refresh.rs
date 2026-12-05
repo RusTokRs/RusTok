@@ -1,4 +1,4 @@
-use std::{collections::HashSet, convert::Infallible, future::Future, time::Duration};
+use std::{collections::HashSet, convert::Infallible, future::Future, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_product::services::{
@@ -84,7 +84,57 @@ impl IndexRefresh {
         Ok(())
     }
 
-    pub(super) async fn run(self, db: DatabaseConnection) -> Infallible {
+    pub(super) async fn verify_iggy_causal_history(&self, db: &DatabaseConnection) -> Result<()> {
+        let pending_legacy = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                r#"
+                WITH pending AS (
+                    SELECT refresh.tenant_id, refresh.product_id, NULL::uuid AS variant_id,
+                           refresh.root_event_id
+                    FROM product_index_locale_refresh_ledger refresh
+                    LEFT JOIN product_index_refresh_relay_cursors progress
+                      ON progress.tenant_id = refresh.tenant_id AND progress.stream_kind = 'locale'
+                    WHERE refresh.tenant_id = ANY($1::uuid[])
+                      AND refresh.sequence_no > COALESCE(progress.last_sequence_no, 0)
+                    UNION ALL
+                    SELECT refresh.tenant_id, refresh.product_id, refresh.variant_id,
+                           refresh.root_event_id
+                    FROM product_variant_index_refresh_ledger refresh
+                    LEFT JOIN product_index_refresh_relay_cursors progress
+                      ON progress.tenant_id = refresh.tenant_id AND progress.stream_kind = 'variant'
+                    WHERE refresh.tenant_id = ANY($1::uuid[])
+                      AND refresh.sequence_no > COALESCE(progress.last_sequence_no, 0)
+                )
+                SELECT tenant_id
+                FROM pending
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM product_index_refresh_causes cause
+                    WHERE cause.root_event_id = pending.root_event_id
+                      AND cause.tenant_id = pending.tenant_id
+                      AND cause.product_id = pending.product_id
+                      AND (cause.variant_id IS NULL OR cause.variant_id = pending.variant_id)
+                )
+                LIMIT 1
+                "#,
+                [self.tenants.clone().into()],
+            ))
+            .await
+            .context("Product Index causal history preflight failed")?;
+        if let Some(row) = pending_legacy {
+            let tenant_id = row.try_get::<Uuid>("", "tenant_id")?;
+            bail!(
+                "Tenant {tenant_id} has pending Product Index refreshes without owner causal evidence. Drain its legacy refresh ledger and Outbox before binding the Iggy journal."
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) async fn run(
+        self,
+        step: ProductIndexRefreshRelayStep<CanonicalProductIndexRefreshEventFactory>,
+    ) -> Infallible {
+        let step = Arc::new(step);
         tracing::info!(
             tenants = self.tenants.len(),
             "Product Index refresh publisher started"
@@ -96,10 +146,7 @@ impl IndexRefresh {
             for tenants in self.tenants.chunks(CONCURRENT_TENANTS) {
                 let mut batch = tokio::task::JoinSet::new();
                 for &tenant in tenants {
-                    let step = ProductIndexRefreshRelayStep::new(
-                        db.clone(),
-                        CanonicalProductIndexRefreshEventFactory,
-                    );
+                    let step = step.clone();
                     batch.spawn(async move {
                         tokio::join!(
                             drain(tenant, "locale", || step.publish_next_locale(tenant)),

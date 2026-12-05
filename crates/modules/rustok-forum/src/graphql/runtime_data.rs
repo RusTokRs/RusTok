@@ -9,7 +9,7 @@ use rustok_media::MediaAssetReadPort;
 use rustok_notifications::{
     NotificationInboxReconciliationInspectPort, NotificationInboxReconciliationInspectPortFactory,
 };
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 
 use crate::moderation_report::SharedForumModerationReportPort;

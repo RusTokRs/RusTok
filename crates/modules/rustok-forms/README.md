@@ -2,8 +2,8 @@
 
 Form submission intake, abuse controls and lead triage for the RusTok content
 surfaces. Pages built with the page builder point their form `actionUrl` at this
-module; the module stores submissions, publishes contract events and optionally
-sends a transactional email notification.
+module. Forms stores submissions in its own database table and can send an
+email notification after the submission is saved.
 
 For the formal public contract and architectural boundaries, see [CRATE_API.md](CRATE_API.md).
 
@@ -29,9 +29,6 @@ For the formal public contract and architectural boundaries, see [CRATE_API.md](
   salted with `rustok-forms-ip-hash-v1:`), `user_agent`, `created_at`,
   `handled_at?`, `handled_by?`. Indexes: `(tenant, form, created)`,
   `(tenant, state, created)`, `(tenant, form, ip_hash, created)`.
-- **Contract event** — `forms.submission.received` v1 is written to the unified
-  contract events outbox inside the same transaction as the submission
-  (spam captures do not emit it).
 - **Email notification** — best-effort `TransactionalEmailSender::send_transactional`
   after commit. Enabled by `FORMS_NOTIFY_TO` (recipient) with optional
   `FORMS_NOTIFY_TEMPLATE` (template id, default `form_submission`).
@@ -65,9 +62,8 @@ GraphQL (tenant-scoped): `formSubmissions(filter)`, `updateFormSubmissionState(i
   platform request context does not expose the socket peer address, so direct
   connections without proxy headers share one rate-limit bucket and hashed
   identity.
-- Email notification is fire-and-forget after commit: a failed send is logged
-  and never retried. Guaranteed delivery consumers must subscribe to
-  `forms.submission.received` through the contract events outbox.
+- Optional email runs after the submission is saved. Send failures are logged,
+  and the stored submission stays available in the inbox.
 - `form_id` is an opaque slug taken from the author document; the module does
   not validate it against page documents and accepts any 1–64 character ascii
   slug, so typos in `actionUrl` create separate buckets instead of errors.

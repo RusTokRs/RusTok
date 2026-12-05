@@ -53,7 +53,7 @@ impl RusToKModule for PagesModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["content", "page_builder", "outbox"]
+        &["content", "page_builder", "events"]
     }
 
     fn permissions(&self) -> Vec<Permission> {
@@ -73,17 +73,13 @@ impl RusToKModule for PagesModule {
         registry: &mut ModuleEventListenerRegistry,
         ctx: &ModuleEventListenerContext<'_>,
     ) {
-        let Some(runtime) = ctx
+        if let Some(runtime) = ctx
             .extensions
             .get::<PagesCacheInvalidationRuntime>()
             .cloned()
-        else {
-            tracing::warn!(
-                "Pages cache invalidation runtime is not configured; no Pages cache listener registered"
-            );
-            return;
-        };
-        registry.register(PageCacheInvalidationEventHandler::new(runtime));
+        {
+            registry.register(PageCacheInvalidationEventHandler::new(runtime));
+        }
     }
 
     fn register_runtime_extensions(
@@ -190,7 +186,7 @@ mod tests {
         assert_eq!(module.health().await, HealthStatus::Healthy);
         assert_eq!(
             module.dependencies(),
-            &["content", "page_builder", "outbox"]
+            &["content", "page_builder", "events"]
         );
         assert_eq!(module.permissions().len(), 7);
         assert!(!module.migrations().is_empty());

@@ -3,7 +3,7 @@ use rustok_api::graphql::require_module_enabled;
 use rustok_api::{AuthContext, RequestContext, TenantContext};
 use rustok_channel::ChannelService;
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

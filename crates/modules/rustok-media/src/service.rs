@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use rustok_core::generate_id;
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_storage::{ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
 
 use crate::{
@@ -47,7 +46,6 @@ pub struct MediaService {
     db: DatabaseConnection,
     storage: StorageRuntime,
     image_worker: ImageWorker,
-    translation_event_bus: TransactionalEventBus,
 }
 
 fn map_asset_reference_delete_error(error: sea_orm::DbErr, media_id: Uuid) -> MediaError {
@@ -410,22 +408,15 @@ pub(crate) fn media_item_from_storage(
 
 impl MediaService {
     pub fn new(db: DatabaseConnection, storage: StorageRuntime) -> Self {
-        let translation_event_bus =
-            TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
         Self {
             db,
             storage,
             image_worker: ImageWorker::production(),
-            translation_event_bus,
         }
     }
 
     pub(crate) fn database(&self) -> &DatabaseConnection {
         &self.db
-    }
-
-    pub(crate) fn translation_event_bus(&self) -> &TransactionalEventBus {
-        &self.translation_event_bus
     }
 
     pub fn with_image_worker(mut self, image_worker: ImageWorker) -> Self {
@@ -1802,11 +1793,9 @@ impl MediaService {
             .all(&transaction)
             .await?;
         let resource_revision = media_resource_revision(&updated_asset);
-        let correlation_id = generate_id().to_string();
         for translation in translations {
             record_translation_change_in_transaction(
                 &transaction,
-                &self.translation_event_bus,
                 TranslationChangeEvidence {
                     tenant_id,
                     media_id: id,
@@ -1815,8 +1804,6 @@ impl MediaService {
                     target_revision: translation.revision,
                     operation: "delete",
                     lifecycle: "deleted",
-                    actor_id: None,
-                    correlation_id: correlation_id.clone(),
                 },
             )
             .await?;
@@ -1908,7 +1895,6 @@ impl MediaService {
         let resource_revision = media_resource_revision(&asset);
         record_translation_change_in_transaction(
             transaction,
-            &self.translation_event_bus,
             TranslationChangeEvidence {
                 tenant_id,
                 media_id,
@@ -1917,8 +1903,6 @@ impl MediaService {
                 target_revision: item.revision,
                 operation: "upsert",
                 lifecycle: "active",
-                actor_id: None,
-                correlation_id: generate_id().to_string(),
             },
         )
         .await?;
@@ -1945,7 +1929,6 @@ impl MediaService {
             .await?;
         record_translation_change_in_transaction(
             &transaction,
-            &self.translation_event_bus,
             TranslationChangeEvidence {
                 tenant_id,
                 media_id,
@@ -1954,8 +1937,6 @@ impl MediaService {
                 target_revision: translation.revision,
                 operation: "upsert",
                 lifecycle: "active",
-                actor_id: None,
-                correlation_id: generate_id().to_string(),
             },
         )
         .await?;
@@ -2310,11 +2291,9 @@ impl MediaService {
                                 .all(&transaction)
                                 .await?;
                             let resource_revision = media_resource_revision(&updated_asset);
-                            let correlation_id = generate_id().to_string();
                             for translation in translations {
                                 record_translation_change_in_transaction(
                                     &transaction,
-                                    &self.translation_event_bus,
                                     TranslationChangeEvidence {
                                         tenant_id,
                                         media_id: asset_id,
@@ -2323,8 +2302,6 @@ impl MediaService {
                                         target_revision: translation.revision,
                                         operation: "unavailable",
                                         lifecycle: "unavailable",
-                                        actor_id: None,
-                                        correlation_id: correlation_id.clone(),
                                     },
                                 )
                                 .await?;

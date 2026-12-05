@@ -128,6 +128,12 @@ Selecting it also supplies Pricing's identity reader. Commands and some admin pa
 remain embedded. Schema, storefront facets and other optional read capabilities are still
 open. Loopback conformance covers the transport separately from mounted business parity.
 
+The standalone publishing process uses one Events writer for commands and Index
+refreshes. It attaches to a bound PostgreSQL journal and uses Outbox before the
+first journal initialization. Startup refuses publication while the checkpoint is
+waiting for broker admission. See the
+[standalone delivery contract](../README.md#schema-preflight).
+
 See the [current limitations](../README.md#known-limitations--pending-implementation),
 [coverage inventory](./implementation-plan.md#fba-deployment-scope-review-2026-11-06)
 and [native transaction contract](./product-lifecycle-collaboration.md#atomicity).

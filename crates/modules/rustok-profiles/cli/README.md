@@ -12,7 +12,10 @@ Operational command adapters for the Profiles module.
 
 ## Interactions
 
-The crate composes Profiles with Auth, Customer, Tenant, and Outbox owner contracts through the shared CLI runtime.
+The crate uses the Auth, Customer, Tenant and Profiles owner contracts. Backfill
+writes use the host Events publisher when supplied, the admitted PostgreSQL
+journal on standalone Iggy installations, or local Outbox before journal
+initialization. Dry runs only read from the owners.
 
 ## Entry points
 

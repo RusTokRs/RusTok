@@ -445,7 +445,7 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
 #[ignore = "requires one fresh PostgreSQL database and a dedicated Iggy stream"]
 async fn configured_iggy_profile_starts_and_delivers_without_outbox()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use rustok_core::events::ReliabilityLevel;
+    use rustok_core::events::{EventTransport, ReliabilityLevel};
     use rustok_iggy::{
         IggyTransport,
         migrations::{EventEvidenceMigration, JournalCheckpointMigration},
@@ -589,11 +589,11 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
         );
         let id = event.id;
         let topic = event_topic(event.event.event_type());
+        let writer = PostgresJournalTransport::from_bound_checkpoint(db.clone())
+            .await?
+            .ok_or("configured Iggy publisher did not bind the writer checkpoint")?;
         let txn = db.begin().await?;
-        runtime
-            .transport
-            .write_root_in_transaction(&txn, event)
-            .await?;
+        writer.write_root_in_transaction(&txn, event).await?;
         txn.commit().await?;
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(10), received.recv()).await?,
@@ -624,6 +624,49 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
             }
         })
         .await??;
+        if measure_delivery_enabled() {
+            let (ids, started) =
+                measure_delivery(&db, runtime.transport.as_ref(), &mut received).await?;
+            tokio::time::timeout(Duration::from_secs(30), async {
+                loop {
+                    let rows = db
+                        .query_all_raw(Statement::from_sql_and_values(
+                            DbBackend::Postgres,
+                            "SELECT consumer_group, partition, MAX(first_offset) AS tail,
+                                    COUNT(*) AS completed
+                             FROM iggy_module_completions
+                             WHERE topic = $1 AND event_id = ANY($2::uuid[])
+                             GROUP BY consumer_group, partition",
+                            [topic.to_owned().into(), ids.clone().into()],
+                        ))
+                        .await?;
+                    let mut settled = 0;
+                    for row in rows {
+                        let group: String = row.try_get("", "consumer_group")?;
+                        let partition = u32::try_from(row.try_get::<i64>("", "partition")?)?;
+                        let tail = u64::try_from(row.try_get::<i64>("", "tail")?)?;
+                        if broker
+                            .committed_group_offsets(&group, topic)
+                            .await?
+                            .get(&partition)
+                            .is_some_and(|committed| *committed >= tail)
+                        {
+                            settled += usize::try_from(row.try_get::<i64>("", "completed")?)?;
+                        }
+                    }
+                    if settled == ids.len() {
+                        return Ok::<(), Box<dyn std::error::Error + Send + Sync>>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await??;
+            eprintln!(
+                "delivery benchmark Iggy: {} events, {:.3} s through acknowledgement",
+                ids.len(),
+                started.elapsed().as_secs_f64()
+            );
+        }
         assert!(!schema.has_table("sys_events").await?);
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     }
@@ -638,6 +681,8 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
 
 #[tokio::test]
 async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+
     let db = match std::env::var("RUSTOK_OUTBOX_PROFILE_TEST_DATABASE_URL") {
         Ok(url) => sea_orm::Database::connect(url).await.unwrap(),
         Err(std::env::VarError::NotPresent) => setup_test_db().await,
@@ -649,8 +694,15 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
 
     let mut settings = RustokSettings::default();
     settings.events.delivery_profile = EventDeliveryProfile::Outbox;
+    settings.runtime.background_workers.seo_bulk_enabled = false;
+    settings.runtime.background_workers.seo_sitemap_enabled = false;
+    settings.runtime.background_workers.seo_index_repair_enabled = false;
+    settings.runtime.background_workers.auth_retention_enabled = false;
     let ctx = ServerRuntimeContext::new(db.clone(), settings);
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
+    if measure_delivery_enabled() {
+        ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
+    }
     let runtime = build_event_runtime(&ctx).await.unwrap();
     assert_eq!(runtime.delivery_profile, EventDeliveryProfile::Outbox);
     assert!(!ctx.shared_contains::<Arc<rustok_iggy::IggyTransport>>());
@@ -730,8 +782,107 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
 
+    if measure_delivery_enabled() {
+        assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+        connect_runtime_workers_with_runtime(ctx.clone())
+            .await
+            .unwrap();
+        let (ids, started) = measure_delivery(&db, runtime.transport.as_ref(), &mut received)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let settled = SysEvents::find()
+                    .filter(rustok_outbox::entity::Column::Id.is_in(ids.iter().copied()))
+                    .filter(rustok_outbox::entity::Column::Status.eq(SysEventStatus::Dispatched))
+                    .count(&db)
+                    .await
+                    .unwrap();
+                if settled == ids.len() as u64 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        eprintln!(
+            "delivery benchmark Outbox: {} events, {:.3} s through acknowledgement",
+            ids.len(),
+            started.elapsed().as_secs_f64()
+        );
+    }
+
     dispatcher.stop().await.unwrap();
     shutdown_runtime_workers(&ctx).await.unwrap();
+}
+
+fn measure_delivery_enabled() -> bool {
+    std::env::var("RUSTOK_MEASURE_EVENT_DELIVERY").as_deref() == Ok("1")
+}
+
+/// Keep workload, connection concurrency and acknowledgement criterion equal across profiles.
+async fn measure_delivery(
+    db: &sea_orm::DatabaseConnection,
+    writer: &dyn rustok_core::EventTransport,
+    received: &mut tokio::sync::mpsc::UnboundedReceiver<Uuid>,
+) -> Result<(Vec<Uuid>, tokio::time::Instant), Box<dyn std::error::Error + Send + Sync>> {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    use std::collections::HashSet;
+
+    const EVENTS: usize = 200;
+    db.execute_unprepared("CREATE TABLE delivery_measurement (id uuid PRIMARY KEY)")
+        .await?;
+    let tenant = Uuid::new_v4();
+    let events = (0..EVENTS)
+        .map(|_| {
+            EventEnvelope::new(
+                tenant,
+                None,
+                DomainEvent::UserLoggedIn {
+                    user_id: Uuid::new_v4(),
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let ids = events.iter().map(|event| event.id).collect::<Vec<_>>();
+    let mut pending = ids.iter().copied().collect::<HashSet<_>>();
+    let start = tokio::time::Instant::now();
+    let write = async {
+        for batch in events.chunks(4) {
+            futures_util::future::try_join_all(batch.iter().cloned().map(|event| async move {
+                let txn = db.begin().await?;
+                txn.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO delivery_measurement (id) VALUES ($1)",
+                    [event.id.into()],
+                ))
+                .await?;
+                writer.write_root_in_transaction(&txn, event).await?;
+                txn.commit().await?;
+                Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+            }))
+            .await?;
+        }
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let observe = async {
+        while !pending.is_empty() {
+            let id = received
+                .recv()
+                .await
+                .ok_or("delivery measurement listener closed")?;
+            if !pending.remove(&id) {
+                return Err("duplicate or unknown event reached the measurement handler".into());
+            }
+        }
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::try_join!(write, observe)
+    })
+    .await??;
+    Ok((ids, start))
 }
 
 #[test]

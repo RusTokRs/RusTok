@@ -12,7 +12,7 @@ use rustok_media_ports::grpc::{
     GrpcMediaProvider, GrpcMediaPublicImageConnectionConfig, MediaGrpcOperation, MediaGrpcService,
     TrustedMediaAuthority, proto::media_service_server::MediaServiceServer,
 };
-use rustok_outbox::SysEventsMigration;
+use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -39,10 +39,10 @@ async fn test_service() -> (
         .await
         .expect("user fixture table should be created");
     let manager = SchemaManager::new(&database);
-    SysEventsMigration
-        .up(&manager)
+    prepare_owner_operation_receipt_schema(&manager)
         .await
-        .expect("outbox migration should apply to SQLite");
+        .expect("Media command receipts should initialize");
+    assert!(!manager.has_table("sys_events").await.unwrap());
     for migration in migrations::migrations() {
         migration
             .up(&manager)

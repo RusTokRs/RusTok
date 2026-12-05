@@ -44,7 +44,7 @@
 
 ### Input DTOs/Commands
 
-- `PageDetail`: Storefront page entity containing translation, effective locale, and `landing: Option<PublishedLanding>`. Unknown fields are rejected on decode, so a cached snapshot of another shape is a cache miss, not a page without content.
+- `PageDetail`: Storefront page entity containing translation, effective locale, and `landing: Option<PublishedLanding>`.
 - `PageListItem`: Summary item for page directory listings (`id`, `title`, `slug`, `status`, `template`).
 - `StorefrontPagesData`: Container for page list and currently selected page detail.
 

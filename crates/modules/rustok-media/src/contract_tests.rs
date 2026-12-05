@@ -24,5 +24,5 @@ fn module_metadata_matches_contract() {
     let module = crate::MediaModule;
     assert_eq!(module.slug(), "media");
     assert_eq!(module.name(), "Media");
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

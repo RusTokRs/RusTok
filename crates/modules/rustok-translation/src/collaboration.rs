@@ -4,7 +4,7 @@ use rustok_api::{
 };
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
 use rustok_events::TranslationWorkflowEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, TransactionTrait,

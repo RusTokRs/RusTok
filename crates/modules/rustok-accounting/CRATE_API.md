@@ -4,7 +4,7 @@
 `domain`, `dto`, `error`, `events`, `module`, `ports`.
 
 ## Platform Capability Bindings
-- **Module Registration**: Exposes `AccountingModule` implementing `RusToKModule` (slug `"accounting"`, kind `ModuleKind::Optional`, dependencies `["outbox"]`) and `MigrationSource`.
+- **Module Registration**: Exposes `AccountingModule` implementing `RusToKModule` (slug `"accounting"`, kind `ModuleKind::Optional`) and `MigrationSource`.
 - **Double-Entry General Ledger**:
   - Balanced multi-currency journal posting (`AccountingJournalPort::post_transaction`).
   - Immutable reverse storno transactions (`AccountingJournalPort::post_storno_reversal`).
@@ -40,7 +40,6 @@
 ## Dependencies on Other RusToK Crates
 - `rustok-core`
 - `rustok-api`
-- `rustok-outbox`
 
 ## Common AI Mistakes
 - Using floating-point types (`f32`, `f64`) for money amounts — accounting math strictly requires integer minor units (`i64`) and integer balance verification.

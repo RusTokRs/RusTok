@@ -25,5 +25,5 @@ fn module_metadata_matches_contract() {
     assert_eq!(module.slug(), "accounting");
     assert_eq!(module.name(), "Accounting");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

@@ -4,9 +4,9 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rustok_api::{Action, PortActorKind, PortContext, PortError, Resource, TenantLocale};
+use rustok_api::{Action, PortContext, PortError, Resource, TenantLocale};
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_outbox::idempotency::{self, Admission};
+use rustok_outbox_storage::idempotency::{self, Admission};
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
@@ -375,7 +375,6 @@ impl TranslationTargetProvider for MediaTranslationTargetProvider {
             };
             record_translation_change_in_transaction(
                 &transaction,
-                self.service.translation_event_bus(),
                 TranslationChangeEvidence {
                     tenant_id,
                     media_id,
@@ -384,8 +383,6 @@ impl TranslationTargetProvider for MediaTranslationTargetProvider {
                     target_revision: applied.revision,
                     operation: "upsert",
                     lifecycle: "active",
-                    actor_id: event_actor_id(&context)?,
-                    correlation_id: context.correlation_id.clone(),
                 },
             )
             .await
@@ -641,18 +638,6 @@ fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {
         PortError::validation(
             "media.invalid_tenant_id",
             "media translation target context must carry a UUID tenant_id",
-        )
-    })
-}
-
-fn event_actor_id(context: &PortContext) -> Result<Option<Uuid>, PortError> {
-    if context.actor.kind == PortActorKind::System {
-        return Ok(None);
-    }
-    Uuid::parse_str(&context.actor.id).map(Some).map_err(|_| {
-        PortError::validation(
-            "media.translation_actor_id_invalid",
-            "Media translation event actor id must be a UUID",
         )
     })
 }

@@ -17,6 +17,8 @@ const reviewedPublish = read(
   "crates/modules/rustok-pages/src/services/page/reviewed_publish.rs",
 );
 const rollback = read("crates/modules/rustok-pages/src/services/page/rollback.rs");
+const artifactOwner = read("crates/modules/rustok-pages/src/services/page_builder_artifact.rs");
+const pagesQuery = read("crates/modules/rustok-pages/src/graphql/query.rs");
 const pagesControllers = read("crates/modules/rustok-pages/src/controllers/mod.rs");
 const storefrontReader = read(
   "crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs",
@@ -242,66 +244,36 @@ if (
   fail("Pages cache runtimes must be composed before module event listeners are built");
 }
 
-for (const marker of [
-  "shared_get::<PagesCacheReadRuntime>()",
-  "generation_snapshot(tenant_id)",
-  "storefront_pages_cache_key(",
-  "get_json::<StorefrontPagesData>",
-  "put_json(cache_key, &data)",
-  "storefront_cache_variant(",
-]) {
-  requireMarker(storefrontReader, marker, "Pages storefront generation-aware reader");
-}
-const storefrontSsr = sliceBetween(
-  storefrontReader,
-  '#[cfg(feature = "ssr")]\n    {',
-  '#[cfg(not(feature = "ssr"))]',
-  "Pages storefront SSR read path",
-);
-requireOrder(
-  storefrontSsr,
-  [
-    ".is_module_enabled(channel_id, MODULE_SLUG)",
-    "shared_get::<PagesCacheReadRuntime>()",
-    "get_json::<StorefrontPagesData>",
-    "get_by_slug_with_locale_fallback(",
-    "load_public_bound_artifact_with_fallback(",
-    "put_json(cache_key, &data)",
-  ],
-  "Pages storefront authorization/cache/source order",
-);
-
-for (const marker of [
-  "cache: Option<PagesCacheReadRuntime>",
-  "shared_get::<PagesCacheReadRuntime>()",
-  "PageCacheScope::Artifact",
-  "generation_snapshot(tenant_id)",
-  "page_cache_key(",
-  "get_json::<CachedPublishedLandingArtifact>",
+requireOrder(storefrontReader, [
+  ".is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "get_by_slug_with_locale_fallback(",
   "load_public_bound_artifact_with_fallback(",
-  "put_json(cache_key, &artifact)",
-  "artifact_cache_variant(",
-]) {
-  requireMarker(pagesControllers, marker, "Pages artifact generation-aware delivery");
+  "list_public_visible_with_locale_fallback(",
+], "Pages native owner reads");
+
+for (const consumer of [storefrontReader, pagesControllers, pagesQuery]) {
+  requireMarker(consumer, "load_public_bound_artifact_with_fallback(", "public artifact owner read");
+  forbidMarker(consumer, "generation_snapshot(", "public artifact authority");
+  forbidMarker(consumer, "storefront_pages_cache_key(", "public list authority");
 }
-const artifactHandler = sliceBetween(
-  pagesControllers,
+
+requireOrder(artifactOwner, [
+  "pub async fn load_public_bound_artifact_with_fallback(",
+  "resolve_public_binding_in_tx(",
+  "self.load_public_artifact_in_tx(",
+  "artifact_id",
+  "get_json::<PublishedLandingArtifact>",
+  "load_bound_artifact_in_tx(",
+  "put_json(key, &artifact)",
+], "authorize before reading the immutable artifact cache");
+requireOrder(pagesControllers, [
   "pub async fn get_page_artifact(",
-  "#[utoipa::path(\n    post,\n    path = \"/api/admin/pages\"",
-  "Pages artifact delivery path",
-);
-requireOrder(
-  artifactHandler,
-  [
-    "ensure_pages_module_enabled_for_channel(&runtime, &request_context).await?",
-    "load_cached_page_artifact(",
-    "generation_snapshot(tenant_id)",
-    "get_json::<CachedPublishedLandingArtifact>",
-    "load_public_bound_artifact_with_fallback(",
-    "put_json(cache_key, &artifact)",
-  ],
-  "Pages artifact authorization/cache/source order",
-);
+  "ensure_pages_module_enabled_for_channel(",
+  "load_public_bound_artifact_with_fallback(",
+  "header::IF_NONE_MATCH",
+], "authorize the conditional REST artifact response");
+requireMarker(pagesControllers, '"public, no-cache"', "REST artifact revalidation");
+requireMarker(dispatcher, "EventDeliveryProfile::OutboxIggy", "retained Pages drain");
 
 if (
   correlationEvidence.status !==
@@ -335,8 +307,8 @@ for (const marker of [
   "pages_publish_rollback_cache_correlation_source_unvalidated",
   "reviewed publish event receipt commit ordering",
   "rollback event receipt commit ordering",
-  "storefront generation miss source refill order",
-  "artifact generation miss source refill order",
+  "storefront uses current owner reads",
+  "REST artifact authorizes conditional responses",
   "source_ready=true execution=pending",
 ]) {
   requireMarker(

@@ -191,7 +191,7 @@ impl NewsletterContentProvider for CommerceContentProvider {
 ### Required
 
 - `rustok-email` — email transport
-- `rustok-outbox` — transactional events
+- Campaign and subscriber state are authoritative in Newsletter. Email delivery uses the Email port.
 
 ### Optional
 

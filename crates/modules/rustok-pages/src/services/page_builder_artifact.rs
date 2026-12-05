@@ -12,9 +12,11 @@ use sea_orm::{
     DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
     sea_query::OnConflict,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::PagesCacheReadRuntime;
 use crate::entities::{
     page, page_body, page_channel_visibility, page_published_landing_artifact,
     page_static_landing_artifact,
@@ -37,7 +39,7 @@ pub(crate) struct CompiledLandingArtifact {
     pub runtime_snapshots: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublishedLandingArtifact {
     pub page_id: Uuid,
     pub locale: String,
@@ -53,11 +55,17 @@ pub struct PublishedLandingArtifact {
 #[derive(Clone)]
 pub struct PageBuilderArtifactService {
     db: DatabaseConnection,
+    cache: Option<PagesCacheReadRuntime>,
 }
 
 impl PageBuilderArtifactService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self { db, cache: None }
+    }
+
+    pub fn with_cache(mut self, cache: Option<PagesCacheReadRuntime>) -> Self {
+        self.cache = cache;
+        self
     }
 
     pub(crate) async fn stage_compiled_in_tx(
@@ -252,8 +260,7 @@ impl PageBuilderArtifactService {
         channel_slug: Option<&str>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let txn = self.db.begin().await?;
-        let mut resolved = None;
-        if let Some(candidates) = public_landing_locale_candidates_in_tx(
+        let binding = resolve_public_binding_in_tx(
             &txn,
             tenant_id,
             page_id,
@@ -261,21 +268,11 @@ impl PageBuilderArtifactService {
             fallback_locale,
             channel_slug,
         )
-        .await?
-        {
-            let bindings =
-                find_landing_bindings_batch_in_tx(&txn, tenant_id, page_id, &candidates).await?;
-            let mut selected_candidate = None;
-            for candidate in &candidates {
-                if bindings.contains_key(candidate) {
-                    selected_candidate = Some(candidate);
-                    break;
-                }
-            }
-            if let Some(candidate) = selected_candidate {
-                resolved = load_bound_artifact_in_tx(&txn, tenant_id, page_id, candidate).await?;
-            }
-        }
+        .await?;
+        let resolved = match binding {
+            Some(binding) => Some(self.load_public_artifact_in_tx(&txn, &binding).await?),
+            None => None,
+        };
 
         txn.commit().await?;
         Ok(resolved)
@@ -296,8 +293,7 @@ impl PageBuilderArtifactService {
         channel_slug: Option<&str>,
     ) -> PagesResult<bool> {
         let txn = self.db.begin().await?;
-        let mut bound = false;
-        if let Some(candidates) = public_landing_locale_candidates_in_tx(
+        let bound = resolve_public_binding_in_tx(
             &txn,
             tenant_id,
             page_id,
@@ -306,15 +302,76 @@ impl PageBuilderArtifactService {
             channel_slug,
         )
         .await?
-        {
-            let bindings =
-                find_landing_bindings_batch_in_tx(&txn, tenant_id, page_id, &candidates).await?;
-            bound = candidates.iter().any(|c| bindings.contains_key(c));
-        }
-
+        .is_some();
         txn.commit().await?;
         Ok(bound)
     }
+
+    async fn load_public_artifact_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        binding: &page_published_landing_artifact::Model,
+    ) -> PagesResult<PublishedLandingArtifact> {
+        let page_published_landing_artifact::Model {
+            tenant_id,
+            page_id,
+            artifact_id,
+            locale,
+            ..
+        } = binding;
+        // Artifact rows are immutable. Repair and publication switch the owner binding to
+        // another artifact ID. Only the bytes for this already-authorized binding are cached.
+        let key =
+            format!("pages:published-artifact:v1:{tenant_id}:{page_id}:{artifact_id}:{locale}");
+        if let Some(cache) = &self.cache {
+            match cache.get_json::<PublishedLandingArtifact>(&key).await {
+                Ok(Some(artifact))
+                    if artifact.page_id == *page_id && artifact.locale == *locale =>
+                {
+                    return Ok(artifact);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, %artifact_id, "Could not read cached Pages artifact")
+                }
+            }
+        }
+
+        let artifact = load_bound_artifact_in_tx(txn, binding).await?;
+        if let Some(cache) = &self.cache
+            && let Err(error) = cache.put_json(key, &artifact).await
+        {
+            tracing::warn!(%error, %artifact_id, "Could not cache Pages artifact");
+        }
+        Ok(artifact)
+    }
+}
+
+async fn resolve_public_binding_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    page_id: Uuid,
+    locale: &str,
+    fallback_locale: Option<&str>,
+    channel_slug: Option<&str>,
+) -> PagesResult<Option<page_published_landing_artifact::Model>> {
+    let Some(candidates) = public_landing_locale_candidates_in_tx(
+        txn,
+        tenant_id,
+        page_id,
+        locale,
+        fallback_locale,
+        channel_slug,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let mut bindings =
+        find_landing_bindings_batch_in_tx(txn, tenant_id, page_id, &candidates).await?;
+    Ok(candidates
+        .iter()
+        .find_map(|candidate| bindings.remove(candidate)))
 }
 
 /// Locales to try for a public landing read, in order, or `None` when the page is not published
@@ -444,14 +501,17 @@ async fn find_landing_bindings_batch_in_tx(
         .filter(page_body::Column::PageId.eq(page_id))
         .filter(page_body::Column::Locale.is_in(locales.iter().cloned()))
         .filter(page_body::Column::Format.eq(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT))
+        .select_only()
+        .columns([page_body::Column::Id, page_body::Column::Locale])
+        .into_tuple::<(Uuid, String)>()
         .all(txn)
         .await?;
     if bodies.is_empty() {
         return Ok(HashMap::new());
     }
-    let body_ids: Vec<Uuid> = bodies.iter().map(|b| b.id).collect();
+    let bodies: HashMap<Uuid, String> = bodies.into_iter().collect();
     let bindings = page_published_landing_artifact::Entity::find()
-        .filter(page_published_landing_artifact::Column::PageBodyId.is_in(body_ids))
+        .filter(page_published_landing_artifact::Column::PageBodyId.is_in(bodies.keys().copied()))
         .filter(page_published_landing_artifact::Column::TenantId.eq(tenant_id))
         .filter(page_published_landing_artifact::Column::PageId.eq(page_id))
         .filter(page_published_landing_artifact::Column::Locale.is_in(locales.iter().cloned()))
@@ -459,49 +519,21 @@ async fn find_landing_bindings_batch_in_tx(
         .await?;
     let mut map = HashMap::new();
     for binding in bindings {
-        map.insert(binding.locale.clone(), binding);
+        if bodies.get(&binding.page_body_id) == Some(&binding.locale) {
+            map.insert(binding.locale.clone(), binding);
+        }
     }
     Ok(map)
 }
 
-/// The landing binding of the page's current Page Builder body in `locale`, if it is published.
-async fn find_landing_binding_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    page_id: Uuid,
-    locale: &str,
-) -> PagesResult<Option<page_published_landing_artifact::Model>> {
-    let Some(body) = page_body::Entity::find()
-        .filter(page_body::Column::TenantId.eq(tenant_id))
-        .filter(page_body::Column::PageId.eq(page_id))
-        .filter(page_body::Column::Locale.eq(locale))
-        .filter(page_body::Column::Format.eq(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT))
-        .one(txn)
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(page_published_landing_artifact::Entity::find_by_id(body.id)
-        .filter(page_published_landing_artifact::Column::TenantId.eq(tenant_id))
-        .filter(page_published_landing_artifact::Column::PageId.eq(page_id))
-        .filter(page_published_landing_artifact::Column::Locale.eq(locale))
-        .one(txn)
-        .await?)
-}
-
 async fn load_bound_artifact_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    page_id: Uuid,
-    locale: &str,
-) -> PagesResult<Option<PublishedLandingArtifact>> {
-    let Some(binding) = find_landing_binding_in_tx(txn, tenant_id, page_id, locale).await? else {
-        return Ok(None);
-    };
+    binding: &page_published_landing_artifact::Model,
+) -> PagesResult<PublishedLandingArtifact> {
     let record = page_static_landing_artifact::Entity::find_by_id(binding.artifact_id)
-        .filter(page_static_landing_artifact::Column::TenantId.eq(tenant_id))
-        .filter(page_static_landing_artifact::Column::PageId.eq(page_id))
-        .filter(page_static_landing_artifact::Column::Locale.eq(locale))
+        .filter(page_static_landing_artifact::Column::TenantId.eq(binding.tenant_id))
+        .filter(page_static_landing_artifact::Column::PageId.eq(binding.page_id))
+        .filter(page_static_landing_artifact::Column::Locale.eq(&binding.locale))
         .one(txn)
         .await?
         .ok_or_else(|| {
@@ -510,7 +542,7 @@ async fn load_bound_artifact_in_tx(
                 binding.page_body_id
             ))
         })?;
-    published_record(record).map(Some)
+    published_record(record)
 }
 
 async fn find_canonical_artifact_in_tx(

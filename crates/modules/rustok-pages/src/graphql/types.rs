@@ -45,8 +45,6 @@ impl GqlPage {
 
 /// Published static landing artifact of one page locale.
 ///
-/// The serde form is the value of the generation-aware landing cache; an entry of another
-/// shape is a decode error, which the reader treats as a miss.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
 #[serde(deny_unknown_fields)]
 pub struct GqlPublishedLanding {

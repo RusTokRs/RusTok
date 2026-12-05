@@ -412,6 +412,48 @@ impl PostgresJournalTransport {
         Ok(Self { db, journal })
     }
 
+    /// Composes a writer for an independently hosted owner sharing the admitted database.
+    /// The deployment's publisher owns the slot and broker connection. An initialized
+    /// checkpoint awaiting broker admission blocks writers during cutover.
+    pub async fn from_bound_checkpoint(db: DatabaseConnection) -> Result<Option<Self>> {
+        if db.get_database_backend() != DbBackend::Postgres
+            || !sea_orm_migration::SchemaManager::new(&db)
+                .has_table("iggy_journal_checkpoint")
+                .await?
+        {
+            return Ok(None);
+        }
+
+        let Some(checkpoint) = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT checkpoint.slot_name::text AS slot,
+                        publication.pubname::text AS publication
+                 FROM iggy_journal_checkpoint checkpoint
+                 LEFT JOIN pg_catalog.pg_publication publication
+                   ON publication.oid = checkpoint.publication_oid
+                 WHERE checkpoint.singleton",
+            ))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let journal = PostgresEventJournal::new(checkpoint.try_get::<String>("", "slot")?)?;
+        let publication = checkpoint
+            .try_get::<Option<String>>("", "publication")?
+            .ok_or_else(|| Error::Validation("Iggy journal publication is missing".into()))?;
+        let slot = journal.read_slot(&db, &publication).await?;
+        if journal.checkpoint_broker_route(&db, &slot).await?.is_none() {
+            return Err(Error::Validation(
+                "Iggy journal checkpoint is initialized but its broker route is not admitted"
+                    .into(),
+            ));
+        }
+        db.execute_unprepared("SELECT publication_hash FROM iggy_event_publications LIMIT 0")
+            .await?;
+        Self::new(db, journal).map(Some)
+    }
+
     /// Enrolls a fresh slot before accepting the first Iggy event on this database.
     /// Call only during a quiescent, explicitly approved profile cutover.
     pub async fn initialize_checkpoint(&self, publication: &str) -> Result<()> {

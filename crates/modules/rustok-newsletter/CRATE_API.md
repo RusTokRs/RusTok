@@ -7,7 +7,7 @@
 - Core DTOs & Models: `SubscriberStatus`, `CampaignStatus`, `SubscribeInput`, `CreateCampaignInput`, `ScheduleCampaignInput`, `NewsletterContentItem`, `ContentFetchRequest`.
 
 ## Platform Capability Bindings
-- **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email", "outbox"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`.
 - **Subscriber & List Management**:
   - `SubscriberService`: Double opt-in confirmation tokens, subscription lists, status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
   - `NewsletterSubscriberPort`: Neutral port for subscribing, unsubscribing, and status inspection.
@@ -20,7 +20,6 @@
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context and errors.
 - **`rustok-email`**: Transports confirmation emails, unsubscribe notices, and batched newsletter deliveries.
-- **Events**: Subscriber and campaign event publication is pending.
 
 ## Minimum Contract Set
 

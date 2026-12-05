@@ -18,7 +18,6 @@ use rustok_api::{
 };
 use rustok_cache::CacheService;
 use rustok_channel::{BindChannelModuleInput, ChannelResponse, ChannelService, CreateChannelInput};
-use rustok_core::events::EventHandler;
 use rustok_core::{EventTransport, MigrationSource, ReliabilityLevel, SecurityContext};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_outbox::entity::{Column as SysEventColumn, SysEventStatus};
@@ -27,14 +26,13 @@ use rustok_outbox::{
 };
 use rustok_page_builder::PageBuilderReviewedPublishRuntime;
 use rustok_pages::dto::{
-    CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
-    ReviewedPagePublishRuntimeInput,
+    CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput,
+    PatchPageMetadataInput, PublishPageInput, ReviewedPagePublishRuntimeInput,
 };
 use rustok_pages::services::{PageBuilderArtifactService, PageService};
 use rustok_pages::{
     PAGES_CACHE_ENTITY_KIND, PAGES_STOREFRONT_CACHE_TTL_SECS, PageCacheError,
-    PageCacheGenerationSnapshot, PageCacheInvalidationEventHandler, PagesCacheInvalidationRuntime,
-    PagesCacheReadPort, PagesCacheReadRuntime, PagesModule,
+    PageCacheGenerationSnapshot, PagesCacheReadPort, PagesCacheReadRuntime, PagesModule,
 };
 use rustok_pages_storefront as _;
 use rustok_server::common::settings::RustokSettings;
@@ -169,15 +167,6 @@ impl RecordingTransport {
             .map(|envelope| envelope.id)
             .collect()
     }
-
-    fn envelope(&self, event_id: Uuid) -> Option<EventEnvelope> {
-        self.envelopes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .find(|envelope| envelope.id == event_id)
-            .cloned()
-    }
 }
 
 #[async_trait]
@@ -207,8 +196,7 @@ struct PublicationEvents {
 }
 
 #[tokio::test]
-async fn production_relay_gate_rotates_registered_native_route_before_outbox_ack() -> TestResult<()>
-{
+async fn production_native_storefront_reads_channel_and_unpublish_before_relay() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
@@ -223,7 +211,7 @@ async fn production_relay_gate_rotates_registered_native_route_before_outbox_ack
 
     let read_port = RecordingReadPort::new(Arc::new(ServerPagesCachePort::new(&cache)));
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(event_bus)
+        .with_shared_value(event_bus.clone())
         .with_shared_value(PagesCacheReadRuntime::new(Arc::new(read_port.clone())));
     let app = native_server_fn_router(host);
     let tenant = tenant_context(tenant_id);
@@ -254,14 +242,14 @@ async fn production_relay_gate_rotates_registered_native_route_before_outbox_ack
     assert_outbox_status(&db, events.published_id, SysEventStatus::Pending).await?;
     assert_eq!(
         read_port.generations(tenant_id).await?,
-        PageCacheGenerationSnapshot::new(1, 1, 0)
+        PageCacheGenerationSnapshot::default()
     );
 
     let before_published_delivery = call_storefront(&app, &tenant, &channel).await?;
     assert_eq!(before_published_delivery.status, StatusCode::OK);
     assert_published_landing(&before_published_delivery.body, &fixture)?;
     let before_rotation = read_port.snapshot();
-    assert_eq!(before_rotation.generation_reads, 1);
+    assert_eq!(before_rotation.generation_reads, 0);
     assert_eq!(before_rotation.get_keys.len(), 1);
     assert_eq!(before_rotation.put_keys.len(), 1);
     assert_eq!(before_rotation.get_keys[0], before_rotation.put_keys[0]);
@@ -280,50 +268,53 @@ async fn production_relay_gate_rotates_registered_native_route_before_outbox_ack
     assert_outbox_status(&db, events.published_id, SysEventStatus::Dispatched).await?;
     assert_eq!(
         read_port.generations(tenant_id).await?,
-        PageCacheGenerationSnapshot::new(2, 2, 1)
+        PageCacheGenerationSnapshot::default()
     );
 
-    let published_envelope = downstream
-        .envelope(events.published_id)
-        .ok_or_else(|| std::io::Error::other("downstream NodePublished envelope is missing"))?;
-    let listener_provider = Arc::new(ServerPagesCachePort::new(&cache));
-    PageCacheInvalidationEventHandler::new(PagesCacheInvalidationRuntime::new(listener_provider))
-        .handle(&published_envelope)
+    let after_relay = call_storefront(&app, &tenant, &channel).await?;
+    assert_eq!(after_relay.body, before_published_delivery.body);
+    let warm = read_port.snapshot();
+    assert_eq!(warm.generation_reads, 0);
+    assert_eq!(warm.get_keys, vec![old_key.clone(); 2]);
+    assert_eq!(warm.put_keys, vec![old_key.clone()]);
+
+    let mobile = create_enabled_channel(&channel_service, tenant_id, "mobile", "Mobile").await?;
+    let mobile_context = channel_context(&mobile);
+    let pages = PageService::new(db.clone(), event_bus);
+    pages
+        .patch_metadata(
+            tenant_id,
+            SecurityContext::system(),
+            fixture.page_id,
+            PatchPageMetadataInput {
+                expected_version: 2,
+                channel_slugs: Some(vec!["mobile".into()]),
+                translations: None,
+                template: None,
+            },
+        )
         .await?;
-    assert_eq!(
-        read_port.generations(tenant_id).await?,
-        PageCacheGenerationSnapshot::new(2, 2, 1)
-    );
-    assert!(read_port.raw_get(&old_key).await?.is_some());
+    let hidden = call_storefront(&app, &tenant, &channel).await?;
+    let hidden: serde_json::Value = serde_json::from_str(&hidden.body)?;
+    assert!(hidden["selected_page"].is_null());
+    assert_eq!(hidden["pages"]["total"], json!(0));
+    let moved = call_storefront(&app, &tenant, &mobile_context).await?;
+    assert_published_landing(&moved.body, &fixture)?;
+    let moved: serde_json::Value = serde_json::from_str(&moved.body)?;
+    assert_eq!(moved["pages"]["total"], json!(1));
 
-    let after_rotation = call_storefront(&app, &tenant, &channel).await?;
-    assert_eq!(after_rotation.status, StatusCode::OK);
-    assert_eq!(after_rotation.body, before_published_delivery.body);
-    let refilled = read_port.snapshot();
-    assert_eq!(refilled.generation_reads, 2);
-    assert_eq!(refilled.get_keys.len(), 2);
-    assert_eq!(refilled.put_keys.len(), 2);
-    let new_key = refilled.put_keys[1].clone();
-    assert_eq!(refilled.get_keys[1], new_key);
-    assert_ne!(new_key, old_key);
+    pages
+        .unpublish(tenant_id, SecurityContext::system(), fixture.page_id)
+        .await?;
+    let unpublished = call_storefront(&app, &tenant, &mobile_context).await?;
+    let unpublished: serde_json::Value = serde_json::from_str(&unpublished.body)?;
+    assert!(unpublished["selected_page"].is_null());
+    assert_eq!(unpublished["pages"]["total"], json!(0));
     assert!(read_port.raw_get(&old_key).await?.is_some());
-    assert!(read_port.raw_get(&new_key).await?.is_some());
-    assert_eq!(
-        refilled.put_ttls,
-        vec![
-            Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS),
-            Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS),
-        ]
-    );
-
-    let hit = call_storefront(&app, &tenant, &channel).await?;
-    assert_eq!(hit.status, StatusCode::OK);
-    assert_eq!(hit.body, after_rotation.body);
     let final_cache = read_port.snapshot();
-    assert_eq!(final_cache.generation_reads, 3);
-    assert_eq!(final_cache.get_keys.len(), 3);
-    assert_eq!(final_cache.get_keys[2], new_key);
-    assert_eq!(final_cache.put_keys.len(), 2);
+    assert_eq!(final_cache.generation_reads, 0);
+    assert_eq!(final_cache.get_keys, vec![old_key.clone(); 3]);
+    assert_eq!(final_cache.put_keys, vec![old_key]);
 
     let metrics = relay.metrics();
     assert_eq!(metrics.success_total, 3);
@@ -428,7 +419,6 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
             name TEXT NOT NULL, \
             is_active INTEGER NOT NULL, \
             is_default INTEGER NOT NULL, \
-            status TEXT NOT NULL, \
             settings TEXT NOT NULL, \
             created_at TEXT NOT NULL, \
             updated_at TEXT NOT NULL\

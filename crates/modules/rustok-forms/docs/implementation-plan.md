@@ -2,7 +2,7 @@
 
 ## Current state
 
-The `rustok-forms` module implements form intake endpoints, spam filtering (honeypot, payload limits, IP rate limits), outbox contract event emission (`forms.submission.received`), transactional email notifications, and an administrative submission triage inbox.
+The `rustok-forms` module implements form intake endpoints, spam filtering (honeypot, payload limits, IP rate limits), transactional email notifications, and an administrative submission triage inbox.
 
 ## Scope
 
@@ -13,7 +13,7 @@ The `rustok-forms` module implements form intake endpoints, spam filtering (hone
 ## Milestones
 
 1. **Intake and Abuse Controls**: JSON and HTML form submission routes with rate limiting and honeypot validation.
-2. **Outbox and Notification Wiring**: Atomic persistence with transactional outbox and email delivery.
+2. **Persistence and Notification Wiring**: Store submissions in Forms and optionally send email after the write succeeds.
 3. **Admin and Triage Integration**: Administrative inbox operations and GraphQL endpoints for lead management.
 
 ## Verification

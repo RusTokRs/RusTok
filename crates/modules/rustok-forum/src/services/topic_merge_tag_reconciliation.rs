@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::entities::{
     forum_domain_event, forum_topic_merge_operation, forum_topic_merge_tag_reconciliation,

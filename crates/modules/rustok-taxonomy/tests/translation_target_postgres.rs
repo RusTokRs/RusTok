@@ -1,8 +1,9 @@
 use std::{env, error::Error as StdError, io, sync::Arc, time::Duration};
 
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
-use rustok_outbox_storage::SysEventsMigration;
+use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, ModuleTermCreateInput, TaxonomyModule, TaxonomyScopeType,
     TaxonomyService, TaxonomyTermKind, TaxonomyTranslationTargetProvider,
@@ -292,7 +293,7 @@ async fn change_cursor_resumes_after_provider_reconstruction_and_delete() -> Tes
     drop(apply_provider);
 
     tokio::time::sleep(Duration::from_millis(2)).await;
-    let delete_service = TaxonomyService::new(test_db.isolated_connection().await?);
+    let delete_service = taxonomy_with_outbox(test_db.isolated_connection().await?);
     delete_service
         .delete_term(tenant_id, term_id, admin())
         .await?;
@@ -451,8 +452,13 @@ async fn create_source_term(
         .await
 }
 
+fn taxonomy_with_outbox(db: DatabaseConnection) -> TaxonomyService {
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    TaxonomyService::with_event_bus(db, bus)
+}
+
 fn provider(db: DatabaseConnection) -> TaxonomyTranslationTargetProvider {
-    TaxonomyTranslationTargetProvider::new(Arc::new(TaxonomyService::new(db)))
+    TaxonomyTranslationTargetProvider::new(Arc::new(taxonomy_with_outbox(db)))
 }
 
 async fn single_identity(

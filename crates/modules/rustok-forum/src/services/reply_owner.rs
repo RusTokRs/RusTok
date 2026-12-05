@@ -533,7 +533,7 @@ use rustok_api::{Action, PortContext, Resource};
 use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::dto::{
     ListRepliesFilter, ReplyListItem, ReplyPage, ReplyResponse, bounded_forum_read_limit,

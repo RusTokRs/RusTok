@@ -82,12 +82,12 @@ for (const key of [
 }
 
 for (const marker of [
-  "OnceLock<Arc<BoundedCacheEventDedupe>>",
+  "Weak<BoundedCacheEventDedupe>",
   "serialize_event(request.event_id)",
   "is_duplicate(request.event_id)",
   "return self.current_receipt(&request).await",
   "self.generations.bump(&namespace).await",
-  "self.successful_invalidations.observe(request.event_id)",
+  "successful_invalidations.observe(request.event_id)",
   "duplicate_event_returns_current_receipt_without_second_rotation"
 ]) need(port, marker, "server Pages cache port");
 ordered(port, [
@@ -96,23 +96,23 @@ ordered(port, [
   "let mut receipt = PageCacheInvalidationReceipt::new(&request)",
   "self.generations.bump(&namespace).await",
   "receipt.validate_for(&request)?",
-  "self.successful_invalidations.observe(request.event_id)"
+  "successful_invalidations.observe(request.event_id)"
 ], "invalidation commit ordering");
 
 for (const marker of [
   "PageCacheInvalidationEventHandler::new",
-  "PagesCacheInvalidationRuntime::new(provider)",
+  "PagesCacheInvalidationRuntime::new",
   "pages_rotation_precedes_downstream_retry_and_async_listener_is_duplicate_safe",
-  "ServerPagesCachePort::new(&cache)"
+  "ServerPagesCachePort::new(&self.cache)"
 ]) need(gate, marker, "delivery gate");
 ordered(gate, [
-  "self.ensure_local_listener_ready().await?",
-  "self.pages_handler.handles(&envelope.event)",
-  "self.pages_handler.handle(&envelope).await?",
+  "handler.handles(&envelope.event)",
+  "handler.handle(&envelope).await?",
+  "self.ensure_listener_ready().await?",
   "self.inner.publish(envelope).await"
 ], "delivery gate ordering");
 
-const transportUses = factory.match(/tenant_generation_transport\(/g)?.length ?? 0;
+const transportUses = factory.match(/with_delivery_effects\(/g)?.length ?? 0;
 if (transportUses < 2) failures.push(`event factory: expected one call plus definition, found ${transportUses}`);
 for (const marker of [
   "EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy",
@@ -128,7 +128,7 @@ need(pagesModule, "registry.register(PageCacheInvalidationEventHandler::new(runt
 ordered(relay, [
   "self.target.publish(envelope).await",
   "Ok(()) =>",
-  "self.mark_dispatched(model).await?"
+  "self.mark_dispatched(model, attempt_id).await?"
 ], "outbox acknowledgement ordering");
 
 if (failures.length) {

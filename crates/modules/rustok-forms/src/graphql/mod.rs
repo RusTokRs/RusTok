@@ -2,7 +2,6 @@ use async_graphql::{Context, FieldError, InputObject, Object, Result, SimpleObje
 use rustok_api::graphql::{GraphQLError, require_module_enabled};
 use rustok_api::{AuthContext, Permission, TenantContext, has_any_effective_permission};
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -68,7 +67,6 @@ impl FormsQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let auth = require_forms_permission(ctx, Permission::FORMS_READ)?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant.id.is_nil() {
             return Err(async_graphql::Error::new("tenant_id must not be nil"));
@@ -86,7 +84,7 @@ impl FormsQuery {
             ),
             None => None,
         };
-        FormsService::new(db.clone(), event_bus.clone(), None)
+        FormsService::new(db.clone(), None)
             .list(
                 tenant.id,
                 security(&auth),
@@ -118,7 +116,6 @@ impl FormsMutation {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let auth = require_forms_permission(ctx, Permission::FORMS_MANAGE)?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant.id.is_nil() {
             return Err(async_graphql::Error::new("tenant_id must not be nil"));
@@ -128,7 +125,7 @@ impl FormsMutation {
         }
         let state = FormSubmissionState::parse(input.state.as_str())
             .ok_or_else(|| async_graphql::Error::new("unknown submission state"))?;
-        FormsService::new(db.clone(), event_bus.clone(), None)
+        FormsService::new(db.clone(), None)
             .set_state(tenant.id, security(&auth), id, state)
             .await
             .map(Into::into)

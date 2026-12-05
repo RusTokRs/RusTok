@@ -43,7 +43,6 @@ struct CacheState {
     get_keys: Vec<String>,
     put_keys: Vec<String>,
     put_ttls: Vec<Duration>,
-    generation_error: bool,
     get_error: bool,
 }
 
@@ -61,25 +60,11 @@ impl RecordingCachePort {
         }
     }
 
-    fn set_generations(&self, generations: PageCacheGenerationSnapshot) {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .generations = generations;
-    }
-
     fn set_get_error(&self, enabled: bool) {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_error = enabled;
-    }
-
-    fn set_generation_error(&self, enabled: bool) {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .generation_error = enabled;
     }
 
     fn snapshot(&self) -> CacheSnapshot {
@@ -116,11 +101,6 @@ impl PagesCacheReadPort for RecordingCachePort {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.generation_reads += 1;
-        if state.generation_error {
-            return Err(PageCacheError::Provider(
-                "injected native storefront generation failure".to_string(),
-            ));
-        }
         Ok(state.generations)
     }
 
@@ -151,7 +131,8 @@ impl PagesCacheReadPort for RecordingCachePort {
 }
 
 #[tokio::test]
-async fn native_storefront_server_fn_misses_hits_rotates_and_fails_open() -> TestResult<()> {
+async fn native_storefront_reuses_bound_artifacts_and_sees_republication_without_events()
+-> TestResult<()> {
     let db = setup_db().await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let tenant_id = Uuid::new_v4();
@@ -179,7 +160,7 @@ async fn native_storefront_server_fn_misses_hits_rotates_and_fails_open() -> Tes
     assert!(first_response["selected_page"].get("body").is_none());
 
     let first_cache = cache.snapshot();
-    assert_eq!(first_cache.generation_reads, 1);
+    assert_eq!(first_cache.generation_reads, 0);
     assert_eq!(first_cache.get_keys.len(), 1);
     assert_eq!(first_cache.put_keys.len(), 1);
     assert_eq!(first_cache.get_keys[0], first_cache.put_keys[0]);
@@ -187,32 +168,27 @@ async fn native_storefront_server_fn_misses_hits_rotates_and_fails_open() -> Tes
         first_cache.put_ttls,
         vec![Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS)]
     );
-    let old_generation_key = first_cache.put_keys[0].clone();
+    let first_key = first_cache.put_keys[0].clone();
+
+    let hit = call_storefront(&app, &tenant).await?;
+    assert_eq!(hit, first);
+    assert_eq!(cache.snapshot().get_keys, vec![first_key.clone(); 2]);
+    assert_eq!(cache.snapshot().put_keys, vec![first_key.clone()]);
 
     support::publish_landing(&db, tenant_id, page_id, "source-v2").await?;
     let second = call_storefront(&app, &tenant).await?;
-    assert_eq!(second, first);
-    assert!(!second.contains("source-v2"));
-    let second_cache = cache.snapshot();
-    assert_eq!(second_cache.get_keys.len(), 2);
-    assert_eq!(second_cache.put_keys.len(), 1);
-    assert_eq!(second_cache.get_keys[1], old_generation_key);
-
-    cache.set_generations(PageCacheGenerationSnapshot::new(4, 6, 8));
-    let third = call_storefront(&app, &tenant).await?;
-    assert!(third.contains("source-v2"));
-    let rotated_cache = cache.snapshot();
-    assert_eq!(rotated_cache.put_keys.len(), 2);
-    let new_generation_key = rotated_cache.put_keys[1].clone();
-    assert_ne!(new_generation_key, old_generation_key);
-    assert!(rotated_cache.keys.contains(&old_generation_key));
-    assert!(rotated_cache.keys.contains(&new_generation_key));
+    assert!(second.contains("source-v2"));
+    let republished = cache.snapshot();
+    assert_eq!(republished.put_keys.len(), 2);
+    let second_key = republished.put_keys[1].clone();
+    assert_ne!(second_key, first_key);
+    assert!(republished.keys.contains(&first_key));
+    assert!(republished.keys.contains(&second_key));
 
     support::publish_landing(&db, tenant_id, page_id, "source-v3").await?;
-    cache.set_generations(PageCacheGenerationSnapshot::new(5, 7, 9));
     cache.set_get_error(true);
-    let fourth = call_storefront(&app, &tenant).await?;
-    assert!(fourth.contains("source-v3"));
+    let fallback = call_storefront(&app, &tenant).await?;
+    assert!(fallback.contains("source-v3"));
     let read_failure_cache = cache.snapshot();
     assert_eq!(read_failure_cache.put_keys.len(), 3);
     assert!(
@@ -221,26 +197,7 @@ async fn native_storefront_server_fn_misses_hits_rotates_and_fails_open() -> Tes
             .iter()
             .all(|ttl| *ttl == Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS))
     );
-
-    support::publish_landing(&db, tenant_id, page_id, "source-v4").await?;
-    cache.set_get_error(false);
-    cache.set_generation_error(true);
-    let before_generation_failure = cache.snapshot();
-    let fifth = call_storefront(&app, &tenant).await?;
-    assert!(fifth.contains("source-v4"));
-    let after_generation_failure = cache.snapshot();
-    assert_eq!(
-        after_generation_failure.generation_reads,
-        before_generation_failure.generation_reads + 1
-    );
-    assert_eq!(
-        after_generation_failure.get_keys,
-        before_generation_failure.get_keys
-    );
-    assert_eq!(
-        after_generation_failure.put_keys,
-        before_generation_failure.put_keys
-    );
+    assert_eq!(read_failure_cache.generation_reads, 0);
     Ok(())
 }
 

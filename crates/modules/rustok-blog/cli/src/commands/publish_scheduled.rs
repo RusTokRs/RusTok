@@ -43,7 +43,7 @@ pub(crate) async fn execute(
     request: CommandRequest,
 ) -> CliCoreResult<CommandOutcome> {
     let options = parse_publish_scheduled_options(&request)?;
-    let (db, events) = owner_resources(runtime)?;
+    let (db, events) = owner_resources(runtime, !request.dry_run).await?;
     let service = PostService::new(db, events);
 
     if request.dry_run {

@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_core::{SecurityContext, error::ErrorKind, error::RichError};
-use rustok_events::DomainEvent;
 use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 
 use crate::dto::{
@@ -23,7 +22,7 @@ use crate::error::{PagesError, PagesResult};
 use crate::services::rbac::{can_read_page_source, enforce_owned_scope};
 
 use super::helpers::{next_body_revision_timestamp, normalize_locale, normalize_page_body_input};
-use super::{PAGE_KIND, PageService, PreparedPageBody, WorkingBody};
+use super::{PageService, PreparedPageBody, WorkingBody};
 
 pub const PAGE_DOCUMENT_REVISION_CONFLICT: &str = "PAGE_DOCUMENT_REVISION_CONFLICT";
 pub const PAGE_DOCUMENT_SAVE_IDEMPOTENCY_CONFLICT: &str = "PAGE_DOCUMENT_SAVE_IDEMPOTENCY_CONFLICT";
@@ -40,7 +39,7 @@ impl PageService {
     ///
     /// While the page is published the working copy is the page body draft and the public body
     /// stays untouched; every other lifecycle state updates the current body directly. Both
-    /// paths append one body-revision journal row.
+    /// paths append one body-revision journal row. Neither changes the public landing.
     #[instrument(skip(self, input, security))]
     pub async fn save_document(
         &self,
@@ -220,18 +219,6 @@ impl PageService {
             let mut page_active: page::ActiveModel = locked_page.into();
             page_active.updated_at = Set(now);
             page_active.update(&txn).await?;
-
-            self.event_bus
-                .publish_in_tx(
-                    &txn,
-                    tenant_id,
-                    security.user_id,
-                    DomainEvent::NodeUpdated {
-                        node_id: page_id,
-                        kind: PAGE_KIND.to_string(),
-                    },
-                )
-                .await?;
         }
         // Site symbol catalog travels with every body save: the document's
         // `flySymbols` block is the editing surface and replaces the stored
@@ -478,18 +465,6 @@ impl PageService {
             let mut page_active: page::ActiveModel = locked_page.into();
             page_active.updated_at = Set(now);
             page_active.update(&txn).await?;
-
-            self.event_bus
-                .publish_in_tx(
-                    &txn,
-                    tenant_id,
-                    security.user_id,
-                    DomainEvent::NodeUpdated {
-                        node_id: page_id,
-                        kind: PAGE_KIND.to_string(),
-                    },
-                )
-                .await?;
         }
         // Restoring a page body must not roll back site-wide definitions from
         // an older journal entry. The next editor read overlays the live store.

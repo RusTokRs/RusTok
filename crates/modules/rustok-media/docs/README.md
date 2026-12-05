@@ -11,7 +11,7 @@
 ## Scope
 
 - `MediaService`, media entities/DTOs, and translation update normalization;
-- REST upload/list/get/delete/translation handlers on a narrow `MediaHttpRuntime` with explicit DB/storage handles;
+- REST upload/list/get/delete/translation handlers on a narrow `MediaHttpRuntime` with DB and storage;
 - typed cross-module image contract `MediaImageDescriptor`, delivery profile, and direct-public/proxy-required/not-addressable URL policy;
 - `MediaAssetReadPort` and `MediaAssetWritePort` metadata/control contracts, including durable reference retain/release;
 - the owner-only `MediaAssetReferenceAdmission` read fact, which exposes tenant identity plus typed lifecycle/reference eligibility without storage paths or delivery URLs;

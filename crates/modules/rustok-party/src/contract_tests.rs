@@ -25,5 +25,5 @@ fn party_module_contract_metadata_matches() {
     assert_eq!(module.slug(), "party");
     assert_eq!(module.name(), "Counterparty & Legal Entities");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

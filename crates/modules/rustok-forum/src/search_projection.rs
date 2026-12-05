@@ -3,19 +3,22 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_api::SharedStaticModuleSettingsReader;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::search_projection::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionRefreshScope, SearchProjectionSource, SearchProjectionSourceFactory,
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::entities::{forum_category, forum_reply_body, forum_topic_tag, forum_topic_translation};
+use crate::entities::{
+    forum_category, forum_reply, forum_reply_body, forum_topic_tag, forum_topic_translation,
+};
 use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
 use crate::search_projection_author::{
     load_public_author_summary, public_author_handle, public_author_id, public_author_keywords,
@@ -30,6 +33,7 @@ use crate::{
 const FORUM_SOURCE_MODULE: &str = "forum";
 const FORUM_CATEGORY_ENTITY_TYPE: &str = "forum_category";
 const FORUM_TOPIC_ENTITY_TYPE: &str = "forum_topic";
+const FORUM_TOPIC_TAGS_TARGET: &str = "forum_topic_tags";
 const FORUM_REPLY_ENTITY_TYPE: &str = "forum_reply";
 const MAX_ENTITY_LOCALES: u64 = 32;
 const CATEGORY_LOCALE_PROJECTION_REQUEST_LOCALE: &str = "en";
@@ -91,10 +95,9 @@ impl ForumSearchProjectionSource {
         settings: ForumSettingsProviders,
         taxonomy_port: Arc<dyn ForumTaxonomyPort>,
     ) -> Self {
-        let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
         Self {
             discovery: Arc::new(
-                ForumPublicDiscoveryService::new(db.clone(), event_bus)
+                ForumPublicDiscoveryService::new(db.clone(), TransactionalEventBus::read_only())
                     .with_settings_providers(settings)
                     .with_taxonomy_port(taxonomy_port.clone()),
             ),
@@ -657,6 +660,66 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
         } else {
             SearchProjectionRefreshScope::Entity
         }
+    }
+
+    fn tag_reindex_target(&self) -> Option<&'static str> {
+        Some(FORUM_TOPIC_TAGS_TARGET)
+    }
+
+    async fn list_tag_reindex_ids(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        term_id: Uuid,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Uuid>> {
+        let mut links = forum_topic_tag::Entity::find()
+            .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
+            .filter(forum_topic_tag::Column::TermId.eq(term_id));
+        if let Some(after) = after {
+            links = links.filter(forum_topic_tag::Column::TopicId.gt(after));
+        }
+        links
+            .select_only()
+            .column(forum_topic_tag::Column::TopicId)
+            .order_by_asc(forum_topic_tag::Column::TopicId)
+            .limit(limit)
+            .into_tuple()
+            .all(transaction)
+            .await
+            .map_err(Error::Database)
+    }
+
+    async fn list_projection_child_ids(
+        &self,
+        tenant_id: Uuid,
+        entity_type: &str,
+        topic_id: Uuid,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Uuid>> {
+        if entity_type != FORUM_TOPIC_ENTITY_TYPE {
+            return Err(Error::Validation(format!(
+                "Unknown Forum parent entity type {entity_type}"
+            )));
+        }
+        let mut query = forum_reply::Entity::find()
+            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+            .filter(forum_reply::Column::TopicId.eq(topic_id))
+            .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved));
+        if let Some(after) = after {
+            query = query.filter(forum_reply::Column::Id.gt(after));
+        }
+        query
+            .select_only()
+            .column(forum_reply::Column::Id)
+            .order_by_asc(forum_reply::Column::Id)
+            .limit(limit)
+            .into_tuple()
+            .all(&self.db)
+            .await
+            .map_err(Error::Database)
     }
 
     async fn list_public_documents(

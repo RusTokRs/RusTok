@@ -25,5 +25,5 @@ fn billing_module_contract_metadata_matches() {
     assert_eq!(module.slug(), "billing");
     assert_eq!(module.name(), "B2B Billing & Settlements");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

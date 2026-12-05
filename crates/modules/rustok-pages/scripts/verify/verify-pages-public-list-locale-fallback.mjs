@@ -186,13 +186,10 @@ ordered(
   [
     "let (tenant_id, fallback_locale)",
     "let requested_locale = locale",
-    "storefront_cache_variant(",
-    "fallback_locale.as_str()",
     ".get_by_slug_with_locale_fallback(",
     "Some(fallback_locale.as_str())",
     ".list_public_visible_with_locale_fallback(",
-    "Some(fallback_locale.as_str())",
-    "cache_runtime.put_json(cache_key, &data).await"
+    "Some(fallback_locale.as_str())"
   ],
   "native detail list fallback parity",
 );

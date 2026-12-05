@@ -10,7 +10,7 @@ use uuid::Uuid;
 use rustok_api::PortContext;
 use rustok_core::SecurityContext;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::audience::SharedForumAudienceFactsPort;
 use crate::entities::{forum_solution, forum_topic_translation};

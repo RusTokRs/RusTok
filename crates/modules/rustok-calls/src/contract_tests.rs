@@ -25,5 +25,5 @@ fn calls_module_contract_metadata_matches() {
     assert_eq!(module.slug(), "calls");
     assert_eq!(module.name(), "WebRTC Calls & Conferencing");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

@@ -75,8 +75,10 @@ Key architectural challenges:
 
 ## Events and projections
 
-- Emits `NewsletterSubscribed`, `NewsletterConfirmed`, and `NewsletterUnsubscribed` domain events into the transactional outbox (`sys_events`).
-- Emits `NewsletterCampaignScheduled` and `NewsletterCampaignCompleted` for audit logs and analytics.
+- Subscriber and campaign operations use the owner tables and the Email port.
+- A future durable integration must identify its consumer and replay contract
+  before introducing a subscriber or campaign event. See the
+  [owner-local operations decision](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md).
 
 ## Failure semantics
 

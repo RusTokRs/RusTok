@@ -45,10 +45,8 @@ fn tenant_generation_listener_ready(
 /// durable reconciliation to be healthy. A retry can therefore resume after the listener recovers
 /// without rotating the same event generation again.
 ///
-/// With the Pages module enabled, the same delivery gate also runs the Pages cache invalidation
-/// handler synchronously before downstream transport acceptance. `ServerPagesCachePort` shares a
-/// bounded event-id dedupe across the gate and the asynchronous module listener, so relay retries
-/// and later listener delivery cannot rotate the same Pages event twice in one process.
+/// The legacy Outbox-to-Iggy route also settles its Pages cache invalidations
+/// while that queue drains.
 #[derive(Clone)]
 pub struct TenantGenerationDeliveryGate {
     inner: Arc<dyn EventTransport>,
@@ -56,7 +54,7 @@ pub struct TenantGenerationDeliveryGate {
     cache: CacheService,
     policy_cache_invalidations: Arc<BoundedCacheEventDedupe>,
     #[cfg(feature = "mod-pages")]
-    pages_handler: PageCacheInvalidationEventHandler,
+    pages_handler: Option<PageCacheInvalidationEventHandler>,
 }
 
 impl TenantGenerationDeliveryGate {
@@ -65,20 +63,23 @@ impl TenantGenerationDeliveryGate {
         ctx: ServerRuntimeContext,
         cache: CacheService,
     ) -> Self {
-        #[cfg(feature = "mod-pages")]
-        let pages_handler = {
-            let provider = Arc::new(ServerPagesCachePort::new(&cache));
-            PageCacheInvalidationEventHandler::new(PagesCacheInvalidationRuntime::new(provider))
-        };
-
         Self {
             inner,
             ctx,
             cache,
             policy_cache_invalidations: Arc::new(BoundedCacheEventDedupe::default()),
             #[cfg(feature = "mod-pages")]
-            pages_handler,
+            pages_handler: None,
         }
+    }
+
+    #[cfg(feature = "mod-pages")]
+    pub fn with_pages_drain(mut self) -> Self {
+        let provider = Arc::new(ServerPagesCachePort::new(&self.cache));
+        self.pages_handler = Some(PageCacheInvalidationEventHandler::new(
+            PagesCacheInvalidationRuntime::new(provider),
+        ));
+        self
     }
 
     async fn ensure_listener_ready(&self) -> Result<()> {
@@ -112,8 +113,10 @@ impl EventTransport for TenantGenerationDeliveryGate {
             }
         }
         #[cfg(feature = "mod-pages")]
-        if self.pages_handler.handles(&envelope.event) {
-            self.pages_handler.handle(&envelope).await?;
+        if let Some(handler) = &self.pages_handler
+            && handler.handles(&envelope.event)
+        {
+            handler.handle(&envelope).await?;
         }
         self.ensure_listener_ready().await?;
         self.inner.publish(envelope).await
@@ -473,7 +476,8 @@ mod tests {
             Arc::new(FailOnceTransport::default()),
             ctx,
             cache.clone(),
-        );
+        )
+        .with_pages_drain();
         let envelope = page_published_event();
 
         assert!(gate.publish(envelope.clone()).await.is_err());

@@ -10,10 +10,7 @@
 
 use async_trait::async_trait;
 use rustok_api::Permission;
-use rustok_core::module::{
-    MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleKind,
-    ModuleRuntimeExtensions, RusToKModule,
-};
+use rustok_core::module::{MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule};
 use sea_orm_migration::MigrationTrait;
 
 /// Operational Finance & Cash Desks capability module for RusToK.
@@ -48,10 +45,6 @@ impl RusToKModule for FinanceModule {
         ModuleKind::Optional
     }
 
-    fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
-    }
-
     fn permissions(&self) -> Vec<Permission> {
         // Standard RBAC permissions for finance.
         // Declare registered permissions here once corresponding Resource
@@ -68,14 +61,6 @@ impl RusToKModule for FinanceModule {
             crate::integrations::search::FinanceSearchProjectionSourceFactory,
         )?;
         Ok(())
-    }
-
-    fn register_event_listeners(
-        &self,
-        _registry: &mut ModuleEventListenerRegistry,
-        _ctx: &ModuleEventListenerContext<'_>,
-    ) {
-        // Register event listeners for cross-module integration or outbox event handling:
     }
 }
 
@@ -95,7 +80,7 @@ mod tests {
         assert_eq!(module.slug(), "finance");
         assert_eq!(module.name(), "Operational Finance & Cash Desks");
         assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
-        assert_eq!(module.dependencies(), &["outbox"]);
+        assert!(module.dependencies().is_empty());
         assert_eq!(module.kind(), ModuleKind::Optional);
     }
 

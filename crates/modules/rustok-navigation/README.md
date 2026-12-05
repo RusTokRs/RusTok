@@ -23,9 +23,9 @@ Own localized navigation menus and deterministic tenant/channel/slot bindings.
 
 ## Interactions
 
-Navigation depends on Channel for current-channel scope and on Outbox only for
-the shared durable owner-operation receipt ledger. It does not depend on Pages;
-menu items currently store public URLs rather than owner-specific page identifiers.
+Navigation uses Channel for current-channel scope and the shared SQL
+owner-operation receipt ledger for translation apply. Menu items currently
+store public URLs.
 The accepted [page-link decision](../../../DECISIONS/2026-10-09-page-layouts-and-menu-page-links.md)
 adds identity-based page targets and host-composed Pages route resolution without
 making Navigation depend on Pages. This target is not yet implemented.

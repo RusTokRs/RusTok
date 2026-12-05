@@ -277,7 +277,11 @@ async fn axum_router_construction_no_path_conflict() {
     let db = sea_orm::Database::connect("sqlite::memory:")
         .await
         .expect("in-memory db connects");
-    let runtime = rustok_messenger::controllers::MessengerHttpRuntime::new(db, 1);
+    let runtime = rustok_messenger::controllers::MessengerHttpRuntime::new(
+        db,
+        1,
+        rustok_core::events::TransactionalEventBus::read_only(),
+    );
     let app = rustok_messenger::controllers::router(runtime);
     assert!(format!("{app:?}").contains("Router"));
 }

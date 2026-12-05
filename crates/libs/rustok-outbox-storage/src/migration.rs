@@ -6268,14 +6268,14 @@ const RECEIPT_ADMISSION_CLOCK_TRIGGERS: &[(&str, &str, &str)] = &[
 async fn set_outbox_receipt_and_admission_clock_fence(
     manager: &SchemaManager<'_>,
     install: bool,
+    postgres_table_lock: &str,
+    triggers: &[(&str, &str, &str)],
 ) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let backend = txn.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared(
-                "LOCK TABLE sys_event_consumers, sys_event_consumer_receipts, owner_operation_receipts, outbox_admission_waiters IN ACCESS EXCLUSIVE MODE NOWAIT",
-            ).await?;
+            txn.execute_unprepared(postgres_table_lock).await?;
             txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
                 .await?;
             if install {
@@ -6295,7 +6295,7 @@ async fn set_outbox_receipt_and_admission_clock_fence(
             ));
         }
     }
-    for (table, name, operation) in RECEIPT_ADMISSION_CLOCK_TRIGGERS {
+    for (table, name, operation) in triggers {
         let drop = match backend {
             DbBackend::Postgres => format!("DROP TRIGGER IF EXISTS {name} ON {table}"),
             _ => format!("DROP TRIGGER IF EXISTS {name}"),
@@ -6324,16 +6324,55 @@ async fn set_outbox_receipt_and_admission_clock_fence(
     txn.commit().await
 }
 
+const RECEIPT_ADMISSION_CLOCK_TABLE_LOCK: &str = "LOCK TABLE sys_event_consumers, sys_event_consumer_receipts, owner_operation_receipts, outbox_admission_waiters IN ACCESS EXCLUSIVE MODE NOWAIT";
+
 pub async fn create_outbox_receipt_and_admission_clock_fence(
     manager: &SchemaManager<'_>,
 ) -> Result<(), DbErr> {
-    set_outbox_receipt_and_admission_clock_fence(manager, true).await
+    set_outbox_receipt_and_admission_clock_fence(
+        manager,
+        true,
+        RECEIPT_ADMISSION_CLOCK_TABLE_LOCK,
+        RECEIPT_ADMISSION_CLOCK_TRIGGERS,
+    )
+    .await
 }
 
 pub async fn drop_outbox_receipt_and_admission_clock_fence(
     manager: &SchemaManager<'_>,
 ) -> Result<(), DbErr> {
-    set_outbox_receipt_and_admission_clock_fence(manager, false).await
+    set_outbox_receipt_and_admission_clock_fence(
+        manager,
+        false,
+        RECEIPT_ADMISSION_CLOCK_TABLE_LOCK,
+        RECEIPT_ADMISSION_CLOCK_TRIGGERS,
+    )
+    .await
+}
+
+/// Installs the shared command receipt schema and its clock fences on an owner database.
+pub async fn prepare_owner_operation_receipt_schema(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
+    let transaction = manager.get_connection().begin().await?;
+    let schema = SchemaManager::new(&transaction);
+    create_owner_operation_receipts_table(&schema).await?;
+    create_outbox_temporal_clock(&schema).await?;
+    create_outbox_temporal_clock_integrity(&schema).await?;
+    create_outbox_owner_receipt_integrity(&schema).await?;
+    let owner_triggers = RECEIPT_ADMISSION_CLOCK_TRIGGERS
+        .iter()
+        .copied()
+        .filter(|(table, _, _)| *table == "owner_operation_receipts")
+        .collect::<Vec<_>>();
+    set_outbox_receipt_and_admission_clock_fence(
+        &schema,
+        true,
+        "LOCK TABLE owner_operation_receipts IN ACCESS EXCLUSIVE MODE NOWAIT",
+        &owner_triggers,
+    )
+    .await?;
+    transaction.commit().await
 }
 
 // Check winning source inserts rather than INSERT attempts that may resolve

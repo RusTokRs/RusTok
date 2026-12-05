@@ -28,7 +28,7 @@
 
 ## API Documentation
 
-See [CRATE_API.md](CRATE_API.md) for full public contract details, DTOs, domain invariants, and outbox side effects.
+See [CRATE_API.md](CRATE_API.md) for full public contract details, DTOs, domain invariants, and planned event publication.
 
 ## Invariants
 

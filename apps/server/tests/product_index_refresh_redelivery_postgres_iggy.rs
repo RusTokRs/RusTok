@@ -224,6 +224,7 @@ async fn product_refresh_uses_the_iggy_journal_without_outbox() -> TestResult<()
         let db = &database.migration;
         EventEvidenceMigration.up(&SchemaManager::new(db)).await?;
         JournalCheckpointMigration.up(&SchemaManager::new(db)).await?;
+        assert!(PostgresJournalTransport::from_bound_checkpoint(db.clone()).await?.is_none());
         let root_event_id = Uuid::new_v4();
         let refresh_id = Uuid::new_v4();
         let actor_id = Uuid::new_v4();
@@ -268,6 +269,22 @@ async fn product_refresh_uses_the_iggy_journal_without_outbox() -> TestResult<()
         ))
         .await?;
         transport.initialize_checkpoint(&slot).await?;
+        assert!(PostgresJournalTransport::from_bound_checkpoint(db.clone()).await.is_err());
+        // This fixture inspects committed WAL directly. The server runtime guard covers
+        // the live publisher establishing the broker binding in both connector modes.
+        db.execute_unprepared(
+            "UPDATE iggy_journal_checkpoint SET broker_route = repeat('a', 64) WHERE singleton",
+        )
+        .await?;
+        let writer = PostgresJournalTransport::from_bound_checkpoint(db.clone())
+            .await?
+            .ok_or_else(|| invalid_data("initialized checkpoint with an admitted broker is missing"))?;
+        let events = TransactionalEventBus::new(Arc::new(writer));
+        let relay = ProductIndexRefreshRelayStep::with_event_bus(
+            db.clone(),
+            CanonicalProductIndexRefreshEventFactory,
+            events.clone(),
+        );
 
         let ProductIndexRefreshRelayStepOutcome::Published { sequence_no, refresh_id: published } =
             relay.publish_next_locale(TENANT_ID).await?
@@ -391,8 +408,11 @@ async fn product_refresh_drains_legacy_outbox_rows() -> TestResult<()> {
         .await?;
         txn.commit().await?;
 
-        let relay =
-            ProductIndexRefreshRelayStep::new(db.clone(), CanonicalProductIndexRefreshEventFactory);
+        let relay = ProductIndexRefreshRelayStep::for_outbox_drain(
+            db.clone(),
+            CanonicalProductIndexRefreshEventFactory,
+            TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+        );
         assert!(matches!(
             relay.publish_next_locale(TENANT_ID).await?,
             ProductIndexRefreshRelayStepOutcome::Published { refresh_id: published, .. }

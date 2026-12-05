@@ -10,7 +10,7 @@ use rustok_api::{
     has_any_effective_permission,
 };
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_seo_targets::{
     GeneratedSeoMetadata, SeoTargetCapabilityKind, SeoTargetRegistryEntry, SeoTargetSlug,
 };
@@ -537,7 +537,7 @@ mod tests {
         CategoryService, CreateCategoryInput, CreateTopicInput, TopicService,
         migrations as forum_migrations,
     };
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
     use sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ConnectOptions, ConnectionTrait, Database,
         DatabaseConnection, DbBackend, Statement,

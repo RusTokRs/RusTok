@@ -23,10 +23,11 @@ name is `iggy-server` and the default data directory is `./data/iggy-v010`.
 
 Open **Events → Iggy → Local Iggy → Enable module** after installation. The
 same settings panel is available on the **Iggy Connector** page. Save the Iggy
-profile in Events and restart the server to activate the saved configuration. The connector starts and authenticates to the local process
-during boot in this mode. To stop the local broker, select `outbox` in Events or
-save external mode in the connector, then restart. This retains the local data
-directory and the external settings for a later switch.
+profile in Events and restart the server to activate it. In local mode the
+connector starts and authenticates to the local process during boot. Once the
+PostgreSQL journal is bound, changing to a different broker route requires
+reconciliation, and returning to Outbox requires a reverse cutover. See the
+[Events operating guide](../../../../apps/server/docs/event-transport.md).
 
 ## Purpose
 
@@ -90,10 +91,14 @@ operator/effect-owner reconciliation is still required for interrupted
 publishing attempts; no automatic arbitrary receipt reset is authorized.
 See [the runtime decision](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md).
 
+Receipt reads project the partition and delivery attempt count as `BIGINT` on
+both supported databases. This keeps initial readback, conflict checks and
+acknowledgement on the same decoder.
+
 ## Administration
 
 Events selects the deployment-wide delivery profile. Both admin clients embed
-the connector settings when the operator chooses Outbox → Iggy. The connector
+the connector settings when the operator chooses Iggy. The connector
 owns the choice of a bundled broker or external connection. Bundled mode requires
 an installed server artifact. External mode accepts addresses with ports,
 username, TLS settings, and the password secret reference. The same connector

@@ -24,10 +24,10 @@ use rustok_media::{
 use rustok_media_ports::grpc::{
     MediaGrpcBearerInterceptor, MediaGrpcService, proto::media_service_server::MediaServiceServer,
 };
-use rustok_outbox::{SysEvents, SysEventsMigration};
+use rustok_outbox_storage::{idempotency, migration::prepare_owner_operation_receipt_schema};
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait};
-use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
+use sea_orm_migration::{MigratorTrait, SchemaManager};
 use tonic::transport::{Identity, Server, ServerTlsConfig};
 use url::Url;
 
@@ -37,7 +37,12 @@ const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 20;
 const MAX_DATABASE_CONNECT_TIMEOUT_MS: u64 = 30_000;
 const MAX_DATABASE_CONNECTIONS: u32 = 200;
 const DEFAULT_STORAGE_ROOT: &str = "data/media";
-const REQUIRED_SCHEMA_TABLES: [&str; 3] = ["media_assets", "media_blobs", "sys_events"];
+const REQUIRED_SCHEMA_TABLES: [&str; 4] = [
+    "media_assets",
+    "media_blobs",
+    "owner_operation_receipts",
+    "outbox_temporal_clock",
+];
 
 const BIND_ENV: &str = "RUSTOK_MEDIA_SERVICE_BIND";
 const DATABASE_URL_ENV: &str = "RUSTOK_MEDIA_DATABASE_URL";
@@ -187,12 +192,10 @@ async fn run() -> Result<()> {
 
     let database = connect_database(&config).await?;
 
-    // Apply database migrations for Outbox and Media
     let schema_manager = SchemaManager::new(&database);
-    SysEventsMigration
-        .up(&schema_manager)
+    prepare_owner_operation_receipt_schema(&schema_manager)
         .await
-        .context("running Outbox migrations failed")?;
+        .context("preparing Media command receipts failed")?;
     MediaMigrator::up(&database, None)
         .await
         .context("running Media migrations failed")?;
@@ -264,10 +267,9 @@ async fn verify_required_schema(database: &DatabaseConnection) -> Result<()> {
         .one(database)
         .await
         .map_err(|_| schema_preflight_error("media_blobs"))?;
-    SysEvents::find()
-        .one(database)
+    idempotency::verify_readable_schema(database)
         .await
-        .map_err(|_| schema_preflight_error("sys_events"))?;
+        .map_err(|_| schema_preflight_error("owner operation receipts and database clock"))?;
 
     tracing::info!(
         required_tables = ?REQUIRED_SCHEMA_TABLES,
@@ -501,10 +503,15 @@ mod tests {
     }
 
     #[test]
-    fn required_schema_tables_are_media_and_outbox_tables() {
+    fn required_schema_tables_include_media_and_operation_receipts() {
         assert_eq!(
             REQUIRED_SCHEMA_TABLES,
-            ["media_assets", "media_blobs", "sys_events"]
+            [
+                "media_assets",
+                "media_blobs",
+                "owner_operation_receipts",
+                "outbox_temporal_clock"
+            ]
         );
     }
 

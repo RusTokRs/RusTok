@@ -40,7 +40,6 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 ### Dependencies
 
 - `rustok-email` — transport (`EmailDeliveryPort`)
-- Events — planned transactional publication of subscriber and campaign facts
 - `rustok-newsletter-api` — cross-boundary contracts
 
 ## Database Schema

@@ -1,14 +1,11 @@
 use std::error::Error;
-use std::sync::Arc;
 
 use rustok_api::Permission;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forms::dto::{FormSubmissionState, ListFormSubmissionsFilter};
 use rustok_forms::{FormsModule, FormsService};
-use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
 use sea_orm::{
-    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    EntityTrait, PaginatorTrait, QueryFilter, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde_json::{Map, Value, json};
@@ -24,11 +21,10 @@ fn test_fields() -> Map<String, Value> {
 }
 
 #[tokio::test]
-async fn honeypot_capture_is_stored_as_spam_without_notification_event() -> TestResult<()> {
+async fn honeypot_capture_is_stored_as_spam() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = FormsService::new(db.clone(), event_bus, None);
+    let service = FormsService::new(db.clone(), None);
 
     let mut fields = test_fields();
     fields.insert("website".to_string(), json!("http://spam.example"));
@@ -63,20 +59,14 @@ async fn honeypot_capture_is_stored_as_spam_without_notification_event() -> Test
         stored[0].payload.get("website").is_none(),
         "honeypot field must not be stored in the payload"
     );
-    assert_eq!(
-        sys_event_count(&db, "forms.submission.received").await?,
-        0,
-        "spam captures must not emit contract events"
-    );
     Ok(())
 }
 
 #[tokio::test]
-async fn accepted_submission_persists_payload_and_emits_contract_event() -> TestResult<()> {
+async fn accepted_submission_persists_payload_without_event_storage() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = FormsService::new(db.clone(), event_bus, None);
+    let service = FormsService::new(db.clone(), None);
 
     let response = service
         .submit(
@@ -106,11 +96,7 @@ async fn accepted_submission_persists_payload_and_emits_contract_event() -> Test
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].payload["email"], json!("lead@example.com"));
     assert_eq!(stored[0].locale, "en");
-    assert_eq!(
-        sys_event_count(&db, "forms.submission.received").await?,
-        1,
-        "accepted submissions emit forms.submission.received in the same transaction"
-    );
+    assert!(!SchemaManager::new(&db).has_table("sys_events").await?);
     Ok(())
 }
 
@@ -118,8 +104,7 @@ async fn accepted_submission_persists_payload_and_emits_contract_event() -> Test
 async fn rate_limit_rejects_sixth_submission_from_same_identity() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = FormsService::new(db.clone(), event_bus, None);
+    let service = FormsService::new(db.clone(), None);
 
     for _ in 0..5 {
         service
@@ -170,8 +155,7 @@ async fn rate_limit_rejects_sixth_submission_from_same_identity() -> TestResult<
 async fn payload_bounds_are_enforced() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = FormsService::new(db.clone(), event_bus, None);
+    let service = FormsService::new(db.clone(), None);
 
     let mut too_many = Map::new();
     for index in 0..51 {
@@ -203,8 +187,7 @@ async fn triage_state_machine_enforces_allowed_transitions() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let handler_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = FormsService::new(db.clone(), event_bus, None);
+    let service = FormsService::new(db.clone(), None);
     let security = manage_security(handler_id);
 
     let response = service
@@ -258,8 +241,7 @@ async fn triage_state_machine_enforces_allowed_transitions() -> TestResult<()> {
 async fn nil_uuid_validation_is_enforced() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = FormsService::new(db.clone(), event_bus, None);
+    let service = FormsService::new(db.clone(), None);
 
     // Nil tenant_id rejected in submit
     let err = service
@@ -338,14 +320,6 @@ fn manage_security(handler_id: Uuid) -> SecurityContext {
     )
 }
 
-async fn sys_event_count(db: &DatabaseConnection, event_type: &str) -> TestResult<u64> {
-    let count = SysEvents::find()
-        .filter(rustok_outbox::entity::Column::EventType.eq(event_type))
-        .count(db)
-        .await?;
-    Ok(count)
-}
-
 async fn setup_db() -> TestResult<DatabaseConnection> {
     let database_url = format!(
         "sqlite:file:forms_submissions_{}?mode=memory&cache=shared",
@@ -379,7 +353,6 @@ async fn setup_db() -> TestResult<DatabaseConnection> {
     .await?;
 
     let manager = SchemaManager::new(&db);
-    SysEventsMigration.up(&manager).await?;
     for migration in FormsModule.migrations() {
         migration.up(&manager).await?;
     }

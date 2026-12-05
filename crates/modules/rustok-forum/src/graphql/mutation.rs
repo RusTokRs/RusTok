@@ -3,7 +3,7 @@ use rustok_api::Permission;
 use rustok_api::graphql::{GraphQLError, require_module_enabled};
 use rustok_api::{AuthContext, RequestContext, TenantContext};
 use rustok_moderation::ModerationReasonCode;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_profiles::{
     ProfileService, ProfileSummaryLoader, ProfileSummaryLoaderKey, ProfilesReader,
     graphql::GqlProfileSummary,

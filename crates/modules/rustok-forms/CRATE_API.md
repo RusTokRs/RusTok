@@ -5,13 +5,12 @@
 - Declared as `ModuleKind::Optional`.
 - Self-check returns `HealthStatus::Healthy`.
 - Slug: `forms`.
-- Dependencies: `outbox`, `email`.
+- Module dependency: `email`.
 - Permissions: `Resource::Forms` with `Action::Read`, `Action::List`, `Action::Update`, `Action::Manage`.
 
 ## Domain Collaborations
 - Form submission intake, abuse controls, and lead triage inbox for content surfaces.
 - Receives submissions from pages created with page-builder via public endpoints `POST /api/forms/{form_id}/submit` and `POST /api/forms/{form_id}/submit/form`.
-- Publishes `forms.submission.received` v1 through the host-selected Events writer in the submission transaction.
 - Optional transactional email notification via `rustok-email` (`TransactionalEmailSender`).
 ## Public surface
 
@@ -53,10 +52,9 @@
 - Payload bounds: maximum payload 16 KB, at most 50 fields, field names <= 64 bytes, field values <= 4096 bytes.
 - IP hashing: client IP hashed with SHA-256 and salt `rustok-forms-ip-hash-v1:` for privacy.
 - State transitions: `new -> read | handled | spam`, `read -> handled | spam`, `spam | handled -> read`. `handled` records `handled_at` and `handled_by`.
-- Spam submissions do not emit `forms.submission.received` events.
 
 ### Events / Outbox Side Effects
-- Emits `forms.submission.received` v1 atomically within the submission transaction for non-spam entries.
+- Intake writes the submission to owner storage. The historical `forms.submission.received` v1 wire contract remains in Events for previously accepted deliveries.
 - Best-effort transactional email notification dispatched post-commit when configured (`FORMS_NOTIFY_TO`).
 
 ### Errors / Failure Codes

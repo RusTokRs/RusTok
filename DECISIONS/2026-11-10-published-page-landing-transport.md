@@ -8,6 +8,10 @@
 - Supersedes: None
 - Superseded by: None
 
+The [owner-local operations ADR](2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#pages-and-taxonomy-search)
+supersedes this decision's cache generation and downstream freshness rules.
+The cache and delivery descriptions below record the previous design.
+
 ## Context
 
 A page has two representations. The **body** (`page_bodies`, `page_body_drafts`) is the Page

@@ -682,6 +682,12 @@ let count = match backend {
 u32::try_from(count).map_err(|_| ModuleStaticDistributionError::AttemptOverflow)
 ```
 
+For a shared SQL projection, normalize the returned type explicitly. Iggy
+Connector and Social Graph select `CAST(source_partition AS BIGINT) AS
+source_partition` and cast their respective attempt counters the same way.
+The existing `i64` decoder then handles initial claims, replay and readback on
+both PostgreSQL and SQLite. Indexed identity predicates use the original columns.
+
 Use `rg 'attempt_count (INTEGER|BIGINT)|try_get.*attempt_count' crates/modules/rustok-modules/src`
 to compare the schema and readers. Run the owner path on PostgreSQL to verify
 the driver mapping.
@@ -3644,6 +3650,13 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 
 - **Fast detection:** `rg -n 'DELETE FROM search_documents|CORE_(NODE|PRODUCT)_SCOPE_SQL' crates/modules/rustok-search/src`. Verify that each delete uses a writer identity in addition to tenant and any entity filters.
 
+### P-PROJECTION-REVERSIBLE-REMOVAL — Reconcile current visibility on redelivery
+
+- **Category and dimensions** Derived state, lifecycle transitions and event ordering.
+- **Observed code path** Pages could be published again under the same ID while a prior unpublish event was pending. Search unconditionally deleted the current document when that event arrived. An older owner snapshot could also reach the projection after a newer refresh if both workers read before taking a shared lock.
+- **Canonical implementation** Treat a reversible transition as a request to reconcile. Read the owner's current published documents inside the locked projection transaction and replace the current document set. An empty set removes the document. The Pages path calls `refresh_owner_entity(driver, tenant_id, "page", page_id)` for publish and unpublish.
+- **Fast detection** `rg -n 'NodeUnpublished|delete_owner_entity|load_public_entity_in_transaction' crates/modules/rustok-{pages,search}/src`. Follow status transitions that can reuse the same entity ID and verify the owner read occurs inside the scope lock.
+
 ### P-FLY-DOCUMENT-CACHE-INVALIDATION — Invalidate document caches at every public mutation boundary
 
 - **Category / logic dimensions:** cached read-model consistency; side-effect completeness, mutation ownership and order of operations.
@@ -4059,6 +4072,11 @@ Category: event delivery. Dimensions: startup admission and dependency direction
 
 ### P-UNJUSTIFIED-DERIVED-INFRASTRUCTURE — Require a real consumer or measured query before adding infrastructure
 
+- **Forms:** Intake and triage use the owner submission table. Publishing
+  `forms.submission.received` with every accepted insert made the form depend
+  on event delivery even though no first-party consumer subscribed to the fact.
+  Persist the submission and call the optional email port after the write.
+  Keep the historical event decoder for retained deliveries.
 - **Observed evidence:** Blog's public Comments page has an authoritative owner-port
   read and now obtains thread identity, approved membership, total and localized
   bodies from one owner database snapshot. That live response does not need to be
@@ -4123,3 +4141,22 @@ Category: event delivery. Dimensions: startup admission and dependency direction
   [Blog projection](../../crates/modules/rustok-blog/src/services/comment_projection.rs),
   [Blog index migration](../../crates/modules/rustok-blog/src/migrations/m20261030_000002_add_blog_list_indexes.rs),
   [Owner-local infrastructure ADR](../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md).
+
+### P-PUBLIC-CACHE-AUTHORITY — Resolve current visibility before loading cached bytes
+
+Pages looked up the cached public landing and native page list before reading
+owner publication and channel membership. Paused or delayed event delivery could
+then serve a withdrawn page and return a conditional 304. Resolve the current
+owner binding first and cache only the bytes of the immutable artifact version.
+Read membership directly from the owner.
+
+```rust
+let binding = resolve_public_binding_in_tx(&txn, tenant, page, locale, fallback, channel).await?;
+if let Some(binding) = binding {
+    let artifact = service.load_public_artifact_in_tx(&txn, &binding).await?;
+    // Build the public representation or compare its ETag.
+}
+```
+
+Detect with `rg 'generation_snapshot|storefront_pages_cache_key' crates/modules/rustok-pages/{src/controllers,src/graphql,storefront/src}`.
+Category: visibility and caching. Dimensions: preconditions and operation ordering.

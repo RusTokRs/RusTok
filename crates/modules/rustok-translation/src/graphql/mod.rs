@@ -20,7 +20,7 @@ mod tests {
 
     use async_graphql::{EmptySubscription, Schema};
     use rustok_core::events::MemoryTransport;
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
     use sea_orm::Database;
 
     use super::{TranslationMutation, TranslationQuery};

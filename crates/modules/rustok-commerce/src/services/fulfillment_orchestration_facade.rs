@@ -1,7 +1,7 @@
 use rustok_api::PortContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{FulfillmentAdminCommandPort, FulfillmentService, ShipmentStockPort};
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use tracing::instrument;
@@ -33,7 +33,7 @@ impl FulfillmentOrchestrationService {
         let registry = FulfillmentProviderRegistry::with_manual_provider();
         let order_reads = rustok_order::in_process_order_read_port(
             db.clone(),
-            TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+            TransactionalEventBus::read_only(),
         );
         let (legacy_registry, create_label_registry_error) =
             journaled_label_registry(db.clone(), registry.clone());

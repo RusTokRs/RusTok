@@ -27,7 +27,6 @@ server = [
   "dep:rustok-content",
   "dep:rustok-core",
   "dep:rustok-media",
-  "dep:rustok-outbox",
   "dep:rustok-tenant",
   "dep:rustok-translation-targets",
   "dep:reqwest",
@@ -62,7 +61,6 @@ rustok-api = { workspace = true, optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-media = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 rustok-seo-targets.workspace = true
 rustok-tenant = { workspace = true, optional = true }
 rustok-translation-targets = { workspace = true, optional = true }

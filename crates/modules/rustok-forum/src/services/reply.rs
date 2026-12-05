@@ -14,7 +14,7 @@ use rustok_content::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::dto::{
     ListRepliesFilter, MAX_FORUM_READ_LIMIT, ReplyCursor, ReplyListItem, ReplyPage, ReplyResponse,

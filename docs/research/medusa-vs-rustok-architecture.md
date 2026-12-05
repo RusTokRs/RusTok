@@ -302,6 +302,24 @@ Practical recommendations:
 3. if integration with Medusa is ever needed, implement it through an adapter/plugin/provider
    layer rather than attempting to "insert" RusTok modules into the Medusa runtime.
 
+## Cache, Search and event delivery
+
+Comparison refreshed on 2026-12-04 for these boundaries.
+
+| Boundary | MedusaJS v2 | RusTok application |
+| --- | --- | --- |
+| Data cache | The Caching Module uses entity and list tags and invalidates tagged entries after data mutations. | Pages working-copy saves and restores stay within the owner transaction. The published landing cache still consumes lifecycle events. The useful next boundary is owner-checked public visibility with cached immutable artifacts, plus a separate freshness rule for native storefront lists. |
+| Full-text search | The Meilisearch integration subscribes to product changes and re-reads the affected product by ID. It also supports a manual rebuild. | Search already has scoped replacement and rebuild. Pages now re-reads the current publication by ID on unpublish as well. The same approach can narrow Taxonomy-driven refreshes once affected owners and document IDs are available through owner contracts. |
+| Relational filters | Medusa deprecates its generic Index Module in favor of `query.graph` with database filtering where applicable. | Use owner reads and existing relational indexes for straightforward list filters. Keep Search and measured catalog projections for their distinct query requirements. |
+| Checkout and events | `completeCartWorkflow` coordinates inventory reservations. Event delivery is pluggable. The local implementation is an in-process development transport and Medusa recommends Redis with BullMQ for production. | Use the existing Commerce workflow and owner ports for required checkout steps. Events selects standalone Outbox or standalone Iggy for consumers that require durable asynchronous delivery. |
+
+[Medusa caching concepts](https://docs.medusajs.com/resources/infrastructure-modules/caching/concepts),
+[Meilisearch integration](https://docs.medusajs.com/resources/integrations/guides/meilisearch),
+[Index Module lifecycle](https://docs.medusajs.com/learn/fundamentals/query/index-module),
+[inventory in checkout](https://docs.medusajs.com/resources/commerce-modules/inventory/inventory-in-flows),
+[Event Module](https://docs.medusajs.com/resources/architectural-modules/event),
+[Redis Event Module](https://docs.medusajs.com/resources/infrastructure-modules/event/redis).
+
 ## Sources
 
 - [Medusa Architecture](https://docs.medusajs.com/learn/introduction/architecture)

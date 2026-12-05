@@ -105,49 +105,37 @@ for (const marker of [
 ]) need(harness, marker, "server integration harness");
 
 ordered(harness, [
-  "start_tenant_cache_generation_listener",
-  "RecordingReadPort::new(Arc::new(ServerPagesCachePort::new(&cache)))",
   "TenantGenerationDeliveryGate::new",
-  "relay.process_pending_once(Some(1))",
-  "PageCacheGenerationSnapshot::default()",
-  "relay.process_pending_once(Some(1))",
-  "PageCacheGenerationSnapshot::new(1, 1, 0)",
   "let before_published_delivery = call_storefront",
-  "let old_key = before_rotation.put_keys[0].clone()",
-  "relay.process_pending_once(Some(1))",
-  "PageCacheGenerationSnapshot::new(2, 2, 1)",
-  "PageCacheInvalidationEventHandler::new",
-  "let after_rotation = call_storefront",
-  "let new_key = refilled.put_keys[1].clone()",
-  "assert_ne!(new_key, old_key)",
-  "let hit = call_storefront",
-  "assert_eq!(final_cache.put_keys.len(), 2)"
-], "production relay native route ordering");
+  "let after_relay = call_storefront",
+  ".patch_metadata(",
+  'assert!(hidden["selected_page"].is_null())',
+  ".unpublish(",
+  'assert!(unpublished["selected_page"].is_null())',
+], "production native route owner reads");
 
 ordered(gate, [
-  "self.ensure_local_listener_ready().await?",
-  "self.pages_handler.handles(&envelope.event)",
-  "self.pages_handler.handle(&envelope).await?",
+  "handler.handles(&envelope.event)",
+  "handler.handle(&envelope).await?",
+  "self.ensure_listener_ready().await?",
   "self.inner.publish(envelope).await"
 ], "production gate ordering");
 for (const marker of [
-  "OnceLock<Arc<BoundedCacheEventDedupe>>",
+  "Weak<BoundedCacheEventDedupe>",
   "serialize_event(request.event_id)",
   "is_duplicate(request.event_id)",
-  "self.successful_invalidations.observe(request.event_id)"
+  "successful_invalidations.observe(request.event_id)"
 ]) need(port, marker, "production Pages cache port");
 ordered(relay, [
   "self.target.publish(envelope).await",
   "Ok(()) =>",
-  "self.mark_dispatched(model).await?"
+  "self.mark_dispatched(model, attempt_id).await?"
 ], "relay acknowledgement ordering");
 ordered(adapter, [
-  "is_module_enabled(channel_id, MODULE_SLUG)",
-  "generation_snapshot(tenant_id).await",
-  "storefront_pages_cache_key(",
-  "get_json::<StorefrontPagesData>(cache_key)",
+  "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "get_by_slug_with_locale_fallback(",
   "load_public_bound_artifact_with_fallback(",
-  "put_json(cache_key, &data).await"
+  "list_public_visible_with_locale_fallback("
 ], "registered native route ordering");
 
 if (failures.length) {

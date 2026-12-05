@@ -43,7 +43,7 @@ impl RusToKModule for NewsletterModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["email", "outbox"]
+        &["email"]
     }
 
     async fn health(&self) -> HealthStatus {
@@ -62,7 +62,7 @@ mod tests {
         assert_eq!(module.slug(), "newsletter");
         assert_eq!(module.name(), "Newsletter");
         assert_eq!(module.kind(), ModuleKind::Optional);
-        assert_eq!(module.dependencies(), &["email", "outbox"]);
+        assert_eq!(module.dependencies(), &["email"]);
         assert_eq!(module.health().await, HealthStatus::Healthy);
         assert!(!module.migrations().is_empty());
     }

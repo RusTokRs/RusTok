@@ -16,11 +16,14 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_api::PortActor;
-use rustok_outbox_storage::{OutboxTransport, SysEvents, TransactionalEventBus, idempotency};
+use rustok_core::events::{ReliabilityLevel, TransactionalEventBus};
+use rustok_iggy::postgres_journal::PostgresJournalTransport;
+use rustok_outbox_storage::{OutboxTransport, SysEvents, idempotency};
 use rustok_product::{
     CatalogService, PRODUCT_LOCALE_REPLAY_READ_CLAIM, PRODUCT_VARIANT_REPLAY_READ_CLAIM,
     PostgresProductLocaleReplay, PostgresProductVariantReplay,
     entities::{Product, ProductVariant},
+    services::{CanonicalProductIndexRefreshEventFactory, ProductIndexRefreshRelayStep},
 };
 use rustok_product_ports::grpc::{
     ProductCatalogCommandGrpcService, ProductCatalogGrpcBearerAuthenticator,
@@ -45,10 +48,9 @@ const DEFAULT_DATABASE_CONNECT_TIMEOUT_MS: u64 = 5_000;
 const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 20;
 const MAX_DATABASE_CONNECT_TIMEOUT_MS: u64 = 30_000;
 const MAX_DATABASE_CONNECTIONS: u32 = 200;
-const REQUIRED_SCHEMA_TABLES: [&str; 5] = [
+const REQUIRED_SCHEMA_TABLES: [&str; 4] = [
     "products",
     "product_variants",
-    "sys_events",
     "product_attached_localized_values",
     "product_index_refresh_causes",
 ];
@@ -282,14 +284,52 @@ async fn run() -> Result<()> {
             .await
             .map_err(|_| schema_preflight_error("owner_operation_receipts"))?;
     }
+    let (delivery, event_bus) = if !commands_enabled && index_refresh.is_none() {
+        (None, TransactionalEventBus::read_only())
+    } else if let Some(journal) =
+        PostgresJournalTransport::from_bound_checkpoint(database.clone()).await?
+    {
+        if let Some(refresh) = &index_refresh {
+            refresh.verify_iggy_causal_history(&database).await?;
+        }
+        (
+            Some(ReliabilityLevel::Streaming),
+            TransactionalEventBus::new(Arc::new(journal)),
+        )
+    } else {
+        SysEvents::find()
+            .one(&database)
+            .await
+            .map_err(|_| schema_preflight_error("sys_events"))?;
+        (
+            Some(ReliabilityLevel::Outbox),
+            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone()))),
+        )
+    };
+    let index_refresh = index_refresh.map(|refresh| {
+        let factory = CanonicalProductIndexRefreshEventFactory;
+        let step = if delivery == Some(ReliabilityLevel::Outbox) {
+            ProductIndexRefreshRelayStep::for_outbox_drain(
+                database.clone(),
+                factory,
+                event_bus.clone(),
+            )
+        } else {
+            ProductIndexRefreshRelayStep::with_event_bus(
+                database.clone(),
+                factory,
+                event_bus.clone(),
+            )
+        };
+        (refresh, step)
+    });
     tracing::info!(
         required_tables = ?REQUIRED_SCHEMA_TABLES,
         commands_enabled,
+        ?delivery,
         "Product catalog database schema preflight passed"
     );
 
-    let outbox = Arc::new(OutboxTransport::new(database.clone()));
-    let event_bus = TransactionalEventBus::new(outbox);
     let refresh_db = database.clone();
     let index_db = database.clone();
     let channel_db = database.clone();
@@ -387,7 +427,7 @@ async fn run() -> Result<()> {
         } => match never {},
         never = async {
             match index_refresh {
-                Some(refresh) => refresh.run(index_db).await,
+                Some((refresh, step)) => refresh.run(step).await,
                 None => std::future::pending().await,
             }
         } => match never {},
@@ -422,10 +462,6 @@ async fn verify_required_schema(database: &DatabaseConnection) -> Result<()> {
         .one(database)
         .await
         .map_err(|_| schema_preflight_error("product_variants"))?;
-    SysEvents::find()
-        .one(database)
-        .await
-        .map_err(|_| schema_preflight_error("sys_events"))?;
     database
         .execute_unprepared(
             "SELECT id, tenant_id, product_id, field_key, locale, value, created_at, updated_at
@@ -772,13 +808,12 @@ mod tests {
     }
 
     #[test]
-    fn required_schema_tables_are_owner_and_outbox_tables() {
+    fn required_schema_tables_belong_to_product() {
         assert_eq!(
             REQUIRED_SCHEMA_TABLES,
             [
                 "products",
                 "product_variants",
-                "sys_events",
                 "product_attached_localized_values",
                 "product_index_refresh_causes",
             ]

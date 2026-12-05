@@ -8,8 +8,9 @@ use std::{
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, TenantLocale};
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
-use rustok_outbox_storage::SysEventsMigration;
+use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
 use rustok_test_utils::db::setup_test_db;
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, ReadTranslationResourceRequest,
@@ -71,6 +72,60 @@ impl TaxonomyModuleTermTranslationOwner for TestModuleTranslationOwner {
     }
 }
 
+struct TagSearchSource {
+    post_id: Uuid,
+}
+
+#[async_trait]
+impl rustok_core::search_projection::SearchProjectionSource for TagSearchSource {
+    fn source_module(&self) -> &'static str {
+        "blog"
+    }
+
+    fn tag_reindex_target(&self) -> Option<&'static str> {
+        Some("blog")
+    }
+
+    async fn list_tag_reindex_ids(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _term_id: Uuid,
+        _after: Option<Uuid>,
+        _limit: u64,
+    ) -> rustok_core::Result<Vec<Uuid>> {
+        Ok(vec![self.post_id])
+    }
+
+    async fn list_public_documents(
+        &self,
+        _tenant_id: Uuid,
+        _after: Option<String>,
+        _limit: usize,
+    ) -> rustok_core::Result<rustok_core::search_projection::SearchProjectionPage> {
+        Err(rustok_core::Error::Internal(
+            "Taxonomy test only provides attachment IDs".into(),
+        ))
+    }
+
+    async fn load_public_entity(
+        &self,
+        _tenant_id: Uuid,
+        _entity_type: &str,
+        _entity_id: Uuid,
+    ) -> rustok_core::Result<Vec<rustok_core::search_projection::SearchProjectionDocument>> {
+        Err(rustok_core::Error::Internal(
+            "Taxonomy test only provides attachment IDs".into(),
+        ))
+    }
+}
+
+fn with_tag_search(database: &DatabaseConnection, post_id: Uuid) -> TaxonomyService {
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone())));
+    TaxonomyService::with_event_bus(database.clone(), bus)
+        .with_tag_search_sources(vec![Arc::new(TagSearchSource { post_id })])
+}
+
 async fn setup() -> (DatabaseConnection, Arc<TaxonomyService>) {
     let database = setup_test_db().await;
     let manager = SchemaManager::new(&database);
@@ -84,7 +139,8 @@ async fn setup() -> (DatabaseConnection, Arc<TaxonomyService>) {
             .await
             .expect("Taxonomy migration should apply");
     }
-    let service = Arc::new(TaxonomyService::new(database.clone()));
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone())));
+    let service = Arc::new(TaxonomyService::with_event_bus(database.clone(), bus));
     (database, service)
 }
 
@@ -422,7 +478,9 @@ fn field_patch(
 
 #[tokio::test]
 async fn translation_target_applies_replays_and_tracks_an_exact_term_locale() {
-    let (database, service) = setup().await;
+    let (database, _) = setup().await;
+    let post_id = Uuid::new_v4();
+    let service = Arc::new(with_tag_search(&database, post_id));
     let tenant_id = Uuid::new_v4();
     let term_id = service
         .create_term(
@@ -553,9 +611,12 @@ async fn translation_target_applies_replays_and_tracks_an_exact_term_locale() {
     assert_eq!(outbox_events[0].event_type, "index.reindex_requested");
     assert_eq!(
         outbox_events[0].payload["event"]["data"]["target_type"],
-        "search"
+        "blog"
     );
-    assert!(outbox_events[0].payload["event"]["data"]["target_id"].is_null());
+    assert_eq!(
+        outbox_events[0].payload["event"]["data"]["target_id"],
+        post_id.to_string()
+    );
 
     let mut conflicting_patch = patch;
     conflicting_patch.proposal_id = "taxonomy-proposal-2".to_string();
@@ -659,7 +720,9 @@ async fn translation_target_applies_replays_and_tracks_an_exact_term_locale() {
 
 #[tokio::test]
 async fn global_tag_update_and_delete_enqueue_search_reindex() {
-    let (database, service) = setup().await;
+    let (database, _) = setup().await;
+    let post_id = Uuid::new_v4();
+    let service = with_tag_search(&database, post_id);
     let tenant_id = Uuid::new_v4();
     let term_id = service
         .create_term(
@@ -704,9 +767,12 @@ async fn global_tag_update_and_delete_enqueue_search_reindex() {
     assert_eq!(events_after_update[0].event_type, "index.reindex_requested");
     assert_eq!(
         events_after_update[0].payload["event"]["data"]["target_type"],
-        "search"
+        "blog"
     );
-    assert!(events_after_update[0].payload["event"]["data"]["target_id"].is_null());
+    assert_eq!(
+        events_after_update[0].payload["event"]["data"]["target_id"],
+        post_id.to_string()
+    );
 
     service
         .delete_term(tenant_id, term_id, admin())
@@ -727,7 +793,9 @@ async fn global_tag_update_and_delete_enqueue_search_reindex() {
 
 #[tokio::test]
 async fn global_tag_reindex_outbox_failure_rolls_back_taxonomy_update() {
-    let (database, service) = setup().await;
+    let (database, _) = setup().await;
+    let post_id = Uuid::new_v4();
+    let service = with_tag_search(&database, post_id);
     let tenant_id = Uuid::new_v4();
     let term_id = service
         .create_term(

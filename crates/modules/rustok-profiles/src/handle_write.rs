@@ -3,7 +3,7 @@ use crate::{
     profile_updated_event::publish_profile_updated_in_tx,
 };
 use chrono::Utc;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, Set,
     SqlErr, TransactionTrait,

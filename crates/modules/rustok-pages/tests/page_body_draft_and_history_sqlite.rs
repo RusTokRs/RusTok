@@ -7,10 +7,11 @@
 //! body while preserving its revision token, and restore brings a journaled revision
 //! back into the working copy under CAS.
 
-use std::error::Error;
+use std::{error::Error, sync::Arc};
 
 use chrono::Utc;
 use rustok_api::Permission;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_pages::entities::{
     page, page_body, page_body_draft, page_body_revision, page_translation,
@@ -20,7 +21,7 @@ use rustok_pages::{
     PageTranslationInput, PagesError, PagesModule, RestorePageBodyRevisionInput,
     SavePageDocumentInput,
 };
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::{MockEventTransport, mock_transactional_event_bus};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, Set,
@@ -84,6 +85,54 @@ async fn published_page_saves_land_in_the_body_draft_with_one_journal_row_each()
         page_token_before,
         "draft saves must not bump pages.updated_at"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unpublished_document_save_and_restore_do_not_publish_events() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db().await?;
+    let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let (page_id, body_token) = seed_published_page(&db, tenant_id).await?;
+    let transport = Arc::new(MockEventTransport::new());
+    let service = PageService::new(db.clone(), TransactionalEventBus::new(transport.clone()));
+    service
+        .unpublish(tenant_id, security.clone(), page_id)
+        .await?;
+    assert!(!transport.is_empty());
+    transport.clear();
+
+    let saved = service
+        .save_document(
+            tenant_id,
+            security.clone(),
+            page_id,
+            SavePageDocumentInput {
+                expected_revision: body_token,
+                body: builder_body("unpublished edit"),
+            },
+        )
+        .await?;
+    let saved_revision = saved.body.expect("saved working copy").updated_at;
+    let journal = revisions(&db, tenant_id, page_id).await?;
+    let restored = service
+        .restore_body_revision(
+            tenant_id,
+            security,
+            page_id,
+            RestorePageBodyRevisionInput {
+                expected_revision: saved_revision,
+                revision_id: journal[0].id,
+            },
+        )
+        .await?;
+
+    assert_eq!(
+        restored.body.expect("restored working copy").content,
+        builder_content("unpublished edit")
+    );
+    assert_eq!(revisions(&db, tenant_id, page_id).await?.len(), 2);
+    assert!(transport.is_empty());
     Ok(())
 }
 

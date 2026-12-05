@@ -13,7 +13,6 @@ category = "content"
 tags = ["forms", "leads", "landing-pages"]
 
 [dependencies]
-outbox = { version_req = ">=0.1.0" }
 email = { version_req = ">=0.1.0" }
 
 [crate]

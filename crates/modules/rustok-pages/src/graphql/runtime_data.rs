@@ -9,7 +9,7 @@ use crate::{PagesCacheReadRuntime, SharedPagesProviderHealthAuthority};
 /// authority through `ModuleRuntimeExtensions`. Even when an authority exists, every read performs
 /// a freshness check and returns `None` after the retained evaluator freshness window expires.
 ///
-/// The cache read runtime is the generation-aware Pages cache the host also gives to the REST
+/// The cache read runtime is the versioned artifact cache the host also gives to the REST
 /// and native storefront readers. Without it the published landing is read from the artifact
 /// owner on every request.
 #[derive(Clone, Default)]

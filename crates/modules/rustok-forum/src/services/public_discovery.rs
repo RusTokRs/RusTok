@@ -1,5 +1,5 @@
 use crate::ports::taxonomy::ForumTaxonomyPort;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use uuid::Uuid;

@@ -31,7 +31,7 @@ it never renders or applies fallback values.
 `MenuService` owns apply. It validates the full item set, uses the menu
 resource revision plus the source and target menu-locale revisions for CAS, and
 updates the target menu row and all target item title rows in one transaction.
-The shared owner-operation receipt ledger provides replay-safe apply identity.
+The shared SQL owner-operation receipt ledger provides replay-safe apply identity. Navigation uses the receipt and database clock schema from `rustok-outbox-storage`.
 `navigation_translation_changes` records content-free resource revision and
 lifecycle evidence for cursor repair. Navigation has no generic menu-change
 outbox event, so the journal must not be treated as one.

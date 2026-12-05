@@ -114,13 +114,11 @@ for (const key of [
 for (const marker of [
   "pub canonical_locale: Option<String>",
   "pub channel_id: Option<String>",
-  "pub route_generation: Option<u64>",
-  "pub page_generation: Option<u64>",
-  "pub artifact_generation: Option<u64>",
-  "PagesCacheReadRuntime",
-  "generation_snapshot(tenant_id).await",
-  "composition ETag disabled",
-]) need(routeAdapter, marker, "Pages host route decision generations");
+  "has_public_bound_artifact_with_fallback(",
+]) need(routeAdapter, marker, "Pages host route decision");
+if (routeAdapter.includes("generation_snapshot(")) {
+  failures.push("Pages host routes must resolve visibility without cache generations");
+}
 
 const routeOwner = between(
   routeAdapter,
@@ -129,15 +127,14 @@ const routeOwner = between(
   "Pages route owner",
 );
 ordered(routeOwner, [
-  ".is_module_enabled(channel_id, MODULE_SLUG)",
+  ".is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
   ".resolve(tenant_id, candidate_locale.as_str(), page_slug.as_str())",
   ".get_with_locale_fallback(",
   "page.status != ContentStatus::Published",
   "is_visible_for_public_channel(",
-  "shared_get::<PagesCacheReadRuntime>()",
-  "generation_snapshot(tenant_id).await",
+  "has_public_bound_artifact_with_fallback(",
   "StorefrontPageRouteDecision {",
-], "admission route visibility generations ordering");
+], "admission and route visibility ordering");
 
 for (const marker of [
   "pub struct StorefrontNavigationSnapshot",
@@ -169,9 +166,6 @@ for (const marker of [
   "StorefrontPageRouteDisposition::Canonical",
   'rendered_html.contains(" nonce=\\\"")',
   "canonical_page_id: decision.canonical_page_id.as_deref()?",
-  "route_generation: decision.route_generation?",
-  "page_generation: decision.page_generation?",
-  "artifact_generation: decision.artifact_generation?",
   "rendered_html_hash: String",
   "rendered_html: &str",
   "Sha256::digest(rendered_html.as_bytes())",

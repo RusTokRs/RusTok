@@ -74,15 +74,14 @@ impl RusToKModule for SeoModule {
         registry: &mut ModuleEventListenerRegistry,
         ctx: &ModuleEventListenerContext<'_>,
     ) {
-        let event_bus = ctx
+        let Some(event_bus) = ctx
             .extensions
-            .get::<rustok_outbox::TransactionalEventBus>()
+            .get::<rustok_core::events::TransactionalEventBus>()
             .cloned()
-            .unwrap_or_else(|| {
-                let transport: std::sync::Arc<dyn rustok_core::events::EventTransport> =
-                    std::sync::Arc::new(rustok_outbox::OutboxTransport::new(ctx.db.clone()));
-                rustok_outbox::TransactionalEventBus::new(transport)
-            });
+        else {
+            tracing::error!("SEO redirect handler requires the host-selected Events writer");
+            return;
+        };
         let seo_registry = ctx
             .extensions
             .get::<rustok_seo_targets::SeoTargetRegistry>()

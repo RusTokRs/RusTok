@@ -629,6 +629,46 @@ async fn blog_reindex_projects_attached_taxonomy_tags_not_metadata_snapshot() ->
     )
     .await?;
 
+    let source = BlogSearchProjectionSource::new(
+        test_db.db.clone(),
+        None,
+        rustok_content_orchestration::in_process_blog_taxonomy_port(test_db.db.clone()),
+    );
+    let tag_id = Uuid::new_v5(&tenant_id, b"rust");
+    let transaction = test_db.db.begin().await?;
+    assert_eq!(
+        source
+            .list_tag_reindex_ids(&transaction, tenant_id, tag_id, None, 1)
+            .await?,
+        vec![post_id]
+    );
+    assert!(
+        source
+            .list_tag_reindex_ids(&transaction, tenant_id, tag_id, Some(post_id), 1)
+            .await?
+            .is_empty()
+    );
+    assert!(
+        source
+            .list_tag_reindex_ids(&transaction, Uuid::new_v4(), tag_id, None, 1)
+            .await?
+            .is_empty()
+    );
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM blog_post_tags WHERE tenant_id = $1 AND post_id = $2 AND tag_id = $3",
+            [tenant_id.into(), post_id.into(), tag_id.into()],
+        ))
+        .await?;
+    assert!(
+        source
+            .list_tag_reindex_ids(&transaction, tenant_id, tag_id, None, 1)
+            .await?
+            .is_empty()
+    );
+    transaction.rollback().await?;
+
     test_db
         .db
         .execute_unprepared(&format!(

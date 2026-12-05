@@ -639,11 +639,16 @@ fn publishing_claim_expired(row: &QueryResult) -> Result<bool, ConsumerPoisonRec
         .map_err(storage_error)
 }
 
+// Keep the receipt decoder's integer widths identical on PostgreSQL and SQLite.
+const RECEIPT_COLUMNS: &str = "delivery_id, consumer_group, source_stream, source_topic, \
+    CAST(source_partition AS BIGINT) AS source_partition, source_offset, payload, stable_error_code, \
+    CAST(delivery_attempt_count AS BIGINT) AS delivery_attempt_count, state";
+
 fn select_receipt_by_source_sql(backend: DbBackend, lock: bool) -> String {
     let prefix = placeholder_prefix(backend);
     let lock = row_lock(backend, lock);
     format!(
-        "SELECT delivery_id, consumer_group, source_stream, source_topic, source_partition, source_offset, payload, stable_error_code, delivery_attempt_count, state, COALESCE(state = 'publishing' AND lease_expires_at <= CURRENT_TIMESTAMP, FALSE) AS publishing_claim_expired FROM iggy_consumer_poison_receipts WHERE consumer_group = {prefix}1 AND source_stream = {prefix}2 AND source_topic = {prefix}3 AND source_partition = {prefix}4 AND source_offset = {prefix}5 LIMIT 1{lock}"
+        "SELECT {RECEIPT_COLUMNS}, COALESCE(state = 'publishing' AND lease_expires_at <= CURRENT_TIMESTAMP, FALSE) AS publishing_claim_expired FROM iggy_consumer_poison_receipts WHERE consumer_group = {prefix}1 AND source_stream = {prefix}2 AND source_topic = {prefix}3 AND source_partition = {prefix}4 AND source_offset = {prefix}5 LIMIT 1{lock}"
     )
 }
 
@@ -651,7 +656,7 @@ fn select_receipt_by_delivery_id_sql(backend: DbBackend, lock: bool) -> String {
     let prefix = placeholder_prefix(backend);
     let lock = row_lock(backend, lock);
     format!(
-        "SELECT delivery_id, consumer_group, source_stream, source_topic, source_partition, source_offset, payload, stable_error_code, delivery_attempt_count, state FROM iggy_consumer_poison_receipts WHERE delivery_id = {prefix}1 LIMIT 1{lock}"
+        "SELECT {RECEIPT_COLUMNS} FROM iggy_consumer_poison_receipts WHERE delivery_id = {prefix}1 LIMIT 1{lock}"
     )
 }
 

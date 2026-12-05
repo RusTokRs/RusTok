@@ -98,19 +98,19 @@ It is important to distinguish:
 | `marketplace_balance` | `rustok-marketplace-balance` | `marketplace_commission`, `accounting` |
 | `marketplace_payout` | `rustok-marketplace-payout` | `marketplace_balance` |
 | `marketplace` | `rustok-marketplace` | `marketplace_seller`, `marketplace_listing`, `marketplace_allocation`, `marketplace_commission`, `marketplace_balance`, `marketplace_payout` |
-| `accounting` | `rustok-accounting` | `outbox` |
+| `accounting` | `rustok-accounting` | — |
 | `moderation` | `rustok-moderation` | — |
 | `blog` | `rustok-blog` | `content`, `events`, `taxonomy`, `channel` |
 | `forum` | `rustok-forum` | `content`, `events`, `media`, `taxonomy` |
 | `notifications` | `rustok-notifications` | — |
-| `newsletter` | `rustok-newsletter` | `email`, `outbox` |
+| `newsletter` | `rustok-newsletter` | `email` |
 | `comments` | `rustok-comments` | — |
-| `pages` | `rustok-pages` | `content`, `outbox`, `page_builder` |
-| `navigation` | `rustok-navigation` | `channel`, `outbox` |
-| `forms` | `rustok-forms` | `outbox`, `email` |
+| `pages` | `rustok-pages` | `content`, `events`, `page_builder` |
+| `navigation` | `rustok-navigation` | `channel` |
+| `forms` | `rustok-forms` | `email` |
 | `page_builder` | `rustok-page-builder` | — |
-| `taxonomy` | `rustok-taxonomy` | `outbox` |
-| `media` | `rustok-media` | `outbox` |
+| `taxonomy` | `rustok-taxonomy` | `events` |
+| `media` | `rustok-media` | — |
 | `seo` | `rustok-seo` | `content` |
 | `workflow` | `rustok-workflow` | — |
 | `translation` | `rustok-translation` | — |
@@ -118,11 +118,11 @@ It is important to distinguish:
 | `flex` | `flex` | — |
 | `docs` | `rustok-docs` | `flex` |
 | `messenger` | `rustok-messenger` | — |
-| `party` | `rustok-party` | `outbox` |
-| `deal` | `rustok-deal` | `outbox` |
-| `billing` | `rustok-billing` | `outbox` |
-| `finance` | `rustok-finance` | `outbox` |
-| `calls` | `rustok-calls` | `outbox` |
+| `party` | `rustok-party` | — |
+| `deal` | `rustok-deal` | — |
+| `billing` | `rustok-billing` | — |
+| `finance` | `rustok-finance` | — |
+| `calls` | `rustok-calls` | — |
 | `calendar` | `rustok-calendar` | — |
 | `tasks` | `rustok-tasks` | — |
 

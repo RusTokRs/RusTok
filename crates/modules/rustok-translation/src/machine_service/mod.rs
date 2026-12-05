@@ -10,7 +10,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use rustok_api::{PortContext, manifest_hash::hash_manifest};
 use rustok_core::generate_id;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_tenant::TenantLocalePolicyPort;
 use rustok_translation_targets::{
     FieldKey, TranslationResourceSnapshot, TranslationTargetRegistry,

@@ -1220,9 +1220,6 @@ mod tests {
             canonical_page_id: Some("00000000-0000-0000-0000-000000000000".to_string()),
             canonical_locale: Some("en".to_string()),
             channel_id: Some("00000000-0000-0000-0000-000000000001".to_string()),
-            route_generation: Some(1),
-            page_generation: Some(2),
-            artifact_generation: Some(3),
         }
     }
 

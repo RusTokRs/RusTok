@@ -7,7 +7,10 @@ use rustok_navigation::{
     CreateMenuInput, MenuItemInput, MenuItemTranslationInput, MenuLocation, MenuService,
     MenuTranslationInput, NavigationMenuTranslationTargetProvider, NavigationModule,
 };
-use rustok_outbox::SysEventsMigration;
+use rustok_outbox_storage::migration::{
+    create_outbox_owner_receipt_integrity, create_outbox_temporal_clock,
+    create_outbox_temporal_clock_integrity, create_owner_operation_receipts_table,
+};
 use rustok_translation_targets::{
     ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
@@ -43,7 +46,11 @@ impl TestDatabase {
             .execute_unprepared("CREATE TABLE oauth_apps (id UUID PRIMARY KEY NOT NULL)")
             .await?;
         let manager = SchemaManager::new(&migration);
-        SysEventsMigration.up(&manager).await?;
+        create_owner_operation_receipts_table(&manager).await?;
+        create_outbox_temporal_clock(&manager).await?;
+        create_outbox_temporal_clock_integrity(&manager).await?;
+        create_outbox_owner_receipt_integrity(&manager).await?;
+        assert!(!manager.has_table("sys_events").await?);
         for step in ChannelModule.migrations() {
             step.up(&manager).await?;
         }

@@ -9,7 +9,6 @@ use rustok_api::{
 };
 use rustok_core::SecurityContext;
 use rustok_email::TransactionalEmailSender;
-use rustok_outbox::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use serde_json::{Map, Value};
@@ -26,29 +25,20 @@ use crate::services::{FormsNotification, FormsService, notification_from_shared}
 #[derive(Clone)]
 pub struct FormsHttpRuntime {
     db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
     notify: Option<FormsNotification>,
 }
 
 impl FormsHttpRuntime {
-    fn from_host(runtime: &HostRuntimeContext) -> FormsResult<Self> {
-        let event_bus = runtime
-            .shared_get::<TransactionalEventBus>()
-            .ok_or_else(|| {
-                FormsError::internal(
-                    "forms HTTP routes require TransactionalEventBus in HostRuntimeContext",
-                )
-            })?;
+    fn from_host(runtime: &HostRuntimeContext) -> Self {
         let sender = runtime.shared_get::<Arc<dyn TransactionalEmailSender>>();
-        Ok(Self {
+        Self {
             db: runtime.db_clone(),
-            event_bus,
             notify: notification_from_shared(sender),
-        })
+        }
     }
 
     fn service(&self) -> FormsService {
-        FormsService::new(self.db.clone(), self.event_bus.clone(), self.notify.clone())
+        FormsService::new(self.db.clone(), self.notify.clone())
     }
 }
 
@@ -310,7 +300,7 @@ pub const SUBMIT_JSON_ROUTE: &str = "/api/forms/{form_id}/submit";
 pub const SUBMIT_URLENCODED_ROUTE: &str = "/api/forms/{form_id}/submit/form";
 
 pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, FormsError> {
-    let state = FormsHttpRuntime::from_host(runtime)?;
+    let state = FormsHttpRuntime::from_host(runtime);
     Ok(axum::Router::new()
         .route(SUBMIT_JSON_ROUTE, axum::routing::post(submit_form_json))
         .route(

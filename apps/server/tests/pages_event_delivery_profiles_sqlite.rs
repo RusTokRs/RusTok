@@ -2,28 +2,22 @@
 
 use std::error::Error as StdError;
 use std::sync::Arc;
-use std::time::Duration;
 
 use rustok_cache::CacheService;
-use rustok_core::events::{EventHandler, ReliabilityLevel};
+use rustok_core::events::{EventDispatcher, HandlerBuilder, ReliabilityLevel};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_migrations::SqliteTestMigrator as Migrator;
 use rustok_outbox::SysEvents;
 use rustok_outbox::entity::SysEventStatus;
-use rustok_pages::{
-    PAGES_CACHE_ENTITY_KIND, PageCacheGenerationSnapshot, PageCacheInvalidationEventHandler,
-    PagesCacheInvalidationRuntime, PagesCacheReadPort,
-};
+use rustok_pages::{PAGES_CACHE_ENTITY_KIND, PageCacheGenerationSnapshot, PagesCacheReadPort};
 use rustok_server::common::settings::{EventDeliveryProfile, RustokSettings};
 use rustok_server::services::event_transport_factory::{EventRuntime, build_event_runtime};
 use rustok_server::services::pages_cache_invalidation::ServerPagesCachePort;
 use rustok_server::services::server_runtime_context::ServerRuntimeContext;
 use rustok_test_utils::db::setup_test_db_with_migrations;
 use sea_orm::EntityTrait;
-use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::mpsc::{self, error::TryRecvError};
 use uuid::Uuid;
-
-const LISTENER_TIMEOUT: Duration = Duration::from_millis(50);
 
 type TestResult<T> = Result<T, Box<dyn StdError + Send + Sync>>;
 
@@ -42,8 +36,8 @@ impl ProfileFixture {
         settings.events.relay_batch_size = 1;
         settings.events.relay_max_concurrency = 1;
         settings.events.relay_interval_ms = 1;
-        settings.events.relay_retry_policy.base_backoff_ms = 0;
-        settings.events.relay_retry_policy.max_backoff_ms = 0;
+        settings.events.relay_retry_policy.base_backoff_ms = 1;
+        settings.events.relay_retry_policy.max_backoff_ms = 1;
 
         let ctx = ServerRuntimeContext::new(db, settings);
         let cache = CacheService::from_url(None);
@@ -74,19 +68,11 @@ impl ProfileFixture {
     async fn generations(&self, tenant_id: Uuid) -> TestResult<PageCacheGenerationSnapshot> {
         Ok(self.pages_port().generation_snapshot(tenant_id).await?)
     }
-
-    async fn invoke_ordinary_pages_listener(&self, envelope: &EventEnvelope) -> TestResult<()> {
-        PageCacheInvalidationEventHandler::new(PagesCacheInvalidationRuntime::new(
-            self.pages_port(),
-        ))
-        .handle(envelope)
-        .await?;
-        Ok(())
-    }
 }
 
 #[tokio::test]
-async fn outbox_profile_defers_rotation_and_listener_delivery_until_relay() -> TestResult<()> {
+async fn outbox_profile_delivers_to_module_listeners_without_rotating_pages_cache() -> TestResult<()>
+{
     let fixture = ProfileFixture::build(EventDeliveryProfile::Outbox).await?;
     assert_eq!(
         fixture.runtime.delivery_profile,
@@ -104,7 +90,20 @@ async fn outbox_profile_defers_rotation_and_listener_delivery_until_relay() -> T
         .relay
         .clone();
 
-    let mut listener = fixture.runtime.listener_bus.subscribe();
+    let (sent, mut listener) = mpsc::unbounded_channel();
+    let mut dispatcher = EventDispatcher::new(fixture.runtime.listener_bus.clone());
+    dispatcher.register(HandlerBuilder::new(
+        "observe page publication",
+        |event: &DomainEvent| matches!(event, DomainEvent::NodePublished { .. }),
+        move |envelope: EventEnvelope| {
+            let sent = sent.clone();
+            async move {
+                sent.send(envelope)
+                    .map_err(|error| rustok_core::Error::External(error.to_string()))
+            }
+        },
+    ));
+    let dispatcher = dispatcher.start_with_contract_delivery()?;
     let envelope = fixture.page_published();
     fixture.runtime.transport.publish(envelope.clone()).await?;
 
@@ -123,12 +122,12 @@ async fn outbox_profile_defers_rotation_and_listener_delivery_until_relay() -> T
 
     assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
 
-    let delivered = tokio::time::timeout(LISTENER_TIMEOUT, listener.recv()).await??;
+    let delivered = listener.try_recv()?;
     assert_eq!(delivered.id, envelope.id);
     assert_eq!(delivered.correlation_id, envelope.correlation_id);
     assert_eq!(
         fixture.generations(envelope.tenant_id).await?,
-        PageCacheGenerationSnapshot::new(1, 1, 1)
+        PageCacheGenerationSnapshot::default()
     );
 
     let dispatched = SysEvents::find_by_id(envelope.id)
@@ -143,10 +142,6 @@ async fn outbox_profile_defers_rotation_and_listener_delivery_until_relay() -> T
     assert!(dispatched.claimed_by.is_none());
     assert!(dispatched.claimed_at.is_none());
 
-    fixture.invoke_ordinary_pages_listener(&delivered).await?;
-    assert_eq!(
-        fixture.generations(envelope.tenant_id).await?,
-        PageCacheGenerationSnapshot::new(1, 1, 1)
-    );
+    dispatcher.stop().await?;
     Ok(())
 }

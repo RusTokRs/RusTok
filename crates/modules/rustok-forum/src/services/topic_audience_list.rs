@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use rustok_api::{Action, PortContext, Resource};
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::audience::SharedForumAudienceFactsPort;
 use crate::dto::{ListTopicsFilter, MAX_FORUM_READ_LIMIT, TopicListItem};

@@ -14,7 +14,7 @@ use rustok_api::{
     has_any_effective_permission,
 };
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

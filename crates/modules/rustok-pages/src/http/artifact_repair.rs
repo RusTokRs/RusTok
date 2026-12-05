@@ -8,7 +8,7 @@ use rustok_api::{
     Action, AuthContext, HostRuntimeContext, Permission, Resource, TenantContext,
     has_any_effective_permission,
 };
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;

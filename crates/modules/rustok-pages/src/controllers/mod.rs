@@ -11,28 +11,26 @@ use rustok_api::HostRuntimeContext;
 use rustok_api::{Action, Permission, Resource};
 use rustok_api::{AuthContext, RequestContext, TenantContext, has_any_effective_permission};
 use rustok_channel::ChannelService;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::cache_invalidation::{PublishedLandingRepresentation, published_landing_cache_variant};
 use crate::services::page::is_page_visible_for_channel;
 use crate::services::rbac::can_read_non_public_pages;
 use crate::{
     CANNOT_DELETE_PUBLISHED_ERROR_CODE, CreatePageInput, PAGE_BODY_REVISION_NOT_FOUND,
     PAGE_DOCUMENT_REVISION_CONFLICT, PAGE_PUBLISH_SCHEDULE_NOT_FOUND, PageBodyRevisionResponse,
-    PageBuilderArtifactService, PageCacheGenerationSnapshot, PageCacheScope,
-    PagePublishScheduleResponse, PageResponse, PageService, PagesCacheReadRuntime, PagesError,
-    PatchPageMetadataInput, PublishedLandingArtifact, RestorePageBodyRevisionInput,
-    SavePageDocumentInput, SchedulePagePublishInput, page_cache_key,
+    PageBuilderArtifactService, PagePublishScheduleResponse, PageResponse, PageService,
+    PagesCacheReadRuntime, PagesError, PatchPageMetadataInput, RestorePageBodyRevisionInput,
+    SavePageDocumentInput, SchedulePagePublishInput,
 };
 
 const ARTIFACT_VARY: &str = "X-Tenant-ID, X-Tenant-Slug, X-Channel-Slug, X-Channel-ID";
-const ARTIFACT_CACHE_CONTROL: &str = "public, max-age=60, stale-while-revalidate=300";
+const ARTIFACT_CACHE_CONTROL: &str = "public, no-cache";
 
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
 pub struct GetPageParams {
@@ -43,25 +41,6 @@ pub struct GetPageParams {
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
 pub struct GetPageArtifactParams {
     pub locale: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-struct CachedPublishedLandingArtifact {
-    locale: String,
-    artifact_hash: String,
-    document_html: String,
-    css: String,
-}
-
-impl From<PublishedLandingArtifact> for CachedPublishedLandingArtifact {
-    fn from(artifact: PublishedLandingArtifact) -> Self {
-        Self {
-            locale: artifact.locale,
-            artifact_hash: artifact.artifact_hash,
-            document_html: artifact.document_html,
-            css: artifact.css,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -198,15 +177,23 @@ pub async fn get_page_artifact(
             "Artifact locale must be a valid normalized locale tag",
         )
     })?;
-    let artifact = load_cached_page_artifact(
-        &runtime,
-        tenant.id,
-        id,
-        &locale,
-        tenant.default_locale.as_str(),
-        request_context.channel_slug.as_deref(),
-    )
-    .await?;
+    let artifact = PageBuilderArtifactService::new(runtime.db_clone())
+        .with_cache(runtime.cache().cloned())
+        .load_public_bound_artifact_with_fallback(
+            tenant.id,
+            id,
+            &locale,
+            Some(tenant.default_locale.as_str()),
+            request_context.channel_slug.as_deref(),
+        )
+        .await
+        .map_err(map_pages_error)?
+        .ok_or_else(|| {
+            HttpError::not_found(
+                "page_artifact_not_found",
+                "Published page artifact was not found",
+            )
+        })?;
 
     let etag = format!("\"{}\"", artifact.artifact_hash);
     if headers
@@ -246,118 +233,6 @@ pub async fn get_page_artifact(
         .map_err(|error| {
             HttpError::internal(format!("failed to construct artifact response: {error}"))
         })
-}
-
-async fn load_cached_page_artifact(
-    runtime: &PagesHttpRuntime,
-    tenant_id: Uuid,
-    page_id: Uuid,
-    locale: &str,
-    fallback_locale: &str,
-    channel_slug: Option<&str>,
-) -> HttpResult<CachedPublishedLandingArtifact> {
-    let cache_key = if let Some(cache) = runtime.cache() {
-        match cache.generation_snapshot(tenant_id).await {
-            Ok(generations) => match page_cache_key(
-                PageCacheScope::Artifact,
-                tenant_id,
-                page_id,
-                generations.artifact,
-                artifact_cache_variant(generations, locale, fallback_locale, channel_slug).as_str(),
-            ) {
-                Ok(key) => Some(key),
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        %tenant_id,
-                        %page_id,
-                        "Pages artifact cache key rejected"
-                    );
-                    None
-                }
-            },
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    %tenant_id,
-                    %page_id,
-                    "Pages artifact generation read failed; bypassing cache"
-                );
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    if let (Some(cache), Some(cache_key)) = (runtime.cache(), cache_key.as_ref()) {
-        match cache
-            .get_json::<CachedPublishedLandingArtifact>(cache_key)
-            .await
-        {
-            Ok(Some(artifact)) => {
-                tracing::debug!(%tenant_id, %page_id, "Pages artifact cache hit");
-                return Ok(artifact);
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    %tenant_id,
-                    %page_id,
-                    "Pages artifact cache read failed; loading source artifact"
-                );
-            }
-        }
-    }
-
-    let artifact = PageBuilderArtifactService::new(runtime.db_clone())
-        .load_public_bound_artifact_with_fallback(
-            tenant_id,
-            page_id,
-            locale,
-            Some(fallback_locale),
-            channel_slug,
-        )
-        .await
-        .map_err(map_pages_error)?
-        .ok_or_else(|| {
-            HttpError::not_found(
-                "page_artifact_not_found",
-                "Published page artifact was not found",
-            )
-        })?;
-    let artifact = CachedPublishedLandingArtifact::from(artifact);
-
-    if let (Some(cache), Some(cache_key)) = (runtime.cache(), cache_key)
-        && let Err(error) = cache.put_json(cache_key, &artifact).await
-    {
-        tracing::warn!(
-            %error,
-            %tenant_id,
-            %page_id,
-            "Pages artifact cache fill failed"
-        );
-    }
-    Ok(artifact)
-}
-
-/// The document entry rotates with every page event, like every cached representation of a
-/// published landing: a `304` or a cached document must not outlive an unpublish or a channel
-/// change on the server, whatever freshness the response declares to downstream caches.
-fn artifact_cache_variant(
-    generations: PageCacheGenerationSnapshot,
-    locale: &str,
-    fallback_locale: &str,
-    channel_slug: Option<&str>,
-) -> String {
-    published_landing_cache_variant(
-        PublishedLandingRepresentation::Document,
-        generations,
-        locale,
-        fallback_locale,
-        channel_slug,
-    )
 }
 
 #[utoipa::path(
@@ -790,10 +665,7 @@ fn ensure_any_pages_permission(auth: &AuthContext, permissions: &[Permission]) -
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ARTIFACT_VARY, artifact_cache_variant, artifact_content_security_policy, etag_matches,
-    };
-    use crate::PageCacheGenerationSnapshot;
+    use super::{ARTIFACT_VARY, artifact_content_security_policy, etag_matches};
 
     #[test]
     fn artifact_csp_hashes_exact_css() {
@@ -816,30 +688,6 @@ mod tests {
         assert!(ARTIFACT_VARY.contains("X-Tenant-Slug"));
         assert!(ARTIFACT_VARY.contains("X-Channel-Slug"));
         assert!(ARTIFACT_VARY.contains("X-Channel-ID"));
-        let generations = PageCacheGenerationSnapshot::new(1, 2, 3);
-        let variant = |locale, fallback, channel| {
-            artifact_cache_variant(generations, locale, fallback, channel)
-        };
-        let base = variant("en", "en", Some("web"));
-        assert_ne!(base, variant("fr", "en", Some("web")));
-        assert_ne!(base, variant("en", "ru", Some("web")));
-        assert_ne!(base, variant("en", "en", Some("mobile")));
-        assert_ne!(base, variant("en", "en", None));
-    }
-
-    #[test]
-    fn artifact_cache_entry_rotates_with_every_page_event() {
-        let variant = |route, page| {
-            artifact_cache_variant(
-                PageCacheGenerationSnapshot::new(route, page, 3),
-                "en",
-                "en",
-                Some("web"),
-            )
-        };
-        // A page update rotates the route and page generations and replaces no artifact.
-        assert_ne!(variant(1, 2), variant(2, 2));
-        assert_ne!(variant(1, 2), variant(1, 3));
     }
 
     #[test]

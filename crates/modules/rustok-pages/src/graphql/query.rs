@@ -5,18 +5,15 @@ use rustok_api::{
 };
 use rustok_channel::ChannelService;
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use std::time::Instant;
 use uuid::Uuid;
 
-use crate::cache_invalidation::{PublishedLandingRepresentation, published_landing_cache_variant};
 use crate::services::page::is_page_visible_for_channel;
 use crate::services::rbac::can_read_non_public_pages;
-use crate::{
-    PageBuilderArtifactService, PageCacheScope, PageService, PagesCacheReadRuntime, page_cache_key,
-};
+use crate::{PageBuilderArtifactService, PageService};
 
 use super::map_pages_error;
 use super::runtime_data::PagesGraphqlRuntimeData;
@@ -331,139 +328,22 @@ pub(super) async fn published_landing(
     };
     let db = ctx.data::<DatabaseConnection>()?;
     let tenant = ctx.data::<TenantContext>()?;
-    load_published_landing(
-        db,
-        ctx.data_opt::<PagesGraphqlRuntimeData>()
-            .and_then(PagesGraphqlRuntimeData::cache),
-        tenant.id,
-        page.id,
-        locale,
-        tenant.default_locale.as_str(),
-        public_channel_slug(ctx).as_deref(),
-    )
-    .await
-}
-
-/// Reads the published landing through the generation-aware Pages cache.
-///
-/// The landing is the same for every reader of one tenant, page, locale and channel, so the
-/// entry carries no principal. Its key rotates with every page event (update, publish,
-/// unpublish, delete), not only with the events that replace the artifact; see
-/// [`published_landing_cache_variant`].
-///
-/// Only a resolved landing is stored. "No landing" is cheap to recompute and must never
-/// outlive a publish. Every cache failure degrades to the owner read.
-async fn load_published_landing(
-    db: &DatabaseConnection,
-    cache: Option<&PagesCacheReadRuntime>,
-    tenant_id: Uuid,
-    page_id: Uuid,
-    locale: &str,
-    fallback_locale: &str,
-    channel_slug: Option<&str>,
-) -> Result<Option<GqlPublishedLanding>> {
-    let cache_key = match cache {
-        Some(cache) => published_landing_cache_key(
-            cache,
-            tenant_id,
-            page_id,
-            locale,
-            fallback_locale,
-            channel_slug,
+    PageBuilderArtifactService::new(db.clone())
+        .with_cache(
+            ctx.data_opt::<PagesGraphqlRuntimeData>()
+                .and_then(PagesGraphqlRuntimeData::cache)
+                .cloned(),
         )
-        .await
-        .map(|key| (cache, key)),
-        None => None,
-    };
-
-    if let Some((cache, key)) = cache_key.as_ref() {
-        match cache.get_json::<GqlPublishedLanding>(key).await {
-            Ok(Some(landing)) => {
-                tracing::debug!(%tenant_id, %page_id, "Pages landing cache hit");
-                return Ok(Some(landing));
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    %tenant_id,
-                    %page_id,
-                    "Pages landing cache read failed; loading the published artifact"
-                );
-            }
-        }
-    }
-
-    let landing = PageBuilderArtifactService::new(db.clone())
         .load_public_bound_artifact_with_fallback(
-            tenant_id,
-            page_id,
+            tenant.id,
+            page.id,
             locale,
-            Some(fallback_locale),
-            channel_slug,
+            Some(tenant.default_locale.as_str()),
+            public_channel_slug(ctx).as_deref(),
         )
         .await
-        .map_err(|err| async_graphql::Error::new(err.to_string()))?
-        .map(GqlPublishedLanding::from);
-
-    if let (Some((cache, key)), Some(landing)) = (cache_key, landing.as_ref())
-        && let Err(error) = cache.put_json(key, landing).await
-    {
-        tracing::warn!(
-            %error,
-            %tenant_id,
-            %page_id,
-            "Pages landing cache fill failed"
-        );
-    }
-    Ok(landing)
-}
-
-async fn published_landing_cache_key(
-    cache: &PagesCacheReadRuntime,
-    tenant_id: Uuid,
-    page_id: Uuid,
-    locale: &str,
-    fallback_locale: &str,
-    channel_slug: Option<&str>,
-) -> Option<String> {
-    let generations = match cache.generation_snapshot(tenant_id).await {
-        Ok(generations) => generations,
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                %tenant_id,
-                %page_id,
-                "Pages landing generation read failed; bypassing cache"
-            );
-            return None;
-        }
-    };
-    let variant = published_landing_cache_variant(
-        PublishedLandingRepresentation::Landing,
-        generations,
-        locale,
-        fallback_locale,
-        channel_slug,
-    );
-    match page_cache_key(
-        PageCacheScope::Artifact,
-        tenant_id,
-        page_id,
-        generations.artifact,
-        variant.as_str(),
-    ) {
-        Ok(key) => Some(key),
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                %tenant_id,
-                %page_id,
-                "Pages landing cache key rejected"
-            );
-            None
-        }
-    }
+        .map(|artifact| artifact.map(GqlPublishedLanding::from))
+        .map_err(|err| async_graphql::Error::new(err.to_string()))
 }
 
 fn query_tenant_id(

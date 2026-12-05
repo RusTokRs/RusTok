@@ -226,6 +226,16 @@ impl SearchIngestionHandler {
                         .refresh_entity(envelope.tenant_id, "forum_category", *category_id)
                         .await
                 }
+                ("forum_topic_tags", Some(topic_id)) => {
+                    forum_driver
+                        .refresh_entity_and_children(
+                            envelope.tenant_id,
+                            "forum_topic",
+                            *topic_id,
+                            "forum_reply",
+                        )
+                        .await
+                }
                 _ => Ok(()),
             },
             _ => Err(Error::Validation(format!(
@@ -440,7 +450,10 @@ impl EventHandler for SearchIngestionHandler {
                     || (module_slug == "docs" && self.docs_driver.is_some())
                     || self.additional_drivers.contains_key(module_slug.as_str())
             }
-            DomainEvent::ReindexRequested { target_type, .. } => {
+            DomainEvent::ReindexRequested {
+                target_type,
+                target_id,
+            } => {
                 target_type
                     .strip_prefix(SOURCE_REINDEX_TARGET_PREFIX)
                     .is_some_and(|source| self.additional_drivers.contains_key(source))
@@ -448,6 +461,9 @@ impl EventHandler for SearchIngestionHandler {
                     || target_type == "content"
                     || target_type == "product"
                     || target_type == "blog"
+                    || (self.forum_driver.is_some()
+                        && target_id.is_some()
+                        && target_type == "forum_topic_tags")
                     || (self.forum_driver.is_some()
                         && matches!(
                             target_type.as_str(),
@@ -515,24 +531,11 @@ impl EventHandler for SearchIngestionHandler {
             match &envelope.event {
                 DomainEvent::NodeCreated { node_id, kind, .. }
                 | DomainEvent::NodeUpdated { node_id, kind }
-                | DomainEvent::NodePublished { node_id, kind } => {
+                | DomainEvent::NodePublished { node_id, kind }
+                | DomainEvent::NodeUnpublished { node_id, kind } => {
                     if kind == "page" {
+                        // A redelivered unpublish can follow a newer publication.
                         refresh_owner_entity(
-                            self.pages_driver.as_ref(),
-                            envelope.tenant_id,
-                            "page",
-                            *node_id,
-                        )
-                        .await
-                    } else {
-                        self.projector
-                            .upsert_node(envelope.tenant_id, *node_id)
-                            .await
-                    }
-                }
-                DomainEvent::NodeUnpublished { node_id, kind } => {
-                    if kind == "page" {
-                        delete_owner_entity(
                             self.pages_driver.as_ref(),
                             envelope.tenant_id,
                             "page",
@@ -832,6 +835,7 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
             "blog" => "rebuild_blog_scope",
             "forum" | "forum_topic" => "rebuild_forum_scope",
             "forum_category" => "refresh_forum_category",
+            "forum_topic_tags" => "refresh_forum_tag_documents",
             _ => "rebuild_tenant",
         },
         DomainEvent::TenantModuleToggled {

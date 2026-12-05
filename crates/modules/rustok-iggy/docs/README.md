@@ -92,6 +92,13 @@ checkpoint or initialize a journal that already contains event evidence.
 Retention operations, an intentional route change and promotion or restore of
 the PostgreSQL history remain controlled deployment operations.
 
+Independent owner processes sharing this database can use
+`PostgresJournalTransport::from_bound_checkpoint` to validate the admitted
+slot, publication, and broker binding. They supply this transactional writer
+to their domain services while the deployment's Iggy publisher owns replication.
+An initialized checkpoint without an admitted broker keeps independent writers
+paused. Restart those processes on controlled profile changes.
+
 ### Initialize the first checkpoint
 
 Use the `rustok-iggy-journal` binary with the `iggy` crate feature. Apply

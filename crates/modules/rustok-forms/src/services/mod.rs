@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use chrono::{Duration as ChronoDuration, Utc};
-use sea_orm::TransactionTrait;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -15,8 +14,6 @@ use uuid::Uuid;
 
 use rustok_core::SecurityContext;
 use rustok_email::TransactionalEmailSender;
-use rustok_events::FormSubmissionEvent;
-use rustok_outbox::TransactionalEventBus;
 
 use crate::dto::{
     FormSubmissionResponse, FormSubmissionState, ListFormSubmissionsFilter, SubmitFormResponse,
@@ -55,21 +52,12 @@ pub struct FormsNotification {
 #[derive(Clone)]
 pub struct FormsService {
     db: sea_orm::DatabaseConnection,
-    event_bus: TransactionalEventBus,
     notify: Option<FormsNotification>,
 }
 
 impl FormsService {
-    pub fn new(
-        db: sea_orm::DatabaseConnection,
-        event_bus: TransactionalEventBus,
-        notify: Option<FormsNotification>,
-    ) -> Self {
-        Self {
-            db,
-            event_bus,
-            notify,
-        }
+    pub fn new(db: sea_orm::DatabaseConnection, notify: Option<FormsNotification>) -> Self {
+        Self { db, notify }
     }
 
     /// Stores one submission after abuse controls; honeypot captures answer like success.
@@ -116,12 +104,11 @@ impl FormsService {
         let id = Uuid::new_v4();
         let locale = normalize_locale(locale);
 
-        let txn = self.db.begin().await?;
         let row = form_submission::ActiveModel {
             id: Set(id),
             tenant_id: Set(tenant_id),
             form_id: Set(form_id.to_string()),
-            locale: Set(locale.clone()),
+            locale: Set(locale),
             page_id: Set(page_id),
             payload: Set(Value::Object(payload_fields)),
             state: Set(state.as_str().to_string()),
@@ -131,26 +118,8 @@ impl FormsService {
             handled_at: Set(None),
             handled_by: Set(None),
         }
-        .insert(&txn)
+        .insert(&self.db)
         .await?;
-        if state != FormSubmissionState::Spam {
-            self.event_bus
-                .publish_contract_in_tx(
-                    &txn,
-                    tenant_id,
-                    None,
-                    FormSubmissionEvent::SubmissionReceived {
-                        submission_id: row.id,
-                        tenant_id,
-                        form_id: form_id.to_string(),
-                        page_id,
-                        locale,
-                        state: state.as_str().to_string(),
-                    },
-                )
-                .await?;
-        }
-        txn.commit().await?;
 
         if state != FormSubmissionState::Spam {
             self.notify_submission(id, form_id, page_id, &row.locale, &row.payload)

@@ -17,7 +17,7 @@
 - **`rustok-auth`**: Reads authentication user records via `AuthUserBackfillReadPort`.
 - **`rustok-customer`**: Reads customer profile enrichment data.
 - **`rustok-tenant`**: Validates tenant scope and resolves tenant boundaries via `TenantReadPort`.
-- **`rustok-outbox`**: Dispatches profile backfill side effects via transactional outbox.
+- **Events**: Resolves the transactional publisher for profile backfill.
 
 ## Minimum Contract Set
 

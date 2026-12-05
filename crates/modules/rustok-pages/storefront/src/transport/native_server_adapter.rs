@@ -34,10 +34,10 @@ async fn storefront_pages_native(
         use rustok_channel::ChannelService;
         use rustok_content::entities::node::ContentStatus;
         use rustok_core::SecurityContext;
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_pages::{
             ListPagesFilter as RuntimeListPagesFilter, PageBuilderArtifactService, PageService,
-            PagesCacheReadRuntime, storefront_pages_cache_key,
+            PagesCacheReadRuntime,
         };
         use rustok_tenant::TenantService;
 
@@ -116,50 +116,6 @@ async fn storefront_pages_native(
                     .and_then(|ctx| normalize_channel_slug(Some(&ctx.slug)))
             });
 
-        let cache_runtime = runtime_ctx.shared_get::<PagesCacheReadRuntime>();
-        let cache_variant = storefront_cache_variant(
-            page_slug.as_str(),
-            requested_locale.as_str(),
-            fallback_locale.as_str(),
-            public_channel_slug.as_deref(),
-        );
-        let cache_key = if let Some(cache_runtime) = cache_runtime.as_ref() {
-            match cache_runtime.generation_snapshot(tenant_id).await {
-                Ok(generations) => {
-                    match storefront_pages_cache_key(tenant_id, generations, cache_variant.as_str())
-                    {
-                        Ok(key) => Some(key),
-                        Err(error) => {
-                            tracing::warn!(%error, %tenant_id, "Pages storefront cache key rejected");
-                            None
-                        }
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(%error, %tenant_id, "Pages storefront generation read failed; bypassing cache");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        if let (Some(cache_runtime), Some(cache_key)) = (cache_runtime.as_ref(), cache_key.as_ref())
-        {
-            match cache_runtime
-                .get_json::<StorefrontPagesData>(cache_key)
-                .await
-            {
-                Ok(Some(cached)) => {
-                    tracing::debug!(%tenant_id, "Pages storefront cache hit");
-                    return Ok(cached);
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, %tenant_id, "Pages storefront cache read failed; loading source data");
-                }
-            }
-        }
-
         let service = PageService::new(runtime_ctx.db_clone(), event_bus);
 
         let selected_page = service
@@ -186,6 +142,7 @@ async fn storefront_pages_native(
                     .as_deref()
                     .unwrap_or(requested_locale.as_str());
                 let landing = PageBuilderArtifactService::new(runtime_ctx.db_clone())
+                    .with_cache(runtime_ctx.shared_get::<PagesCacheReadRuntime>())
                     .load_public_bound_artifact_with_fallback(
                         tenant_id,
                         page.id,
@@ -228,20 +185,13 @@ async fn storefront_pages_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        let data = StorefrontPagesData {
+        Ok(StorefrontPagesData {
             selected_page,
             pages: PageList {
                 items: items.into_iter().map(map_page_list_item).collect(),
                 total,
             },
-        };
-        if let (Some(cache_runtime), Some(cache_key)) = (cache_runtime.as_ref(), cache_key) {
-            let put_result = cache_runtime.put_json(cache_key, &data).await;
-            if let Err(error) = put_result {
-                tracing::warn!(%error, %tenant_id, "Pages storefront cache fill failed");
-            }
-        }
-        Ok(data)
+        })
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -260,22 +210,6 @@ fn normalize_tenant_fallback_locale(value: &str) -> String {
     } else {
         value.to_string()
     }
-}
-
-#[cfg(feature = "ssr")]
-fn storefront_cache_variant(
-    page_slug: &str,
-    requested_locale: &str,
-    fallback_locale: &str,
-    channel_slug: Option<&str>,
-) -> String {
-    serde_json::to_string(&(
-        page_slug.trim(),
-        requested_locale.trim(),
-        fallback_locale.trim(),
-        channel_slug.unwrap_or_default(),
-    ))
-    .unwrap_or_default()
 }
 
 /// Projects the published landing artifact for the storefront: the stored body markup and
@@ -335,7 +269,7 @@ fn map_page_list_item(page: rustok_pages::PageListItem) -> PageListItem {
 
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
-    use super::{normalize_tenant_fallback_locale, published_landing, storefront_cache_variant};
+    use super::{normalize_tenant_fallback_locale, published_landing};
 
     #[test]
     fn published_landing_is_the_stored_body_markup_and_stylesheet() {
@@ -381,27 +315,6 @@ mod tests {
         assert_eq!(
             normalize_tenant_fallback_locale("   "),
             super::PLATFORM_FALLBACK_LOCALE
-        );
-    }
-
-    #[test]
-    fn cache_variant_binds_route_locale_fallback_and_channel() {
-        let base = storefront_cache_variant("about", "en", "en", Some("web"));
-        assert_ne!(
-            base,
-            storefront_cache_variant("home", "en", "en", Some("web"))
-        );
-        assert_ne!(
-            base,
-            storefront_cache_variant("about", "fr", "en", Some("web"))
-        );
-        assert_ne!(
-            base,
-            storefront_cache_variant("about", "en", "ru", Some("web"))
-        );
-        assert_ne!(
-            base,
-            storefront_cache_variant("about", "en", "en", Some("mobile"))
         );
     }
 }

@@ -124,7 +124,7 @@ const publishBody = sliceBetween(
 requireOrder(
   publishBody,
   [
-    "let txn = self.db.begin().await?;",
+    "let txn = self.begin_page_write_transaction().await?;",
     "DomainEvent::NodePublished",
     "insert_publish_operation_in_tx(",
     "txn.commit().await?;",
@@ -152,7 +152,7 @@ const rollbackBody = sliceBetween(
 requireOrder(
   rollbackBody,
   [
-    "let txn = self.db.begin().await?;",
+    "let txn = self.begin_page_write_transaction().await?;",
     "DomainEvent::NodePublished",
     "insert_rollback_operation_in_tx(",
     "txn.commit().await?;",
@@ -180,28 +180,16 @@ for (const [value, label] of [
   requireText(cacheOwner, value, label);
 }
 
-requireOrder(
-  storefront,
-  [
-    "generation_snapshot(tenant_id)",
-    "storefront_pages_cache_key(",
-    "get_json::<StorefrontPagesData>",
-    "get_by_slug_with_locale_fallback(",
-    "put_json(cache_key, &data)",
-  ],
-  "storefront generation miss source refill order",
-);
-requireOrder(
-  artifact,
-  [
-    "generation_snapshot(tenant_id)",
-    "PageCacheScope::Artifact",
-    "get_json::<CachedPublishedLandingArtifact>",
-    "load_public_bound_artifact_with_fallback(",
-    "put_json(cache_key, &artifact)",
-  ],
-  "artifact generation miss source refill order",
-);
+requireOrder(storefront, [
+  "get_by_slug_with_locale_fallback(",
+  "load_public_bound_artifact_with_fallback(",
+  "list_public_visible_with_locale_fallback(",
+], "storefront uses current owner reads");
+requireOrder(artifact, [
+  "ensure_pages_module_enabled_for_channel(",
+  "load_public_bound_artifact_with_fallback(",
+  "header::IF_NONE_MATCH",
+], "REST artifact authorizes conditional responses");
 
 for (const [value, label] of [
   [

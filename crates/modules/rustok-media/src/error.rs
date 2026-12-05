@@ -36,9 +36,6 @@ pub enum MediaError {
     #[error("Translation revision exhausted for media {media_id} locale `{locale}`")]
     TranslationRevisionExhausted { media_id: Uuid, locale: String },
 
-    #[error("Media translation event persistence failed: {0}")]
-    TranslationEvent(String),
-
     #[error("Invalid rendition purpose: {0}")]
     InvalidRenditionPurpose(String),
 
@@ -114,7 +111,6 @@ impl From<MediaError> for rustok_core::Error {
             MediaError::Db(db_err) => Self::Database(db_err),
             MediaError::Json(json_err) => Self::Serialization(json_err),
             MediaError::TranslationRevisionExhausted { .. }
-            | MediaError::TranslationEvent(_)
             | MediaError::PresignedUploadUnavailable
             | MediaError::ImageProcessing(_)
             | MediaError::Storage(_)

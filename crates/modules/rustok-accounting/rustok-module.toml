@@ -11,8 +11,5 @@ ui_classification = "no_ui"
 category = "finance"
 tags = ["accounting", "ledger", "general-ledger", "double-entry", "finance"]
 
-[dependencies]
-outbox = { version_req = ">=0.1.0" }
-
 [crate]
 entry_type = "AccountingModule"

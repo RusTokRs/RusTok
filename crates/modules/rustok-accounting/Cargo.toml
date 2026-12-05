@@ -14,7 +14,6 @@ async-trait.workspace = true
 chrono.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
 rustok-core.workspace = true
-rustok-outbox.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -26,10 +25,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
-
-
-[package.metadata.cargo-udeps.ignore]
-normal = ["rustok-outbox"]
 
 [package.metadata.docs.rs]
 all-features = true

@@ -26,8 +26,8 @@ pub struct MessengerHttpRuntime {
 }
 
 impl MessengerHttpRuntime {
-    pub fn new(db: DatabaseConnection, worker_id: i64) -> Self {
-        let service = MessengerService::new(db.clone(), worker_id);
+    pub fn new(db: DatabaseConnection, worker_id: i64, events: TransactionalEventBus) -> Self {
+        let service = MessengerService::with_event_bus(db.clone(), worker_id, events);
         let room_hub = Arc::new(MessengerRoomHub::new());
         Self {
             db,

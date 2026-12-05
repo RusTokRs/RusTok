@@ -180,9 +180,9 @@ ordered(testBody, [
 ], "publish rollback restart ordering");
 
 ordered(gate, [
-  "self.ensure_local_listener_ready().await?",
-  "self.pages_handler.handles(&envelope.event)",
-  "self.pages_handler.handle(&envelope).await?",
+  "handler.handles(&envelope.event)",
+  "handler.handle(&envelope).await?",
+  "self.ensure_listener_ready().await?",
   "self.inner.publish(envelope).await"
 ], "production delivery gate ordering");
 ordered(port, [
@@ -190,9 +190,9 @@ ordered(port, [
   "is_duplicate(request.event_id)",
   "self.generations.bump(&namespace).await",
   "receipt.validate_for(&request)?",
-  "self.successful_invalidations.observe(request.event_id)"
+  "successful_invalidations.observe(request.event_id)"
 ], "production Pages dedupe ordering");
-need(port, "OnceLock<Arc<BoundedCacheEventDedupe>>", "production Pages dedupe");
+need(port, "Weak<BoundedCacheEventDedupe>", "production Pages dedupe");
 
 const relayProcess = between(
   relay,
@@ -203,13 +203,13 @@ const relayProcess = between(
 ordered(relayProcess, [
   "self.target.publish(envelope).await",
   "Ok(()) =>",
-  "self.mark_dispatched(model).await?"
+  "self.mark_dispatched(model, attempt_id).await?"
 ], "outbox success acknowledgement ordering");
 ordered(relayProcess, [
   "Err(err) =>",
-  "self.record_processed(elapsed_ms, false)",
-  "self.mark_failed_attempt(model, err).await"
-], "outbox failure retry ordering");
+  ".recover_or_settle_attempt(model, Some((attempt_id, err)))",
+  "self.record_processed(",
+], "outbox failure settlement ordering");
 
 for (const marker of [
   "PageCacheInvalidationEventHandler::new",

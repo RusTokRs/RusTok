@@ -43,7 +43,7 @@ RusToK adopts a **Sovereign Domain Modules + Operational Finance + Universal Acc
    - Feature modules (Orders, Invoices, Warehouse Waybills, Marketplace Commissions) produce operational business facts. `rustok-marketplace-balance` is retained as the dedicated Seller Balance / Escrow Wallet (`pending` $\to$ `available` $\to$ `reserved` $\to$ `paid`) and integrates with `rustok-accounting` through typed FBA port contracts and `TransactionalEventBus` to translate seller balance operations into standard G/L postings.
 
 3. **Dual-Layer Communication: Compiled Core vs Auxiliary No-Code Automation:**
-   - **Core Transactional Paths (Compiled Rust):** Mission-critical business workflows (e.g. `WaybillDispatched` $\to$ `Inventory` deduction $\to$ `Accounting` posting) are executed strictly by **statically typed, compiled Rust event handlers** subscribing to the Transactional Outbox (`sys_events`). These handlers provide atomic guarantees, idempotency, and high throughput.
+   - **Core Transactional Paths (Compiled Rust):** Mission-critical business workflows (e.g. `WaybillDispatched` $\to$ `Inventory` deduction $\to$ `Accounting` posting) use **statically typed, compiled Rust handlers** and owner transactions. Durable delivery follows the [Events profile selected by the host](./2026-12-03-separate-outbox-and-iggy-profiles.md). Each handler commits its own effects idempotently before acknowledging delivery.
    - **Auxiliary No-Code Automation (`rustok-workflow` — n8n Analogue):** `rustok-workflow` is an auxiliary, user-configurable automation layer for rapid custom integrations, external notifications (Telegram, Slack, Email), third-party webhooks, and cron triggers. Core financial, inventory, and accounting operations **never** depend on `rustok-workflow`, and no-code script failures cannot block or roll back core business transactions.
 
 4. **Configurable Posting Rules Engine (Движок правил проводок):**
@@ -78,7 +78,7 @@ RusToK adopts a **Sovereign Domain Modules + Operational Finance + Universal Acc
 - **`rustok-flex`** owns custom field definitions and attached JSONB entry values.
 - **`rustok-workflow`** owns visual automation flow graphs and external execution history.
 
-Consumers must never mutate another module's ledger or tables directly; all cross-boundary effects must occur via typed port methods or transactional outbox events.
+Consumers use typed owner ports or transactional Events contracts for cross-boundary effects. Each owner controls mutations to its own ledger and tables.
 
 ## Invariants
 
@@ -103,7 +103,7 @@ Consumers must never mutate another module's ledger or tables directly; all cros
 - Creating an unbalanced journal entry where debit does not equal credit.
 - Cross-tenant party, document, or inventory references.
 - Floating-point arithmetic in monetary valuations or journal balances.
-- Bypassing the transactional outbox for cross-aggregate financial or inventory side effects.
+- Bypassing transactional Events publication for a financial or inventory fact with a required durable asynchronous consumer.
 - Delegating core system transactional integrity or ledger mutations to `rustok-workflow`.
 
 ## Non-goals
@@ -128,19 +128,19 @@ Consumers must never mutate another module's ledger or tables directly; all cros
 
 ## Events and projections
 
-- Core lifecycle facts emit typed domain events via `sys_events`:
+- Core lifecycle facts with a durable asynchronous consumer use typed domain events published in the owner transaction through Events. Planned event families include:
   - `PartyCreated`, `PartyUpdated`
   - `DealStageChanged`, `DealWon`, `DealLost`
   - `WaybillPosted`, `WaybillCancelled`
   - `StockMoved`, `StockReserved`, `StockReleased`
   - `InvoiceIssued`, `PaymentAllocated`
   - `JournalTransactionPosted`
-- Read models, customer aging reports, stock balance summaries, and trial balance projections are rebuilt idempotently from outbox events and indexed via `rustok-index`.
+- Event-backed read models are rebuilt idempotently from durable lifecycle facts. Adopt `rustok-index` projections for reports where the [owner-local operations contract](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) supports a derived read model.
 
 ## Failure semantics
 
-- Financial and inventory mutations fail closed: if balance checks, reservation limits, or outbox insertions fail, the entire database transaction rolls back.
-- Outbox event consumers process messages with at-least-once delivery; consumer projections and accounting bridges maintain deterministic idempotency receipts.
+- Financial and inventory mutations roll back the owner transaction when a balance check, reservation limit, or required transactional Events publication fails.
+- Events consumers process messages with at-least-once delivery. Consumer projections and accounting bridges maintain deterministic idempotency receipts.
 - Failures in auxiliary `rustok-workflow` automations do not impact core domain transactions.
 
 ## Migration and cutover
@@ -162,7 +162,7 @@ Consumers must never mutate another module's ledger or tables directly; all cros
 - Scoped crate unit tests verifying ledger debit/credit equality, inventory reservation bounds, and FIFO costing accuracy.
 - Database constraint verification for tenant scoping, foreign keys, and immutability guards.
 - Manifest and module governance gates (`cargo xtask module validate <slug>`, `npm run verify:adrs`, `npm run verify:docs`).
-- Outbox transaction idempotency and replay test suites.
+- Transactional Events idempotency and replay tests under the supported delivery profiles.
 
 ## Consequences
 

@@ -80,6 +80,14 @@ impl RecordingCachePort {
         }
     }
 
+    fn clear_values(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values
+            .clear();
+    }
+
     fn snapshot(&self) -> CacheSnapshot {
         let state = self
             .state
@@ -180,7 +188,7 @@ async fn native_storefront_returns_reviewed_artifact_for_visible_channel_and_ref
     assert!(!visible.body.contains("flyPageMeta"));
     assert!(visible.body.contains(&fixture.page_id.to_string()));
     let visible_cache = cache.snapshot();
-    assert_eq!(visible_cache.generation_reads, 1);
+    assert_eq!(visible_cache.generation_reads, 0);
     assert_eq!(visible_cache.get_keys.len(), 1);
     assert_eq!(visible_cache.put_keys.len(), 1);
     assert_eq!(visible_cache.get_keys[0], visible_cache.put_keys[0]);
@@ -196,29 +204,28 @@ async fn native_storefront_returns_reviewed_artifact_for_visible_channel_and_ref
     assert_eq!(hidden_response["selected_page"], serde_json::Value::Null);
     assert!(!hidden.body.contains(&fixture.artifact_hash));
     let hidden_cache = cache.snapshot();
-    assert_eq!(hidden_cache.generation_reads, 2);
-    assert_eq!(hidden_cache.get_keys.len(), 2);
-    assert_eq!(hidden_cache.put_keys.len(), 2);
-    assert_ne!(hidden_cache.get_keys[0], hidden_cache.get_keys[1]);
-    assert_eq!(hidden_cache.key_count, 2);
+    assert_eq!(hidden_response["pages"]["total"], json!(0));
+    assert_eq!(hidden_cache.generation_reads, 0);
+    assert_eq!(hidden_cache.get_keys, visible_cache.get_keys);
+    assert_eq!(hidden_cache.put_keys, visible_cache.put_keys);
+    assert_eq!(hidden_cache.key_count, 1);
 
+    // Simulate expiration of this immutable artifact version before testing integrity on a miss.
+    cache.clear_values();
     corrupt_artifact_document(&db, fixture.artifact_id).await?;
     let before_corrupt_read = cache.snapshot();
     let corrupt = call_storefront(&app, &tenant, &channel_context(&web), "fr").await?;
     assert_ne!(corrupt.status, StatusCode::OK);
     assert!(corrupt.body.to_ascii_lowercase().contains("integrity"));
     let after_corrupt_read = cache.snapshot();
-    assert_eq!(
-        after_corrupt_read.generation_reads,
-        before_corrupt_read.generation_reads + 1
-    );
+    assert_eq!(after_corrupt_read.generation_reads, 0);
     assert_eq!(
         after_corrupt_read.get_keys.len(),
         before_corrupt_read.get_keys.len() + 1
     );
     assert_eq!(after_corrupt_read.put_keys, before_corrupt_read.put_keys);
-    assert_eq!(after_corrupt_read.key_count, before_corrupt_read.key_count);
-    assert_ne!(
+    assert_eq!(after_corrupt_read.key_count, 0);
+    assert_eq!(
         after_corrupt_read.get_keys.last(),
         before_corrupt_read.get_keys.first()
     );

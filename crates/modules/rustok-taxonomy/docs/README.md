@@ -16,6 +16,14 @@ tracks consumer cutovers to Taxonomy-owned hierarchy and localized copy.
 - provide domain modules with shared taxonomy identities without reverting to polymorphic shared product storage;
 - expose Taxonomy entities such as `taxonomy.category` to the platform Flex capability when runtime custom fields are explicitly enabled.
 
+Global Tag display changes use the registered Blog and Forum Search sources to
+resolve linked IDs. Taxonomy writes those reindex requests in the term
+transaction. The sources use the same transaction to read their own attachment
+data while the term is locked. Search checks the current publication state
+when it handles each request. The
+[owner-local operations ADR](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#pages-and-taxonomy-search)
+defines deletion, replay and PostgreSQL admission.
+
 ## Storage length boundaries
 
 Taxonomy normalizes route and scope inputs before persistence. Canonical/localized
@@ -36,7 +44,7 @@ Current implemented scope:
 - the registered `taxonomy/term` Translation target: exact source/target
   snapshots, field policy, revision/CAS apply, exact progress, and opaque
   owner change-cursor repair;
-- generic durable receipt admission through the Core Outbox, scoped under
+- shared SQL owner-operation receipts scoped under
   owner slug `taxonomy`; Taxonomy still owns validation and its mutation
   transaction;
 - no ownership over consumer relation tables such as `blog_post_tags`, `forum_topic_tags`,

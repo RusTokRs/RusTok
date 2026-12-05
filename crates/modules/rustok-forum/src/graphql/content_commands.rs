@@ -1,7 +1,7 @@
 use async_graphql::{Context, InputObject, Object, Result};
 use rustok_api::graphql::require_module_enabled;
 use rustok_api::{AuthContext, Permission, RichTextDocument, TenantContext};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_profiles::{ProfileService, ProfilesReader, graphql::GqlProfileSummary};
 use sea_orm::DatabaseConnection;
 use serde_json::Value;

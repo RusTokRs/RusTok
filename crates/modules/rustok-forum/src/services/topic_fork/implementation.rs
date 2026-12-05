@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use rustok_api::{Action, Resource, RichTextDocument};
 use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},

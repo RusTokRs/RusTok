@@ -310,9 +310,17 @@ fn enrich_runtime_extensions_after_event_start(
         let cache = crate::services::cache_runtime::ensure_cache_service(ctx);
         let provider =
             Arc::new(crate::services::pages_cache_invalidation::ServerPagesCachePort::new(&cache));
-        enriched.insert(rustok_pages::PagesCacheInvalidationRuntime::new(
-            provider.clone(),
-        ));
+        if ctx
+            .shared_get::<Arc<EventRuntime>>()
+            .is_some_and(|runtime| {
+                runtime.delivery_profile
+                    == crate::common::settings::EventDeliveryProfile::OutboxIggy
+            })
+        {
+            enriched.insert(rustok_pages::PagesCacheInvalidationRuntime::new(
+                provider.clone(),
+            ));
+        }
         enriched.insert(rustok_pages::PagesCacheReadRuntime::new(provider));
     }
 
@@ -556,11 +564,33 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             }
             owner_registry
         };
+        let tag_search_sources = if registry.contains("search")
+            && db.get_database_backend() == sea_orm::DbBackend::Postgres
+        {
+            rustok_core::search_projection::search_projection_source_registry_from_extensions(
+                &extensions,
+            )
+            .into_iter()
+            .flat_map(|sources| {
+                sources
+                    .source_modules()
+                    .iter()
+                    .filter_map(|slug| sources.build(slug, db.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|source| source.tag_reindex_target().is_some())
+            .collect()
+        } else {
+            Vec::new()
+        };
         let provider = rustok_taxonomy::TaxonomyTranslationTargetProvider::with_owner_registry(
-            Arc::new(rustok_taxonomy::TaxonomyService::with_event_bus(
-                db.clone(),
-                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
-            )),
+            Arc::new(
+                rustok_taxonomy::TaxonomyService::with_event_bus(
+                    db.clone(),
+                    crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+                )
+                .with_tag_search_sources(tag_search_sources),
+            ),
             owner_registry,
         );
         rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
@@ -589,9 +619,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-pages")]
     {
-        let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-            rustok_outbox::OutboxTransport::new(db.clone()),
-        ));
+        let event_bus =
+            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
         let provider = rustok_pages::PagesMetadataTranslationTargetProvider::new(Arc::new(
             rustok_pages::PageService::new(db.clone(), event_bus),
         ));
@@ -605,9 +634,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-product")]
     {
-        let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-            rustok_outbox::OutboxTransport::new(db.clone()),
-        ));
+        let event_bus =
+            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
         let service = Arc::new(rustok_product::CatalogService::new(
             db.clone(),
             event_bus.clone(),
@@ -701,9 +729,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-commerce")]
     {
-        let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-            rustok_outbox::OutboxTransport::new(db.clone()),
-        ));
+        let event_bus =
+            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
         let service = Arc::new(
             rustok_commerce::services::collection_translation::CollectionTranslationService::new(
                 db.clone(),
@@ -1028,7 +1055,7 @@ mod tests {
         let dispatcher =
             build_module_event_dispatcher(&registry, EventBus::default(), db, extensions.as_ref());
 
-        let expected = if cfg!(feature = "mod-workflow") { 2 } else { 1 };
+        let expected = usize::from(cfg!(feature = "mod-workflow"));
         assert_eq!(dispatcher.handler_count(), expected);
     }
 

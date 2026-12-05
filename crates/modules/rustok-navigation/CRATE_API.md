@@ -17,7 +17,7 @@ Deliberate public modules and exports:
 - Declared as `ModuleKind::Optional`.
 - Self-check returns `HealthStatus::Healthy`.
 - Slug: `navigation`.
-- Dependencies: `channel`, `outbox`.
+- Module dependency: `channel`. Translation apply uses shared SQL owner-operation receipts.
 - Permissions: `Resource::Navigation` with `Action::Create`, `Read`, `Update`, `Delete`, `List`, `Manage`.
 
 ## Domain Collaborations

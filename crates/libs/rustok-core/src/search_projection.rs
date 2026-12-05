@@ -79,6 +79,40 @@ pub trait SearchProjectionSource: Send + Sync {
         None
     }
 
+    /// Reindex target whose public documents embed a global Taxonomy tag.
+    fn tag_reindex_target(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Read owner links in the transaction that holds the Taxonomy term lock, before
+    /// deletion can cascade. Return IDs in ascending order strictly after the cursor.
+    async fn list_tag_reindex_ids(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _term_id: Uuid,
+        _after: Option<Uuid>,
+        _limit: u64,
+    ) -> Result<Vec<Uuid>> {
+        Err(Error::Validation(
+            "Source does not consume global Taxonomy tags".into(),
+        ))
+    }
+
+    /// Return current child identities for a targeted refresh that includes dependent documents.
+    async fn list_projection_child_ids(
+        &self,
+        _tenant_id: Uuid,
+        _entity_type: &str,
+        _entity_id: Uuid,
+        _after: Option<Uuid>,
+        _limit: u64,
+    ) -> Result<Vec<Uuid>> {
+        Err(Error::Validation(
+            "Source has no projection child contract".into(),
+        ))
+    }
+
     fn localized_refresh_entity_type(&self) -> Option<&'static str> {
         None
     }

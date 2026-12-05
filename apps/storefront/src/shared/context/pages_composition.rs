@@ -16,9 +16,6 @@ struct PagesCompositionPayload<'a> {
     canonical_slug: &'a str,
     canonical_locale: &'a str,
     channel_id: Option<&'a str>,
-    route_generation: u64,
-    page_generation: u64,
-    artifact_generation: u64,
     rendered_html_hash: String,
     seo: &'a Option<ResolvedSeoPageContext>,
     navigation: &'a StorefrontNavigationSnapshot,
@@ -43,9 +40,6 @@ pub fn pages_storefront_composition_etag(
         canonical_slug: decision.canonical_slug.as_deref()?,
         canonical_locale: decision.canonical_locale.as_deref()?,
         channel_id: decision.channel_id.as_deref(),
-        route_generation: decision.route_generation?,
-        page_generation: decision.page_generation?,
-        artifact_generation: decision.artifact_generation?,
         rendered_html_hash: hex_digest(&Sha256::digest(rendered_html.as_bytes())),
         seo,
         navigation,
@@ -91,9 +85,6 @@ mod tests {
             canonical_page_id: Some("00000000-0000-0000-0000-000000000001".to_string()),
             canonical_locale: Some("en".to_string()),
             channel_id: Some("00000000-0000-0000-0000-000000000002".to_string()),
-            route_generation: Some(3),
-            page_generation: Some(5),
-            artifact_generation: Some(7),
         }
     }
 
@@ -138,19 +129,6 @@ mod tests {
             .expect("same composition should produce the same ETag")
         );
 
-        let mut generation_changed = decision();
-        generation_changed.page_generation = Some(6);
-        assert_ne!(
-            base,
-            pages_storefront_composition_etag(
-                "en",
-                &generation_changed,
-                &None,
-                &navigation("About"),
-                "<html>about</html>",
-            )
-            .expect("changed generation should still produce an ETag")
-        );
         assert_ne!(
             base,
             pages_storefront_composition_etag(
@@ -192,7 +170,7 @@ mod tests {
     #[test]
     fn incomplete_terminal_or_nonce_bearing_documents_do_not_claim_cache_identity() {
         let mut incomplete = decision();
-        incomplete.route_generation = None;
+        incomplete.canonical_locale = None;
         assert!(
             pages_storefront_composition_etag(
                 "en",

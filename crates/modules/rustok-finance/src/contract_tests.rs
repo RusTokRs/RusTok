@@ -25,5 +25,5 @@ fn finance_module_contract_metadata_matches() {
     assert_eq!(module.slug(), "finance");
     assert_eq!(module.name(), "Operational Finance & Cash Desks");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

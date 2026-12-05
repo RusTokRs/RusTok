@@ -44,7 +44,7 @@ channel visibility, deterministic published landing artifacts and page routes.
   customers and read-only staff get `body: null`. Published content is the typed GraphQL
   field `landing { locale html css artifactHash }`, resolved from the artifact bound to
   the page for the effective locale and the request channel, and read through the
-  generation-aware Pages cache (see
+  versioned Pages artifact cache (see
   [`DECISIONS/2026-11-10-published-page-landing-transport.md`](../../../DECISIONS/2026-11-10-published-page-landing-transport.md)).
 - Keep unpublished pages with their authors. The record of a page that is not published
   is readable only with a page authoring permission (`pages:create`, `pages:update`,
@@ -115,8 +115,9 @@ These are gaps in what the runtime actually does, not accepted design:
   the expected working-copy revision and immutable journal revision ID.
   Both operations resolve receipts under the page write lock before CAS and
   new-write policy checks, so a lost response cannot create a second journal
-  entry. The body/draft write, journal row, receipt and any applicable event
-  commit together; document saves also synchronize the site-symbol catalog.
+  entry. The working-copy write, journal row and receipt commit together.
+  Document saves also synchronize the site-symbol catalog. Public cache and
+  Search updates follow public page changes.
   `pageDocumentSaveReceipt` exposes read-only recovery for explicit save
   keys. The newest 64 document-operation response snapshots per page are
   replayable; older keys remain permanent tombstones to prevent re-execution.
@@ -127,7 +128,7 @@ These are gaps in what the runtime actually does, not accepted design:
   it creates pages (optionally with an initial document) and links to the Rust
   admin builder. Its `createPage` path now accepts a stable idempotency key;
   the create receipt reserves that key before page/slug writes and commits the
-  original response with the page, initial document, journal and outbox event.
+  original response with the page, initial document, journal and Events publication.
   Unpublish, archive and delete accept lifecycle keys too. Delete receipts have
   no page foreign key, retain the original owner scope, and recheck it on replay,
   so a retry can be acknowledged after the page row is gone without widening access.
@@ -246,17 +247,14 @@ These are gaps in what the runtime actually does, not accepted design:
   need a permission of its own. No Pages read decides from the role label alone; the label
   only narrows `pages:update` of a non-staff principal to its own pages, as it does for the
   save command.
-- **Only the landing of a page read is cached.** GraphQL `landing` and the document of
-  `GET /api/pages/{id}/artifact` are read through the generation-aware Pages cache (60 s
-  TTL) under one key rule (`published_landing_cache_variant`), so every page event evicts
-  both. The page record (status, translation, channel list) is read from the database on
-  every request, because it decides what each principal may see.
-- **`GET /api/pages/{id}/artifact` is not used by the storefronts of this repository.** It
-  serves the complete standalone document over a cacheable `GET` for iframes, CDNs and
-  external clients; both storefronts embed `landing` instead. The server answers from no
-  entry older than the last page event, but a downstream cache may keep the document for
-  the freshness the response declares (`max-age=60, stale-while-revalidate=300`), also
-  after the page was unpublished or hidden on a channel.
+- **Pages authorizes each public read.** The owner checks publication and
+  channel visibility and resolves the locale binding before using the cache.
+  REST, GraphQL and the native storefront share the cached immutable artifact
+  by artifact ID (60 s TTL). The native storefront directory reads Pages directly.
+- **`GET /api/pages/{id}/artifact` serves the standalone document.** Its
+  `Cache-Control: public, no-cache` permits storage and requires revalidation.
+  An ETag match returns 304 only after the owner confirms the artifact is still
+  bound and visible in the request channel. The storefronts embed `landing`.
 - **REST `GET /api/pages` is not a storefront transport.** It requires a token and returns
   the page record without a landing. A token without a page authoring permission reads as
   a visitor of the request channel, as on GraphQL.

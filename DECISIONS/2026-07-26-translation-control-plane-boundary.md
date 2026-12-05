@@ -63,9 +63,11 @@ The control plane:
   deadline, and idempotency key;
 - records success only after the owner returns a committed receipt.
 
-Owner application performs normal validation, audit, transactional outbox, and
-cache/search/index/SEO projection behavior. Translation workflow events do not
-replace owner domain events.
+Owner application performs its normal validation, audit, and derived-state
+updates. When a named consumer requires durable event delivery, the owner uses
+the host-selected Events writer inside the owner transaction. Translation
+inventory can consume owner changes through the provider cursor. Translation
+workflow events do not replace owner domain events.
 
 ### Locale and progress semantics
 

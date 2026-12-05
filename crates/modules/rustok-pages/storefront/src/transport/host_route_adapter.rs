@@ -21,9 +21,6 @@ pub struct StorefrontPageRouteDecision {
     pub canonical_page_id: Option<String>,
     pub canonical_locale: Option<String>,
     pub channel_id: Option<String>,
-    pub route_generation: Option<u64>,
-    pub page_generation: Option<u64>,
-    pub artifact_generation: Option<u64>,
 }
 
 #[cfg(feature = "ssr")]
@@ -36,9 +33,6 @@ impl StorefrontPageRouteDecision {
             canonical_page_id: None,
             canonical_locale: None,
             channel_id: None,
-            route_generation: None,
-            page_generation: None,
-            artifact_generation: None,
         }
     }
 }
@@ -65,10 +59,10 @@ async fn storefront_page_route_native(
         use rustok_channel::ChannelService;
         use rustok_content::entities::node::ContentStatus;
         use rustok_core::SecurityContext;
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_pages::{
             PAGE_ROUTE_NOT_FOUND, PAGE_ROUTE_RESOLUTION_CONFLICT, PageBuilderArtifactService,
-            PageRouteDisposition, PageRouteService, PageService, PagesCacheReadRuntime, PagesError,
+            PageRouteDisposition, PageRouteService, PageService, PagesError,
         };
         use rustok_tenant::TenantService;
 
@@ -219,22 +213,6 @@ async fn storefront_page_route_native(
             } else {
                 StorefrontPageRouteDisposition::Canonical
             };
-            let generations =
-                if let Some(cache_runtime) = runtime_ctx.shared_get::<PagesCacheReadRuntime>() {
-                    match cache_runtime.generation_snapshot(tenant_id).await {
-                        Ok(generations) => Some(generations),
-                        Err(error) => {
-                            tracing::warn!(
-                                %error,
-                                %tenant_id,
-                                "Pages host route generation read failed; composition ETag disabled"
-                            );
-                            None
-                        }
-                    }
-                } else {
-                    None
-                };
             return Ok(StorefrontPageRouteDecision {
                 disposition,
                 canonical_path: Some(encoded_page_route_path(
@@ -245,9 +223,6 @@ async fn storefront_page_route_native(
                 canonical_page_id: Some(canonical.page_id.to_string()),
                 canonical_locale: Some(canonical.locale),
                 channel_id: channel_id.map(|value| value.to_string()),
-                route_generation: generations.map(|value| value.route),
-                page_generation: generations.map(|value| value.page),
-                artifact_generation: generations.map(|value| value.artifact),
             });
         }
 

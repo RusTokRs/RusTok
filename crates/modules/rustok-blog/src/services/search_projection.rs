@@ -2,7 +2,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
+};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -493,6 +496,35 @@ impl BlogSearchProjectionSource {
 impl SearchProjectionSource for BlogSearchProjectionSource {
     fn source_module(&self) -> &'static str {
         BLOG_SOURCE_MODULE
+    }
+
+    fn tag_reindex_target(&self) -> Option<&'static str> {
+        Some(BLOG_SOURCE_MODULE)
+    }
+
+    async fn list_tag_reindex_ids(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        term_id: Uuid,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Uuid>> {
+        let mut query = blog_post_tag::Entity::find()
+            .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+            .filter(blog_post_tag::Column::TagId.eq(term_id));
+        if let Some(after) = after {
+            query = query.filter(blog_post_tag::Column::PostId.gt(after));
+        }
+        query
+            .select_only()
+            .column(blog_post_tag::Column::PostId)
+            .order_by_asc(blog_post_tag::Column::PostId)
+            .limit(limit)
+            .into_tuple()
+            .all(transaction)
+            .await
+            .map_err(Error::Database)
     }
 
     async fn list_public_documents(

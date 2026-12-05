@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -60,6 +61,7 @@ impl PageSearchProjectionSource {
 
     async fn project_pages(
         &self,
+        conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         pages: &[page::Model],
     ) -> Result<Vec<SearchProjectionDocument>> {
@@ -73,7 +75,7 @@ impl PageSearchProjectionSource {
         let translations = page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
             .filter(page_translation::Column::PageId.is_in(page_ids.clone()))
-            .all(&self.db)
+            .all(conn)
             .await
             .map_err(Error::Database)?;
 
@@ -89,7 +91,7 @@ impl PageSearchProjectionSource {
         let channel_visibilities = page_channel_visibility::Entity::find()
             .filter(page_channel_visibility::Column::TenantId.eq(tenant_id))
             .filter(page_channel_visibility::Column::PageId.is_in(page_ids.clone()))
-            .all(&self.db)
+            .all(conn)
             .await
             .map_err(Error::Database)?;
 
@@ -103,7 +105,7 @@ impl PageSearchProjectionSource {
 
         // 3. Load the text of the published landing of every page locale
         let landing_text_by_page = self
-            .load_published_landing_text(tenant_id, &page_ids)
+            .load_published_landing_text(conn, tenant_id, &page_ids)
             .await?;
 
         let mut documents = Vec::new();
@@ -197,13 +199,14 @@ impl PageSearchProjectionSource {
     /// not verified here; the owner verifies them on every read that renders the landing.
     async fn load_published_landing_text(
         &self,
+        conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         page_ids: &[Uuid],
     ) -> Result<HashMap<Uuid, HashMap<String, String>>> {
         let bindings = page_published_landing_artifact::Entity::find()
             .filter(page_published_landing_artifact::Column::TenantId.eq(tenant_id))
             .filter(page_published_landing_artifact::Column::PageId.is_in(page_ids.to_vec()))
-            .all(&self.db)
+            .all(conn)
             .await
             .map_err(Error::Database)?;
         if bindings.is_empty() {
@@ -217,7 +220,7 @@ impl PageSearchProjectionSource {
         let artifacts_by_id = page_static_landing_artifact::Entity::find()
             .filter(page_static_landing_artifact::Column::TenantId.eq(tenant_id))
             .filter(page_static_landing_artifact::Column::Id.is_in(artifact_ids))
-            .all(&self.db)
+            .all(conn)
             .await
             .map_err(Error::Database)?
             .into_iter()
@@ -247,29 +250,10 @@ impl PageSearchProjectionSource {
         }
         Ok(text_by_page)
     }
-}
 
-/// The artifact a binding points at belongs to the same page locale as the binding. This is
-/// the condition under which the artifact owner serves it.
-///
-/// The schema already guarantees it (`m20260721_000004`: a composite foreign key on
-/// PostgreSQL, a trigger on SQLite), so with the migrations applied this never fails. It is
-/// kept as a second line: without it a mismatched row would be indexed in the wrong language.
-fn binding_matches_artifact(
-    binding: &page_published_landing_artifact::Model,
-    artifact: &page_static_landing_artifact::Model,
-) -> bool {
-    artifact.page_id == binding.page_id && artifact.locale == binding.locale
-}
-
-#[async_trait]
-impl SearchProjectionSource for PageSearchProjectionSource {
-    fn source_module(&self) -> &'static str {
-        PAGES_SOURCE_MODULE
-    }
-
-    async fn list_public_documents(
+    async fn scan_documents(
         &self,
+        conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         after: Option<String>,
         limit: usize,
@@ -298,7 +282,7 @@ impl SearchProjectionSource for PageSearchProjectionSource {
             .order_by_desc(page::Column::UpdatedAt)
             .order_by_desc(page::Column::Id)
             .limit(limit + 1)
-            .all(&self.db)
+            .all(conn)
             .await
             .map_err(Error::Database)?;
 
@@ -314,7 +298,7 @@ impl SearchProjectionSource for PageSearchProjectionSource {
             None
         };
 
-        let documents = self.project_pages(tenant_id, &pages).await?;
+        let documents = self.project_pages(conn, tenant_id, &pages).await?;
 
         Ok(SearchProjectionPage {
             documents,
@@ -322,8 +306,9 @@ impl SearchProjectionSource for PageSearchProjectionSource {
         })
     }
 
-    async fn load_public_entity(
+    async fn load_entity_documents(
         &self,
+        conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -332,18 +317,88 @@ impl SearchProjectionSource for PageSearchProjectionSource {
             return Ok(Vec::new());
         }
 
-        let page = page::Entity::find_by_id(entity_id)
+        let query = page::Entity::find_by_id(entity_id)
             .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)))
-            .one(&self.db)
-            .await
-            .map_err(Error::Database)?;
+            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+        // On the Search transaction this keeps the publication decision and its artifact
+        // bindings in the same owner version while an editor updates the page.
+        let query = if conn.get_database_backend() == DbBackend::Postgres {
+            query.lock_shared()
+        } else {
+            query
+        };
+        let page = query.one(conn).await.map_err(Error::Database)?;
 
         let Some(page) = page else {
             return Ok(Vec::new());
         };
 
-        self.project_pages(tenant_id, &[page]).await
+        self.project_pages(conn, tenant_id, &[page]).await
+    }
+}
+
+/// The artifact a binding points at belongs to the same page locale as the binding. This is
+/// the condition under which the artifact owner serves it.
+///
+/// The schema already guarantees it (`m20260721_000004`: a composite foreign key on
+/// PostgreSQL, a trigger on SQLite), so with the migrations applied this never fails. It is
+/// kept as a second line: without it a mismatched row would be indexed in the wrong language.
+fn binding_matches_artifact(
+    binding: &page_published_landing_artifact::Model,
+    artifact: &page_static_landing_artifact::Model,
+) -> bool {
+    artifact.page_id == binding.page_id && artifact.locale == binding.locale
+}
+
+#[async_trait]
+impl SearchProjectionSource for PageSearchProjectionSource {
+    fn source_module(&self) -> &'static str {
+        PAGES_SOURCE_MODULE
+    }
+
+    fn reindex_entity_type(&self) -> Option<&'static str> {
+        Some(PAGE_ENTITY_TYPE)
+    }
+
+    async fn list_public_documents(
+        &self,
+        tenant_id: Uuid,
+        after: Option<String>,
+        limit: usize,
+    ) -> Result<SearchProjectionPage> {
+        self.scan_documents(&self.db, tenant_id, after, limit).await
+    }
+
+    async fn list_public_documents_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        after: Option<String>,
+        limit: usize,
+    ) -> Result<SearchProjectionPage> {
+        self.scan_documents(transaction, tenant_id, after, limit)
+            .await
+    }
+
+    async fn load_public_entity(
+        &self,
+        tenant_id: Uuid,
+        entity_type: &str,
+        entity_id: Uuid,
+    ) -> Result<Vec<SearchProjectionDocument>> {
+        self.load_entity_documents(&self.db, tenant_id, entity_type, entity_id)
+            .await
+    }
+
+    async fn load_public_entity_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        entity_type: &str,
+        entity_id: Uuid,
+    ) -> Result<Vec<SearchProjectionDocument>> {
+        self.load_entity_documents(transaction, tenant_id, entity_type, entity_id)
+            .await
     }
 }
 

@@ -141,7 +141,57 @@ impl SearchProjectionDriver {
         entity_type: &str,
         entity_id: Uuid,
     ) -> Result<()> {
-        self.refresh_entity_from_owner(tenant_id, entity_type, entity_id, None)
+        self.refresh_entity_from_owner(tenant_id, entity_type, entity_id, None, false)
+            .await
+    }
+
+    /// Reconcile the parent and its dependent documents after an inherited value changes.
+    /// Each replacement is repeatable if a later child fails and the delivery is retried.
+    pub(crate) async fn refresh_entity_and_children(
+        &self,
+        tenant_id: Uuid,
+        entity_type: &str,
+        entity_id: Uuid,
+        child_entity_type: &str,
+    ) -> Result<()> {
+        self.refresh_exact_entity(tenant_id, entity_type, entity_id)
+            .await?;
+        let mut after = None;
+        loop {
+            let ids = self
+                .source
+                .list_projection_child_ids(
+                    tenant_id,
+                    entity_type,
+                    entity_id,
+                    after,
+                    MAX_SEARCH_PROJECTION_PAGE_SIZE as u64,
+                )
+                .await?;
+            for &id in &ids {
+                if after.is_some_and(|cursor| id <= cursor) {
+                    return Err(Error::Validation(
+                        "Search child cursor did not advance".into(),
+                    ));
+                }
+                self.refresh_exact_entity(tenant_id, child_entity_type, id)
+                    .await?;
+                after = Some(id);
+            }
+            if ids.len() < MAX_SEARCH_PROJECTION_PAGE_SIZE {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Replaces one entity when a targeted event enumerates the other dependent entities.
+    async fn refresh_exact_entity(
+        &self,
+        tenant_id: Uuid,
+        entity_type: &str,
+        entity_id: Uuid,
+    ) -> Result<()> {
+        self.refresh_entity_from_owner(tenant_id, entity_type, entity_id, None, true)
             .await
     }
 
@@ -152,8 +202,14 @@ impl SearchProjectionDriver {
         entity_id: Uuid,
         minimum_revision: u64,
     ) -> Result<()> {
-        self.refresh_entity_from_owner(tenant_id, entity_type, entity_id, Some(minimum_revision))
-            .await
+        self.refresh_entity_from_owner(
+            tenant_id,
+            entity_type,
+            entity_id,
+            Some(minimum_revision),
+            false,
+        )
+        .await
     }
 
     async fn refresh_entity_from_owner(
@@ -162,6 +218,7 @@ impl SearchProjectionDriver {
         entity_type: &str,
         entity_id: Uuid,
         minimum_revision: Option<u64>,
+        exact: bool,
     ) -> Result<()> {
         self.ensure_postgres()?;
         if tenant_id.is_nil() || entity_id.is_nil() {
@@ -171,9 +228,8 @@ impl SearchProjectionDriver {
             ));
         }
         validate_entity_type(entity_type)?;
-        // The owner declares how wide one entity refresh has to be; Search does not
-        // infer it from an entity-type name.
-        if self.source.refresh_scope(entity_type) == SearchProjectionRefreshScope::Tenant {
+        if self.source.refresh_scope(entity_type) == SearchProjectionRefreshScope::Tenant && !exact
+        {
             if minimum_revision.is_some() {
                 return Err(Error::Validation(
                     "Localized refresh requires entity replacement".into(),

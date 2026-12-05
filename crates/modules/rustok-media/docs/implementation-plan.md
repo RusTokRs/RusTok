@@ -28,20 +28,19 @@ The modular monolith uses those tables in the shared PostgreSQL deployment. Whol
   before/after cursor window, count no locale fallback, and expose only
   source-eligible active assets.
 - Provider apply commits the exact target update, stable idempotency receipt,
-  append-only change record, and content-free `translation.target.changed`
-  outbox event in the same transaction. Replay returns the original receipt
-  without another write, cursor record, or event.
+  and append-only change record in the same transaction. Replay returns the
+  original receipt without another change record.
 - Provider authorization is evaluated on every apply call. Its durable
   idempotency request hash is actor-neutral and binds the tenant, operation
   kind, exact patch, and mutation key, so a separately authorized Translation
   recovery operator can reconcile the original mutation identity without
   duplicating the owner write.
 - Non-provider Media translation writes commit the same append-only change
-  record and owner event atomically with the locale row, so REST, GraphQL,
+  record atomically with the locale row, so REST, GraphQL,
   native, AI-originated, embedded-port, and provider paths cannot silently
   bypass inventory repair evidence.
 - Translated-asset deletion and active-asset failure append deleted/unavailable
-  cursor records and owner events in the same owner transaction as their
+  cursor records in the same owner transaction as their
   lifecycle transition, preventing false-current Translation projections.
 - Production inventory enablement still requires projection replay, cursor
   checkpoint recovery, and sustained multi-replica operational evidence.

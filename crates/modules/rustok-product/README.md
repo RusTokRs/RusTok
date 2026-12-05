@@ -23,10 +23,13 @@ The remote capability remains bounded to its supported operations.
 Product consumes Flex definitions through `flex-ports` and validates attached values
 with the shared `rustok-core::field_schema` routines. Product publishes owner
 events through Events and retains command receipts in its own transaction.
-The standalone daemon currently uses Outbox for delivery.
-Independent deployments need event delivery from that same database. The catalog
-binary can publish pending Product Index refresh requests into that database's outbox.
-The Outbox relay delivers committed events to the configured transport.
+The standalone daemon composes one Events writer for commands and Product Index
+refresh publication from the database's delivery state. An admitted Iggy journal
+uses the same PostgreSQL WAL handoff as the main host. With no journal checkpoint,
+the daemon uses Outbox and its relay. An initialized checkpoint awaiting broker
+admission keeps publishing daemons paused. A read-only catalog daemon needs
+neither transport. The deployment still owns the relay or WAL publisher, broker,
+and consumers.
 The current separate-process profile uses the platform-migrated schema. A Product-only
 database still requires separating the historical Tenant and Taxonomy migration
 boundaries and providing the remaining owner capabilities.
@@ -145,10 +148,14 @@ To publish Index refresh requests, apply
 `RUSTOK_PRODUCT_INDEX_REFRESH_TENANTS` to 1 to 128 distinct tenant UUIDs separated
 by commas. The service polls both the locale and variant ledgers for those tenants.
 `RUSTOK_PRODUCT_INDEX_REFRESH_POLL_MS` accepts 100 to 60000 milliseconds and defaults
-to 1000. The worker resumes its saved cursors after restart. Point the
-[standalone Outbox relay](../rustok-outbox/README.md#standalone-relay) at the same
-database and the Iggy stream used by Index. Retain the original Product events
-while the publisher has pending refresh rows that reference them.
+to 1000. The worker resumes its saved cursors after restart. With Outbox delivery,
+start the [standalone Outbox relay](../rustok-outbox/README.md#standalone-relay) if
+the main host does not already relay this database. Before binding Iggy, pause
+command publishers and finish pending legacy Index refresh rows and Outbox
+delivery. Keep their source events available through the drain. Restart the
+standalone Product process after the Iggy publisher admits the journal. Both
+bundled and external Iggy use the same PostgreSQL writer.
+
 
 ### Standalone Channel convergence
 
@@ -208,11 +215,13 @@ credentials. Retrying a command uses the original key and payload. See the
 ### Schema preflight
 
 The provider does not run migrations at startup. It probes `products`,
-`product_variants`, `sys_events`, and `product_attached_localized_values` before tonic starts listening. When commands
-are enabled, it also checks `owner_operation_receipts`. This is a
-minimum startup check for the bounded catalog profile; it does not verify access
-to every table or dependency required by catalog workflows.
-The provider writes outbox rows but does not run a relay.
+`product_variants`, `product_attached_localized_values`, and
+`product_index_refresh_causes` before tonic starts listening. The Outbox writer
+checks `sys_events`. The Iggy writer checks the admitted journal and the enabled
+Index publisher checks for pending rows without Product-owned causal evidence. Commands also check
+`owner_operation_receipts`. Apply platform and owner migrations before starting
+the service. The daemon publishes through the chosen writer while the
+deployment owns delivery workers.
 
 ### Attached-value storage cutover
 
@@ -402,7 +411,7 @@ tenant/locale data before retrying a refused migration.
   historical schema cache-generation integration.
 - Depends on `rustok-taxonomy` for shared scope-aware tag dictionary while keeping `product_tags`
   module-owned.
-- Publishes registered catalog events through the Events writer supplied by the host. The standalone daemon uses Outbox and the shared SQL receipt infrastructure.
+- Publishes registered catalog events through the Events writer supplied by the host. The standalone daemon uses the deployment writer and the shared SQL receipt infrastructure.
 - Is consumed by the selected distribution bridge for generic Index schema/source
   composition and Product-to-Channel relation resolution; Index core and server
   replay composition remain Product-agnostic.

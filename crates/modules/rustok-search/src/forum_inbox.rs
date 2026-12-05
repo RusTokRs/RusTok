@@ -11,6 +11,7 @@ use rustok_events::{DomainEvent, EventEnvelope};
 const FORUM_SOURCE_MODULE: &str = "forum";
 const FULL_SCOPE_KEY: &str = "forum";
 const CATEGORY_SCOPE_PREFIX: &str = "forum_category:";
+const TOPIC_TAGS_SCOPE_PREFIX: &str = "forum_topic_tags:";
 const AUTHOR_SCOPE_PREFIX: &str = "forum_author:";
 const MAX_ERROR_CHARS: usize = 2_000;
 const MAX_ATTEMPTS: u32 = 12;
@@ -21,6 +22,7 @@ const RETRY_MAX_SECONDS: i64 = 300;
 pub(crate) enum ForumProjectionScope {
     Full,
     Category(Uuid),
+    TopicTags(Uuid),
     Author(Uuid),
 }
 
@@ -48,6 +50,7 @@ impl ForumProjectionScope {
             } => match (target_type.as_str(), target_id) {
                 ("search", _) | ("forum", _) | ("forum_topic", Some(_)) => Some(Self::Full),
                 ("forum_category", Some(category_id)) => Some(Self::Category(*category_id)),
+                ("forum_topic_tags", Some(topic_id)) => Some(Self::TopicTags(*topic_id)),
                 _ => None,
             },
             _ => None,
@@ -58,6 +61,7 @@ impl ForumProjectionScope {
         match self {
             Self::Full => FULL_SCOPE_KEY.to_string(),
             Self::Category(category_id) => format!("{CATEGORY_SCOPE_PREFIX}{category_id}"),
+            Self::TopicTags(topic_id) => format!("{TOPIC_TAGS_SCOPE_PREFIX}{topic_id}"),
             Self::Author(user_id) => format!("{AUTHOR_SCOPE_PREFIX}{user_id}"),
         }
     }
@@ -385,7 +389,9 @@ async fn load_effective_watermark(
     if scope_key == FULL_SCOPE_KEY {
         return Ok(scope_watermark);
     }
-    if scope_key.starts_with(CATEGORY_SCOPE_PREFIX) {
+    if scope_key.starts_with(CATEGORY_SCOPE_PREFIX)
+        || scope_key.starts_with(TOPIC_TAGS_SCOPE_PREFIX)
+    {
         let full_scope_watermark = load_watermark(transaction, tenant_id, FULL_SCOPE_KEY).await?;
         return Ok(max_watermark(scope_watermark, full_scope_watermark));
     }
@@ -505,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn category_reindex_has_independent_watermark_scope() {
+    fn targeted_reindex_uses_independent_watermark_scopes() {
         let category_id = Uuid::new_v4();
         assert_eq!(
             ForumProjectionScope::for_event(&DomainEvent::ReindexRequested {
@@ -513,6 +519,18 @@ mod tests {
                 target_id: Some(category_id),
             }),
             Some(ForumProjectionScope::Category(category_id))
+        );
+        let topic_id = Uuid::new_v4();
+        assert_eq!(
+            ForumProjectionScope::for_event(&DomainEvent::ReindexRequested {
+                target_type: "forum_topic_tags".to_string(),
+                target_id: Some(topic_id),
+            }),
+            Some(ForumProjectionScope::TopicTags(topic_id))
+        );
+        assert_eq!(
+            ForumProjectionScope::TopicTags(topic_id).key(),
+            format!("forum_topic_tags:{topic_id}")
         );
     }
 

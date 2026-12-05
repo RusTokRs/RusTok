@@ -109,17 +109,16 @@ for (const marker of [
   "ctx.shared_insert(cache.clone())",
   "build_event_runtime(&ctx).await?",
   "ServerPagesCachePort::new(&self.cache)",
-  "outbox_profile_defers_rotation_and_listener_delivery_until_relay",
+  "outbox_profile_delivers_to_module_listeners_without_rotating_pages_cache",
   "ReliabilityLevel::Outbox",
   "TryRecvError::Empty",
-  "PageCacheGenerationSnapshot::new(1, 1, 1)",
-  "PageCacheInvalidationEventHandler::new",
-  ".handle(envelope)"
+  "PageCacheGenerationSnapshot::default()",
+  "page_published"
 ]) need(harness, marker, "profile harness");
 
 const outboxTest = between(
   harness,
-  "async fn outbox_profile_defers_rotation_and_listener_delivery_until_relay()",
+  "async fn outbox_profile_delivers_to_module_listeners_without_rotating_pages_cache()",
   "\n}",
   "outbox profile test",
 );
@@ -132,8 +131,7 @@ for (const marker of [
   "TryRecvError::Empty",
   "relay.process_pending_once(Some(1)).await?",
   "SysEventStatus::Dispatched",
-  "PageCacheGenerationSnapshot::new(1, 1, 1)",
-  "invoke_ordinary_pages_listener(&delivered)"
+  "PageCacheGenerationSnapshot::default()"
 ]) need(outboxTest, marker, "outbox profile test");
 ordered(outboxTest, [
   "fixture.runtime.transport.publish(envelope.clone()).await?",
@@ -143,36 +141,24 @@ ordered(outboxTest, [
   "listener.try_recv()",
   "relay.process_pending_once(Some(1)).await?",
   "listener.recv()",
-  "PageCacheGenerationSnapshot::new(1, 1, 1)",
+  "PageCacheGenerationSnapshot::default()",
   "SysEventStatus::Dispatched"
 ], "outbox profile ordering");
 
-const outboxFactory = between(
-  factory,
+ordered(factory, [
   "EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {",
-  "// Module listeners are started immediately after this function returns",
-  "outbox factory branch",
-);
-for (const marker of [
-  "OutboxTransport::new(ctx.db_clone())",
-  "EventDeliveryProfile::Outbox =>",
-  "EventDeliveryProfile::OutboxIggy =>",
-  "ArtifactEventProjectionTransport::new",
-  "tenant_generation_transport(ctx, &cache, relay_target)",
-  "OutboxRelay::new(ctx.db_clone(), relay_target)",
+  "let outbox_transport = shared_event_transport(ctx)",
+  "EventDeliveryProfile::Outbox,",
+  'OutboxRelay::new(ctx.db_clone(), target).with_delivery_route("server-local")',
+  "EventDeliveryProfile::OutboxIggy,",
   "transport: outbox_transport",
-  "relay_config: Some(relay_config)"
-]) need(outboxFactory, marker, "outbox factory topology");
-ordered(outboxFactory, [
-  "ArtifactEventProjectionTransport::new",
-  "tenant_generation_transport(ctx, &cache, relay_target)",
-  "OutboxRelay::new(ctx.db_clone(), relay_target)"
 ], "outbox relay target ordering");
+need(factory, "if _profile == EventDeliveryProfile::OutboxIggy", "legacy Pages cache drain");
 
 ordered(gate, [
-  "self.ensure_local_listener_ready().await?",
-  "self.pages_handler.handles(&envelope.event)",
-  "self.pages_handler.handle(&envelope).await?",
+  "handler.handles(&envelope.event)",
+  "handler.handle(&envelope).await?",
+  "self.ensure_listener_ready().await?",
   "self.inner.publish(envelope).await"
 ], "production Pages gate ordering");
 ordered(port, [
@@ -180,7 +166,7 @@ ordered(port, [
   "is_duplicate(request.event_id)",
   "self.generations.bump(&namespace).await",
   "receipt.validate_for(&request)?",
-  "self.successful_invalidations.observe(request.event_id)"
+  "successful_invalidations.observe(request.event_id)"
 ], "production Pages dedupe ordering");
 const relayProcess = between(
   relay,
@@ -191,7 +177,7 @@ const relayProcess = between(
 ordered(relayProcess, [
   "self.target.publish(envelope).await",
   "Ok(()) =>",
-  "self.mark_dispatched(model).await?"
+  "self.mark_dispatched(model, attempt_id).await?"
 ], "relay acknowledgement ordering");
 
 if (failures.length) {

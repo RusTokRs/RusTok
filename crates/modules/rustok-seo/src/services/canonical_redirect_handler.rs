@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use rustok_core::DomainEvent;
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_seo_targets::SeoTargetRegistry;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;

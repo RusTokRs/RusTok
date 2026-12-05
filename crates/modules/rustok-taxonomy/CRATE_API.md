@@ -16,7 +16,7 @@
 - **Module Slug**: `taxonomy`
 - **Module Name**: `Taxonomy`
 - **Module Kind**: `ModuleKind::Optional`
-- **Module dependencies**: `["outbox"]` for the shared owner-operation receipt migrations.
+- **Module dependencies**: `["events"]` for global Tag invalidation. Shared owner-operation receipts use the platform SQL receipt schema.
 - **Permissions**:
   - `TAXONOMY_CREATE`
   - `TAXONOMY_READ`
@@ -30,7 +30,7 @@
 
 ## Domain Collaborations
 - **Locale**: Resolves localized terms with the platform helpers in `rustok-api::locale`.
-- **Events** publishes global Tag reindex requests through the host-selected writer. The embedded translation provider passes that writer to Taxonomy.
+- **Events** publishes targeted global Tag reindex requests through the host-selected writer. The embedded translation provider supplies the writer and the Blog and Forum attachment sources.
 - **SEO & Translation Targets**: Implements targets for hierarchical category SEO and multi-locale term translations.
 - **Downstream Consumers**: `product`, `groups`, `forum`, `blog`, `profiles`, and `comments` use Taxonomy categories, tags, or terms. Distribution composes the Product and Groups native adapters from these Taxonomy owner methods.
 

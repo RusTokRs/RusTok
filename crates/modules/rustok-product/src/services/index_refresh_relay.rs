@@ -1,7 +1,4 @@
-use std::sync::Arc;
-
 use rustok_core::events::TransactionalEventBus;
-use rustok_outbox_storage::OutboxTransport;
 use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, DbBackend,
     Statement, TransactionTrait,
@@ -70,8 +67,12 @@ impl<F> ProductIndexRefreshRelayStep<F>
 where
     F: ProductIndexRefreshEventFactory,
 {
-    pub fn new(db: DatabaseConnection, factory: F) -> Self {
-        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    /// Allows retained ledger entries to resolve causal evidence from the draining Outbox.
+    pub fn for_outbox_drain(
+        db: DatabaseConnection,
+        factory: F,
+        events: TransactionalEventBus,
+    ) -> Self {
         let writer = ProductIndexRefreshCanonicalWriter::for_outbox_drain(events);
         Self {
             db,

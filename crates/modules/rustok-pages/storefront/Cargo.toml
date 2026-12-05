@@ -25,7 +25,6 @@ ssr = [
   "dep:rustok-channel",
   "dep:rustok-content",
   "dep:rustok-core",
-  "dep:rustok-outbox",
   "dep:rustok-pages",
   "dep:rustok-tenant",
   "dep:rustok-api",
@@ -58,11 +57,11 @@ rustok-channel = { workspace = true, optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-pages = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true

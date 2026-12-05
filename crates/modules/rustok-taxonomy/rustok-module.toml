@@ -7,7 +7,7 @@ ownership = "first_party"
 trust_level = "verified"
 ui_classification = "capability_only"
 [dependencies]
-outbox = { version_req = ">=0.1.0" }
+events = { version_req = ">=0.1.0" }
 
 [crate]
 entry_type = "TaxonomyModule"

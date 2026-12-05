@@ -38,11 +38,10 @@ cross-session replay.
    payload or actor fails with `PAGE_DOCUMENT_SAVE_IDEMPOTENCY_CONFLICT`.
    New operations still require CAS.
 4. For a document save, the body/draft write, revision journal, shared symbol
-   catalog update, any applicable outbox event, and receipt commit in one
-   transaction. For a restore, the working-copy write, revision journal, any
-   applicable page event, and receipt commit together; restore intentionally
-   does not roll back site-wide symbol definitions. On rollback, no receipt is
-   acknowledged. A replay never appends a second journal row or event.
+   catalog update and receipt commit in one transaction. For a restore, the
+   working-copy write, revision journal and receipt commit together. The
+   site-wide symbol catalog remains independent of the restored revision. The
+   receipt is acknowledged only after commit. Replays return the saved receipt.
 5. An authenticated `pageDocumentSaveReceipt` GraphQL query and the Pages
    service read method look up an explicit save key without resubmitting the
    document. They recheck current write authorization. Restore retries use
@@ -168,9 +167,9 @@ document request digest also binds the locale and observed revision.
 
 ## Events and projections
 
-The committed receipt stores the authorized document-operation response. A
-replay returns that snapshot without appending a revision or publishing
-another event.
+The committed receipt stores the authorized document-operation response for
+replay. Saving or restoring a working copy changes authoring state only. The
+publication transaction owns the events consumed by the public cache and Search.
 
 ## Failure semantics
 

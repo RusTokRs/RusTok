@@ -29,7 +29,6 @@ hex.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
 rustok-runtime = { workspace = true, optional = true }
 rustok-storage.workspace = true
 rustok-tenant.workspace = true
@@ -47,5 +46,6 @@ unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tempfile = "3.27"
 tokio.workspace = true

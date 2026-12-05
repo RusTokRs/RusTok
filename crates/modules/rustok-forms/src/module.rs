@@ -43,7 +43,7 @@ impl RusToKModule for FormsModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["outbox", "email"]
+        &["email"]
     }
 
     fn permissions(&self) -> Vec<Permission> {
@@ -82,7 +82,7 @@ mod tests {
         assert!(!module.version().is_empty());
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert_eq!(module.health().await, HealthStatus::Healthy);
-        assert_eq!(module.dependencies(), &["outbox", "email"]);
+        assert_eq!(module.dependencies(), &["email"]);
         assert_eq!(module.permissions().len(), 4);
         assert!(!module.migrations().is_empty());
     }

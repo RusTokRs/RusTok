@@ -1,5 +1,6 @@
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
-use rustok_outbox_storage::SysEventsMigration;
+use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, ModuleTermCreateInput, ModuleTermUpdateInput,
     ResolveTaxonomyTermInput, TaxonomyError, TaxonomyModule, TaxonomyScopeType, TaxonomyService,
@@ -29,7 +30,8 @@ async fn setup() -> (DatabaseConnection, TaxonomyService) {
             .await
             .expect("failed to run taxonomy migration");
     }
-    let service = TaxonomyService::new(db.clone());
+    let bus = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let service = TaxonomyService::with_event_bus(db.clone(), bus);
     (db, service)
 }
 

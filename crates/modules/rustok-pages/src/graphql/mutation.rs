@@ -4,7 +4,7 @@ use rustok_api::{
     graphql::{GraphQLError, require_module_enabled},
     has_any_effective_permission,
 };
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

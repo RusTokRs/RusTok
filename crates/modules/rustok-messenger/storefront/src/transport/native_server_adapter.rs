@@ -132,8 +132,8 @@ pub async fn send_message(
 ) -> Result<MessageItemPayload, String> {
     use leptos::prelude::expect_context;
     use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+    use rustok_messenger::MessengerHttpRuntime;
     use rustok_messenger::dto::SendMessageInput;
-    use rustok_messenger::services::MessengerService;
 
     let auth = leptos_axum::extract::<AuthContext>()
         .await
@@ -152,9 +152,11 @@ pub async fn send_message(
     }
 
     let runtime_ctx = expect_context::<HostRuntimeContext>();
-    let service = MessengerService::new(runtime_ctx.db_clone(), 1);
+    let runtime =
+        MessengerHttpRuntime::from_host(&runtime_ctx).map_err(|error| error.to_string())?;
 
-    let out = service
+    let out = runtime
+        .service
         .send_message(
             tenant.id,
             auth.user_id,

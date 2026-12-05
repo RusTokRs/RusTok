@@ -375,7 +375,7 @@ impl InlineEditServerContext {
     async fn extract() -> Result<Self, ServerFnError> {
         use leptos::prelude::expect_context;
         use rustok_api::{AuthPrincipalContext, HostRuntimeContext};
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
 
         let runtime = expect_context::<HostRuntimeContext>();
         let auth = leptos_axum::extract::<rustok_api::AuthContext>()

@@ -4,7 +4,7 @@
 `controllers`, `dto`, `entities`, `error`, `graphql`, `image`, `lifecycle`, `migrations`, `module`, `ports`, `public_image`, `service`, `translation_target`.
 
 ## Platform Capability Bindings
-- **Core Module Registration**: Exposes `MediaModule` implementing `RusToKModule` (slug `"media"`, dependencies `["outbox"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `MediaModule` implementing `RusToKModule` (slug `"media"`) and `MigrationSource`.
 - **Media Asset & Storage Service**:
   - `MediaService` providing uploads, blobs, renditions, lifecycle transitions, and usage snapshots.
   - Image processing pipeline (`ImageWorker`, `ImageRecipe`, `ImageResize`, `CropRect`, `ImageOutputFormat`).
@@ -20,7 +20,7 @@
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, call policies, and permissions.
-- **Outbox & Storage**: Coordinates durable operation receipts with `rustok-outbox` and binary object persistence via `rustok-storage`.
+- **Storage**: Uses `rustok-outbox-storage` for SQL command receipts and `rustok-storage` for binary objects.
 - **Content & Commerce Consumers**: Provides reference admission (`retain_asset_reference`, `release_asset_reference`) to prevent premature deletion of active assets.
 
 ## Primary Public Types and Signatures
@@ -40,8 +40,7 @@
 ## Dependencies on Other RusToK Crates
 - `rustok-core`
 - `rustok-api`
-- `rustok-events`
-- `rustok-outbox`
+- `rustok-outbox-storage`
 - `rustok-storage`
 - `rustok-telemetry`
 - `rustok-translation-targets`
@@ -67,7 +66,7 @@
 - Tenant isolation: Assets and blobs are strictly partitioned by `tenant_id`; requests with nil or mismatched tenant IDs fail with `PortError::validation`.
 
 ### Events / Outbox Side Effects
-- State changes (uploads, renditions, deletions, translations) schedule or publish domain events through `rustok-outbox`.
+- Translation changes commit a cursor record with the owner transaction. Translation reads it through `TranslationTargetProvider::read_changes`.
 - Asset deletions trigger asynchronous blob deletion from the backing object store upon reference release.
 
 ### Errors / Failure Codes

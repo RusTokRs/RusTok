@@ -48,6 +48,7 @@ const relay = requireMarkers(relayPath, [
 
 for (const forbidden of [
   'serde_json::Value',
+  'OutboxTransport::new',
   'EventTransport::',
   'IndexMutation',
   'index_entities',
@@ -62,6 +63,17 @@ for (const forbidden of [
     fail(`${relayPath} contains forbidden runtime or untyped coupling: ${forbidden}`);
   }
 }
+
+requireMarkers('crates/modules/rustok-product/src/bin/service.rs', [
+  'PostgresJournalTransport::from_bound_checkpoint(database.clone())',
+  'verify_iggy_causal_history(&database)',
+  'ProductIndexRefreshRelayStep::for_outbox_drain(',
+  'ProductIndexRefreshRelayStep::with_event_bus(',
+]);
+requireMarkers('crates/modules/rustok-product/src/bin/index_refresh.rs', [
+  'refresh.sequence_no > COALESCE',
+  'FROM product_index_refresh_causes cause',
+]);
 
 const migrationPath =
   'crates/modules/rustok-product/src/migrations/m20260806_000007_add_product_index_refresh_relay_cursors.rs';

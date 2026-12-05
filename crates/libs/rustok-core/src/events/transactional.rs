@@ -10,7 +10,7 @@ use uuid::Uuid;
 /// Validates and publishes events through the transport selected by the host.
 #[derive(Clone)]
 pub struct TransactionalEventBus {
-    transport: Arc<dyn EventTransport>,
+    transport: Option<Arc<dyn EventTransport>>,
 }
 
 #[async_trait::async_trait]
@@ -20,13 +20,14 @@ impl TransactionalEventWriter for TransactionalEventBus {
         transaction: &DatabaseTransaction,
         envelope: EventEnvelope,
     ) -> Result<()> {
-        if !self.transport.supports_transactional_writes() {
-            return Err(transactional_transport_required(&*self.transport));
+        let transport = self.transport()?;
+        if !transport.supports_transactional_writes() {
+            return Err(transactional_transport_required(transport));
         }
         envelope
             .validate_registered_schema()
             .map_err(|error| Error::Validation(error.to_string()))?;
-        self.transport
+        transport
             .write_root_in_transaction(transaction, envelope)
             .await
     }
@@ -34,7 +35,21 @@ impl TransactionalEventWriter for TransactionalEventBus {
 
 impl TransactionalEventBus {
     pub fn new(transport: Arc<dyn EventTransport>) -> Self {
-        Self { transport }
+        Self {
+            transport: Some(transport),
+        }
+    }
+
+    /// Allows a read facade to reuse an owner service without opening a delivery transport.
+    /// An unexpected write fails even when the test transport fallback is enabled.
+    pub fn read_only() -> Self {
+        Self { transport: None }
+    }
+
+    fn transport(&self) -> Result<&dyn EventTransport> {
+        self.transport.as_deref().ok_or_else(|| {
+            Error::Internal("event publishing requires a host-selected writer".into())
+        })
     }
 
     pub async fn publish_in_tx(
@@ -59,18 +74,17 @@ impl TransactionalEventBus {
         let envelope = Self::build_envelope(tenant_id, actor_id, event)?;
         let envelope_id = envelope.id;
 
-        if self.transport.supports_transactional_writes() {
-            self.transport
-                .write_root_in_transaction(txn, envelope)
-                .await?;
+        let transport = self.transport()?;
+        if transport.supports_transactional_writes() {
+            transport.write_root_in_transaction(txn, envelope).await?;
         } else {
             #[cfg(feature = "test-transport-fallback")]
             {
-                self.transport.publish(envelope).await?;
+                transport.publish(envelope).await?;
             }
             #[cfg(not(feature = "test-transport-fallback"))]
             {
-                return Err(transactional_transport_required(&*self.transport));
+                return Err(transactional_transport_required(transport));
             }
         }
 
@@ -118,7 +132,8 @@ impl TransactionalEventBus {
         txn: &DatabaseTransaction,
         envelope: ContractEventEnvelope,
     ) -> std::result::Result<Uuid, ContractEventWriteOnceError> {
-        self.transport
+        self.transport()
+            .map_err(|_| ContractEventWriteOnceError::Unavailable)?
             .write_contract_once_in_transaction(txn, envelope)
             .await
     }
@@ -185,7 +200,7 @@ impl TransactionalEventBus {
     ) -> Result<Uuid> {
         let envelope = Self::build_envelope(tenant_id, actor_id, event)?;
         let envelope_id = envelope.id;
-        self.transport.publish(envelope).await?;
+        self.transport()?.publish(envelope).await?;
         Ok(envelope_id)
     }
 
@@ -243,18 +258,19 @@ impl TransactionalEventBus {
         envelope: ContractEventEnvelope,
     ) -> Result<Uuid> {
         let envelope_id = envelope.id();
-        if self.transport.supports_transactional_writes() {
-            self.transport
+        let transport = self.transport()?;
+        if transport.supports_transactional_writes() {
+            transport
                 .write_contract_in_transaction(txn, envelope)
                 .await?;
         } else {
             #[cfg(feature = "test-transport-fallback")]
             {
-                self.transport.publish_contract(envelope).await?;
+                transport.publish_contract(envelope).await?;
             }
             #[cfg(not(feature = "test-transport-fallback"))]
             {
-                return Err(transactional_transport_required(&*self.transport));
+                return Err(transactional_transport_required(transport));
             }
         }
         Ok(envelope_id)

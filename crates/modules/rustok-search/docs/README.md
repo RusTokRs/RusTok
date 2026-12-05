@@ -47,6 +47,10 @@ removing query-time SQL access to those projections is an isolation prerequisite
   project a locale-qualified module route. Search validates the route against
   the owner slug and record UUID before exposing it as a result link.
 - Re-delivery of events must not corrupt the read model: the projector performs a scoped delete + rebuild/upsert in a transaction, and materialized rows are written via stable `document_key`.
+- A Pages unpublish event refreshes the page by ID from the owner. A page that
+  remains unpublished yields no documents. A page that has since been published
+  again yields its current documents. Pages reads and Search replacements run
+  in the same tenant/source-locked transaction.
 - Blog draft creation is not an index transition and is not consumed by Search. A create-and-publish command emits `BlogPostPublished` atomically, which is the single refresh signal; unpublish/archive/delete events remove the public document.
 - The direct Content and Commerce projectors identify their rows by canonical
   `node:<uuid>:<locale>` and `product:<uuid>:<locale>` keys. Registered sources
@@ -54,7 +58,13 @@ removing query-time SQL access to those projections is an isolation prerequisite
   Bootstrap, diagnostics, deletions and Product channel repair use the direct
   projector predicates.
 - Blog tag projection resolves only canonical Taxonomy attachments from `blog_post_tags`, accepting `global` and `module:blog` term scopes; legacy `blog_posts.metadata.tags` is never a search source.
-- Shared global Taxonomy Tag mutations invalidate the tenant Search projection through the existing `index.reindex_requested` event; Search stays the consumer, without a direct runtime dependency on Taxonomy or Blog mutation services.
+- A global Tag change requests refresh of each attached Blog post or Forum topic by ID
+  through `index.reindex_requested`. Forum tag refreshes use the existing ordered
+  projection inbox. The Forum source enumerates the topic's replies so Search refreshes
+  their inherited tag payloads as well. A failed delivery can retry the same refresh
+  against current owner state. Explicit tenant and source rebuilds remain supported.
+- Search ingestion registers on PostgreSQL. SQLite Outbox deployments do not admit
+  events to the PostgreSQL-only projector.
 - Embedded owners registered through `SearchProjectionSourceFactory` can opt in to `index.reindex_requested` with the target `source:<module-slug>`. An entity request replaces all its locale documents in the tenant/source scope. A source request rebuilds that scope. Embedded PostgreSQL reads use the locked transaction for the same scope as index replacement. Storefront visibility still follows the host's declared Search audience.
 - Sources whose availability can change by tenant or channel need host admission backed by the corresponding live policy. A delayed projection event cannot grant storefront visibility.
 - Text queries with no matching product documents compute their facets from Search-owned storage. The product attribute filter, sort, and facet cutover from the retired Index v1 projection remains a separate owner migration.

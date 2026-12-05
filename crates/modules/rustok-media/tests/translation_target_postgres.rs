@@ -5,7 +5,7 @@ use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_media::{
     MediaService, MediaTranslationTargetProvider, UploadInput, UpsertTranslationInput, migrations,
 };
-use rustok_outbox::SysEventsMigration;
+use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use rustok_translation_targets::{
     ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
@@ -42,7 +42,8 @@ impl TestDatabase {
             .execute_unprepared("CREATE TABLE users (id UUID PRIMARY KEY NOT NULL)")
             .await?;
         let manager = SchemaManager::new(&migration);
-        SysEventsMigration.up(&manager).await?;
+        prepare_owner_operation_receipt_schema(&manager).await?;
+        assert!(!manager.has_table("sys_events").await?);
         for step in migrations::migrations() {
             step.up(&manager).await?;
         }

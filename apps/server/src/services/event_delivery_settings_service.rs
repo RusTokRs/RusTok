@@ -30,7 +30,7 @@ impl std::fmt::Display for EventDeliverySettingsError {
         match self {
             Self::InvalidProfile(value) => write!(
                 formatter,
-                "invalid event delivery profile `{value}`; expected outbox, outbox_iggy, or iggy"
+                "invalid event delivery profile `{value}`; select outbox or iggy"
             ),
             Self::IggyNotConfigured(reason) => write!(
                 formatter,
@@ -104,12 +104,18 @@ impl EventDeliverySettingsService {
         profile: EventDeliveryProfile,
         actor_id: Uuid,
     ) -> Result<(), EventDeliverySettingsError> {
+        if profile == EventDeliveryProfile::OutboxIggy {
+            return Err(EventDeliverySettingsError::InvalidProfile(
+                profile.as_str().to_owned(),
+            ));
+        }
+        let active_profile = Self::active_profile(ctx);
         if profile == EventDeliveryProfile::Iggy {
             verify_iggy_journal(ctx).await.map_err(|error| {
                 tracing::warn!(%error, "Iggy profile requires an initialized PostgreSQL checkpoint");
                 EventDeliverySettingsError::JournalUnavailable
             })?;
-        } else if Self::active_profile(ctx) == EventDeliveryProfile::Iggy {
+        } else if active_profile == EventDeliveryProfile::Iggy {
             return Err(EventDeliverySettingsError::ReverseCutoverRequired);
         }
         if profile.requires_iggy()
@@ -119,9 +125,7 @@ impl EventDeliverySettingsService {
         {
             return Err(EventDeliverySettingsError::IggyNotConfigured(reason));
         }
-        if profile == EventDeliveryProfile::Iggy
-            && Self::active_profile(ctx) != EventDeliveryProfile::Iggy
-        {
+        if profile == EventDeliveryProfile::Iggy && active_profile != EventDeliveryProfile::Iggy {
             crate::services::event_transport_factory::verify_outbox_drain_for_iggy(ctx.db())
                 .await
                 .map_err(|error| {

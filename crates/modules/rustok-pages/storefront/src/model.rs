@@ -22,10 +22,6 @@ pub struct PageListItem {
 }
 
 /// A published page as a visitor sees it.
-///
-/// Unknown fields are rejected so that a snapshot written with another shape (for example a
-/// cached entry from a different release) is a decode error, which the cache treats as a miss,
-/// instead of a page that silently lost its landing.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageDetail {
@@ -97,7 +93,7 @@ mod tests {
     }
 
     #[test]
-    fn page_detail_round_trips_through_the_cache_encoding() {
+    fn page_detail_round_trips_through_the_transport_encoding() {
         let page = PageDetail {
             effective_locale: Some("en".to_string()),
             translation: None,

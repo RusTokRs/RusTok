@@ -291,7 +291,7 @@ use rustok_content::{
 use rustok_core::SecurityContext;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition};
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::dto::{
     ListTopicsFilter, TopicListCursor, TopicListItem, TopicPage, TopicResponse, UpdateTopicInput,

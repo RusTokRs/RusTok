@@ -55,7 +55,7 @@ impl TestDatabase {
             );
             return Ok(None);
         };
-        let control = connect(&database_url).await?;
+        let control = connect(&database_url, None).await?;
         let schema_name = format!("rustok_pages_production_gate_{}", Uuid::new_v4().simple());
         control
             .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema_name}""#))
@@ -214,11 +214,10 @@ async fn production_gate_correlates_postgres_publish_rollback_and_restart_retry(
     assert_eq!(publish_before, PageCacheGenerationSnapshot::default());
     let publish_keys = seed_old_keys(&reads, tenant_id, page_id, publish_before, "publish").await?;
 
-    let publish_target: Arc<dyn EventTransport> = Arc::new(TenantGenerationDeliveryGate::new(
-        downstream.clone(),
-        runtime_ctx.clone(),
-        cache.clone(),
-    ));
+    let publish_target: Arc<dyn EventTransport> = Arc::new(
+        TenantGenerationDeliveryGate::new(downstream.clone(), runtime_ctx.clone(), cache.clone())
+            .with_pages_drain(),
+    );
     let publish_relay = OutboxRelay::new(db.clone(), publish_target)
         .with_config(relay_config("pages-production-gate-publish"));
     assert_eq!(publish_relay.process_pending_once(Some(1)).await?, 1);
@@ -249,11 +248,10 @@ async fn production_gate_correlates_postgres_publish_rollback_and_restart_retry(
         seed_old_keys(&reads, tenant_id, page_id, publish_after, "rollback").await?;
 
     downstream.fail_next();
-    let failing_target: Arc<dyn EventTransport> = Arc::new(TenantGenerationDeliveryGate::new(
-        downstream.clone(),
-        runtime_ctx.clone(),
-        cache.clone(),
-    ));
+    let failing_target: Arc<dyn EventTransport> = Arc::new(
+        TenantGenerationDeliveryGate::new(downstream.clone(), runtime_ctx.clone(), cache.clone())
+            .with_pages_drain(),
+    );
     let first_rollback_relay = OutboxRelay::new(db.clone(), failing_target)
         .with_config(relay_config("pages-production-gate-before-restart"));
     assert_eq!(first_rollback_relay.process_pending_once(Some(1)).await?, 1);
@@ -271,11 +269,10 @@ async fn production_gate_correlates_postgres_publish_rollback_and_restart_retry(
     assert_eq!(first_metrics.success_total, 0);
     assert_eq!(first_metrics.processed_total, 1);
 
-    let restarted_target: Arc<dyn EventTransport> = Arc::new(TenantGenerationDeliveryGate::new(
-        downstream.clone(),
-        runtime_ctx,
-        cache.clone(),
-    ));
+    let restarted_target: Arc<dyn EventTransport> = Arc::new(
+        TenantGenerationDeliveryGate::new(downstream.clone(), runtime_ctx, cache.clone())
+            .with_pages_drain(),
+    );
     let restarted_relay = OutboxRelay::new(db.clone(), restarted_target)
         .with_config(relay_config("pages-production-gate-after-restart"));
     assert_eq!(restarted_relay.process_pending_once(Some(1)).await?, 1);
@@ -688,12 +685,15 @@ fn database_url() -> Option<String> {
         .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
 }
 
-async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {
+async fn connect(database_url: &str, schema_name: Option<&str>) -> TestResult<DatabaseConnection> {
     let mut options = ConnectOptions::new(database_url.to_owned());
     options
         .max_connections(4)
         .min_connections(1)
         .sqlx_logging(false);
+    if let Some(schema_name) = schema_name {
+        options.set_schema_search_path(schema_name);
+    }
     Ok(Database::connect(options).await?)
 }
 
@@ -701,8 +701,5 @@ async fn scoped_connection(
     database_url: &str,
     schema_name: &str,
 ) -> TestResult<DatabaseConnection> {
-    let db = connect(database_url).await?;
-    db.execute_unprepared(&format!(r#"SET search_path TO "{schema_name}""#))
-        .await?;
-    Ok(db)
+    connect(database_url, Some(schema_name)).await
 }

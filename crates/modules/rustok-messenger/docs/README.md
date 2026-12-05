@@ -6,7 +6,7 @@
 
 - `MessengerService` implements the owner operations. `MessengerPort` exposes cross-module operations. Consumers use owner APIs and entity references and keep business state in the owning module.
 - The manifest provides Axum REST and WebSocket adapters, GraphQL, and Leptos admin and storefront packages. The storefront declares the `messages` route and a floating widget.
-- Message creation publishes a reference through the host-selected Events publisher in the same transaction as the message. The Messenger Notifications provider resolves that source. Realtime broadcasts currently use adapter-local calls to an in-memory hub.
+- HTTP, GraphQL and native storefront message creation publish a reference through the host-selected Events publisher in the same transaction as the message. The Messenger Notifications provider resolves that source. Realtime broadcasts currently use adapter-local calls to an in-memory hub.
 - Each message has its own stable Notifications source ID derived from its
   conversation UUID and message ID. The provider also resolves historical
   references keyed by conversation and message revision. Both identities open

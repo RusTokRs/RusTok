@@ -10,7 +10,7 @@ The `deal` module provides canonical CRM Deals & Pipelines domain functionality 
 
 ## Integration
 - Core runtime registration in `apps/server` via `RusToKModule`
-- Delivery will use the platform Events profile once the module wires its event descriptors
+- Current operations use owner transactions. When a durable consumer is wired, publication uses the host-selected Events profile.
 - Full-text search discovery projection via `rustok-core`
 - Client surfaces in `admin/` and `storefront/`
 

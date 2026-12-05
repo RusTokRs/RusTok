@@ -31,7 +31,7 @@ pub(crate) use symbols::{
 mod translation_apply;
 
 use rustok_content::entities::node::ContentStatus;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{DatabaseConnection, prelude::DateTimeWithTimeZone};
 
 use crate::entities::page_translation;

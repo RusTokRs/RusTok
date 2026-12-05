@@ -96,7 +96,6 @@ fn media_error(error: MediaError) -> HttpError {
         MediaError::TranslationRevisionExhausted { .. } => {
             HttpError::internal("Media translation revision is exhausted")
         }
-        MediaError::TranslationEvent(error) => HttpError::internal(error),
         MediaError::InvalidRenditionPurpose(purpose) => HttpError::bad_request(
             "invalid_rendition_purpose",
             format!("Invalid rendition purpose: {purpose}"),

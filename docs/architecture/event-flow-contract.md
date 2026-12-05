@@ -61,7 +61,8 @@ unrecognized slot or a position beyond that evidence. See the
 
 Both admin clients offer `outbox` and `iggy`. The transitional `outbox_iggy`
 route writes `sys_events`, then sends to Iggy. Installations draining that route
-can see it in their status. The standalone journal has integration evidence in
+can see it in their status. The save endpoint accepts only `outbox` and `iggy`.
+The standalone journal has integration evidence in
 bundled and external modes. Server verification, remaining module dependencies
 and cutover of pending deliveries are tracked in the
 [Events implementation plan](../../crates/libs/rustok-events/docs/implementation-plan.md).

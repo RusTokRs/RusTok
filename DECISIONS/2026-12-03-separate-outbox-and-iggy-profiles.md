@@ -138,6 +138,12 @@ only the admitted writer accepts new events and that a restart resumes the
 same publisher and consumer positions. Use explicit stop/drain boundaries
 when returning to Outbox.
 
+A separate Product process using the same writer database follows the admitted
+journal. Pause its commands and drain its pending Index refreshes that depend on
+historical Outbox causes before initializing the checkpoint. Restart the
+process after the publisher admits the Iggy route. The Product Index refresh
+cursor still advances atomically with the typed Events publication.
+
 At activation, this decision replaces the write-through-Outbox portion of
 [Global event delivery profiles](./2026-07-23-global-event-delivery-profiles.md)
 and [Independent Iggy publication and module delivery](./2026-12-03-independent-iggy-event-delivery.md)
@@ -176,10 +182,12 @@ while retaining their host-owned selection and independent handler semantics.
   the confirmed publisher is stopped.
 - The standalone Outbox server integration test verified transactional
   rollback, delivery of a committed event to its module handler, and
-  acknowledged completion on SQLite with no Iggy transport.
+  acknowledged completion on SQLite and PostgreSQL with Iggy stopped.
 - The standalone drain preflight passed on SQLite and PostgreSQL. It refused
   pending events, missing consumer acknowledgements and unsettled broker
-  positions. The PostgreSQL case also rejected a concurrent writer lock.
+  positions. The PostgreSQL case also rejected a concurrent writer lock. The
+  legacy cutover resumed using the same broker boundary after an injected
+  failure between broker confirmation and SQL settlement.
 - A standalone module consumer test covers a failed handler that leaves the
   broker offset pending, then processes the event after reopening. Durable
   completion evidence prevents the same wire event from repeating effects
@@ -189,17 +197,25 @@ while retaining their host-owned selection and independent handler semantics.
   Notifications intake decorator, with no `sys_events` table. It covered
   rollback, an unacknowledged delivery on downstream failure, retry without
   another inbox row, a typed event, and worker shutdown before broker close.
-- Exercise the normal application publishing entrypoints in both profiles.
-  Use the same typed events and verify local effects with Iggy stopped,
-  plus broker effects with no Outbox writer, relay, or source rows.
+- The server starts standalone Iggy with either connector mode and no Outbox
+  table, relay or retention worker. SQLite refuses this profile before starting
+  either delivery path. The standalone Product fixture writes a pending Index
+  refresh through the bound PostgreSQL journal without `sys_events`.
+- The Leptos admin passed 16 Events and Iggy Connector tests. Next.js passed
+  17 tests of the same surfaces and the admin type check. The checks cover the
+  profile choices, legacy profile display and bundled/external connector state.
 - Exercise rollback, partial multi-event publication, worker and broker
   restart, redelivery, duplicate identity conflicts, cursor restart,
   multi-replica admission, and controlled cutover of pending and failed work.
-- Benchmark the actual application paths under comparable concurrent load
-  and durability settings. An isolated fixture verified PostgreSQL journal
-  delivery to Iggy and recovery, but did not demonstrate a throughput gain
-  over a table-backed handoff. A direct transport smoke test verified Iggy
-  delivery separately from a business transaction.
+- A local server fixture compared the three active delivery paths on PostgreSQL
+  16.13 and Iggy 0.10.0. Each run submitted 200 transactions with four in flight.
+  Each transaction wrote a business row and an event. Timing stopped once the
+  handler had seen all events and the profile's acknowledgements were recorded.
+  Over three runs per profile, median time was 3.833 s for PostgreSQL Outbox,
+  1.646 s for bundled Iggy, and 1.690 s for external Iggy (52, 122 and 118 events/s).
+  The fixture used the default Outbox polling interval of one second, default
+  connector settings and a local broker. This measures that burst workload and
+  does not establish sustained production throughput.
 
 ## Consequences
 

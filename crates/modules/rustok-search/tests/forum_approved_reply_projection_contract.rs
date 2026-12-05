@@ -44,7 +44,16 @@ fn forum_source_publishes_only_exact_public_approved_reply_documents() {
     ] {
         require(FORUM_SOURCE, marker);
     }
-    reject(FORUM_SOURCE, "forum_reply::Entity::find()");
+    for marker in [
+        "async fn list_projection_child_ids(",
+        "forum_reply::Column::TenantId.eq(tenant_id)",
+        "forum_reply::Column::TopicId.eq(topic_id)",
+        "forum_reply::Column::Status.eq(ReplyStatus::Approved)",
+        "forum_reply::Column::Id.gt(after)",
+        ".order_by_asc(forum_reply::Column::Id)",
+    ] {
+        require(FORUM_SOURCE, marker);
+    }
     reject(FORUM_SOURCE, "\"/modules/forum?topic=");
 
     for marker in [

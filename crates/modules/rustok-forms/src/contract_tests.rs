@@ -28,5 +28,5 @@ fn module_contract_metadata_matches() {
     assert_eq!(module.slug(), "forms");
     assert_eq!(module.name(), "Forms");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox", "email"]);
+    assert_eq!(module.dependencies(), &["email"]);
 }

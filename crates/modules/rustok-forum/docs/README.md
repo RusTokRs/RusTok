@@ -3,6 +3,11 @@
 `rustok-forum` is the domain module for forum/Q&A scenarios. The module operates on
 forum-owned persistence and remains an independent bounded-context boundary.
 
+Forum Search reads current topic and reply projections. Its public discovery
+constructor uses a read-only Events handle. Forum commands use the writer
+selected by the host. A global Taxonomy tag refresh targets the linked topic
+and its public reply documents.
+
 ## Canonical roadmap
 
 [The implementation plan](./implementation-plan.md) is the single source of

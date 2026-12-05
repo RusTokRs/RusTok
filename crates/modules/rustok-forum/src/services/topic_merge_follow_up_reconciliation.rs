@@ -8,7 +8,7 @@
 //! transaction — guarantees those relations follow the replies atomically
 //! instead of depending on a later manual recovery write.
 
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use tracing::instrument;
 use uuid::Uuid;

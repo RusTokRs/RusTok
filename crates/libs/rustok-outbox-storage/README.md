@@ -26,9 +26,10 @@ boundaries before applying positions in Iggy, then records initialization
 after broker readback and a fresh drain check. Schema rollback requires this
 table to be empty so a deployed transition cannot lose its recovery record.
 
-Shared SQL storage for Outbox events and owner-operation receipts. Apply
-`SysEventsMigration` before accepting writes in an independently provisioned
-database. The platform migrator uses the same schema helpers.
+Shared SQL storage for Outbox events and owner-operation receipts. For an
+independent database, `prepare_owner_operation_receipt_schema` installs command
+receipts with their retention and clock guards. `SysEventsMigration` provisions
+the full Outbox schema. The platform migrator uses the same schema helpers.
 
 Use `rustok_core::events::TransactionalEventBus` to publish through the
 configured transport on the transaction that persists the owner mutation.

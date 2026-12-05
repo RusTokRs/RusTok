@@ -103,9 +103,6 @@ fn route_decision_contract_serialization() {
         canonical_page_id: Some("uuid-123".to_string()),
         canonical_locale: Some("en".to_string()),
         channel_id: Some("channel-1".to_string()),
-        route_generation: Some(1),
-        page_generation: Some(2),
-        artifact_generation: Some(3),
     };
 
     let serialized = serde_json::to_string(&decision).expect("Decision must serialize");

@@ -165,7 +165,6 @@ for (const marker of [
   ".publish_non_builder_if_current(",
   "PageCacheGenerationSnapshot::new(",
   "3, 5, 7,",
-  "Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS)",
 ]) {
   requireText(harness, marker, "registered channel admission harness");
 }
@@ -188,14 +187,14 @@ requireOrder(
     'is_enabled: true',
     "let enabled = call_storefront",
     "assert_eq!(enabled.status, StatusCode::OK)",
-    "assert_eq!(enabled_cache.generation_reads, 1)",
-    "assert_eq!(enabled_cache.get_keys.len(), 1)",
-    "assert_eq!(enabled_cache.put_keys.len(), 1)",
-    "assert_eq!(enabled_cache.keys.len(), 1)",
+    "assert_eq!(enabled_cache.generation_reads, 0)",
+    "assert!(enabled_cache.get_keys.is_empty())",
+    "assert!(enabled_cache.put_keys.is_empty())",
+    "assert!(enabled_cache.keys.is_empty())",
     'is_enabled: false',
     "let before_second_denial = cache.snapshot()",
-    "let disabled_with_cached_value = call_storefront",
-    "assert_ne!(disabled_with_cached_value.status, StatusCode::OK)",
+    "let disabled_again = call_storefront",
+    "assert_ne!(disabled_again.status, StatusCode::OK)",
     "after_second_denial.generation_reads",
     "before_second_denial.generation_reads",
     "after_second_denial.get_keys",
@@ -203,7 +202,7 @@ requireOrder(
     "after_second_denial.put_keys",
     "before_second_denial.put_keys",
   ],
-  "disabled enabled cached-denial ordering",
+  "disabled enabled disabled ordering",
 );
 
 const nativeBody = sliceBetween(
@@ -217,17 +216,13 @@ requireOrder(
   [
     "let channel_id = request_context",
     "ChannelService::new(runtime_ctx.db_clone())",
-    "is_module_enabled(channel_id, MODULE_SLUG)",
+    "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
     "if !enabled",
     "return Err(ServerFnError::new(format!(",
-    "let cache_variant = storefront_cache_variant(",
-    "generation_snapshot(tenant_id).await",
-    "storefront_pages_cache_key(",
-    "get_json::<StorefrontPagesData>(cache_key)",
     "let service = PageService::new",
     "get_by_slug_with_locale_fallback(",
+    "load_public_bound_artifact_with_fallback(",
     "list_public_visible_with_locale_fallback(",
-    "put_json(cache_key, &data).await",
   ],
   "production channel admission cache owner ordering",
 );
@@ -257,7 +252,7 @@ const bindWrite = sliceBetween(
 );
 for (const marker of [
   "self.ensure_channel_exists(channel_id).await?",
-  "active.is_enabled = Set(input.is_enabled)",
+  "is_enabled: Set(input.is_enabled)",
   "ChannelModuleBindingActiveModel",
 ]) {
   requireText(bindWrite, marker, "channel binding write owner");

@@ -24,8 +24,8 @@ use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_pages::dto::{CreatePageInput, PageTranslationInput};
 use rustok_pages::services::PageService;
 use rustok_pages::{
-    PAGES_STOREFRONT_CACHE_TTL_SECS, PageCacheError, PageCacheGenerationSnapshot,
-    PagesCacheReadPort, PagesCacheReadRuntime, PagesModule,
+    PageCacheError, PageCacheGenerationSnapshot, PagesCacheReadPort, PagesCacheReadRuntime,
+    PagesModule,
 };
 use rustok_pages_storefront as _;
 use sea_orm::{
@@ -194,15 +194,12 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
     );
     assert_eq!(enabled_page["landing"], serde_json::Value::Null);
     let enabled_cache = cache.snapshot();
-    assert_eq!(enabled_cache.generation_reads, 1);
-    assert_eq!(enabled_cache.get_keys.len(), 1);
-    assert_eq!(enabled_cache.put_keys.len(), 1);
-    assert_eq!(enabled_cache.get_keys[0], enabled_cache.put_keys[0]);
-    assert_eq!(
-        enabled_cache.put_ttls,
-        vec![Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS)]
-    );
-    assert_eq!(enabled_cache.keys.len(), 1);
+    assert_eq!(enabled_response["pages"]["total"], serde_json::json!(1));
+    assert_eq!(enabled_cache.generation_reads, 0);
+    assert!(enabled_cache.get_keys.is_empty());
+    assert!(enabled_cache.put_keys.is_empty());
+    assert!(enabled_cache.put_ttls.is_empty());
+    assert!(enabled_cache.keys.is_empty());
 
     channel_service
         .bind_module(
@@ -215,9 +212,9 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
         )
         .await?;
     let before_second_denial = cache.snapshot();
-    let disabled_with_cached_value = call_storefront(&app, &tenant, &channel_context).await?;
-    assert_ne!(disabled_with_cached_value.status, StatusCode::OK);
-    assert!(disabled_with_cached_value.body.contains("not enabled"));
+    let disabled_again = call_storefront(&app, &tenant, &channel_context).await?;
+    assert_ne!(disabled_again.status, StatusCode::OK);
+    assert!(disabled_again.body.contains("not enabled"));
     let after_second_denial = cache.snapshot();
     assert_eq!(
         after_second_denial.generation_reads,

@@ -341,6 +341,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                         &delivery_cache,
                         projector.clone(),
                         downstream,
+                        EventDeliveryProfile::Iggy,
                     );
                     #[cfg(feature = "mod-notifications")]
                     if intake {
@@ -440,6 +441,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     &cache,
                     artifact_projector,
                     Arc::new(LocalEventDeliveryTransport { local }),
+                    EventDeliveryProfile::Outbox,
                 );
                 (
                     OutboxRelay::new(ctx.db_clone(), target).with_delivery_route("server-local"),
@@ -477,6 +479,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                             &delivery_cache,
                             artifact_projector.clone(),
                             downstream,
+                            EventDeliveryProfile::OutboxIggy,
                         )
                     }),
                 });
@@ -683,16 +686,22 @@ fn with_delivery_effects(
     cache: &CacheService,
     projector: SeaOrmArtifactEventSubscriptionProjector,
     downstream: Arc<dyn EventTransport>,
+    _profile: EventDeliveryProfile,
 ) -> Arc<dyn EventTransport> {
     // Keep cache fencing and artifact projection on the side whose acknowledgement
     // represents completed local delivery. Root and sealed events use the same chain.
     let projected = Arc::new(ArtifactEventProjectionTransport::new(projector, downstream));
-    let gated: Arc<dyn EventTransport> = Arc::new(TenantGenerationDeliveryGate::new(
-        projected,
-        ctx.clone(),
+    let gate = TenantGenerationDeliveryGate::new(projected, ctx.clone(), cache.clone());
+    #[cfg(feature = "mod-pages")]
+    let gate = if _profile == EventDeliveryProfile::OutboxIggy {
+        gate.with_pages_drain()
+    } else {
+        gate
+    };
+    Arc::new(TenantCacheGenerationTransport::new(
+        Arc::new(gate),
         cache.clone(),
-    ));
-    Arc::new(TenantCacheGenerationTransport::new(gated, cache.clone()))
+    ))
 }
 
 pub fn spawn_outbox_relay_worker(

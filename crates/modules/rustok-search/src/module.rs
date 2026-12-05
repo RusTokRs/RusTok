@@ -3,6 +3,7 @@ use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleKind,
     RusToKModule, module::HealthStatus,
 };
+use sea_orm::DbBackend;
 use sea_orm_migration::MigrationTrait;
 
 use crate::{
@@ -52,6 +53,9 @@ impl RusToKModule for SearchModule {
         registry: &mut ModuleEventListenerRegistry,
         ctx: &ModuleEventListenerContext<'_>,
     ) {
+        if ctx.db.get_database_backend() != DbBackend::Postgres {
+            return;
+        }
         let sources = search_projection_source_registry_from_extensions(ctx.extensions);
         let forum_source = sources
             .as_ref()

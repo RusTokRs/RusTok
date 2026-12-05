@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::Utc;
 use sea_orm::{
@@ -14,9 +15,9 @@ use rustok_api::{
     locale::{available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback},
 };
 use rustok_core::events::TransactionalEventBus;
+use rustok_core::search_projection::SearchProjectionSource;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
-use rustok_outbox_storage::OutboxTransport;
 
 use crate::dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,
@@ -36,7 +37,8 @@ use crate::translation_evidence::{TranslationChangeEvidence, record_translation_
 
 pub struct TaxonomyService {
     db: DatabaseConnection,
-    events: TransactionalEventBus,
+    events: Option<TransactionalEventBus>,
+    tag_search_sources: Vec<Arc<dyn SearchProjectionSource>>,
 }
 
 #[derive(Clone, Copy)]
@@ -58,14 +60,30 @@ struct ModuleTerm<'a> {
 }
 
 impl TaxonomyService {
+    /// Composes lookups and owner operations that require no external delivery.
     pub fn new(db: DatabaseConnection) -> Self {
-        let events =
-            TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
-        Self::with_event_bus(db, events)
+        Self {
+            db,
+            events: None,
+            tag_search_sources: Vec::new(),
+        }
     }
 
+    /// Composes mutations that must deliver a global Tag invalidation to Search.
     pub fn with_event_bus(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
-        Self { db, events }
+        Self {
+            db,
+            events: Some(events),
+            tag_search_sources: Vec::new(),
+        }
+    }
+
+    pub fn with_tag_search_sources(
+        mut self,
+        sources: Vec<Arc<dyn SearchProjectionSource>>,
+    ) -> Self {
+        self.tag_search_sources = sources;
+        self
     }
 
     pub fn database(&self) -> &DatabaseConnection {
@@ -284,9 +302,11 @@ impl TaxonomyService {
             .one(&txn)
             .await?;
 
-        let target_revision = match existing_translation {
+        let (target_revision, search_label_changed) = match existing_translation {
             Some(existing) => {
                 let revision = next_translation_revision(term_id, &locale, existing.revision)?;
+                let previous_name = existing.name.clone();
+                let previous_slug = existing.slug.clone();
                 let mut active: taxonomy_term_translation::ActiveModel = existing.into();
                 if let Some(name) = &input.name {
                     validate_term_name(name)?;
@@ -328,8 +348,11 @@ impl TaxonomyService {
                 }
                 active.revision = Set(revision);
                 active.updated_at = Set(now.into());
-                active.update(&txn).await?;
-                revision
+                let updated = active.update(&txn).await?;
+                (
+                    revision,
+                    updated.name != previous_name || updated.slug != previous_slug,
+                )
             }
             None => {
                 let name = input.name.as_deref().ok_or_else(|| {
@@ -364,7 +387,7 @@ impl TaxonomyService {
                 }
                 .insert(&txn)
                 .await?;
-                1
+                (1, true)
             }
         };
 
@@ -405,8 +428,9 @@ impl TaxonomyService {
         )
         .await?;
 
-        self.publish_global_tag_search_reindex_in_tx(&txn, tenant_id, term.kind, term.scope_type)
-            .await?;
+        if search_label_changed {
+            self.publish_tag_search_refreshes(&txn, &term).await?;
+        }
 
         txn.commit().await?;
         self.get_term(
@@ -468,6 +492,8 @@ impl TaxonomyService {
             },
         )
         .await?;
+        self.publish_tag_search_refreshes(&txn, &term).await?;
+
         let deleted = taxonomy_term::Entity::delete_many()
             .filter(taxonomy_term::Column::Id.eq(term_id))
             .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
@@ -479,9 +505,6 @@ impl TaxonomyService {
                 "taxonomy term changed before deletion could commit",
             ));
         }
-        self.publish_global_tag_search_reindex_in_tx(&txn, tenant_id, term.kind, term.scope_type)
-            .await?;
-
         txn.commit().await?;
         Ok(())
     }
@@ -1165,6 +1188,9 @@ impl TaxonomyService {
         } else {
             None
         };
+        let search_label_changed = existing_target
+            .as_ref()
+            .is_none_or(|target| target.name != input.name || target.slug != slug);
         let now = Utc::now().fixed_offset();
         let target_revision = match existing_target {
             Some(target) => {
@@ -1261,42 +1287,71 @@ impl TaxonomyService {
         let resource_revision = self
             .update_term_revision_in_tx(txn, &term, Utc::now())
             .await?;
-        self.publish_global_tag_search_reindex_in_tx(txn, tenant_id, term.kind, term.scope_type)
-            .await?;
+        if search_label_changed {
+            self.publish_tag_search_refreshes(txn, &term).await?;
+        }
         Ok(TaxonomyTranslationApplyResult {
             resource_revision,
             target_revision,
         })
     }
 
-    #[tracing::instrument(skip(self, txn), fields(tenant_id = %tenant_id))]
-    pub(crate) async fn publish_global_tag_search_reindex_in_tx(
+    async fn publish_tag_search_refreshes(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        kind: TaxonomyTermKind,
-        scope_type: TaxonomyScopeType,
+        term: &taxonomy_term::Model,
     ) -> TaxonomyResult<()> {
-        if kind != TaxonomyTermKind::Tag || scope_type != TaxonomyScopeType::Global {
+        if term.kind != TaxonomyTermKind::Tag || term.scope_type != TaxonomyScopeType::Global {
             return Ok(());
         }
 
-        self.events
-            .publish_in_tx(
-                txn,
-                tenant_id,
-                None,
-                DomainEvent::ReindexRequested {
-                    target_type: "search".to_string(),
-                    target_id: None,
-                },
-            )
-            .await
-            .map_err(|_| {
-                TaxonomyError::internal(
-                    "failed to enqueue Search reindex after global Tag mutation",
-                )
-            })
+        const BATCH_SIZE: u64 = 100;
+        for source in &self.tag_search_sources {
+            if let Some(target_type) = source.tag_reindex_target() {
+                let mut after = None;
+                loop {
+                    let ids = source
+                        .list_tag_reindex_ids(txn, term.tenant_id, term.id, after, BATCH_SIZE)
+                        .await
+                        .map_err(|error| {
+                            TaxonomyError::internal(format!(
+                                "Could not read {target_type} links for a global Tag: {error}"
+                            ))
+                        })?;
+                    for &id in &ids {
+                        if id.is_nil() || after.is_some_and(|cursor| id <= cursor) {
+                            return Err(TaxonomyError::internal(
+                                "Global Tag Search target cursor did not advance",
+                            ));
+                        }
+                        let events = self.events.as_ref().ok_or_else(|| {
+                            TaxonomyError::internal("Global Tag Search refresh requires Events")
+                        })?;
+                        events
+                            .publish_in_tx(
+                                txn,
+                                term.tenant_id,
+                                None,
+                                DomainEvent::ReindexRequested {
+                                    target_type: target_type.to_string(),
+                                    target_id: Some(id),
+                                },
+                            )
+                            .await
+                            .map_err(|error| {
+                                TaxonomyError::internal(format!(
+                                    "Could not enqueue {target_type} Search refresh: {error}"
+                                ))
+                            })?;
+                        after = Some(id);
+                    }
+                    if ids.len() < BATCH_SIZE as usize {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn update_term_revision_in_tx(
@@ -1574,7 +1629,7 @@ mod tests {
     use super::*;
     use crate::TaxonomyModule;
 
-    use rustok_outbox_storage::SysEventsMigration;
+    use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
     use sea_orm_migration::MigrationTrait;
 
     async fn setup() -> (DatabaseConnection, TaxonomyService) {
@@ -1590,7 +1645,9 @@ mod tests {
                 .await
                 .expect("failed to run taxonomy migration");
         }
-        let service = TaxonomyService::new(db.clone());
+        let events =
+            TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+        let service = TaxonomyService::with_event_bus(db.clone(), events);
         (db, service)
     }
 

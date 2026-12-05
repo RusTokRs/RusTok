@@ -40,5 +40,5 @@
 
 ## Known Limitations / Pending Implementation
 
-- The cached native storefront snapshot (`StorefrontPagesData`, 60 s TTL) changed shape when the page body was replaced by `landing`. `PageDetail` rejects unknown fields, so an entry written by an older release is a decode error and is reloaded from the source. An older release reading an entry written by this one shows the page without content until the entry expires; avoid serving both releases from one cache for longer than the TTL.
+- Native requests read the selected page and directory membership from Pages on each request. Published artifact bytes use the owner-managed versioned cache.
 - The selected-page card is a module view, not a route: embedded on its own, it shows the empty state for a page without a published landing. The route of such a page does not exist on either storefront: `resolve_storefront_page_route` answers `not_found` for it, for the canonical route and for its aliases, as the Next.js storefront route answers 404. The decision reads the landing binding on every page view.

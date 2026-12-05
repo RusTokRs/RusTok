@@ -733,7 +733,11 @@ fn select_receipt_sql(backend: DbBackend, lock: bool) -> String {
         ""
     };
     format!(
-        "SELECT tenant_id, consumer_group, event_id, source_stream, source_topic, source_partition, source_offset, payload, stable_error_code, projection_attempt_count, state FROM social_graph_index_dlq_receipts WHERE tenant_id = {prefix}1 AND consumer_group = {prefix}2 AND event_id = {prefix}3 LIMIT 1{lock}"
+        "SELECT tenant_id, consumer_group, event_id, source_stream, source_topic, \
+         CAST(source_partition AS BIGINT) AS source_partition, source_offset, payload, stable_error_code, \
+         CAST(projection_attempt_count AS BIGINT) AS projection_attempt_count, state \
+         FROM social_graph_index_dlq_receipts \
+         WHERE tenant_id = {prefix}1 AND consumer_group = {prefix}2 AND event_id = {prefix}3 LIMIT 1{lock}"
     )
 }
 

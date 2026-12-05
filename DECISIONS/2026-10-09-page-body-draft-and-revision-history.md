@@ -55,8 +55,9 @@ Transitions:
 1. **Save** on a published page creates or updates the draft and appends one journal row
    (`draft_save`). It does not touch `page_bodies`, does not bump `pages.updated_at`, and
    emits no domain event: draft edits are pre-publication editor state and change nothing
-   that is served or projected. Save on an unpublished page keeps today's semantics
-   (`page_bodies` upsert, `pages.updated_at` bump, `NodeUpdated`) and appends `save`.
+   that is served or projected. Save on an unpublished page updates `page_bodies`
+   and `pages.updated_at` and appends `save`. The page remains outside the public
+   corpus, so the unpublished working-copy write also stays in Pages.
 2. **Create** appends `create` for the initial body.
 3. **Promotion** moves a draft into `page_bodies` and deletes the draft in the same
    transaction, preserving the reviewed `updated_at` so the promoted token is exactly the
@@ -147,8 +148,8 @@ Transitions:
 
 ### Concurrency, idempotency, and destructive operations
 
-- Every accepted body mutation commits its working-copy write, its journal append, the
-  retention prune and its (optional) page/event effects in one transaction.
+- Every accepted body mutation commits its working-copy write, its journal append,
+  the retention prune and its owner-side effects in one transaction.
 - Save/restore CAS on the working-copy token (`expected_revision`); publish CAS on the
   reviewed working-copy set (`expected_body_revisions`) exactly as today. Lost updates are
   rejected with `PAGE_DOCUMENT_REVISION_CONFLICT`, never last-write-wins.
@@ -176,12 +177,10 @@ Transitions:
 
 ## Events and projections
 
-- Draft-layer mutations (draft save, restore-into-draft) emit no domain event and do not
-  invalidate caches: no served or projected state changed.
-- Current-body mutations keep today's event flow (`NodeUpdated`, and `NodeCreated` for
-  duplication; publish/unpublish keep `NodePublished` / `NodeUpdated` plus lifecycle
-  events). Cache invalidation semantics are unchanged: public content changes only at
-  publish/rollback/unpublish.
+- A working-copy save or restore stays in Pages for every lifecycle state. The public
+  cache and Search index depend on the published landing and current public metadata.
+- Page creation and duplication emit `NodeCreated`. Public lifecycle operations
+  still emit their existing page events for Search and retained delivery consumers.
 - `scan_published_pages` keyset cursors stay stable while editors work on drafts, because
   draft saves do not move `pages.updated_at`.
 

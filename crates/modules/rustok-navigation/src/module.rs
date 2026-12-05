@@ -43,7 +43,7 @@ impl RusToKModule for NavigationModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["channel", "outbox"]
+        &["channel"]
     }
 
     fn permissions(&self) -> Vec<Permission> {
@@ -84,7 +84,7 @@ mod tests {
         assert!(!module.version().is_empty());
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert_eq!(module.health().await, HealthStatus::Healthy);
-        assert_eq!(module.dependencies(), &["channel", "outbox"]);
+        assert_eq!(module.dependencies(), &["channel"]);
         assert_eq!(module.permissions().len(), 6);
         assert!(!module.migrations().is_empty());
     }

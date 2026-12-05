@@ -63,6 +63,9 @@ channel visibility and deterministic published artifacts.
 - The revision journal of a document is readable under the document read rule
   (`pages:update` or `pages:publish` over the page); restoring a revision
   requires `pages:update`.
+- Document save and revision restore commit authoring state, history and the
+  operation receipt within Pages. Public cache and Search updates depend on
+  public page changes.
 - Receipt-backed create/lifecycle retries replay the original committed
   acknowledgement before slug/CAS/page-existence checks. Delete receipts are
   independent of the page row and survive deletion; clients must reuse the
@@ -70,12 +73,11 @@ channel visibility and deterministic published artifacts.
 - An unpublished page exists only for principals that hold a page authoring
   permission; any other principal is a visitor of the request channel, on
   GraphQL and on REST.
-- The published landing is cached once, on the server, in the generation-aware
-  Pages cache. The GraphQL `landing` entry and the REST landing document entry
-  share one key rule and rotate with every page event; storefront applications
-  keep no cache of their own.
-- These rules are recorded in the [published page landing transport
-  decision](../../../../DECISIONS/2026-11-10-published-page-landing-transport.md).
+- Pages checks current publication and channel visibility and resolves a
+  locale binding before using the versioned artifact cache. GraphQL, REST and
+  the native storefront share the immutable artifact entry. The native list
+  reads current Pages membership from the owner. See the [owner-local operations
+  ADR](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#pages-and-taxonomy-search).
 
 ## Known Limitations
 

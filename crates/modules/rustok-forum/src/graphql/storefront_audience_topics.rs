@@ -13,7 +13,7 @@ use rustok_api::{
     graphql::{require_module_enabled, resolve_graphql_locale},
 };
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;

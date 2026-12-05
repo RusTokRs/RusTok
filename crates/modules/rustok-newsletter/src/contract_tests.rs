@@ -27,7 +27,7 @@ fn module_metadata_matches_contract() {
     assert_eq!(module.slug(), "newsletter");
     assert_eq!(module.name(), "Newsletter");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["email", "outbox"]);
+    assert_eq!(module.dependencies(), &["email"]);
 }
 
 #[tokio::test]

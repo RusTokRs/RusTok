@@ -220,7 +220,7 @@ async fn profiles_storefront_follow_native(
             AuthContext, HostRuntimeContext, PortActor, PortContext, TenantContext,
             request::RequestContext,
         };
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_social_graph::{
             SetSocialRelationCommand, SocialGraphCommandPort, SocialGraphService,
             SocialRelationKind,

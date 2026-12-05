@@ -17,7 +17,7 @@ use rustok_media::{
     },
     migrations,
 };
-use rustok_outbox::{SysEvents, SysEventsMigration};
+use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, ReadTranslationResourceRequest,
@@ -66,10 +66,10 @@ async fn test_runtime() -> (
         .expect("user fixture table should be created");
 
     let manager = SchemaManager::new(&database);
-    SysEventsMigration
-        .up(&manager)
+    prepare_owner_operation_receipt_schema(&manager)
         .await
-        .expect("outbox migration should apply to SQLite");
+        .expect("Media command receipts should initialize");
+    assert!(!manager.has_table("sys_events").await.unwrap());
     for migration in migrations::migrations() {
         migration
             .up(&manager)
@@ -702,7 +702,7 @@ async fn exact_translation_apply_checks_source_and_target_revisions_atomically()
 }
 
 #[tokio::test]
-async fn translation_write_rolls_back_when_owner_event_cannot_persist() {
+async fn translation_write_rolls_back_when_owner_change_record_cannot_persist() {
     let (database, storage, _directory) = test_runtime().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&database, tenant_id).await;
@@ -712,9 +712,9 @@ async fn translation_write_rolls_back_when_owner_event_cannot_persist() {
         .await
         .expect("media fixture should upload");
     database
-        .execute_unprepared("DROP TABLE sys_events")
+        .execute_unprepared("DROP TABLE media_translation_changes")
         .await
-        .expect("outbox table should be removable for the failure fixture");
+        .expect("change journal should be removable for the failure fixture");
 
     let error = service
         .upsert_translation(
@@ -728,22 +728,14 @@ async fn translation_write_rolls_back_when_owner_event_cannot_persist() {
             },
         )
         .await
-        .expect_err("translation write must fail when owner event persistence fails");
-    assert!(matches!(error, MediaError::TranslationEvent(_)));
+        .expect_err("translation write must fail when the owner change record cannot persist");
+    assert!(matches!(error, MediaError::Db(_)));
     assert!(
         media_translation::Entity::find()
             .filter(media_translation::Column::TenantId.eq(tenant_id))
             .all(&database)
             .await
             .expect("translation rows should query")
-            .is_empty()
-    );
-    assert!(
-        translation_change::Entity::find()
-            .filter(translation_change::Column::TenantId.eq(tenant_id))
-            .all(&database)
-            .await
-            .expect("translation change rows should query")
             .is_empty()
     );
 }
@@ -890,16 +882,6 @@ async fn translation_target_provider_applies_and_replays_one_exact_locale_patch(
         .expect_err("same idempotency key must reject a different request");
     assert_eq!(conflict.kind, PortErrorKind::Conflict);
     assert_eq!(conflict.code, "outbox.operation_receipt_conflict");
-    let events = SysEvents::find()
-        .all(&database)
-        .await
-        .expect("translation target event should query");
-    assert_eq!(events.len(), 2);
-    assert!(
-        events
-            .iter()
-            .all(|event| event.event_type == "translation.target.changed")
-    );
     let change_page = provider
         .read_changes(
             read_context.clone(),

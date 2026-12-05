@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
-use rustok_outbox::idempotency;
+use rustok_outbox_storage::idempotency;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -778,9 +778,6 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
             "media.translation_revision_exhausted",
             "media translation revision is exhausted",
         ),
-        MediaError::TranslationEvent(source) => {
-            PortError::unavailable("media.translation_event", source)
-        }
         MediaError::InvalidRenditionPurpose(purpose) => PortError::validation(
             "media.invalid_rendition_purpose",
             format!("invalid rendition purpose: {purpose}"),

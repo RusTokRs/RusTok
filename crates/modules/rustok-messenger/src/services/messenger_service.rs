@@ -1,6 +1,5 @@
 use chrono::Utc;
 use rustok_core::events::TransactionalEventBus;
-use rustok_outbox_storage::OutboxTransport;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -39,10 +38,9 @@ pub struct MessengerService {
 }
 
 impl MessengerService {
-    /// Builds a service for an installation using the local Outbox profile.
+    /// Builds a service for queries and owner-local operations.
     pub fn new(db: DatabaseConnection, worker_id: i64) -> Self {
-        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-        Self::with_event_bus(db, worker_id, events)
+        Self::with_event_bus(db, worker_id, TransactionalEventBus::read_only())
     }
 
     pub fn with_event_bus(

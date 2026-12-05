@@ -25,5 +25,5 @@ fn deal_module_contract_metadata_matches() {
     assert_eq!(module.slug(), "deal");
     assert_eq!(module.name(), "CRM Deals & Pipelines");
     assert_eq!(module.kind(), ModuleKind::Optional);
-    assert_eq!(module.dependencies(), &["outbox"]);
+    assert!(module.dependencies().is_empty());
 }

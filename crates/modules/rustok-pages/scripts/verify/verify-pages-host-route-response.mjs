@@ -177,7 +177,7 @@ ordered(serverFn, [
   "let tenant_context = leptos_axum::extract",
   "let (tenant_id, fallback_locale)",
   "ChannelService::new(runtime_ctx.db_clone())",
-  ".is_module_enabled(channel_id, MODULE_SLUG)",
+  ".is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
   "let requested_locale = locale",
   "build_locale_candidates(",
   "Some(requested_locale)",

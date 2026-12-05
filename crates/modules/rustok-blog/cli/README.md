@@ -10,7 +10,9 @@ Operational command adapters for the Blog module.
 
 ## Interactions
 
-This crate depends on `rustok-blog`, `rustok-outbox`, `rustok-runtime`, and `rustok-cli-core`; it does not own blog policy or database state.
+Scheduled publication uses the host Events publisher when supplied. A standalone
+CLI uses the admitted PostgreSQL journal when present and local Outbox before
+journal initialization. Dry runs and preview token cleanup only use Blog owner storage.
 
 ## Source layout
 

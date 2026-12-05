@@ -43,7 +43,7 @@ pub(crate) async fn execute(
     request: CommandRequest,
 ) -> CliCoreResult<CommandOutcome> {
     let options = parse_cleanup_tokens_options(&request)?;
-    let (db, events) = owner_resources(runtime)?;
+    let (db, events) = owner_resources(runtime, false).await?;
     let service = PreviewTokenService::new(db, events);
 
     if request.dry_run {

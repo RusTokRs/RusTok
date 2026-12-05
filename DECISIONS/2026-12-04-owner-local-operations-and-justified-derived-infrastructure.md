@@ -176,6 +176,29 @@ Search reindex requests are emitted only when the indexed document actually
 changes. Cache invalidation uses one owner generation/tag strategy and never
 requires enumerating cache keys.
 
+### Pages and Taxonomy Search
+
+Pages resolves public status, channel membership and the selected locale binding
+in one owner read transaction. The cache holds the immutable artifact under
+that binding's artifact ID. REST, GraphQL and Leptos share this policy. REST
+revalidates conditional requests against the owner and the Leptos directory
+reads its current membership from Pages. The event-driven cache rules in the
+[published landing transport ADR](2026-11-10-published-page-landing-transport.md)
+apply only to draining the retired Outbox-to-Iggy profile. Search retains
+point refresh and explicit rebuild for Pages.
+
+For a global Tag label or slug change or deletion, the Taxonomy writer asks
+the registered Blog and Forum owners for attached post and topic IDs. The
+owners read their links in the same transaction while the term's exclusive lock
+prevents new foreign-key references from being admitted. The deletion path captures those
+IDs before the term delete cascades. Each required request is appended through
+Events in the Taxonomy transaction. Missing attachment evidence or an event
+write failure aborts the mutation. Search reloads current Blog posts and Forum
+topics, with their dependent replies, so replay after later changes reconciles
+the current source. An explicit tenant rebuild remains available for repair
+and accepts retained broad reindex requests. SQLite deployments have no
+PostgreSQL Search ingestion and therefore no global Tag Search publications.
+
 ## Failure semantics
 
 - Owner-local query failures return typed owner errors; they are not converted
@@ -203,6 +226,26 @@ must:
 4. deploy and verify the replacement before disabling the old path;
 5. remove obsolete schema, worker and retention machinery only after no consumer
    or replay path depends on it.
+
+### Review before migrating an event publisher
+
+Before changing a module's delivery dependency, trace each publication to its
+current producer transaction, registered consumer, and recovery contract. Check
+whether a live owner query, typed port, or existing owner change cursor already
+provides the required behavior. Migrate only publishers with a verified need for
+durable asynchronous delivery. Record the actual consumer and the behavior that
+depends on delivery. If repository evidence is incomplete, leave the current
+publication in place while establishing the consumer contract.
+
+Media illustrates the owner-cursor case. Translation refresh calls
+`TranslationTargetProvider::read_changes` and persists its own position. The
+Media provider serves that port from `media_translation_changes`. Media retains
+the owner journal, commits it with translations and asset lifecycle changes,
+and keeps replay-safe SQL receipts on provider apply. It stops publishing the
+duplicate `translation.target.changed` fact. Other producers and the existing
+wire contract keep their identities. Before rollout, check installation-specific
+subscriptions for Media facts and drain accepted events through their existing
+delivery route. The cutover changes no Media journal rows or cursors.
 
 ### Reactions publication cutover
 

@@ -2,7 +2,10 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_core::{MigrationSource, SecurityContext};
-use rustok_outbox::SysEventsMigration;
+use rustok_outbox_storage::migration::{
+    create_outbox_owner_receipt_integrity, create_outbox_temporal_clock,
+    create_outbox_temporal_clock_integrity, create_owner_operation_receipts_table,
+};
 use rustok_test_utils::db::setup_test_db;
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, ReadTranslationResourceRequest, TranslationFieldPatch,
@@ -18,13 +21,24 @@ use crate::{
     MenuTranslationInput, NavigationMenuTranslationTargetProvider, NavigationModule,
 };
 
+async fn install_receipt_schema(manager: &SchemaManager<'_>) {
+    create_owner_operation_receipts_table(manager)
+        .await
+        .unwrap();
+    create_outbox_temporal_clock(manager).await.unwrap();
+    create_outbox_temporal_clock_integrity(manager)
+        .await
+        .unwrap();
+    create_outbox_owner_receipt_integrity(manager)
+        .await
+        .unwrap();
+}
+
 async fn setup() -> (DatabaseConnection, Arc<MenuService>) {
     let database = setup_test_db().await;
     let manager = SchemaManager::new(&database);
-    SysEventsMigration
-        .up(&manager)
-        .await
-        .expect("outbox migration should apply");
+    install_receipt_schema(&manager).await;
+    assert!(!manager.has_table("sys_events").await.unwrap());
     for migration in NavigationModule.migrations() {
         migration
             .up(&manager)
@@ -39,10 +53,8 @@ async fn setup() -> (DatabaseConnection, Arc<MenuService>) {
 async fn translation_target_schema_supports_up_down_up() {
     let database = setup_test_db().await;
     let manager = SchemaManager::new(&database);
-    SysEventsMigration
-        .up(&manager)
-        .await
-        .expect("outbox migration should apply");
+    install_receipt_schema(&manager).await;
+    assert!(!manager.has_table("sys_events").await.unwrap());
     let mut migrations = NavigationModule.migrations();
     let translation_target_migration = migrations
         .pop()

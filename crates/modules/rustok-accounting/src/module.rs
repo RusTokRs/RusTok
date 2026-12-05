@@ -24,10 +24,6 @@ impl RusToKModule for AccountingModule {
         env!("CARGO_PKG_VERSION")
     }
 
-    fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
-    }
-
     fn kind(&self) -> rustok_core::module::ModuleKind {
         rustok_core::module::ModuleKind::Optional
     }
@@ -62,7 +58,7 @@ mod tests {
             "Universal double-entry General Ledger, Chart of Accounts, and Posting Rules"
         );
         assert!(!module.version().is_empty());
-        assert_eq!(module.dependencies(), &["outbox"]);
+        assert!(module.dependencies().is_empty());
         assert_eq!(module.kind(), rustok_core::module::ModuleKind::Optional);
         assert!(module.permissions().is_empty());
         assert!(module.migrations().is_empty());

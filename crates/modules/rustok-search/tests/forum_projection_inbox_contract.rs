@@ -5,6 +5,7 @@ const MIGRATION: &str =
 const MIGRATION_REGISTRY: &str = include_str!("../src/migrations/mod.rs");
 const MANIFEST: &str = include_str!("../Cargo.toml");
 const LIB: &str = include_str!("../src/lib.rs");
+const MODULE: &str = include_str!("../src/module.rs");
 
 fn require(source: &str, marker: &str) {
     assert!(source.contains(marker), "missing source marker: {marker}");
@@ -80,11 +81,20 @@ fn handler_has_no_direct_forum_projection_bypass() {
     ] {
         require(INGESTION, marker);
     }
+    let forum_inbox_handler = INGESTION
+        .split_once("async fn apply_forum_inbox_event(")
+        .and_then(|(_, handler)| handler.split_once("async fn reconcile_forum_inbox("))
+        .expect("Forum inbox handler is present")
+        .0;
     require(
-        INGESTION,
-        "projector.rebuild_tenant(envelope.tenant_id).await",
+        forum_inbox_handler,
+        "forum_driver.rebuild_tenant(envelope.tenant_id).await",
     );
-    require(INGESTION, "projector.delete_tenant(tenant_id).await");
+    require(
+        forum_inbox_handler,
+        "(\"forum_topic_tags\", Some(topic_id))",
+    );
+    require(forum_inbox_handler, ".refresh_entity_and_children(");
     reject(
         INGESTION,
         ".refresh_entity(envelope.tenant_id, \"forum_topic\"",
@@ -94,9 +104,15 @@ fn handler_has_no_direct_forum_projection_bypass() {
 #[test]
 fn module_registers_inbox_without_new_runtime_dependency() {
     require(LIB, "mod forum_inbox;");
-    require(LIB, "registry.register(SearchIngestionHandler::");
-    require(INGESTION, "pub fn with_forum_source");
-    require(MANIFEST, "rustok-content.workspace = true");
-    require(MANIFEST, "[dev-dependencies]");
+    require(MODULE, "registry.register(");
+    require(
+        MODULE,
+        "SearchIngestionHandler::with_all_projection_sources(",
+    );
+    let (runtime_dependencies, test_dependencies) = MANIFEST
+        .split_once("[dev-dependencies]")
+        .expect("manifest declares fixture dependencies");
+    reject(runtime_dependencies, "rustok-forum");
+    require(test_dependencies, "rustok-forum.workspace = true");
     reject(LIB, "rustok_forum::");
 }

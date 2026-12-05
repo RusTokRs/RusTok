@@ -20,7 +20,8 @@
   - `PageRouteService` & `PageRouteHistoryImportService`: Handles canonical page routes, aliases, and redirects.
   - `MenuService`: Exact-locale navigation menus and item hierarchies.
 - **Cache & Search Integration**:
-  - `PageCacheInvalidationEventHandler`: Subscribes to page lifecycle events to invalidate cached storefront landing projections.
+  - `PagesCacheReadRuntime`: Stores immutable artifact versions after the owner resolves a public binding.
+  - `PageCacheInvalidationEventHandler`: Settles invalidations on the retiring Outbox-to-Iggy route.
   - `PageSearchProjectionSource`: Feeds search indexing with localized page content.
 - **Provider Health Authority**:
   - `PagesProviderHealthAuthority`: Verifies visual builder provider health and deployment identity.
@@ -172,8 +173,10 @@ unexecuted; production release sign-off is pending.
 
 ## Events
 
-Page lifecycle events are published through `TransactionalEventBus` in the same
-transaction as the domain mutation.
+The host-selected `TransactionalEventBus` publishes page lifecycle changes in the
+same transaction. Search reloads the affected page ID and supports an explicit
+rebuild. Working-copy saves, restores and unpublished metadata edits stay in
+Pages. The public artifact cache is scoped to the current binding version.
 
 ## Domain invariants
 
@@ -215,9 +218,9 @@ feature-disabled, integrity and not-found outcomes must retain their semantics.
 - Unique slug constraints per tenant and locale prevent routing collisions.
 - Published state requires pre-compiled, validated deterministic landing artifacts.
 
-### Events / Outbox Side Effects
+### Events
 
-- Page creations, updates, publishings, rollbacks, and deletions publish domain events via `TransactionalEventBus`.
+- Page creation, public metadata updates, publication transitions, rollbacks and deletion publish domain events via `TransactionalEventBus`.
 - Event payloads adhere to platform-wide JSON schema invariants.
 
 ### Errors / Failure Codes

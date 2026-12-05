@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::entities::{
     forum_category, forum_domain_event, forum_reply, forum_solution, forum_topic,

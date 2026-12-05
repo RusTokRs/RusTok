@@ -55,7 +55,7 @@ This inventory describes source entry points. Release readiness, current gaps an
 - `PrekeyBundleGql`, `UploadDeviceKeysGqlInput` (feature = `graphql`)
 
 ## Platform Capability Bindings
-- **Core Module Registration**: Exposes `MessengerModule` implementing `RusToKModule` (slug `"messenger"`, kind `ModuleKind::Optional`, dependencies `["outbox"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `MessengerModule` implementing `RusToKModule` (slug `"messenger"`, kind `ModuleKind::Optional`) and `MigrationSource`.
 - **Messaging Services**:
   - `MessengerService`: Application service managing conversations, messages, memberships, cursors, translations, and search.
   - `MessengerPort` / `MessengerPortAdapter`: Cross-module port for system and direct messaging.
@@ -67,7 +67,7 @@ This inventory describes source entry points. Release readiness, current gaps an
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, permissions, and actor identities.
-- **Events** publishes `MessengerMessageDispatched` inside the owner transaction. Hosted HTTP and GraphQL require the selected `TransactionalEventBus`. Standalone adapters can pass their configured publisher via `MessengerService::with_event_bus`. The `MessengerService::new` constructor selects local Outbox.
+- **Events** publishes `MessengerMessageDispatched` inside the owner transaction. Hosted HTTP, GraphQL and native storefront sends use the selected `TransactionalEventBus`. Standalone adapters pass their configured publisher via `MessengerService::with_event_bus` or `MessengerHttpRuntime::new`. `MessengerService::new` serves queries and owner-local operations.
 - **`rustok-notifications`**: Dispatches notification candidates for room participants excluding senders and muted members.
 
 ## Minimum Contract Set

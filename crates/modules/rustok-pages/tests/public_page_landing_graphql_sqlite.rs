@@ -8,7 +8,7 @@
 //! Signing in does not make a reader an author: a customer token gets what an anonymous
 //! reader gets. A `client_credentials` token is not a user: its subject id never makes it the
 //! owner of a page, so it reads the document only through a grant that covers every page. The
-//! landing is read through the generation-aware Pages cache when the host provides one.
+//! landing is read through the versioned Pages artifact cache when the host provides one.
 
 use std::error::Error;
 use std::sync::{Arc, Mutex};
@@ -370,7 +370,7 @@ async fn an_unpublished_page_does_not_exist_for_visitors() -> TestResult<()> {
 }
 
 #[tokio::test]
-async fn landing_is_read_through_the_generation_aware_cache() -> TestResult<()> {
+async fn a_warm_landing_cache_still_observes_the_current_binding() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
@@ -403,33 +403,26 @@ async fn landing_is_read_through_the_generation_aware_cache() -> TestResult<()> 
     assert_eq!(on_other_channel["landing"], Value::Null);
     assert_eq!(port.put_ttls().len(), 1);
 
-    // Remove the binding behind the cache: a hit is served without the artifact owner.
-    page_published_landing_artifact::Entity::delete_by_id(fixture.body_id)
-        .exec(&db)
-        .await?;
     let hit = page_by_slug(&public).await?;
     assert_eq!(hit["landing"], miss["landing"]);
     assert_eq!(port.put_ttls().len(), 1);
 
-    // A failing cache read degrades to the owner, which now has no landing.
     port.fail_reads(true);
     let degraded = page_by_slug(&public).await?;
-    assert_eq!(degraded["landing"], Value::Null);
+    assert_eq!(degraded["landing"], miss["landing"]);
     port.fail_reads(false);
 
-    // Every page event rotates the key. A page update rotates only the route and page
-    // generations, and the entry must not survive it: the hit skips the owner's status and
-    // channel-visibility decision.
-    port.set_generations(PageCacheGenerationSnapshot::new(1, 1, 0));
-    let after_update = page_by_slug(&public).await?;
-    assert_eq!(after_update["landing"], Value::Null);
-    assert_eq!(port.put_ttls().len(), 1);
+    page_published_landing_artifact::Entity::delete_by_id(fixture.body_id)
+        .exec(&db)
+        .await?;
+    let after_removal = page_by_slug(&public).await?;
+    assert_eq!(after_removal["landing"], Value::Null);
+    assert_eq!(port.put_ttls().len(), 2);
     Ok(())
 }
 
 #[derive(Default)]
 struct CacheState {
-    generations: PageCacheGenerationSnapshot,
     values: std::collections::HashMap<String, Vec<u8>>,
     put_ttls: Vec<Duration>,
     fail_reads: bool,
@@ -451,10 +444,6 @@ impl RecordingCachePort {
         self.state().put_ttls.clone()
     }
 
-    fn set_generations(&self, generations: PageCacheGenerationSnapshot) {
-        self.state().generations = generations;
-    }
-
     fn fail_reads(&self, fail: bool) {
         self.state().fail_reads = fail;
     }
@@ -466,7 +455,9 @@ impl PagesCacheReadPort for RecordingCachePort {
         &self,
         _tenant_id: Uuid,
     ) -> Result<PageCacheGenerationSnapshot, PageCacheError> {
-        Ok(self.state().generations)
+        Err(PageCacheError::Provider(
+            "Public reads must use the owner binding".into(),
+        ))
     }
 
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, PageCacheError> {

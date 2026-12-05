@@ -71,13 +71,13 @@ moves them into `rustok-product-ports` with a runtime-independent build.
 ## Domain Collaborations
 
 - **Taxonomy**: Product categorization, hierarchical taxonomy tree bindings, and storefront breadcrumbs. Distribution selects the native adapter through `ProductTaxonomyPortFactory`; native SSR category directories, effective forms, category-filtered catalog lists/facets, and tag-name reads consume the injected provider.
-- **Pricing Collaboration**: Transaction-aware initial price creation, base-price replacement, cleanup, and catalog projections via `ProductPricingPort`. Write calls forward the initiating actor and share the host transactional outbox; Pricing emits a validated `PriceUpdated` event for each persisted initial/replacement row in the same transaction. Product/Variant lifecycle events cover complete base-price clears and price-row deletion. Co-located direct Pricing base-price writers use `services::catalog_references::record_catalog_base_price_change_in_tx` with the locked Variant and exact `PriceUpdated` envelope to advance the catalog predecessor and refresh ledger atomically.
+- **Pricing Collaboration**: Transaction-aware initial price creation, base-price replacement, cleanup, and catalog projections via `ProductPricingPort`. Write calls forward the initiating actor and share the host-selected transactional Events writer; Pricing emits a validated `PriceUpdated` event for each persisted initial/replacement row in the same transaction. Product/Variant lifecycle events cover complete base-price clears and price-row deletion. Co-located direct Pricing base-price writers use `services::catalog_references::record_catalog_base_price_change_in_tx` with the locked Variant and exact `PriceUpdated` envelope to advance the catalog predecessor and refresh ledger atomically.
 - **Inventory**: Tenant-scoped available-quantity projections plus transaction-aware initial
   inventory provisioning, SKU synchronization and guarded cleanup. Every projected level must
   resolve to a location owned by the requested tenant; missing/foreign bindings fail closed.
 - **Flex**: Custom fields and dynamic attribute schemas attached to product aggregates.
 - **Brand**: Cross-boundary collaboration with `rustok-brand`. Product owns the relational `product_brands` table mapping products to primary manufacturers and collaborative partner brands.
-- **Events** publishes catalog lifecycle events through `rustok_core::events::TransactionalEventBus` in the owner transaction. Product Index captures causal metadata in Product and publishes through the configured writer. The standalone daemon currently uses Outbox.
+- **Events** publishes catalog lifecycle events through `rustok_core::events::TransactionalEventBus` in the owner transaction. Product Index captures causal metadata in Product and publishes through the configured writer. The standalone daemon uses the admitted PostgreSQL journal when bound, and otherwise uses Outbox before the cutover starts.
 - **SEO & Translation Targets**: Implements targets for search engine optimization and multi-locale translation engines.
 
 ## Minimum Contract Set

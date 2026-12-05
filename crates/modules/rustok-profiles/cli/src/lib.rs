@@ -18,9 +18,10 @@ use rustok_auth::{
 use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
 };
-use rustok_core::events::EventTransport;
+use rustok_core::events::TransactionalEventBus;
 use rustok_customer::CustomerService;
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_iggy::postgres_journal::PostgresJournalTransport;
+use rustok_outbox_storage::OutboxTransport;
 use rustok_profiles::{
     ProfileBackfillRequest, ProfileBackfillTimer, ProfileError, ProfileMutationService,
     ProfileService, ProfileVisibility, ProfilesReader,
@@ -131,9 +132,26 @@ impl ProfilesCommandProvider {
                 enrichments.insert(item.user_id, item);
             }
         }
-        let event_bus = TransactionalEventBus::new(
-            Arc::new(OutboxTransport::new(db.clone())) as Arc<dyn EventTransport>
-        );
+        let event_bus = if dry_run {
+            TransactionalEventBus::read_only()
+        } else if let Some(events) = host.shared_get::<TransactionalEventBus>() {
+            events
+        } else {
+            match PostgresJournalTransport::from_bound_checkpoint(db.clone())
+                .await
+                .map_err(|error| {
+                    backfill_failed(
+                        &telemetry,
+                        "event_publisher",
+                        BACKFILL_HOST_ERROR,
+                        true,
+                        error,
+                    )
+                })? {
+                Some(journal) => TransactionalEventBus::new(Arc::new(journal)),
+                None => TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+            }
+        };
         let profile_mutations = ProfileMutationService::new(&db, &event_bus);
         let profiles = ProfileService::new(db.clone());
         let existing = profiles

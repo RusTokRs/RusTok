@@ -172,8 +172,6 @@ for (const marker of [
   ".publish_non_builder_if_current(",
   "PageCacheGenerationSnapshot::new(",
   "3, 5, 7,",
-  "PageCacheGenerationSnapshot::new(4, 6, 8)",
-  "PageCacheGenerationSnapshot::new(5, 7, 9)",
   "Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS)",
 ]) {
   requireText(harness, marker, "registered server function harness");
@@ -181,40 +179,22 @@ for (const marker of [
 
 const testBody = sliceBetween(
   harness,
-  "async fn native_storefront_server_fn_misses_hits_rotates_and_fails_open()",
+  "async fn native_storefront_reuses_bound_artifacts_and_sees_republication_without_events()",
   "fn native_server_fn_router(",
   "registered server function test",
 );
-requireOrder(
-  testBody,
-  [
-    "let first = call_storefront",
-    'is_some_and(|html| html.contains("source-v1"))',
-    "let old_generation_key = first_cache.put_keys[0].clone()",
-    'support::publish_landing(&db, tenant_id, page_id, "source-v2")',
-    "let second = call_storefront",
-    "assert_eq!(second, first)",
-    "assert!(!second.contains(\"source-v2\"))",
-    "cache.set_generations(PageCacheGenerationSnapshot::new(4, 6, 8))",
-    "let third = call_storefront",
-    'assert!(third.contains("source-v2"))',
-    "assert_ne!(new_generation_key, old_generation_key)",
-    "assert!(rotated_cache.keys.contains(&old_generation_key))",
-    'support::publish_landing(&db, tenant_id, page_id, "source-v3")',
-    "cache.set_get_error(true)",
-    "let fourth = call_storefront",
-    'assert!(fourth.contains("source-v3"))',
-    'support::publish_landing(&db, tenant_id, page_id, "source-v4")',
-    "cache.set_generation_error(true)",
-    "let fifth = call_storefront",
-    'assert!(fifth.contains("source-v4"))',
-    "after_generation_failure.get_keys",
-    "before_generation_failure.get_keys",
-    "after_generation_failure.put_keys",
-    "before_generation_failure.put_keys",
-  ],
-  "miss hit rotation fail-open ordering",
-);
+requireOrder(testBody, [
+  "let first = call_storefront",
+  'is_some_and(|html| html.contains("source-v1"))',
+  "let hit = call_storefront",
+  "assert_eq!(hit, first)",
+  'support::publish_landing(&db, tenant_id, page_id, "source-v2")',
+  'assert!(second.contains("source-v2"))',
+  "assert_ne!(second_key, first_key)",
+  "cache.set_get_error(true)",
+  'assert!(fallback.contains("source-v3"))',
+  "assert_eq!(read_failure_cache.generation_reads, 0)",
+], "artifact binding and fallback ordering");
 
 const nativeBody = sliceBetween(
   nativeAdapter,
@@ -234,15 +214,11 @@ requireOrder(
   nativeBody,
   [
     "let channel_id = request_context",
-    "is_module_enabled(channel_id, MODULE_SLUG)",
-    "let cache_variant = storefront_cache_variant(",
-    "generation_snapshot(tenant_id).await",
-    "storefront_pages_cache_key(",
-    "get_json::<StorefrontPagesData>(cache_key)",
+    "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
     "let service = PageService::new",
     "get_by_slug_with_locale_fallback(",
+    "load_public_bound_artifact_with_fallback(",
     "list_public_visible_with_locale_fallback(",
-    "put_json(cache_key, &data).await",
   ],
   "production admission cache owner ordering",
 );

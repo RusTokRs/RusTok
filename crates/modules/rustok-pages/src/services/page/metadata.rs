@@ -134,17 +134,19 @@ impl PageService {
         )
         .await?;
 
-        self.event_bus
-            .publish_in_tx(
-                &txn,
-                tenant_id,
-                security.user_id,
-                DomainEvent::NodeUpdated {
-                    node_id: page_id,
-                    kind: PAGE_KIND.to_string(),
-                },
-            )
-            .await?;
+        if storage_to_status(&locked_status)? == ContentStatus::Published {
+            self.event_bus
+                .publish_in_tx(
+                    &txn,
+                    tenant_id,
+                    security.user_id,
+                    DomainEvent::NodeUpdated {
+                        node_id: page_id,
+                        kind: PAGE_KIND.to_string(),
+                    },
+                )
+                .await?;
+        }
         txn.commit().await?;
 
         self.get_with_locale_fallback(

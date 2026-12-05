@@ -21,7 +21,6 @@ rustok-core.workspace = true
 rustok-channel-ports.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
 rustok-events.workspace = true
-rustok-outbox = { workspace = true, optional = true }
 rustok-telemetry.workspace = true
 async-trait.workspace = true
 axum = { workspace = true, optional = true }
@@ -48,4 +47,4 @@ tokio.workspace = true
 
 [features]
 default = []
-graphql = ["dep:async-graphql", "dep:axum", "dep:rustok-outbox", "rustok-api/server"]
+graphql = ["dep:async-graphql", "dep:axum", "rustok-api/server"]

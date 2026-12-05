@@ -10,7 +10,7 @@ use rustok_api::{
     HostRuntimeContext, SharedStaticModuleSettingsReader,
     SharedStaticModuleSettingsTransactionReader, TenantContext,
 };
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 
@@ -520,7 +520,7 @@ mod tests {
             }
         }
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
+        let event_bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(db.clone()),
         ));
         let host = HostRuntimeContext::new(db.clone())
@@ -575,7 +575,7 @@ mod tests {
             }
         }
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
+        let event_bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(db.clone()),
         ));
         let host = HostRuntimeContext::new(db.clone())
@@ -616,7 +616,7 @@ mod tests {
         .await
         .expect("tenant module evidence table should exist");
 
-        let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
+        let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
             rustok_outbox::OutboxTransport::new(db.clone()),
         ));
 
@@ -685,7 +685,7 @@ mod tests {
             let db = Database::connect("sqlite::memory:")
                 .await
                 .expect("Forum HTTP lifecycle failure DB should connect");
-            let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
+            let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
                 rustok_outbox::OutboxTransport::new(db.clone()),
             ));
             ForumHttpRuntime {
