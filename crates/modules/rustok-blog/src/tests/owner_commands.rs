@@ -543,7 +543,8 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     let service = post_service(&db, &events);
     let post_id = create_draft_post(&db, &events, tenant_id, "lifecycle").await;
 
-    // Already in the target state: no-op success, no event.
+    // Already in the target state: no-op success, no event or revision churn.
+    let draft_before_noops = post_row(&db, post_id).await;
     service
         .restore_post(tenant_id, post_id, admin())
         .await
@@ -552,15 +553,23 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .unpublish_post(tenant_id, post_id, admin())
         .await
         .expect("unpublish on a draft is an idempotent no-op");
+    let draft_after_noops = post_row(&db, post_id).await;
+    assert_eq!(draft_after_noops.version, draft_before_noops.version);
+    assert_eq!(draft_after_noops.updated_at, draft_before_noops.updated_at);
+    assert_eq!(outbox_event_count(&db, "blog.post.unpublished").await, 0);
 
     service
         .publish_post(tenant_id, post_id, admin())
         .await
         .expect("a draft should publish");
+    let published_before_noop = post_row(&db, post_id).await;
     service
         .publish_post(tenant_id, post_id, admin())
         .await
         .expect("publishing a published post is an idempotent no-op");
+    let published_after_noop = post_row(&db, post_id).await;
+    assert_eq!(published_after_noop.version, published_before_noop.version);
+    assert_eq!(published_after_noop.updated_at, published_before_noop.updated_at);
     assert_eq!(
         outbox_event_count(&db, "blog.post.published").await,
         1,
@@ -584,6 +593,15 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .archive_post(tenant_id, post_id, admin(), None)
         .await
         .expect("a published post should archive");
+    let archived_before_noop = post_row(&db, post_id).await;
+    service
+        .archive_post(tenant_id, post_id, admin(), None)
+        .await
+        .expect("archiving an archived post is an idempotent no-op");
+    let archived_after_noop = post_row(&db, post_id).await;
+    assert_eq!(archived_after_noop.version, archived_before_noop.version);
+    assert_eq!(archived_after_noop.updated_at, archived_before_noop.updated_at);
+    assert_eq!(outbox_event_count(&db, "blog.post.archived").await, 1);
 
     let error = service
         .unpublish_post(tenant_id, post_id, admin())
@@ -602,6 +620,14 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .restore_post(tenant_id, post_id, admin())
         .await
         .expect("an archived post restores to draft");
+    let restored_before_noop = post_row(&db, post_id).await;
+    service
+        .restore_post(tenant_id, post_id, admin())
+        .await
+        .expect("restoring a draft is an idempotent no-op");
+    let restored_after_noop = post_row(&db, post_id).await;
+    assert_eq!(restored_after_noop.version, restored_before_noop.version);
+    assert_eq!(restored_after_noop.updated_at, restored_before_noop.updated_at);
     assert_status(
         &db,
         post_id,

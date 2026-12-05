@@ -24,17 +24,22 @@ impl PostService {
         )))
     }
 
-    pub(crate) async fn find_post(
-        &self,
-        tenant_id: Uuid,
-        post_id: Uuid,
-    ) -> BlogResult<blog_post::Model> {
+    pub(super) fn validate_post_identity(tenant_id: Uuid, post_id: Uuid) -> BlogResult<()> {
         if tenant_id.is_nil() {
             return Err(BlogError::validation("Tenant ID must not be nil"));
         }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
+        Ok(())
+    }
+
+    pub(crate) async fn find_post(
+        &self,
+        tenant_id: Uuid,
+        post_id: Uuid,
+    ) -> BlogResult<blog_post::Model> {
+        Self::validate_post_identity(tenant_id, post_id)?;
         blog_post::Entity::find_by_id(post_id)
             .filter(blog_post::Column::TenantId.eq(tenant_id))
             .one(&self.db)
@@ -45,6 +50,57 @@ impl PostService {
                 Self::validate_persisted_version(&post)?;
                 Ok(post)
             })
+    }
+
+    /// Loads the current tenant-owned post under the caller's transaction.
+    /// PostgreSQL uses a row lock; SQLite's later conditional write remains the
+    /// serialization fence because SQLite does not implement SELECT FOR UPDATE.
+    pub(super) async fn lock_post_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        post_id: Uuid,
+    ) -> BlogResult<blog_post::Model> {
+        Self::validate_post_identity(tenant_id, post_id)?;
+        let post = blog_post::Entity::find_by_id(post_id)
+            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .lock_exclusive()
+            .one(txn)
+            .await
+            .map_err(BlogError::from)?
+            .ok_or(BlogError::PostNotFound(post_id))?;
+        Self::validate_persisted_version(&post)?;
+        Ok(post)
+    }
+
+    /// Confirms that an already-target-state or empty-patch no-op still refers
+    /// to the same tenant, author, status and revision. The self-assignment is
+    /// intentional: it acquires a write fence on SQLite and makes the no-op
+    /// linearizable on both supported database profiles without changing the
+    /// business revision or updated_at timestamp.
+    pub(super) async fn confirm_post_snapshot_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        post: &blog_post::Model,
+    ) -> BlogResult<()> {
+        let result = blog_post::Entity::update_many()
+            .col_expr(
+                blog_post::Column::Version,
+                sea_orm::sea_query::Expr::col(blog_post::Column::Version),
+            )
+            .filter(blog_post::Column::Id.eq(post.id))
+            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(blog_post::Column::AuthorId.eq(post.author_id))
+            .filter(blog_post::Column::Status.eq(post.status.clone()))
+            .filter(blog_post::Column::Version.eq(post.version))
+            .exec(txn)
+            .await
+            .map_err(BlogError::from)?;
+        if result.rows_affected != 1 {
+            return Err(BlogError::conflict(
+                "Blog post changed concurrently before the no-op could be confirmed",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) async fn load_translations(

@@ -142,10 +142,13 @@ impl PostService {
             && !has_translation_change
             && !has_relation_change
         {
-            // A version-matched empty patch is a successful no-op: it must
-            // not advance the post version, rewrite any column, or publish a
-            // reindex event. Mutating retries still use the optimistic version
-            // contract and must refetch after a lost response.
+            // The initial read is only a preflight snapshot. Confirm its
+            // version/author/status in the write transaction before acknowledging
+            // the empty patch, so a concurrent transition cannot turn a stale
+            // no-op into a false success.
+            let txn = self.db.begin().await.map_err(BlogError::from)?;
+            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
 
@@ -186,6 +189,7 @@ impl PostService {
             )
             .filter(blog_post::Column::Id.eq(post_id))
             .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Version.eq(version));
 
         if let Some(ref slug) = normalized_slug {
@@ -393,7 +397,15 @@ impl PostService {
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(
+            &security,
+            Resource::BlogPosts,
+            Action::Publish,
+            preflight.author_id,
+        )?;
+        let txn = self.db.begin().await.map_err(BlogError::from)?;
+        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -402,15 +414,17 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Publish, current)? {
+            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
 
         let now = chrono::Utc::now();
-        let txn = self.db.begin().await.map_err(BlogError::from)?;
         apply_status_transition_in_tx(
             &txn,
             tenant_id,
             post_id,
+            post.author_id,
             post.version,
             BlogPostStatus::Published,
             // published_at records the first publication and is never reset.
@@ -444,7 +458,15 @@ impl PostService {
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(
+            &security,
+            Resource::BlogPosts,
+            Action::Publish,
+            preflight.author_id,
+        )?;
+        let txn = self.db.begin().await.map_err(BlogError::from)?;
+        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -453,14 +475,16 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Unpublish, current)? {
+            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
 
-        let txn = self.db.begin().await.map_err(BlogError::from)?;
         apply_status_transition_in_tx(
             &txn,
             tenant_id,
             post_id,
+            post.author_id,
             post.version,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
@@ -501,7 +525,15 @@ impl PostService {
         }
 
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(
+            &security,
+            Resource::BlogPosts,
+            Action::Publish,
+            preflight.author_id,
+        )?;
+        let txn = self.db.begin().await.map_err(BlogError::from)?;
+        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -510,15 +542,17 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Archive, current)? {
+            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
 
         let now = chrono::Utc::now();
-        let txn = self.db.begin().await.map_err(BlogError::from)?;
         apply_status_transition_in_tx(
             &txn,
             tenant_id,
             post_id,
+            post.author_id,
             post.version,
             BlogPostStatus::Archived,
             post.published_at.map(Into::into),
@@ -551,7 +585,15 @@ impl PostService {
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(
+            &security,
+            Resource::BlogPosts,
+            Action::Publish,
+            preflight.author_id,
+        )?;
+        let txn = self.db.begin().await.map_err(BlogError::from)?;
+        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -560,14 +602,16 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Restore, current)? {
+            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
 
-        let txn = self.db.begin().await.map_err(BlogError::from)?;
         apply_status_transition_in_tx(
             &txn,
             tenant_id,
             post_id,
+            post.author_id,
             post.version,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
@@ -600,7 +644,19 @@ impl PostService {
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Delete)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(
+            &security,
+            Resource::BlogPosts,
+            Action::Delete,
+            preflight.author_id,
+        )?;
+
+        let txn = self.db.begin().await.map_err(BlogError::from)?;
+        lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
+        // Keep the established tag-attachment -> post -> child-row lock order.
+        // The status and ownership checks now use the row read in this transaction.
+        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -608,22 +664,9 @@ impl PostService {
             post.author_id,
         )?;
         if storage_to_status(&post.status)? == BlogPostStatus::Published {
+            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
             return Err(BlogError::CannotDeletePublished);
         }
-
-        let txn = self.db.begin().await.map_err(BlogError::from)?;
-        lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
-        // Acquire the post before any child rows. Preview minting and comment
-        // projection already use this order; deleting children first could
-        // deadlock against either writer while waiting for the post lock.
-        blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
-            .filter(blog_post::Column::Version.eq(post.version))
-            .lock_exclusive()
-            .one(&txn)
-            .await
-            .map_err(BlogError::from)?
-            .ok_or_else(|| BlogError::conflict("Blog post changed concurrently before deletion"))?;
         remove_post_tag_links_with_port_in_tx(Some(&*self.taxonomy_port), &txn, tenant_id, post_id)
             .await?;
         // The comment projection ledger of a deleted post is terminal state:
@@ -647,6 +690,7 @@ impl PostService {
         let deleted = blog_post::Entity::delete_many()
             .filter(blog_post::Column::Id.eq(post_id))
             .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Version.eq(post.version))
             .exec(&txn)
             .await
@@ -763,6 +807,7 @@ pub(super) async fn apply_status_transition_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     post_id: Uuid,
+    expected_author_id: Uuid,
     expected_version: i32,
     next: BlogPostStatus,
     published_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -802,6 +847,7 @@ pub(super) async fn apply_status_transition_in_tx(
     let result = update
         .filter(blog_post::Column::Id.eq(post_id))
         .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(blog_post::Column::AuthorId.eq(expected_author_id))
         .filter(blog_post::Column::Version.eq(expected_version))
         .exec(txn)
         .await

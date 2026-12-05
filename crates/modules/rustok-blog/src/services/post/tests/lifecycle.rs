@@ -603,3 +603,152 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
     assert_eq!(updated.channel_slugs, vec!["storefront".to_string()]);
     assert_eq!(updated.metadata["custom"], "next");
 }
+
+#[tokio::test]
+async fn empty_post_patch_confirms_the_current_revision_without_side_effects() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = PostService::new(db.clone(), event_bus);
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post_id = service
+        .create_post(
+            tenant_id,
+            admin.clone(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "Empty patch".into(),
+                content: crate::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("empty-patch".into()),
+                publish: false,
+                tags: vec![],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (before, _, before_events) = post_edit_persisted_state(&db, post_id).await;
+
+    service
+        .update_post(tenant_id, post_id, admin, post_edit_input(before.version))
+        .await
+        .unwrap();
+
+    let (after, _, after_events) = post_edit_persisted_state(&db, post_id).await;
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.updated_at, before.updated_at);
+    assert_eq!(after_events.len(), before_events.len());
+}
+
+#[tokio::test]
+async fn post_snapshot_confirmation_rejects_a_concurrent_lifecycle_change() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = PostService::new(db.clone(), event_bus);
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post_id = service
+        .create_post(
+            tenant_id,
+            admin,
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "Snapshot fence".into(),
+                content: crate::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("snapshot-fence".into()),
+                publish: false,
+                tags: vec![],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    let stale = service.find_post(tenant_id, post_id).await.unwrap();
+
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE blog_posts SET status = ?, published_at = CURRENT_TIMESTAMP, version = version + 1 WHERE tenant_id = ? AND id = ?",
+        [
+            "published".to_string().into(),
+            tenant_id.into(),
+            post_id.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
+    let txn = db.begin().await.unwrap();
+    let result = PostService::confirm_post_snapshot_in_tx(&txn, tenant_id, &stale).await;
+    assert!(matches!(result, Err(BlogError::Conflict(_))));
+    txn.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn pin_snapshot_confirmation_rejects_a_concurrent_pin_change() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = PostService::new(db.clone(), event_bus);
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post_id = service
+        .create_post(
+            tenant_id,
+            admin.clone(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "Pin snapshot fence".into(),
+                content: crate::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("pin-snapshot-fence".into()),
+                publish: true,
+                tags: vec![],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    service.pin_post(tenant_id, post_id, admin).await.unwrap();
+    let stale = service.find_post(tenant_id, post_id).await.unwrap();
+    assert!(stale.is_pinned);
+    assert!(stale.pinned_at.is_some());
+
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE blog_posts SET is_pinned = 0, pinned_at = NULL WHERE tenant_id = ? AND id = ?",
+        [tenant_id.into(), post_id.into()],
+    ))
+    .await
+    .unwrap();
+
+    let txn = db.begin().await.unwrap();
+    let result =
+        super::super::pin::confirm_pin_state_in_tx(&txn, tenant_id, &stale).await;
+    assert!(matches!(result, Err(BlogError::Conflict(_))));
+    txn.rollback().await.unwrap();
+}
