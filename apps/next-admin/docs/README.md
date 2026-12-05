@@ -166,12 +166,18 @@ and surface read errors. Runtime and browser verification remain required.
   never the GraphQL operation. An unrecoverable conflict preserves cookies;
   The GraphQL gateway preserves the difference between a request it did not
   forward (for example a session refresh conflict) and a request whose upstream
-  response it did not receive. Its browser client retains the status, code, and
-  dispatch state; neither state is a domain-owner write receipt or settles a
-  previous attempt. In particular, a sign-in request from the gateway does not
-  clear a pending write journal. Only a local session-admission 401 with the
-  explicit sign-in signal prompts dashboard sign-in. Upstream responses cannot
-  carry the gateway's dispatch or sign-in markers.
+  response it did not receive. The gateway separately reports when the Rust
+  auth middleware received the request but confirmed a terminal direct
+  session before GraphQL execution. None of these states is a domain-owner
+  write receipt or settles a previous attempt. A sign-in request does not
+  clear cookies or a pending write journal.
+  The dashboard policy check prompts for sign-in only on the gateway's
+  explicit signal: a local session-admission 401 or the owner's marked
+  direct-session 401 for a request sent with server-held credentials.
+  Unmarked 401 responses and permission failures remain ordinary errors.
+  The gateway generates its own markers and never relays the owner's marker
+  or retries the operation. An older Rust API without the marker still
+  denies access; the dashboard cannot identify the denial as terminal.
   Rejected refreshes never emit a clearing cookie; a later response could otherwise erase a new session. Refresh responses
   must match the Auth.js subject before being persisted. Backend redirects are
   refused to avoid forwarding credentials to another destination.

@@ -344,6 +344,99 @@ for (const lostCredential of ['Auth.js identity', 'Rustok cookies'] as const) {
   });
 }
 
+test('a server-revoked session prompts sign-in while the other session survives', async ({
+  baseURL,
+  browser,
+  page,
+  faultProxy
+}) => {
+  await signIn(page);
+  const target = '/dashboard?locale=en&view=overview#overview';
+  await page.goto(target);
+  await expect(
+    page.locator('header').getByRole('button', { name: 'User', exact: true })
+  ).toBeVisible();
+  const revoked = await currentIdentity(page);
+  if (!revoked) throw new Error('No first direct session established');
+  expect(await readAuthenticatedUser(page, revoked.lineage)).toMatchObject({
+    status: 200,
+    subject: revoked.subject,
+    errorCount: 0
+  });
+
+  const otherContext = await browser.newContext({ baseURL });
+  try {
+    const otherPage = await otherContext.newPage();
+    await signIn(otherPage);
+    const active = await currentIdentity(otherPage);
+    if (!active) throw new Error('No second direct session established');
+    expect(active.subject).toBe(revoked.subject);
+    expect(active.lineage).not.toBe(revoked.lineage);
+
+    // Use the ordinary self-service operation from another session of the
+    // same disposable account; the first browser still has its own cookies.
+    const receipt = await otherPage.evaluate(
+      async ({ sessionId, activeId }) => {
+        const response = await fetch('/api/rustok/graphql', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-rustok-expected-session-id': activeId
+          },
+          body: JSON.stringify({
+            query:
+              'mutation RevokeSession($sessionId: String!) { revokeSession(sessionId: $sessionId) { success revoked } }',
+            variables: { sessionId }
+          })
+        });
+        const body = await response.json();
+        return { status: response.status, result: body.data?.revokeSession };
+      },
+      { sessionId: revoked.lineage, activeId: active.lineage }
+    );
+    expect(receipt).toEqual({
+      status: 200,
+      result: { success: true, revoked: true }
+    });
+
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (reply) =>
+          new URL(reply.url()).pathname === '/api/rustok/graphql' &&
+          reply.status() === 401
+      ),
+      page.reload()
+    ]);
+    expect(await response.headerValue(ADMIN_GRAPHQL_DISPATCH_HEADER)).toBe(
+      'not-executed'
+    );
+    expect(await response.headerValue(ADMIN_SESSION_STATE_HEADER)).toBe(
+      ADMIN_SESSION_SIGN_IN_REQUIRED
+    );
+    expect(await response.headerValues('set-cookie')).toEqual([]);
+    expect(await currentIdentity(page)).toEqual(revoked);
+
+    await page
+      .getByRole('button', { name: 'Sign in again', exact: true })
+      .click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === '/auth/sign-in' &&
+        url.searchParams.get('callbackUrl') === target
+    );
+    expect(
+      await readAuthenticatedUser(otherPage, active.lineage)
+    ).toMatchObject({
+      status: 200,
+      subject: active.subject,
+      errorCount: 0
+    });
+    expect(faultProxy.snapshot().logoutStatuses).toEqual([]);
+  } finally {
+    await otherContext.close();
+  }
+});
+
 test('an email verification receipt preserves sign-in and keeps the token out of referrers', async ({
   page,
   context,

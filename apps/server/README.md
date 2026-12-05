@@ -290,6 +290,12 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
   pre-migration generations cannot be reconstructed. Built-in client proof
   persistence/forwarding, API reference updates and runtime evidence remain
   open; see the [Auth plan](../../crates/modules/rustok-auth/docs/implementation-plan.md).
+- Direct-user authentication for `POST /api/graphql` returns HTTP 401 with
+  `x-rustok-auth-admission: direct-session-unavailable` and `Cache-Control: no-store`
+  when an authenticated bearer identifies a direct session the tenant-scoped
+  owner lookup finds missing, revoked, or expired. The middleware has not
+  invoked GraphQL. An ordinary invalid access token, workspace/RBAC denial,
+  transient authority error, or resolver failure does not carry this marker.
 - WebSocket authentication leases use the earlier of signed JWT expiry and
   the persisted direct-session (including the absolute cap) or OAuth access
   registration deadline. Revalidation rejects a shortened deadline and never

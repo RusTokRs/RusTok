@@ -8,7 +8,10 @@ export const ADMIN_SESSION_STATE_HEADER = 'x-rustok-admin-session-state';
 export const ADMIN_SESSION_SIGN_IN_REQUIRED = 'sign-in-required';
 // Response-only evidence from the Next Admin GraphQL gateway, not the owner.
 export const ADMIN_GRAPHQL_DISPATCH_HEADER = 'x-rustok-admin-graphql-dispatch';
-export type AdminGraphqlDispatch = 'not-forwarded' | 'unknown';
+export type AdminGraphqlDispatch = 'not-forwarded' | 'not-executed' | 'unknown';
+// Rust HTTP authentication middleware sets this only before GraphQL executes.
+export const RUSTOK_AUTH_ADMISSION_HEADER = 'x-rustok-auth-admission';
+export const RUSTOK_DIRECT_SESSION_UNAVAILABLE = 'direct-session-unavailable';
 export const RUSTOK_ACCESS_REFRESH_SKEW_MS = 60_000;
 
 const MAX_SESSION_COOKIE_AGE_SECONDS = 90 * 24 * 60 * 60;

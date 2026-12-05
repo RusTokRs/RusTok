@@ -622,10 +622,46 @@ async fn resolve_service_token_permissions(
     ))
 }
 
+/// Keep an owner-verified terminal direct session distinct from other HTTP
+/// authentication failures. The public extractors retain their status contract.
+#[derive(Debug)]
+pub(crate) enum HttpUserResolutionError {
+    Other(StatusCode, &'static str),
+    DirectSessionUnavailable(&'static str),
+}
+
+impl HttpUserResolutionError {
+    pub(crate) fn into_status(self) -> (StatusCode, &'static str) {
+        match self {
+            Self::Other(status, message) => (status, message),
+            Self::DirectSessionUnavailable(message) => (StatusCode::UNAUTHORIZED, message),
+        }
+    }
+}
+
+impl From<(StatusCode, &'static str)> for HttpUserResolutionError {
+    fn from((status, message): (StatusCode, &'static str)) -> Self {
+        Self::Other(status, message)
+    }
+}
+
 pub(crate) async fn resolve_current_user<S>(
     parts: &mut Parts,
     state: &S,
 ) -> Result<CurrentUser, (StatusCode, &'static str)>
+where
+    S: Send + Sync,
+    ServerAuthRuntime: FromRef<S>,
+{
+    resolve_current_user_with_admission(parts, state)
+        .await
+        .map_err(HttpUserResolutionError::into_status)
+}
+
+pub(crate) async fn resolve_current_user_with_admission<S>(
+    parts: &mut Parts,
+    state: &S,
+) -> Result<CurrentUser, HttpUserResolutionError>
 where
     S: Send + Sync,
     ServerAuthRuntime: FromRef<S>,
@@ -642,12 +678,15 @@ where
         return Err((
             StatusCode::BAD_REQUEST,
             "Multiple Authorization headers are not allowed",
-        ));
+        )
+            .into());
     }
     let auth_runtime = ServerAuthRuntime::from_ref(state);
 
     if let Some(admission) = parts.extensions.get::<HttpUserAdmission>().cloned() {
-        return resolve_admitted_http_user(parts, state, &auth_runtime, admission).await;
+        return resolve_admitted_http_user(parts, state, &auth_runtime, admission)
+            .await
+            .map_err(Into::into);
     }
     // A partially lost middleware publication must not fall through to a
     // fresh credential resolution. Standalone extractors retain their old
@@ -660,7 +699,8 @@ where
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
             "Request authority is temporarily unavailable",
-        ));
+        )
+            .into());
     }
 
     let tenant_id = parts
@@ -673,7 +713,13 @@ where
             .await
             .map_err(|_| (StatusCode::UNAUTHORIZED, "Missing or invalid token"))?;
 
-    resolve_current_user_from_access_token(&auth_runtime, tenant_id, bearer.token()).await
+    resolve_current_user_from_access_token_with_policy(
+        &auth_runtime,
+        tenant_id,
+        bearer.token(),
+        true,
+    )
+    .await
 }
 
 /// The canonical native server-function route must never use standalone
@@ -805,7 +851,9 @@ pub async fn resolve_current_user_from_access_token(
     tenant_id: uuid::Uuid,
     access_token: &str,
 ) -> Result<CurrentUser, (StatusCode, &'static str)> {
-    resolve_current_user_from_access_token_with_policy(ctx, tenant_id, access_token, true).await
+    resolve_current_user_from_access_token_with_policy(ctx, tenant_id, access_token, true)
+        .await
+        .map_err(HttpUserResolutionError::into_status)
 }
 
 /// An existing WebSocket lease must not bootstrap missing composition while
@@ -815,7 +863,7 @@ async fn resolve_current_user_from_access_token_with_policy(
     tenant_id: uuid::Uuid,
     access_token: &str,
     initialize_policy: bool,
-) -> Result<CurrentUser, (StatusCode, &'static str)> {
+) -> Result<CurrentUser, HttpUserResolutionError> {
     let auth_config = ctx.auth_config().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
         "JWT secret not configured",
@@ -846,7 +894,7 @@ async fn resolve_current_user_from_access_token_with_policy(
 
     // INVARIANT: In-memory verification ensuring the decoded JWT token payload belongs to the requested tenant.
     if claims.tenant_id != tenant_id {
-        return Err((StatusCode::FORBIDDEN, "Token belongs to another tenant"));
+        return Err((StatusCode::FORBIDDEN, "Token belongs to another tenant").into());
     }
 
     let principal_kind = classify_access_token_claims(&claims)?;
@@ -870,7 +918,7 @@ async fn resolve_current_user_from_access_token_with_policy(
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?
         .ok_or((StatusCode::FORBIDDEN, "Tenant is unavailable"))?;
     if !tenant.is_active {
-        return Err((StatusCode::FORBIDDEN, "Tenant is unavailable"));
+        return Err((StatusCode::FORBIDDEN, "Tenant is unavailable").into());
     }
 
     if principal_kind == AuthPrincipalKind::DirectUser {
@@ -879,10 +927,12 @@ async fn resolve_current_user_from_access_token_with_policy(
             .one(db)
             .await
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?
-            .ok_or((StatusCode::UNAUTHORIZED, "Session not found"))?;
+            .ok_or(HttpUserResolutionError::DirectSessionUnavailable(
+                "Session not found",
+            ))?;
 
         if session.user_id != claims.sub {
-            return Err((StatusCode::UNAUTHORIZED, "Session subject mismatch"));
+            return Err((StatusCode::UNAUTHORIZED, "Session subject mismatch").into());
         }
 
         // INVARIANT: In-memory check validating session activity and confirming database-scoped tenant identity.
@@ -894,13 +944,19 @@ async fn resolve_current_user_from_access_token_with_policy(
                     "Application database clock unavailable",
                 )
             })?;
-        if session.tenant_id != tenant_id || !session.is_active_at(now) {
-            return Err((StatusCode::UNAUTHORIZED, "Session expired"));
+        if session.tenant_id != tenant_id {
+            return Err((StatusCode::UNAUTHORIZED, "Session expired").into());
         }
-        durable_credential_expires_at = session
-            .expires_at
-            .with_timezone(&chrono::Utc)
-            .min(session.absolute_deadline());
+        if !session.is_active_at(now) {
+            if session.revoked_at.is_some() || session.effective_expires_at() <= now {
+                return Err(HttpUserResolutionError::DirectSessionUnavailable(
+                    "Session expired",
+                ));
+            }
+            // A future creation time is not evidence the lineage is gone.
+            return Err((StatusCode::UNAUTHORIZED, "Session expired").into());
+        }
+        durable_credential_expires_at = session.effective_expires_at();
     } else if principal_kind == AuthPrincipalKind::DelegatedUser {
         let client_id = claims.client_id.ok_or((
             StatusCode::UNAUTHORIZED,
@@ -961,16 +1017,16 @@ async fn resolve_current_user_from_access_token_with_policy(
 
                 // INVARIANT: In-memory verification confirming database-scoped user tenant identity.
                 if user.tenant_id != tenant_id {
-                    return Err((StatusCode::FORBIDDEN, "User belongs to another tenant"));
+                    return Err((StatusCode::FORBIDDEN, "User belongs to another tenant").into());
                 }
 
                 if !user.is_active() {
-                    return Err((StatusCode::FORBIDDEN, "User is inactive"));
+                    return Err((StatusCode::FORBIDDEN, "User is inactive").into());
                 }
                 if ctx.runtime_ctx().settings().features.email_verification
                     && !user.is_email_verified()
                 {
-                    return Err((StatusCode::FORBIDDEN, "Email verification required"));
+                    return Err((StatusCode::FORBIDDEN, "Email verification required").into());
                 }
 
                 if principal_kind == AuthPrincipalKind::DelegatedUser {
@@ -982,7 +1038,8 @@ async fn resolve_current_user_from_access_token_with_policy(
                         return Err((
                             StatusCode::UNAUTHORIZED,
                             "OAuth token predates the current credential state",
-                        ));
+                        )
+                            .into());
                     }
                 }
 
@@ -1134,7 +1191,8 @@ async fn resolve_current_user_from_access_token_with_policy(
             return Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Application database clock unavailable",
-            ));
+            )
+                .into());
         }
         ensure_access_token_not_expired(
             access_token_expires_at,
@@ -1170,7 +1228,7 @@ async fn resolve_current_user_from_access_token_with_policy(
             .as_ref()
             .is_some_and(|policy| !policy.covers(&permissions))
     {
-        return Err(authority_changed);
+        return Err(authority_changed.into());
     }
 
     // A healthy replacement keyring need not retain the original key.
@@ -1201,9 +1259,10 @@ async fn resolve_current_user_from_access_token_with_policy(
             return Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Application database clock unavailable",
-            ));
+            )
+                .into());
         }
-        return Err((StatusCode::UNAUTHORIZED, "Access token expired"));
+        return Err((StatusCode::UNAUTHORIZED, "Access token expired").into());
     }
 
     // Do not label a pre-invalidation grant read with a fresh epoch.
@@ -1211,7 +1270,7 @@ async fn resolve_current_user_from_access_token_with_policy(
     if crate::services::rbac_runtime::request_authority_epoch(tenant_id, user.id)
         != Some(rbac_epoch)
     {
-        return Err(authority_changed);
+        return Err(authority_changed.into());
     }
 
     Ok(CurrentUser {

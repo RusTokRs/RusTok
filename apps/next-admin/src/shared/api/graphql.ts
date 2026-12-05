@@ -110,14 +110,8 @@ export class AdminGraphqlGatewayError extends GraphqlError {
 }
 
 export class AdminSignInRequiredError extends AdminGraphqlGatewayError {
-  constructor() {
-    super(
-      'Sign in again to continue.',
-      'UNAUTHORIZED',
-      401,
-      'not-forwarded',
-      false
-    );
+  constructor(dispatch: Exclude<AdminGraphqlDispatch, 'unknown'>) {
+    super('Sign in again to continue.', 'UNAUTHORIZED', 401, dispatch, false);
     this.name = 'AdminSignInRequiredError';
   }
 }
@@ -127,15 +121,14 @@ function readGatewayError(error: ServerError): AdminGraphqlGatewayError | null {
 
   const headers = error.response.headers;
   const dispatch = headers.get(ADMIN_GRAPHQL_DISPATCH_HEADER);
-  if (dispatch !== 'not-forwarded' && dispatch !== 'unknown') return null;
-
   if (
-    dispatch === 'not-forwarded' &&
+    (dispatch === 'not-forwarded' || dispatch === 'not-executed') &&
     error.statusCode === 401 &&
     headers.get(ADMIN_SESSION_STATE_HEADER) === ADMIN_SESSION_SIGN_IN_REQUIRED
   ) {
-    return new AdminSignInRequiredError();
+    return new AdminSignInRequiredError(dispatch);
   }
+  if (dispatch !== 'not-forwarded' && dispatch !== 'unknown') return null;
 
   // Only the gateway's explicit marker makes a non-2xx body eligible.
   // Its errors are small, single-error receipts, never GraphQL partial data.

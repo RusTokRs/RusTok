@@ -1293,7 +1293,7 @@ async fn resolve_ws_locale(
     Locale::parse(&locale).ok_or_else(|| async_graphql::Error::new("Invalid tenant locale policy"))
 }
 
-const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
+pub(crate) const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
 const GRAPHQL_WS_PATH: &str = "/api/graphql/ws";
 
 pub fn router() -> crate::routes::ServerRouter {

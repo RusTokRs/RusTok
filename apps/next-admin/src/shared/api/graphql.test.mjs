@@ -7,6 +7,8 @@ import {
   ADMIN_GRAPHQL_DISPATCH_HEADER,
   ADMIN_SESSION_SIGN_IN_REQUIRED,
   ADMIN_SESSION_STATE_HEADER,
+  RUSTOK_AUTH_ADMISSION_HEADER,
+  RUSTOK_DIRECT_SESSION_UNAVAILABLE,
   isSameOriginRequest
 } from './auth-session.ts';
 import {
@@ -194,6 +196,8 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
       'ADMIN_GRAPHQL_DISPATCH_HEADER',
       'ADMIN_SESSION_SIGN_IN_REQUIRED',
       'ADMIN_SESSION_STATE_HEADER',
+      'RUSTOK_AUTH_ADMISSION_HEADER',
+      'RUSTOK_DIRECT_SESSION_UNAVAILABLE',
       'isSameOriginRequest',
       'gatewaySessionHeaders',
       'MAX_BODY_BYTES',
@@ -204,6 +208,8 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
       ADMIN_GRAPHQL_DISPATCH_HEADER,
       ADMIN_SESSION_SIGN_IN_REQUIRED,
       ADMIN_SESSION_STATE_HEADER,
+      RUSTOK_AUTH_ADMISSION_HEADER,
+      RUSTOK_DIRECT_SESSION_UNAVAILABLE,
       isSameOriginRequest,
       () => admission(),
       1024,
@@ -292,6 +298,42 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
         error instanceof Error && !(error instanceof AdminGraphqlGatewayError)
     );
     assert.equal(forwards, 2);
+    ownerReply = () =>
+      Response.json(
+        { error: 'unauthorized' },
+        {
+          status: 401,
+          headers: {
+            [RUSTOK_AUTH_ADMISSION_HEADER]: RUSTOK_DIRECT_SESSION_UNAVAILABLE
+          }
+        }
+      );
+
+    // The marker never becomes session advice for an anonymous dispatch.
+    response = await gatewayResponse();
+    assert.equal(response.headers.get(RUSTOK_AUTH_ADMISSION_HEADER), null);
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof Error && !(error instanceof AdminGraphqlGatewayError)
+    );
+
+    admission = () => ({
+      headers: new Headers({ authorization: 'Bearer test-only' })
+    });
+    response = await gatewayResponse();
+    assert.equal(response.headers.get(RUSTOK_AUTH_ADMISSION_HEADER), null);
+    assert.equal(response.headers.get('set-cookie'), null);
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminSignInRequiredError &&
+        error.dispatch === 'not-executed' &&
+        error.outcome === undefined &&
+        !error.retryable
+    );
+    assert.equal(forwards, 4);
+
     response = new Response('incomplete receipt', {
       status: 503,
       headers: {
@@ -326,8 +368,8 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
         error.code === 'INVALID_DRAFT' &&
         error.outcome === 'rejected'
     );
-    assert.equal(forwards, 3);
-    assert.equal(sends, 8 + otherFailures.length);
+    assert.equal(forwards, 5);
+    assert.equal(sends, 10 + otherFailures.length);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalWindow)
