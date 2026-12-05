@@ -83,7 +83,7 @@ impl PostService {
         // again or churn updated_at. The conditional self-update is the
         // SQLite write fence; PostgreSQL additionally holds the row lock.
         if post.is_pinned == pinned {
-            Self::confirm_pin_state_in_tx(&txn, tenant_id, &post).await?;
+            confirm_pin_state_in_tx(&txn, tenant_id, &post).await?;
             txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
