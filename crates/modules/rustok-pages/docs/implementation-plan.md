@@ -57,6 +57,24 @@ Fly remains the only visual document and command authority. Pages owns page iden
 
 ## Current state
 
+### Shared symbol review list
+
+The exact-locale dependency lookup covers saved Fly documents, working copies and
+assigned layouts, including nested symbol references. The interactive editor looks
+up affected pages after a successful save; the standalone SSR admin also supports
+a native GET lookup. Both paths use the same owner and leave publication manual.
+Layout and stale-request regression sources are authored; mounted behavior remains
+to be verified.
+
+### Scheduled publish claim and completion
+
+Due discovery is advisory; schedule, cancel, claim, failure and reaping share the
+page write lock. The exact claim is rechecked by reviewed publish, and job completion
+commits with the publish receipt. SQLite regressions cover postponement after due
+discovery, malformed stored commands, rollback on completion failure and tenant
+isolation in the host worker. They are
+authored but unrun; independent-connection PostgreSQL verification is still open.
+
 ### Document receipts and SQLite write admission: source-ready
 
 - Direct document save and revision restore both persist actor-scoped operation receipts in the same transaction as the document mutation and revision journal.

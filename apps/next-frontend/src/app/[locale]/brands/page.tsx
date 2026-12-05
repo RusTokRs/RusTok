@@ -8,9 +8,10 @@
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { BrandLogo } from '@/features/brands/components/brand-logo';
 import { storefrontGraphql } from '@/shared/lib/graphql';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
-import { Tag, ExternalLink, ArrowRight } from 'lucide-react';
+import { Tag, ArrowRight } from 'lucide-react';
 
 interface BrandsPageProps {
   params: Promise<{ locale: string }>;
@@ -23,8 +24,7 @@ interface BrandItem {
   name: string;
   description?: string | null;
   websiteUrl?: string | null;
-  logoUrl?: string | null;
-  productsCount: number;
+  logoImage?: { url: string } | null;
 }
 
 const STOREFRONT_BRANDS_QUERY = `
@@ -36,8 +36,7 @@ query StorefrontBrands($locale: String, $categoryId: UUID) {
       name
       description
       websiteUrl
-      logoUrl
-      productsCount
+      logoImage { url }
     }
   }
 }`;
@@ -72,7 +71,7 @@ export default async function BrandsPage({
       ? resolvedSearchParams.category
       : null;
 
-  let brands: BrandItem[] = [];
+  let brands: BrandItem[] | null = null;
 
   try {
     const res = await storefrontGraphql<{ brands: { items: BrandItem[] } }>({
@@ -83,9 +82,10 @@ export default async function BrandsPage({
       },
       tenant: tenantSlug ?? undefined
     });
-    brands = res.data?.brands?.items ?? [];
+    const items = res.data?.brands?.items;
+    if (!res.errors?.length && Array.isArray(items)) brands = items;
   } catch {
-    brands = [];
+    // Render a read failure separately from a successful empty directory.
   }
 
   return (
@@ -108,7 +108,11 @@ export default async function BrandsPage({
         </p>
       </div>
 
-      {brands.length === 0 ? (
+      {brands === null ? (
+        <p role='alert'>
+          {isRu ? 'Каталог брендов временно недоступен.' : 'The brand directory is temporarily unavailable.'}
+        </p>
+      ) : brands.length === 0 ? (
         <div className='py-16 text-center text-muted-foreground'>
           <Tag className='h-12 w-12 mx-auto mb-3 opacity-40' />
           <p className='text-base font-medium'>
@@ -125,23 +129,12 @@ export default async function BrandsPage({
           {brands.map((brand) => (
             <Link
               key={brand.id}
-              href={`/${locale}/brands/${brand.slug}`}
+              href={`/${encodeURIComponent(locale)}/brands/${encodeURIComponent(brand.slug)}`}
               className='group flex flex-col justify-between rounded-xl border border-border bg-card p-6 shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-primary/40 hover:shadow-md'
             >
               <div>
                 <div className='flex items-center gap-4 mb-4'>
-                  {brand.logoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={brand.logoUrl}
-                      alt={brand.name}
-                      className='h-12 w-12 rounded-lg object-contain bg-muted p-1 border'
-                    />
-                  ) : (
-                    <div className='flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10 text-primary font-bold text-lg border'>
-                      {brand.name.charAt(0).toUpperCase()}
-                    </div>
-                  )}
+                  <BrandLogo name={brand.name} url={brand.logoImage?.url} />
                   <div>
                     <h2 className='text-lg font-semibold text-foreground group-hover:text-primary transition-colors'>
                       {brand.name}
@@ -160,10 +153,6 @@ export default async function BrandsPage({
               </div>
 
               <div className='flex items-center justify-between pt-4 border-t border-border/60 text-xs text-muted-foreground'>
-                <span>
-                  {brand.productsCount}{' '}
-                  {isRu ? 'товаров' : 'products'}
-                </span>
                 <span className='inline-flex items-center gap-1 font-medium text-primary group-hover:translate-x-0.5 transition-transform'>
                   {isRu ? 'Смотреть товары' : 'View products'}
                   <ArrowRight className='h-3.5 w-3.5' />

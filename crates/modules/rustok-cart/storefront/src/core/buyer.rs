@@ -22,6 +22,7 @@ pub struct CartCreateRequest {
 pub struct CartAddVariantRequest {
     pub cart_id: String,
     pub variant_id: String,
+    pub expected_product_id: String,
     pub quantity: i32,
     pub expected_context: PricingResolutionContext,
     pub locale: Option<String>,
@@ -45,6 +46,7 @@ pub fn validate_cart_create(request: &CartCreateRequest) -> Result<(), CartCoreE
 pub fn validate_cart_add(request: &CartAddVariantRequest) -> Result<(), CartCoreError> {
     parse_optional_uuid_string(Some(request.cart_id.clone()), "cart_id").map_err(|_| invalid())?;
     validate_buyer_selection(
+        &request.expected_product_id,
         &request.variant_id,
         request.quantity,
         &request.expected_context,
@@ -53,11 +55,14 @@ pub fn validate_cart_add(request: &CartAddVariantRequest) -> Result<(), CartCore
 }
 
 pub(super) fn validate_buyer_selection(
+    product_id: &str,
     variant_id: &str,
     quantity: i32,
     expected: &PricingResolutionContext,
     locale: Option<&str>,
 ) -> Result<(), CartCoreError> {
+    parse_optional_uuid_string(Some(product_id.to_owned()), "expected_product_id")
+        .map_err(|_| invalid())?;
     parse_optional_uuid_string(Some(variant_id.to_string()), "variant_id")
         .map_err(|_| invalid())?;
     normalize_pricing_context(
@@ -98,6 +103,7 @@ pub fn create_cart_request(
 
 pub fn add_variant_request(
     cart_id: String,
+    product_id: String,
     variant_id: String,
     context: PricingResolutionContext,
     locale: Option<String>,
@@ -105,6 +111,7 @@ pub fn add_variant_request(
     let request = CartAddVariantRequest {
         cart_id,
         variant_id,
+        expected_product_id: product_id,
         quantity: context.quantity,
         expected_context: context,
         locale,
@@ -163,14 +170,19 @@ mod tests {
     fn buyer_commands_have_no_displayed_money_or_list_eligibility() {
         let cart = uuid::Uuid::new_v4().to_string();
         let sku = uuid::Uuid::new_v4().to_string();
-        assert!(
-            add_variant_request(cart.clone(), sku.clone(), context(), Some("en".into())).is_ok()
-        );
+        let product = uuid::Uuid::new_v4().to_string();
+        assert!(add_variant_request(
+            cart.clone(), String::new(), sku.clone(), context(), Some("en".into()),
+        ).is_err());
+        assert!(add_variant_request(
+            cart.clone(), product.clone(), sku.clone(), context(), Some("en".into()),
+        ).is_ok());
         let mut preview = context();
         preview.price_list_id = Some(uuid::Uuid::new_v4().to_string());
         assert!(
             add_variant_request(
                 cart.clone(),
+                product.clone(),
                 sku.clone(),
                 preview.clone(),
                 Some("en".into())
@@ -181,11 +193,12 @@ mod tests {
         let mut invalid = context();
         invalid.quantity = 0;
         assert!(
-            add_variant_request(cart.clone(), sku.clone(), invalid, Some("en".into())).is_err()
+            add_variant_request(cart.clone(), product.clone(), sku.clone(), invalid, Some("en".into())).is_err()
         );
         assert!(
             add_variant_request(
                 "00000000-0000-0000-0000-000000000000".into(),
+                product,
                 sku,
                 context(),
                 Some("en".into())

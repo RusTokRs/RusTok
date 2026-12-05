@@ -173,6 +173,7 @@ async fn storefront_pages_native(
             .list_public_visible_with_locale_fallback(
                 tenant_id,
                 RuntimeListPagesFilter {
+                    has_unpublished_edits: false,
                     status: Some(ContentStatus::Published),
                     template: None,
                     locale: Some(requested_locale),

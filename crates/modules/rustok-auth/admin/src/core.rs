@@ -45,6 +45,23 @@ pub struct PasswordResetRequest {
     pub email: String,
 }
 
+pub(crate) struct PasswordResetConfirmation {
+    pub tenant: String,
+    pub token: String,
+    pub password: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResetConfirmationError {
+    MissingRequiredFields,
+    PasswordMismatch,
+}
+
+pub(crate) struct EmailChangeRequest {
+    pub email: String,
+    pub current_password: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangePasswordRequest {
     pub token: String,
@@ -388,6 +405,58 @@ pub fn prepare_password_reset_request(
         return Err(AuthFormInputError::MissingRequiredFields);
     }
     Ok(PasswordResetRequest { tenant, email })
+}
+
+pub(crate) fn prepare_password_reset_link(
+    query_tenant: String,
+    account_tenant: impl FnOnce() -> Option<String>,
+    query_token: String,
+) -> (String, String, bool) {
+    let tenant = optional_trimmed(query_tenant)
+        .or_else(account_tenant)
+        .unwrap_or_default();
+    let token = optional_trimmed(query_token);
+    let confirmation_mode = token.is_some();
+    (tenant, token.unwrap_or_default(), confirmation_mode)
+}
+
+pub(crate) fn prepare_password_reset_confirmation(
+    tenant: String,
+    token: String,
+    password: String,
+    confirmation: String,
+) -> Result<PasswordResetConfirmation, ResetConfirmationError> {
+    let (Some(tenant), Some(token)) = (optional_trimmed(tenant), optional_trimmed(token)) else {
+        return Err(ResetConfirmationError::MissingRequiredFields);
+    };
+    if password.is_empty() {
+        return Err(ResetConfirmationError::MissingRequiredFields);
+    }
+    if password != confirmation {
+        return Err(ResetConfirmationError::PasswordMismatch);
+    }
+    Ok(PasswordResetConfirmation {
+        tenant,
+        token,
+        password,
+    })
+}
+
+pub(crate) fn prepare_email_change_request(
+    email: String,
+    current_password: String,
+) -> Option<EmailChangeRequest> {
+    if current_password.is_empty() {
+        return None;
+    }
+    Some(EmailChangeRequest {
+        email: optional_trimmed(email)?,
+        current_password,
+    })
+}
+
+pub(crate) fn prepare_email_change_confirmation(token: String) -> Option<String> {
+    optional_trimmed(token)
 }
 
 pub fn prepare_change_password_request(
@@ -760,6 +829,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recovery_and_email_change_trim_metadata_without_changing_passwords() {
+        let reset = prepare_password_reset_confirmation(
+            " demo ".into(),
+            " receipt ".into(),
+            " password ".into(),
+            " password ".into(),
+        )
+        .expect("valid form");
+        assert_eq!(
+            (reset.tenant.as_str(), reset.token.as_str()),
+            ("demo", "receipt")
+        );
+        assert_eq!(reset.password, " password ");
+        assert!(matches!(
+            prepare_password_reset_confirmation(
+                "demo".into(),
+                "receipt".into(),
+                " password ".into(),
+                "password".into()
+            ),
+            Err(ResetConfirmationError::PasswordMismatch)
+        ));
+        let change = prepare_email_change_request(" a@example.test ".into(), " password ".into())
+            .expect("valid form");
+        assert_eq!(change.email, "a@example.test");
+        assert_eq!(change.current_password, " password ");
+        assert_eq!(prepare_email_change_confirmation("  ".into()), None);
+    }
+
+    #[test]
+    fn reset_link_uses_fallback_only_when_tenant_missing() {
+        assert_eq!(
+            prepare_password_reset_link(" ".into(), || Some("demo".into()), " ".into()),
+            ("demo".into(), String::new(), false)
+        );
+        assert_eq!(
+            prepare_password_reset_link(
+                " example ".into(),
+                || panic!("unused fallback"),
+                " receipt ".into()
+            ),
+            ("example".into(), "receipt".into(), true)
+        );
+    }
+
+    #[test]
     fn list_page_rejects_missing_invalid_and_non_positive_values() {
         assert_eq!(user_list_page(None), 1);
         assert_eq!(user_list_page(Some("invalid")), 1);
@@ -979,7 +1094,11 @@ mod tests {
 
     #[test]
     fn manual_third_party_oauth_has_no_loopback_redirect_default() {
-        assert!(oauth_app_type_defaults("ThirdParty").redirect_uris.is_empty());
+        assert!(
+            oauth_app_type_defaults("ThirdParty")
+                .redirect_uris
+                .is_empty()
+        );
     }
 
     #[test]

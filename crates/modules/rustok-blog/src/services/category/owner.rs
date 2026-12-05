@@ -92,6 +92,9 @@ impl CategoryService {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
         enforce_scope(&security, Resource::BlogCategories, Action::Read)?;
+        if !self.taxonomy_port.is_available() {
+            return Err(BlogError::category_not_found(category_id));
+        }
         load_category_response(
             &*self.taxonomy_port,
             &self.db,
@@ -129,11 +132,13 @@ impl CategoryService {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
         enforce_scope(&security, Resource::BlogCategories, Action::Delete)?;
-        let capability_cleanup = self.category_delete_cleanup.clone().ok_or_else(|| {
-            BlogError::invariant(
-                "Blog Category delete requires host-composed Taxonomy capability cleanup",
-            )
-        })?;
+        if !self.taxonomy_port.is_available() {
+            return Err(BlogError::TaxonomyUnavailable);
+        }
+        let capability_cleanup = self
+            .category_delete_cleanup
+            .clone()
+            .ok_or(BlogError::CategoryCleanupUnavailable)?;
         let cleanup = Arc::new(BlogCategoryDeleteCleanup::new(
             category_id,
             security.user_id,
@@ -164,6 +169,9 @@ impl CategoryService {
         enforce_scope(&security, Resource::BlogCategories, Action::List)?;
         let locale =
             normalize_locale(filter.locale.as_deref().unwrap_or(PLATFORM_FALLBACK_LOCALE))?;
+        if !self.taxonomy_port.is_available() {
+            return Ok((Vec::new(), 0));
+        }
         let page = filter.page.max(1);
         let per_page = filter.per_page.clamp(1, 100);
 

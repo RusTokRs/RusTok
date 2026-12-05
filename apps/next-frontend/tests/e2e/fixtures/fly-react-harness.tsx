@@ -170,7 +170,10 @@ function App() {
     <button data-testid="auth" onClick={() => setAuthAvailable((value) => !value)}>Auth availability</button>
     <button data-testid="replace-landing" onClick={() => setReplacement(true)}>Replace landing</button>
     <button data-testid="show-checkout" onClick={() => setCheckout(true)}>Show checkout</button>
-    <button data-testid="show-buyer" onClick={() => setBuyer(true)}>Show Product buyer</button>
+    <button data-testid="show-buyer" onClick={() => {
+      window.history.replaceState(null, '', buyerUrl.href);
+      setBuyer(true);
+    }}>Show Product buyer</button>
     <button data-testid="show-second-cart" onClick={() => setShowSecond(true)}>Show second Cart</button>
     <Probe />
     {showSecond && <CartProvider locale="ru" tenantSlug="acme" authReady={authAvailable}
@@ -181,7 +184,7 @@ function App() {
       ? '<span data-fly-island="cart_count" data-testid="replacement-count">0</span>' : html} css="" />
     {checkout && <div data-testid="checkout"><CheckoutView locale="ru" tenantSlug="acme" /></div>}
     {buyer && <div data-testid="buyer"><ProductBuyerPanel
-      product={product} handle="cup" locale="ru" tenantSlug="acme"
+      product={product} locale="ru" tenantSlug="acme"
       graphql={storefrontGraphql as unknown as ProductGraphqlExecutor}
       path="/ru/products/cup" initialSearch={buyerUrl.search.slice(1)}
       initialRoute={initialRoute} initialQuote={productQuote}

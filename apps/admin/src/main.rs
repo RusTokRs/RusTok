@@ -35,7 +35,7 @@ async fn main() {
     use rustok_auth_ui::model::AuthError;
     use rustok_auth_ui::ui::leptos::{ServerAuthSnapshot, provide_server_auth_snapshot};
     use rustok_pages_admin::{
-        BrowserIntentEnvelope, DraftSessionOwner, FLY_CSRF_HEADER_NAME,
+        BrowserIntentEnvelope, DOCUMENT_LOCALE_QUERY_KEY, DraftSessionOwner, FLY_CSRF_HEADER_NAME,
         PagesBrowserIntentAccessError, PagesBrowserIntentProblem, PagesBrowserIntentResponse,
         PagesBuilderSaveSnapshot, csrf_secret_from_access_token,
         dispatch_pages_browser_intent_with_capabilities, fetch_pages_builder_rollout_snapshot,
@@ -51,6 +51,7 @@ async fn main() {
         // and propagates rotation on the response.
         Extension(auth): Extension<ServerAuthSnapshot>,
         headers: HeaderMap,
+        axum::extract::RawQuery(query): axum::extract::RawQuery,
         Json(envelope): Json<BrowserIntentEnvelope>,
     ) -> Result<Json<PagesBrowserIntentResponse>, (StatusCode, Json<Value>)> {
         // One authority per request. A Bearer API request must provide its own tenant header;
@@ -132,10 +133,32 @@ async fn main() {
                 rustok_ui_i18n::preferred_catalog_locale_from_accept_language(Some(header.as_str()))
             })
             .unwrap_or_else(|| "en".to_string());
+        let query: Vec<(String, String)> =
+            serde_urlencoded::from_str(query.as_deref().unwrap_or_default()).map_err(|_| {
+                auth_error(
+                    StatusCode::BAD_REQUEST,
+                    "The editor address could not be read",
+                )
+            })?;
+        let mut locales = query
+            .iter()
+            .filter(|(key, _)| key == DOCUMENT_LOCALE_QUERY_KEY);
+        let document_locale = locales.next().map(|(_, value)| value.clone());
+        if locales.next().is_some()
+            || document_locale
+                .as_ref()
+                .is_none_or(|value| value.trim().is_empty())
+        {
+            return Err(auth_error(
+                StatusCode::BAD_REQUEST,
+                "The editor address requires one document locale; reload the page",
+            ));
+        }
         let snapshot = PagesBuilderSaveSnapshot {
             token: Some(token),
             tenant_slug: Some(tenant_slug.clone()),
             page_id,
+            document_locale,
             default_locale,
             // Bind the draft session to the verified caller (audit §2.5):
             // other users — including cross-tenant ones — cannot load or
@@ -175,11 +198,14 @@ async fn main() {
     /// The parameters of a preview address.
     struct PreviewQuery {
         draft: Option<String>,
+        locale: Option<String>,
+        document_locale: Option<String>,
         runtime_context: Value,
         runtime_scenario: Option<String>,
     }
 
-    /// Parses `?draft=…&runtime_context=…&runtime_scenario=…` without a serde extractor, because a
+    /// Parses either `?locale=…` for a saved working document or the editor's
+    /// `?draft=…&runtime_context=…&runtime_scenario=…` without a serde extractor, because a
     /// malformed runtime context is a 400 with a message rather than a rejection the browser cannot
     /// read.
     ///
@@ -188,6 +214,9 @@ async fn main() {
     /// than the editor is showing.
     fn preview_query(query: Option<&str>) -> Result<PreviewQuery, (StatusCode, Json<Value>)> {
         let mut draft = None;
+        let mut locale = None;
+        let mut document_locale = None;
+        let mut has_editor_parameters = false;
         let mut runtime_scenario = None;
         let mut runtime_context = Value::Object(serde_json::Map::new());
         let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.unwrap_or_default())
@@ -198,7 +227,27 @@ async fn main() {
                 )
             })?;
         for (key, value) in pairs {
+            has_editor_parameters |= matches!(
+                key.as_str(),
+                "draft" | "runtime_scenario" | "runtime_context" | DOCUMENT_LOCALE_QUERY_KEY
+            );
             match key.as_str() {
+                "locale" => {
+                    if value.trim().is_empty() || locale.replace(value).is_some() {
+                        return Err(auth_error(
+                            StatusCode::BAD_REQUEST,
+                            "The saved preview requires one nonempty document locale",
+                        ));
+                    }
+                }
+                DOCUMENT_LOCALE_QUERY_KEY => {
+                    if value.trim().is_empty() || document_locale.replace(value).is_some() {
+                        return Err(auth_error(
+                            StatusCode::BAD_REQUEST,
+                            "The editor preview requires one document locale",
+                        ));
+                    }
+                }
                 "draft" if !value.is_empty() => draft = Some(value),
                 "runtime_scenario" if !value.is_empty() => runtime_scenario = Some(value),
                 "runtime_context" if !value.is_empty() => {
@@ -212,8 +261,16 @@ async fn main() {
                 _ => {}
             }
         }
+        if locale.is_some() && has_editor_parameters {
+            return Err(auth_error(
+                StatusCode::BAD_REQUEST,
+                "A saved locale preview cannot be combined with editor preview parameters",
+            ));
+        }
         Ok(PreviewQuery {
             draft,
+            locale,
+            document_locale,
             runtime_context,
             runtime_scenario,
         })
@@ -225,6 +282,14 @@ async fn main() {
         use rustok_pages_admin::PagesBrowserIntentError as Error;
         let (status, message) = match &error {
             Error::PageNotFound => (StatusCode::NOT_FOUND, "The page to preview was not found"),
+            Error::LocalizedDocumentNotFound => (
+                StatusCode::NOT_FOUND,
+                "No saved Page Builder document exists in the requested locale",
+            ),
+            Error::DraftLocaleMismatch => (
+                StatusCode::CONFLICT,
+                "The draft does not belong to the requested page translation",
+            ),
             Error::DraftUnavailable => {
                 (StatusCode::CONFLICT, "The draft is unavailable or expired")
             }
@@ -298,29 +363,48 @@ async fn main() {
             })
             .unwrap_or_else(|| "en".to_string());
 
-        let preview = rustok_pages_admin::render_server_preview(
-            PagesBuilderSaveSnapshot {
-                token: Some(session.token.clone()),
-                tenant_slug: Some(session.tenant.clone()),
-                page_id,
-                default_locale,
-                // The owner is the caller this host verified. Without it the store would return a
-                // session to whoever holds its token.
-                owner: Some(DraftSessionOwner {
-                    tenant_id: session.tenant.clone(),
-                    user_id: verified_user.id,
-                }),
-            },
-            rustok_pages_admin::pages_server_preview_store(),
-            query.draft.as_deref(),
-            query.runtime_context,
-            query.runtime_scenario,
-        )
-        .await
+        let snapshot = PagesBuilderSaveSnapshot {
+            token: Some(session.token.clone()),
+            tenant_slug: Some(session.tenant.clone()),
+            page_id,
+            document_locale: query.document_locale,
+            default_locale,
+            // The owner is the caller this host verified. Without it the store would return a
+            // session to whoever holds its token.
+            owner: Some(DraftSessionOwner {
+                tenant_id: session.tenant.clone(),
+                user_id: verified_user.id,
+            }),
+        };
+        let is_saved_review = query.locale.is_some();
+        let preview = match query.locale {
+            Some(locale) => {
+                rustok_pages_admin::render_saved_locale_preview(snapshot, &locale).await
+            }
+            None => {
+                rustok_pages_admin::render_server_preview(
+                    snapshot,
+                    rustok_pages_admin::pages_server_preview_store(),
+                    query.draft.as_deref(),
+                    query.runtime_context,
+                    query.runtime_scenario,
+                )
+                .await
+            }
+        }
         .map_err(page_builder_preview_error)?;
 
-        rustok_pages_admin::pages_server_preview_response(&preview.html)
-            .map_err(|error| auth_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+        let mut response = rustok_pages_admin::pages_server_preview_response(&preview.html)
+            .map_err(|error| auth_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        if is_saved_review {
+            // Keep the renderer's existing CSP and apply this additional policy
+            // so a form in a shared symbol cannot be submitted from the review.
+            response.headers_mut().append(
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static("form-action 'none'"),
+            );
+        }
+        Ok(response)
     }
 
     // INVARIANT: security profile must be valid on startup; failure indicates configuration corruption

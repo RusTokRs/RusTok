@@ -7,23 +7,26 @@ import {
 } from '@rustok/richtext';
 import { RichTextEditor } from '@rustok/richtext/react';
 import { useTranslations } from '@rustok/next-fluent';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { CommentSubmissionJournal } from './submission-identity.mjs';
 import type { FormEvent } from 'react';
 
 export function CommentComposer({
   contentLocale,
   canSubmit,
+  submissionScope = '',
   onSubmit
 }: {
   contentLocale: string;
   canSubmit: boolean;
+  submissionScope?: string;
   onSubmit: (document: RichTextDocument, commandId: string) => Promise<void>;
 }) {
   const t = useTranslations('Comments.composer');
   const richText = useTranslations('richText');
   const [document, setDocument] = useState<RichTextDocument>(emptyRichTextDocument());
   const [pending, setPending] = useState(false);
-  const [commandId, setCommandId] = useState<string | null>(null);
+  const submissionJournal = useRef(new CommentSubmissionJournal());
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const messages = useMemo(
@@ -57,15 +60,24 @@ export function CommentComposer({
       setSuccess(false);
       return;
     }
-    const submissionCommandId = commandId ?? crypto.randomUUID();
-    setCommandId(submissionCommandId);
+    const payloadFingerprint = JSON.stringify(document);
+    if (payloadFingerprint === undefined) {
+      setError(t('submitError'));
+      setSuccess(false);
+      return;
+    }
+    const submissionCommandId = submissionJournal.current.commandIdFor(
+      submissionScope,
+      payloadFingerprint,
+      () => crypto.randomUUID()
+    );
     setPending(true);
     setError(null);
     setSuccess(false);
     try {
       await onSubmit(document, submissionCommandId);
       setDocument(emptyRichTextDocument());
-      setCommandId(null);
+      submissionJournal.current.acknowledge();
       setSuccess(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('submitError'));
@@ -94,9 +106,6 @@ export function CommentComposer({
             disabled={pending}
             onChange={(nextDocument) => {
               setDocument(nextDocument);
-              if (!pending && commandId) {
-                setCommandId(null);
-              }
               if (error) {
                 setError(null);
               }

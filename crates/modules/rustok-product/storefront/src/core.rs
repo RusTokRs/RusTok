@@ -5,7 +5,7 @@ use rustok_pricing_storefront::{
     StorefrontPricingQueryError, parse_optional_currency_code, parse_optional_uuid_string,
     parse_pricing_route_quantity, parse_resolution_quantity, pricing_context_matches_request,
 };
-use rustok_ui_core::apply_ui_query_pairs;
+use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
 #[cfg(feature = "ssr")]
 use rustok_ui_core::normalize_optional_ui_text;
 use rustok_ui_core::normalize_ui_text;
@@ -27,6 +27,7 @@ const MAX_PRODUCT_CATALOG_FACET_CODES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RouteInput {
+    pub product_id: Option<uuid::Uuid>,
     pub handle: Option<String>,
     pub locale: Option<String>,
     pub currency_code: Option<String>,
@@ -39,6 +40,7 @@ pub struct RouteInput {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FetchRequest {
+    pub product_id: Option<uuid::Uuid>,
     pub selected_handle: Option<String>,
     pub locale: Option<String>,
     pub currency_code: Option<String>,
@@ -49,13 +51,31 @@ pub struct FetchRequest {
     pub quantity: Option<i32>,
 }
 
-pub(crate) fn resolve_catalog_preview_handle(
-    requested_handle: Option<&str>,
-    first_handle: Option<&str>,
-) -> Option<String> {
-    requested_handle
-        .and_then(normalize_ui_text)
-        .or_else(|| first_handle.and_then(normalize_ui_text))
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CatalogPreviewSelector {
+    ProductId(uuid::Uuid),
+    Handle(String),
+}
+
+pub(crate) fn resolve_catalog_preview_selector(
+    request: &FetchRequest,
+    first: Option<&crate::model::ProductListItem>,
+) -> Result<Option<CatalogPreviewSelector>, StorefrontPricingQueryError> {
+    if let Some(id) = request.product_id {
+        return Ok(Some(CatalogPreviewSelector::ProductId(id)));
+    }
+    if let Some(handle) = request.selected_handle.as_deref().and_then(normalize_ui_text) {
+        return Ok(Some(CatalogPreviewSelector::Handle(handle)));
+    }
+    first
+        .map(|product| {
+            uuid::Uuid::parse_str(&product.id)
+                .ok()
+                .filter(|id| !id.is_nil())
+                .map(CatalogPreviewSelector::ProductId)
+                .ok_or(StorefrontPricingQueryError::InvalidUuid { field_name: "product_id" })
+        })
+        .transpose()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +116,7 @@ pub fn build_transport_error_dom_evidence(
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_route_input(
+    product_id: Option<String>,
     handle: Option<String>,
     locale: Option<String>,
     currency_code: Option<String>,
@@ -106,7 +127,12 @@ pub fn build_route_input(
     quantity: Option<String>,
 ) -> Result<RouteInput, StorefrontPricingQueryError> {
     let quantity = parse_pricing_route_quantity(quantity.as_deref())?;
+    let product_id = product_id
+        .map(|id| uuid::Uuid::parse_str(id.trim()).ok().filter(|id| !id.is_nil())
+            .ok_or(StorefrontPricingQueryError::InvalidUuid { field_name: "product_id" }))
+        .transpose()?;
     let request = FetchRequest {
+        product_id,
         selected_handle: handle.clone(),
         locale: locale.clone(),
         currency_code: currency_code.clone(),
@@ -118,6 +144,7 @@ pub fn build_route_input(
     };
     validate_fetch_request(&request)?;
     Ok(RouteInput {
+        product_id,
         handle,
         locale,
         currency_code,
@@ -131,6 +158,7 @@ pub fn build_route_input(
 
 pub fn build_fetch_request(input: &RouteInput) -> FetchRequest {
     FetchRequest {
+        product_id: input.product_id,
         selected_handle: input.handle.clone(),
         locale: input.locale.clone(),
         currency_code: input.currency_code.clone(),
@@ -636,6 +664,52 @@ fn catalog_facet_to_grid(facet: &ProductCatalogFacet) -> GridFacet {
     mapped
 }
 
+// Keep page numbers representable by the storefront GraphQL Int input on both transports.
+const MAX_CATALOG_PAGE: u64 = i32::MAX as u64;
+pub const CATALOG_PER_PAGE: u64 = 12;
+
+pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
+    raw.filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|page| (1..=MAX_CATALOG_PAGE).contains(page))
+        .unwrap_or(1)
+}
+
+pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> String {
+    let mut params = route.query.clone();
+    if page <= 1 {
+        params.remove("page");
+    } else {
+        params.insert("page".to_owned(), page.to_string());
+    }
+    if params.is_empty() {
+        return base.to_owned();
+    }
+    let pairs: Vec<_> = params
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    format!("{base}?{}", encode_ui_query_pairs(&pairs))
+}
+
+/// Owner counts and has_next bound links; an emptied page has a single recovery link.
+pub fn catalog_page_targets(
+    page: u64,
+    per_page: u64,
+    total: u64,
+    has_next: bool,
+    empty: bool,
+) -> (Option<u64>, Option<u64>) {
+    if empty {
+        return ((page > 1).then_some(1), None);
+    }
+    let last = total.div_ceil(per_page.max(1)).clamp(1, MAX_CATALOG_PAGE);
+    (
+        page.checked_sub(1).filter(|previous| *previous >= 1),
+        (has_next && page < last).then(|| page + 1),
+    )
+}
+
 /// Query of the current catalog page with one facet selection flipped.
 pub fn build_catalog_facet_toggle_query(
     module_route_base: &str,
@@ -791,7 +865,7 @@ pub fn build_catalog_rail_view_model(
                 .unwrap_or_else(|| product.created_at.clone()),
             href: apply_ui_query_pairs(
                 module_route_base,
-                &[("handle", Some(product.handle.clone()))],
+                &[("product_id", Some(product.id.clone()))],
             ),
             image_url: product
                 .primary_image
@@ -900,6 +974,42 @@ mod tests {
         other.currency_code = "JPY".into();
         other.quantity = 3;
         assert!(!pricing_quote_matches_request(&product, Some(&other)));
+    }
+
+    #[test]
+    fn catalog_pagination_parses_whole_bounded_numbers_and_recovers_empty_pages() {
+        for invalid in ["", "0", "-2", "+2", " 2", "2\n", "2x", "2.0", "2147483648"] {
+            assert_eq!(parse_catalog_page(Some(invalid)), 1, "{invalid:?}");
+        }
+        assert_eq!(parse_catalog_page(None), 1);
+        assert_eq!(parse_catalog_page(Some("002")), 2);
+        assert_eq!(parse_catalog_page(Some("2147483647")), MAX_CATALOG_PAGE);
+        assert_eq!(catalog_page_targets(1, 12, 25, true, false), (None, Some(2)));
+        assert_eq!(catalog_page_targets(2, 12, 25, false, false), (Some(1), None));
+        assert_eq!(catalog_page_targets(5, 12, 25, false, true), (Some(1), None));
+        assert_eq!(catalog_page_targets(1, 12, 0, false, true), (None, None));
+    }
+
+    #[test]
+    fn catalog_page_links_change_only_page_and_keep_cart_and_filters() {
+        let route = UiRouteContext {
+            query: [
+                ("page".into(), "3".into()),
+                ("cart_id".into(), "cart".into()),
+                ("attribute_filters".into(), "color=blue".into()),
+                ("quantity".into(), "".into()),
+            ].into_iter().collect(),
+            ..UiRouteContext::default()
+        };
+        let base = "/en/modules/products";
+        assert_eq!(
+            catalog_page_href(&route, base, 2),
+            "/en/modules/products?attribute_filters=color%3Dblue&cart_id=cart&page=2&quantity="
+        );
+        assert_eq!(
+            catalog_page_href(&route, base, 1),
+            "/en/modules/products?attribute_filters=color%3Dblue&cart_id=cart&quantity="
+        );
     }
 
     fn catalog_controls_with_attribute_filters(filters: &[&str]) -> CatalogListInput {
@@ -1054,6 +1164,7 @@ mod tests {
     #[test]
     fn route_input_parses_quantity_without_ui_runtime() {
         let input = build_route_input(
+            None,
             Some("boot".to_string()),
             Some("en".to_string()),
             Some("USD".to_string()),
@@ -1068,11 +1179,12 @@ mod tests {
         assert_eq!(input.handle.as_deref(), Some("boot"));
         assert_eq!(input.quantity, Some(3));
         assert!(
-            build_route_input(None, None, None, None, None, None, None, Some("bad".into()))
+            build_route_input(None, None, None, None, None, None, None, None, Some("bad".into()))
                 .is_err()
         );
         assert!(
             build_route_input(
+                None,
                 None,
                 None,
                 None,
@@ -1157,7 +1269,7 @@ mod tests {
     #[test]
     fn catalog_rail_view_model_is_built_without_ui_runtime() {
         let item = crate::model::ProductListItem {
-            id: "product-1".to_string(),
+            id: uuid::Uuid::from_u128(1).to_string(),
             status: "published".to_string(),
             seller_id: Some("seller-1".to_string()),
             vendor: None,
@@ -1181,9 +1293,26 @@ mod tests {
             created_at: "2026-05-29T00:00:00Z".to_string(),
         };
 
+        let product_id = uuid::Uuid::from_u128(1);
+        let other_id = uuid::Uuid::from_u128(2);
+        let mut other = item.clone();
+        other.id = other_id.to_string();
+        let route = build_route_input(None, None, None, None, None, None, None, None, None).unwrap();
+        let mut request = build_fetch_request(&route);
+        assert_eq!(
+            resolve_catalog_preview_selector(&request, Some(&item)).unwrap(),
+            Some(CatalogPreviewSelector::ProductId(product_id))
+        );
+        request.product_id = Some(other_id);
+        request.selected_handle = Some(item.handle.clone());
+        assert_eq!(
+            resolve_catalog_preview_selector(&request, Some(&item)).unwrap(),
+            Some(CatalogPreviewSelector::ProductId(other_id))
+        );
+
         let view_model = build_catalog_rail_view_model(
             "/products",
-            &[item],
+            &[item, other],
             3,
             Some("en"),
             ProductCatalogRailLabels {
@@ -1203,14 +1332,18 @@ mod tests {
         assert_eq!(view_model.total_label, "3 total");
         assert_eq!(view_model.open_label, "Open");
         assert!(!view_model.show_empty_state);
-        assert_eq!(view_model.items.len(), 1);
+        assert_eq!(view_model.items.len(), 2);
+        assert_eq!(
+            view_model.items[1].href,
+            format!("/products?product_id={other_id}")
+        );
         let item = &view_model.items[0];
         assert_eq!(item.product_type, "catalog");
         assert_eq!(item.title, "Trail boot");
         assert_eq!(item.vendor, "Independent label");
         assert_eq!(item.seller_boundary, "seller id: seller-1");
         assert_eq!(item.published_at, "2026-05-29T00:00:00Z");
-        assert_eq!(item.href, "/products?handle=trail-boot");
+        assert_eq!(item.href, format!("/products?product_id={product_id}"));
         assert_eq!(
             item.image_url.as_deref(),
             Some("/api/v1/media/00000000-0000-0000-0000-000000000001")

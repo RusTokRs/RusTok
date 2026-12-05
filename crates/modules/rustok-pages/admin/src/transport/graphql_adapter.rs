@@ -16,7 +16,7 @@ use crate::model::{
 pub type ApiError = GraphqlHttpError;
 
 const PAGES_QUERY: &str = "query PagesAdmin($filter: ListGqlPagesFilter) { pages(filter: $filter) { total items { id status template title slug updatedAt } } }";
-const PAGE_QUERY: &str = "query PageAdmin($id: UUID!, $locale: String) { page(id: $id, locale: $locale) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
+const PAGE_QUERY: &str = "query PageAdmin($id: UUID!, $locale: String) { page(id: $id, locale: $locale) { id version status template updatedAt availableLocales savedDraftLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
 const PAGE_BUILDER_SCENARIO_BASELINE_QUERY: &str = "query PageBuilderScenarioBaseline($pageId: UUID!) { pageBuilderScenarioBaseline(pageId: $pageId) { baseline } }";
 // Exactly the save response projection, so the recovered result cannot
 // silently omit fields the Page Builder needs to acknowledge a save.
@@ -45,6 +45,7 @@ const PAGE_TEMPLATES_QUERY: &str = "query PageTemplates($locale: String!) { page
 const PREVIEW_PAGE_TEMPLATE_DOCUMENT_QUERY: &str = "query PreviewPageTemplateDocument($key: String!, $locale: String!, $document: String!) { previewPageTemplateDocument(key: $key, locale: $locale, document: $document) }";
 const SITE_SYMBOLS_QUERY: &str = "query SiteSymbols($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name contentJson createdAt updatedAt } }";
 const SITE_SYMBOL_USAGE_QUERY: &str = "query SiteSymbolUsage($symbolId: String!, $locale: String!) { siteSymbolUsage(symbolId: $symbolId, locale: $locale) }";
+const SITE_SYMBOL_USAGE_PAGES_QUERY: &str = "query SiteSymbolUsagePages($symbolId: String!, $locale: String!) { siteSymbolUsagePages(symbolId: $symbolId, locale: $locale) { id title } }";
 const SAVE_PAGE_TEMPLATE_MUTATION: &str = "mutation SavePageTemplate($key: String!, $locale: String!, $headerSymbolIds: [String!]!, $footerSymbolIds: [String!]!, $expectedRevision: Long) { savePageTemplate(key: $key, locale: $locale, headerSymbolIds: $headerSymbolIds, footerSymbolIds: $footerSymbolIds, expectedRevision: $expectedRevision) { key locale headerSymbolIds footerSymbolIds revision } }";
 const DELETE_PAGE_TEMPLATE_MUTATION: &str = "mutation DeletePageTemplate($key: String!, $locale: String!, $expectedRevision: Long!) { deletePageTemplate(key: $key, locale: $locale, expectedRevision: $expectedRevision) }";
 const SAVE_SITE_SYMBOL_MUTATION: &str = "mutation SaveSiteSymbol($input: SaveGqlSiteSymbolInput!) { saveSiteSymbol(input: $input) { symbolId locale name contentJson createdAt updatedAt } }";
@@ -271,10 +272,11 @@ struct PagesVariables {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ListPagesFilter {
-    page: u64,
-    #[serde(rename = "perPage")]
-    per_page: u64,
+    page: u32,
+    per_page: u32,
+    has_unpublished_edits: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -558,13 +560,16 @@ pub async fn instantiate_page_starter(
 pub async fn fetch_pages(
     token: Option<String>,
     tenant_slug: Option<String>,
+    page: u32,
+    has_unpublished_edits: bool,
 ) -> Result<PageList, ApiError> {
     let response: PagesResponse = request(
         PAGES_QUERY,
         PagesVariables {
             filter: ListPagesFilter {
-                page: 1,
-                per_page: 20,
+                page,
+                per_page: crate::core::LIST_PAGE_SIZE,
+                has_unpublished_edits,
             },
         },
         token,
@@ -582,7 +587,7 @@ pub async fn fetch_page(
     fetch_page_at_locale(token, tenant_slug, id, None).await
 }
 
-async fn fetch_page_at_locale(
+pub(super) async fn fetch_page_at_locale(
     token: Option<String>,
     tenant_slug: Option<String>,
     id: String,
@@ -674,27 +679,7 @@ pub async fn patch_page_metadata(patch: PageMetadataPatch) -> Result<PageDetail,
     Ok(response.patch_page_metadata)
 }
 
-pub async fn save_page_document(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    id: String,
-    expected_revision: String,
-    locale: String,
-    project_data: Value,
-) -> Result<PageDetail, ApiError> {
-    save_page_document_with_key(
-        token,
-        tenant_slug,
-        id,
-        expected_revision,
-        locale,
-        project_data,
-        None,
-    )
-    .await
-}
-
-/// Submit a stable request key for a replayable Pages-owned save receipt.
+/// Submit the Pages-owned save, retaining any stable retry identity.
 pub async fn save_page_document_with_key(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -1231,4 +1216,26 @@ pub async fn fetch_site_symbol_usage(
     )
     .await?;
     Ok(response.site_symbol_usage)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SiteSymbolUsagePagesResponse {
+    site_symbol_usage_pages: Vec<crate::model::SiteSymbolUsagePage>,
+}
+
+pub async fn fetch_site_symbol_usage_pages(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    symbol_id: String,
+    locale: String,
+) -> Result<Vec<crate::model::SiteSymbolUsagePage>, ApiError> {
+    let response: SiteSymbolUsagePagesResponse = request(
+        SITE_SYMBOL_USAGE_PAGES_QUERY,
+        SiteSymbolUsageVariables { symbol_id, locale },
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.site_symbol_usage_pages)
 }

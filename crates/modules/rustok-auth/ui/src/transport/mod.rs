@@ -81,7 +81,6 @@ struct AuthUserGraphql {
 
 #[derive(Debug, Deserialize)]
 struct ForgotPasswordPayload {
-    #[allow(dead_code)]
     success: bool,
     message: String,
 }
@@ -125,11 +124,39 @@ struct RestUserResponse {
     permissions: Vec<String>,
 }
 
-#[cfg(feature = "ssr")]
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct RestStatusResponse {
-    #[allow(dead_code)]
     status: String,
+}
+
+impl RestStatusResponse {
+    fn require_ok(self) -> Result<(), AuthError> {
+        require_ok_status(&self.status)
+    }
+}
+
+fn require_ok_status(status: &str) -> Result<(), AuthError> {
+    if status == "ok" {
+        Ok(())
+    } else {
+        Err(AuthError::Network)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RestAcceptInviteResponse {
+    status: String,
+    email: String,
+}
+
+impl RestAcceptInviteResponse {
+    fn confirmed_email(self) -> Result<String, AuthError> {
+        require_ok_status(&self.status)?;
+        if self.email.trim().is_empty() {
+            return Err(AuthError::Network);
+        }
+        Ok(self.email)
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -182,9 +209,24 @@ fn now_unix_secs() -> i64 {
     }
 }
 
+fn access_session_deadline(now: i64, expires_in: u64) -> Result<i64, AuthError> {
+    let ttl = i64::try_from(expires_in).map_err(|_| AuthError::Network)?;
+    if ttl == 0 {
+        return Err(AuthError::Network);
+    }
+    now.checked_add(ttl).ok_or(AuthError::Network)
+}
+
 #[cfg(feature = "ssr")]
-fn rest_payload_to_native(payload: RestAuthResponse, tenant: String) -> NativeAuthPayload {
-    NativeAuthPayload {
+fn rest_payload_to_native(
+    payload: RestAuthResponse,
+    tenant: String,
+) -> Result<NativeAuthPayload, AuthError> {
+    if payload.access_token.is_empty() {
+        return Err(AuthError::Network);
+    }
+    let expires_at = access_session_deadline(now_unix_secs(), payload.expires_in)?;
+    Ok(NativeAuthPayload {
         user: AuthUser {
             id: payload.user.id,
             email: payload.user.email,
@@ -195,10 +237,10 @@ fn rest_payload_to_native(payload: RestAuthResponse, tenant: String) -> NativeAu
         },
         session: AuthSession {
             token: payload.access_token,
-            expires_at: now_unix_secs() + payload.expires_in as i64,
+            expires_at,
             tenant,
         },
-    }
+    })
 }
 
 fn map_graphql_auth_error(error: rustok_graphql::GraphqlHttpError, is_login: bool) -> AuthError {
@@ -493,5 +535,53 @@ mod tests {
     fn test_graphql_url_shape() {
         let url = get_graphql_url();
         assert!(url.contains("/api/graphql"));
+    }
+}
+
+#[cfg(test)]
+mod response_contract_tests {
+    use super::*;
+
+    #[test]
+    fn access_session_deadline_requires_positive_representable_ttl() {
+        assert_eq!(access_session_deadline(100, 900), Ok(1_000));
+        assert_eq!(access_session_deadline(100, 0), Err(AuthError::Network));
+        assert_eq!(
+            access_session_deadline(100, u64::MAX),
+            Err(AuthError::Network)
+        );
+        assert_eq!(
+            access_session_deadline(i64::MAX, 1),
+            Err(AuthError::Network)
+        );
+    }
+
+    #[test]
+    fn public_lifecycle_responses_require_explicit_success() {
+        for status in ["pending", "", "error"] {
+            assert_eq!(require_ok_status(status), Err(AuthError::Network));
+        }
+        assert_eq!(require_ok_status("ok"), Ok(()));
+    }
+
+    #[test]
+    fn invitation_acceptance_requires_explicit_success_and_a_mailbox() {
+        let decode = |raw: &str| {
+            serde_json::from_str::<RestAcceptInviteResponse>(raw)
+                .expect("invite response")
+                .confirmed_email()
+        };
+        assert_eq!(
+            decode(r#"{"status":"ok","email":"member@example.com"}"#),
+            Ok("member@example.com".to_owned())
+        );
+        assert_eq!(
+            decode(r#"{"status":"pending","email":"member@example.com"}"#),
+            Err(AuthError::Network)
+        );
+        assert_eq!(
+            decode(r#"{"status":"ok","email":" "}"#),
+            Err(AuthError::Network)
+        );
     }
 }

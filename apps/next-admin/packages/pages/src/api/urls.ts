@@ -15,10 +15,13 @@ export type PageStatus = 'draft' | 'published' | 'archived';
  */
 export function builderUrlForPage(
   builderBaseUrl: string,
-  pageId: string
+  pageId: string,
+  documentLocale?: string | null
 ): string {
   const base = builderBaseUrl.replace(/\/+$/, '');
-  return `${base}/modules/pages?pageId=${encodeURIComponent(pageId)}`;
+  const query = new URLSearchParams({ page_id: pageId });
+  if (documentLocale) query.set('pages_document_locale', documentLocale);
+  return `${base}/modules/pages?${query.toString()}`;
 }
 
 /**

@@ -268,7 +268,11 @@ impl ModuleWorkHandler for PageScheduledPublishWorkAdapter {
 
         let outcome = self
             .service
-            .sweep_due_publish_jobs_as_of(body_revision_timestamp(Utc::now()), self.batch)
+            .sweep_tenant_publish_jobs_as_of(
+                tenant_id,
+                body_revision_timestamp(Utc::now()),
+                self.batch,
+            )
             .await
             .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
 

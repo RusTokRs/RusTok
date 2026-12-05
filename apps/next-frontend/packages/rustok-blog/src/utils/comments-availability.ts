@@ -8,7 +8,14 @@ export function canReplyToBlogComments(availability: unknown): boolean {
 
 export function blogCommentsMessageKey(
   availability: unknown,
-): "comments.unavailable" | "comments.timeout" | "comments.readOnly" | null {
+  cachedSnapshot = false,
+):
+  | "comments.unavailable"
+  | "comments.unavailableCached"
+  | "comments.timeout"
+  | "comments.timeoutCached"
+  | "comments.readOnly"
+  | null {
   switch (availability) {
     case "AVAILABLE":
     case "DISABLED":
@@ -16,9 +23,9 @@ export function blogCommentsMessageKey(
     case "READ_ONLY":
       return "comments.readOnly";
     case "TIMEOUT":
-      return "comments.timeout";
+      return cachedSnapshot ? "comments.timeoutCached" : "comments.timeout";
     case "UNAVAILABLE":
     default:
-      return "comments.unavailable";
+      return cachedSnapshot ? "comments.unavailableCached" : "comments.unavailable";
   }
 }

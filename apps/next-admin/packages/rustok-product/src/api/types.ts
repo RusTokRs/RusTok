@@ -592,10 +592,8 @@ export interface BrandSummary {
   name: string;
   description?: string | null;
   websiteUrl?: string | null;
-  logoUrl?: string | null;
+  logoMediaId?: string | null;
   isActive: boolean;
-  sortOrder?: number;
-  productsCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -620,6 +618,7 @@ export interface CreateBrandPayload {
   name: string;
   description?: string | null;
   websiteUrl?: string | null;
+  logoMediaId?: string | null;
   isActive?: boolean;
 }
 
@@ -628,6 +627,7 @@ export interface UpdateBrandPayload {
   name?: string | null;
   description?: string | null;
   websiteUrl?: string | null;
+  logoMediaId?: string | null;
   isActive?: boolean | null;
 }
 

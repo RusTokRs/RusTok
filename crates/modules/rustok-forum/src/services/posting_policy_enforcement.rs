@@ -7,14 +7,14 @@
 //!   [`prepare_reply_create_posting_policy`] run **before** `begin()`: they
 //!   skip non-`User` actors (the `posting_rate` exemption) and rules that
 //!   require no facts, otherwise compose the evaluation input through the
-//!   host-published facts composer. Fact reads therefore never race the
+//!   host-published facts composer. External fact reads stay outside the
 //!   writer lock. Missing composer/context/composition failure fail closed
 //!   as [`ForumError::Internal`]; a missing caller identity fails closed as
 //!   [`ForumError::Forbidden`].
-//! - [`enforce_prepared_create_posting_policy`] runs **inside** the
-//!   transaction, after authorization and the flat cooldown: it first rejects
-//!   changed transactional rules, then makes a pure
-//!   evaluator decision. Temporal denials map to [`ForumError::RateLimited`]
+//! - [`enforce_prepared_create_posting_policy_in_tx`] runs **inside** the
+//!   transaction, after authorization and the flat cooldown: it rejects
+//!   changed transactional rules, refreshes the Forum-owned window fact after
+//!   the writer lock, then makes a pure evaluator decision. Temporal denials map to [`ForumError::RateLimited`]
 //!   (HTTP 429, stable `FORUM_RATE_LIMITED` code, like `posting_rate`);
 //!   indeterminate retryable outcomes map to a bounded 429 hint;
 //!   indeterminate non-retryable outcomes fail closed as
@@ -27,16 +27,20 @@
 //! open scope — see
 //! `DECISIONS/2026-11-27-forum-posting-policy-window-enforcement.md`.
 
+use chrono::Utc;
 use rustok_api::PortContext;
 use rustok_core::{SecurityActorKind, SecurityContext};
+use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use crate::error::{ForumError, ForumResult};
 
 use super::posting_policy::{
     ForumPostingAction, ForumPostingCandidateMetrics, ForumPostingPolicyDecision,
-    ForumPostingPolicyDecisionReason, ForumPostingPolicyEvaluationInput, ForumPostingPolicyOutcome,
+    ForumPostingPolicyDecisionReason, ForumPostingPolicyEvaluationInput, ForumPostingPolicyFactKind,
+    ForumPostingPolicyOutcome,
 };
+use super::posting_policy_create_window_facts::observe_create_window;
 use super::posting_policy_evaluator::{ForumPostingPolicyEvaluator, ForumPostingPolicyRules};
 use super::posting_policy_facts::{
     ForumPostingPolicyCompositionRequest, SharedForumPostingPolicyFactsComposer,
@@ -164,8 +168,56 @@ async fn prepare_create_posting_policy(
     })
 }
 
-/// Enforce the composed decision inside the create transaction. Pure: no
-/// fact reads, no database access, no ports.
+/// Refresh the owner-local observation after acquiring the category-tree
+/// writer lock and before insertion. Preserve unavailable facts and rule drift.
+pub(crate) async fn enforce_prepared_create_posting_policy_in_tx(
+    txn: &DatabaseTransaction,
+    prepared: &PreparedCreatePostingPolicy,
+    current_rules: &ForumPostingPolicyRules,
+) -> ForumResult<()> {
+    if prepared.exempt || &prepared.rules != current_rules {
+        return enforce_prepared_create_posting_policy(prepared, current_rules);
+    }
+
+    let mut refreshed = prepared.clone();
+    if let Some(input) = refreshed.input.as_mut() {
+        let tenant_id = input.tenant_id;
+        let user_id = input.user_id;
+        let (fact, observation) = match input.action {
+            ForumPostingAction::CreateTopic => (
+                ForumPostingPolicyFactKind::TopicCreatesWindow,
+                &mut input.facts.topic_creates_window,
+            ),
+            ForumPostingAction::CreateReply => (
+                ForumPostingPolicyFactKind::ReplyCreatesWindow,
+                &mut input.facts.reply_creates_window,
+            ),
+            _ => return Err(posting_policy_unavailable("unexpected create policy action")),
+        };
+        if let Some(window) = *observation {
+            *observation = Some(
+                observe_create_window(
+                    txn,
+                    fact,
+                    tenant_id,
+                    user_id,
+                    window.window_seconds,
+                    Utc::now(),
+                )
+                .await
+                .map_err(|error| {
+                    posting_policy_unavailable(&format!(
+                        "transactional create-window observation failed ({})",
+                        error.code
+                    ))
+                })?,
+            );
+        }
+    }
+    enforce_prepared_create_posting_policy(&refreshed, current_rules)
+}
+
+/// Evaluate the composed decision without database access or ports.
 pub(crate) fn enforce_prepared_create_posting_policy(
     prepared: &PreparedCreatePostingPolicy,
     current_rules: &ForumPostingPolicyRules,

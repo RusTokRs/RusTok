@@ -70,6 +70,7 @@ export function BlogCommentComposer({
       <CommentComposer
         contentLocale={contentLocale}
         canSubmit={Boolean(auth?.token)}
+        submissionScope={`${tenantId}:${tenantSlug}:${postId}:${contentLocale}:${parentCommentId ?? 'root'}`}
         onSubmit={submit}
       />
     </div>

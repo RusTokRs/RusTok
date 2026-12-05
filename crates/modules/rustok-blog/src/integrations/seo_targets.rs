@@ -433,15 +433,7 @@ mod tests {
                 .is_some()
         );
         crate::tests::hardening::allow_legacy_invalid_post_fixture(&db).await;
-        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
-        let row = crate::entities::blog_post::Entity::find_by_id(post_id)
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut active: crate::entities::blog_post::ActiveModel = row.into();
-        active.published_at = Set(None);
-        active.update(&db).await.unwrap();
+        crate::tests::hardening::clear_post_published_at(&db, post_id).await;
         assert!(
             provider
                 .load_target(&runtime, request)

@@ -98,6 +98,13 @@ hosts supply verified state via `provide_server_auth_snapshot`. Reading or writi
 public fields requires a source migration. This does not make client state an authorization
 boundary or constrain unrelated scripts and tabs.
 
+Direct-cookie and native session responses require a nonempty access token
+and a positive lifetime representable as a local session deadline. Native
+sign-in and registration validate the response before persisting the BFF cookie.
+Both REST adapters require an explicit success acknowledgment for invitation
+acceptance and public recovery operations; GraphQL password-reset requests
+require the mutation's success flag. Malformed responses do not report success.
+
 ## Proof-bound native refresh (source implementation)
 
 Native SSR/hydrate sign-in and registration generate an independent 256-bit OS

@@ -54,9 +54,14 @@ struct ServerPagesMetadataTransport;
 impl PagesMetadataTransport for ServerPagesMetadataTransport {
     fn fetch_page(&self, snapshot: PagesBuilderSaveSnapshot) -> MetadataPageLoadFuture {
         Box::pin(async move {
-            transport::fetch_page(snapshot.token, snapshot.tenant_slug, snapshot.page_id)
-                .await
-                .map_err(|error| ConsumerPropertyEditorError::unavailable(error.to_string()))
+            transport::fetch_page_for_document(
+                snapshot.token,
+                snapshot.tenant_slug,
+                snapshot.page_id,
+                snapshot.document_locale.as_deref(),
+            )
+            .await
+            .map_err(|error| ConsumerPropertyEditorError::unavailable(error.to_string()))
         })
     }
 
@@ -384,6 +389,7 @@ mod tests {
             template: "default".to_string(),
             updated_at: "2026-07-23T00:00:00Z".to_string(),
             available_locales: vec!["en".to_string()],
+            saved_draft_locales: None,
             channel_slugs: vec!["web".to_string()],
             document_readable: true,
             translation: Some(PageTranslation {
@@ -416,6 +422,7 @@ mod tests {
             token: Some("token".to_string()),
             tenant_slug: Some("tenant".to_string()),
             page_id: "page-1".to_string(),
+            document_locale: None,
             default_locale: "en".to_string(),
             owner: None,
         }

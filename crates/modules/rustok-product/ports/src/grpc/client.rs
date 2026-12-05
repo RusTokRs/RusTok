@@ -344,6 +344,7 @@ impl ProductCatalogReadPort for GrpcProductCatalogReadProvider {
         context: PortContext,
         request: FilteredPublishedProductsRequest,
     ) -> Result<StorefrontProductList, PortError> {
+        let expected_brand_id = request.brand_id;
         let request = self.read_request(&context, &request)?;
         let response = self
             .client
@@ -352,7 +353,14 @@ impl ProductCatalogReadPort for GrpcProductCatalogReadProvider {
             .await
             .map_err(status_to_port_error)?
             .into_inner();
-        decode(&response.output_json)
+        let page: StorefrontProductList = decode(&response.output_json)?;
+        if page.applied_brand_id != expected_brand_id {
+            return Err(PortError::unavailable(
+                "product.brand_scope_unconfirmed",
+                "Product did not confirm the requested brand scope",
+            ));
+        }
+        Ok(page)
     }
 
     async fn load_storefront_catalog_facets(

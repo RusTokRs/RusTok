@@ -48,6 +48,9 @@ boundary and never becomes a second Page Builder domain model.
   transport envelopes, runtime telemetry and the framework-neutral browser host contract;
 - consumer modules own persistence and publication lifecycle;
 - UI adapters only render/bind framework-specific surfaces to the same Page Builder contracts.
+- Name-only creation in browser intents and local Leptos delegates document-page ID
+  allocation to Fly. Display names retain their original text; explicit SSR IDs still
+  pass through Fly's existing validation. IDs and localized route slugs are distinct.
 
 ## Current service path
 

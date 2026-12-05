@@ -359,9 +359,14 @@ impl ProductCatalogQuery {
         ctx: &Context<'_>,
         locale: Option<String>,
         filter: Option<StorefrontProductCatalogFilter>,
+        // Exact Product-owned brand membership, including non-primary assignments.
+        brand_id: Option<Uuid>,
     ) -> Result<GqlProductList> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         require_storefront_channel_enabled(ctx).await?;
+        if brand_id.is_some() {
+            require_module_enabled(ctx, "brand").await?;
+        }
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -413,6 +418,7 @@ impl ProductCatalogQuery {
             .list_filtered_published_products(
                 port_context.clone(),
                 rustok_product::FilteredPublishedProductsRequest {
+                    brand_id,
                     locale: Some(requested_locale),
                     fallback_locale: Some(tenant.default_locale.clone()),
                     public_channel_slug,
@@ -423,6 +429,17 @@ impl ProductCatalogQuery {
             .map_err(|error| {
                 product_catalog_port_error(&port_context, error, "storefront_product_catalog")
             })?;
+
+        if products.applied_brand_id != brand_id {
+            return Err(product_catalog_port_error(
+                &port_context,
+                PortError::unavailable(
+                    "product.brand_scope_unconfirmed",
+                    "Product did not confirm the requested brand scope",
+                ),
+                "storefront_product_catalog",
+            ));
+        }
 
         Ok(GqlProductList {
             total: products.total,
@@ -789,11 +806,14 @@ impl ProductCatalogQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let service = rustok_brand::BrandService::new(db.clone());
         use rustok_brand::BrandPort;
-        let brand = service
+        match service
             .get_brand_by_slug(tenant.id, &slug, locale.as_deref())
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        Ok(Some(brand.into()))
+        {
+            Ok(brand) => Ok(Some(brand.into())),
+            Err(rustok_brand::BrandError::SlugNotFound(_)) => Ok(None),
+            Err(_) => Err(async_graphql::Error::new("Brand could not be loaded")),
+        }
     }
 
     async fn brands(

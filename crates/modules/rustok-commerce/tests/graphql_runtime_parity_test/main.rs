@@ -1338,7 +1338,11 @@ fn storefront_cart_add_line_item_mutation(
     tenant_id: Uuid,
     cart_id: Uuid,
     variant_id: Uuid,
+    expected_product_id: Option<Uuid>,
 ) -> String {
+    let expected_product = expected_product_id
+        .map(|id| format!(r#"expectedProductId: "{id}""#))
+        .unwrap_or_default();
     format!(
         r#"
         mutation {{
@@ -1347,6 +1351,7 @@ fn storefront_cart_add_line_item_mutation(
             cartId: "{cart_id}",
             input: {{
               variantId: "{variant_id}"
+              {expected_product}
               quantity: 2
               metadata: "{{\"source\":\"storefront-graphql-cart\",\"step\":\"add\"}}"
             }}

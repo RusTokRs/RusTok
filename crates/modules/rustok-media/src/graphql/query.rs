@@ -32,14 +32,20 @@ impl MediaQuery {
         })
     }
 
-    /// List media assets for the current tenant.
+    /// List media assets for the current tenant, optionally only ready public image candidates.
     async fn media(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
+        tenant_id: Option<Uuid>,
         #[graphql(default)] pagination: PaginationInput,
+        #[graphql(default)] public_images_only: bool,
+        filename_search: Option<String>,
     ) -> Result<GqlMediaList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
+        let tenant_id = match tenant_id {
+            Some(tenant_id) => tenant_id,
+            None => ctx.data::<TenantContext>()?.id,
+        };
         require_media_permission(ctx, tenant_id, Action::List)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let storage = ctx.data::<StorageRuntime>()?;
@@ -47,9 +53,20 @@ impl MediaQuery {
         let service = MediaService::new(db.clone(), storage.clone());
         let (offset, limit) = pagination.normalize()?;
         let (items, total) = service
-            .list(tenant_id, limit as u64, offset as u64)
+            .list_with_filters(
+                tenant_id,
+                limit as u64,
+                offset as u64,
+                public_images_only,
+                filename_search.as_deref(),
+            )
             .await
-            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+            .map_err(|error| match error {
+                crate::MediaError::InvalidFilenameSearch => {
+                    <FieldError as GraphQLError>::bad_user_input(&error.to_string())
+                }
+                _ => async_graphql::Error::new(error.to_string()),
+            })?;
 
         Ok(GqlMediaList {
             items: items.into_iter().map(Into::into).collect(),

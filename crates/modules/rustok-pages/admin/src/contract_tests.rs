@@ -86,7 +86,7 @@ fn selected_starter_requires_an_exact_catalog_key() {
         revision: Some("revision".into()),
     };
     assert_eq!(
-        crate::core::selected_page_starter(&[item.clone()], "team"),
+        crate::core::selected_page_starter(std::slice::from_ref(&item), "team"),
         Some(item)
     );
     assert!(crate::core::selected_page_starter(&[], "blank").is_none());
@@ -178,17 +178,61 @@ fn selected_layout_must_be_in_the_exact_catalog_snapshot() {
 
 #[test]
 fn changing_page_clears_only_the_route_draft_in_the_same_update() {
-    use crate::core::{FLY_DRAFT_QUERY_KEY, page_selection_query_update};
+    use crate::core::{
+        DOCUMENT_LOCALE_QUERY_KEY, FLY_DRAFT_QUERY_KEY, page_selection_query_update,
+    };
     let page_key = rustok_ui_core::AdminQueryKey::PageId.as_str().to_string();
     assert_eq!(
         page_selection_query_update(Some("new-page".to_string())),
         vec![
             (page_key.clone(), Some("new-page".to_string())),
+            (DOCUMENT_LOCALE_QUERY_KEY.to_string(), None),
             (FLY_DRAFT_QUERY_KEY.to_string(), None)
         ]
     );
     assert_eq!(
         page_selection_query_update(None),
-        vec![(page_key, None), (FLY_DRAFT_QUERY_KEY.to_string(), None)]
+        vec![
+            (page_key, None),
+            (DOCUMENT_LOCALE_QUERY_KEY.to_string(), None),
+            (FLY_DRAFT_QUERY_KEY.to_string(), None)
+        ]
+    );
+}
+
+#[cfg(feature = "ssr")]
+#[test]
+fn symbol_report_link_names_the_document_locale_and_no_editor_session() {
+    use crate::core::saved_translation_preview_href;
+    let page = "7d4c48cf-f10e-46cf-9755-fbb1d33a7217";
+    assert_eq!(
+        saved_translation_preview_href(page, "pt_BR").as_deref(),
+        Some("/api/admin/pages/7d4c48cf-f10e-46cf-9755-fbb1d33a7217/preview?locale=pt-BR"),
+    );
+    assert!(saved_translation_preview_href("../preview", "pt-BR").is_none());
+    assert!(saved_translation_preview_href(page, "en&draft=some-token").is_none());
+}
+
+#[test]
+fn translation_link_sets_document_scope_without_another_translations_draft() {
+    assert_eq!(
+        crate::core::page_document_href("home", "fr-CA"),
+        "?page_id=home&pages_document_locale=fr-CA"
+    );
+}
+
+#[test]
+fn page_list_links_preserve_filter_and_pagination_without_carrying_a_draft() {
+    use crate::core::{list_page_number, page_list_href};
+    assert_eq!(list_page_number(Some("0")), 1);
+    assert_eq!(list_page_number(Some("4294967296")), 1);
+    assert_eq!(list_page_number(Some("2")), 2);
+    assert_eq!(
+        page_list_href(1, true, None),
+        "?pages_unpublished_edits=true"
+    );
+    assert_eq!(
+        page_list_href(2, true, Some("example")),
+        "?page_id=example&pages_list_page=2&pages_unpublished_edits=true"
     );
 }

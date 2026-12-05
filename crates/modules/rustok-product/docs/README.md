@@ -115,9 +115,11 @@
   normalization.
   Both admin clients expose the variant override when editing an existing SKU; sparse updates
   preserve an omitted binding and an explicit clear restores Product-level/default resolution.
-- Transport-level validation for `shipping_profile_slug` now lives in the
-  `rustok-commerce` facade and checks the reference against active shipping profiles from the typed
-  registry `shipping_profiles`, so that the product write-path does not accept arbitrary slugs.
+- Product commands validate new Shipping Profile assignments, including initial
+  Variant overrides, through `ProductShippingProfilePort`. The provider checks
+  the tenant's active profiles in the Commerce-owned registry. Validation runs
+  on first command execution, not on completed receipt replay; Product does not
+  query the Commerce registry directly.
 
 ## FBA deployment coverage
 

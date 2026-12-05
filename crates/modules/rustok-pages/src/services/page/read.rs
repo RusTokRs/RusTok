@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, prelude::DateTimeWithTimeZone,
+    QueryFilter, QueryOrder, QuerySelect,
+    prelude::DateTimeWithTimeZone,
+    sea_query::{Expr, Query},
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -326,6 +328,50 @@ impl PageService {
         if let Some(status) = filter.status {
             select = select.filter(page::Column::Status.eq(status_to_storage(&status)));
         }
+        if filter.has_unpublished_edits {
+            use sea_orm::ExprTrait;
+
+            // The very existence of a draft follows the same read authority as its content.
+            if enforce_scope(&security, Resource::Pages, Action::Read).is_err() {
+                return Ok((Vec::new(), 0));
+            }
+            if !can_read_page_source(&security, None) {
+                let Some(owner) = security
+                    .user_id
+                    .filter(|id| can_read_page_source(&security, Some(*id)))
+                else {
+                    return Ok((Vec::new(), 0));
+                };
+                select = select.filter(page::Column::AuthorId.eq(owner));
+            }
+            // Join exact translations and select page identities, not draft rows:
+            // more than one edited locale must not duplicate a page or its total.
+            let drafts = Query::select()
+                .column((page_body_draft::Entity, page_body_draft::Column::PageId))
+                .from(page_body_draft::Entity)
+                .inner_join(
+                    page_translation::Entity,
+                    Condition::all()
+                        .add(
+                            Expr::col((
+                                page_translation::Entity,
+                                page_translation::Column::TenantId,
+                            ))
+                            .equals((page_body_draft::Entity, page_body_draft::Column::TenantId)),
+                        )
+                        .add(
+                            Expr::col((page_translation::Entity, page_translation::Column::PageId))
+                                .equals((page_body_draft::Entity, page_body_draft::Column::PageId)),
+                        )
+                        .add(
+                            Expr::col((page_translation::Entity, page_translation::Column::Locale))
+                                .equals((page_body_draft::Entity, page_body_draft::Column::Locale)),
+                        ),
+                )
+                .and_where(page_body_draft::Column::TenantId.eq(tenant_id))
+                .to_owned();
+            select = select.filter(page::Column::Id.in_subquery(drafts));
+        }
         if let Some(template) = filter.template {
             select = select.filter(page::Column::Template.eq(template));
         }
@@ -364,6 +410,9 @@ impl PageService {
             .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
         let locale = normalize_locale(&locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        if filter.has_unpublished_edits {
+            return Ok((Vec::new(), 0));
+        }
         let mut select = page::Entity::find()
             .filter(page::Column::TenantId.eq(tenant_id))
             .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
@@ -391,11 +440,17 @@ impl PageService {
         page_number: u64,
         per_page: u64,
     ) -> PagesResult<(Vec<PageListItem>, u64)> {
+        let per_page = per_page.max(1);
         let paginator = select
             .order_by_desc(page::Column::UpdatedAt)
-            .paginate(&self.db, per_page.max(1));
+            .order_by_desc(page::Column::Id)
+            .paginate(&self.db, per_page);
         let total = paginator.num_items().await?;
-        let pages = paginator.fetch_page(page_number.saturating_sub(1)).await?;
+        let index = page_number.saturating_sub(1);
+        if index >= total.div_ceil(per_page) {
+            return Ok((Vec::new(), total));
+        }
+        let pages = paginator.fetch_page(index).await?;
         let items = self
             .page_list_items(tenant_id, pages, &locale, fallback_locale.as_deref())
             .await?;
@@ -425,6 +480,7 @@ impl PageService {
                 template: page.template.clone(),
                 title: resolved.translation.map(|item| item.title.clone()),
                 slug: resolved.translation.map(|item| item.slug.clone()),
+                effective_locale: resolved.translation.map(|_| resolved.effective_locale),
                 channel_slugs: channel_slugs_map.get(&page.id).cloned().unwrap_or_default(),
                 updated_at: page.updated_at.to_string(),
             });
@@ -679,13 +735,27 @@ impl PageService {
         let effective_locale = translation
             .translation
             .map(|_| translation.effective_locale.clone());
+        let available_locales = available_locales(&translations);
+        // Use the same source permission as the body. A route that did not read drafts
+        // must not tell clients there are none. Locale identities never use fallback.
+        let saved_draft_locales = (document_readable && include_drafts).then(|| {
+            let draft_locales: std::collections::BTreeSet<_> = drafts
+                .iter()
+                .filter_map(|draft| rustok_api::normalize_locale_tag(&draft.locale))
+                .collect();
+            available_locales
+                .iter()
+                .filter(|locale| draft_locales.contains(locale.as_str()))
+                .cloned()
+                .collect()
+        });
         Ok(PageResponse {
             id: page.id,
             version: page.version,
             status: storage_to_status(&page.status)?,
             requested_locale: Some(parts.locale),
             effective_locale,
-            available_locales: available_locales(&translations),
+            available_locales,
             template: page.template,
             created_at: page.created_at.to_string(),
             updated_at: page.updated_at.to_string(),
@@ -694,6 +764,7 @@ impl PageService {
             translations: translations.iter().map(page_translation_response).collect(),
             body: response_body,
             document_readable,
+            saved_draft_locales,
             channel_slugs: parts.channel_slugs,
             metadata: page.metadata,
         })

@@ -14,3 +14,4 @@ export {
 } from './pages/media-page';
 export { MediaActions } from './components/media-actions';
 export * from './api/media';
+export { MediaImagePicker } from './components/media-image-picker';

@@ -10,7 +10,7 @@ pub type GraphqlBrandAdminError = String;
 
 const DIRECTORY_QUERY: &str = r#"
 query BrandAdminDirectory($page: Int, $perPage: Int, $search: String, $isActive: Boolean, $categoryId: UUID) {
-  brands(filter: { page: $page, perPage: $perPage, search: $search, isActive: $isActive, categoryId: $categoryId }) {
+  brands(page: $page, perPage: $perPage, filter: { search: $search, isActive: $isActive, categoryId: $categoryId }) {
     total
     page
     perPage
@@ -21,10 +21,8 @@ query BrandAdminDirectory($page: Int, $perPage: Int, $search: String, $isActive:
       name
       description
       websiteUrl
-      logoUrl
+      logoMediaId
       isActive
-      sortOrder
-      productsCount
       createdAt
       updatedAt
     }
@@ -41,10 +39,9 @@ query BrandAdminDetail($id: UUID!) {
     name
     description
     websiteUrl
-    logoUrl
+    logoMediaId
     metadata
     isActive
-    sortOrder
     createdAt
     updatedAt
   }
@@ -60,10 +57,9 @@ mutation BrandAdminCreate($input: CreateBrandInputGql!) {
     name
     description
     websiteUrl
-    logoUrl
+    logoMediaId
     metadata
     isActive
-    sortOrder
     createdAt
     updatedAt
   }
@@ -79,10 +75,9 @@ mutation BrandAdminUpdate($id: UUID!, $input: UpdateBrandInputGql!) {
     name
     description
     websiteUrl
-    logoUrl
+    logoMediaId
     metadata
     isActive
-    sortOrder
     createdAt
     updatedAt
   }
@@ -131,14 +126,10 @@ struct ListItemWire {
     description: Option<String>,
     #[serde(rename = "websiteUrl")]
     website_url: Option<String>,
-    #[serde(rename = "logoUrl")]
-    logo_url: Option<String>,
+    #[serde(rename = "logoMediaId")]
+    logo_media_id: Option<uuid::Uuid>,
     #[serde(rename = "isActive")]
     is_active: bool,
-    #[serde(rename = "sortOrder")]
-    sort_order: i32,
-    #[serde(rename = "productsCount")]
-    products_count: i64,
     #[serde(rename = "createdAt")]
     created_at: String,
     #[serde(rename = "updatedAt")]
@@ -160,14 +151,12 @@ struct RecordWire {
     description: Option<String>,
     #[serde(rename = "websiteUrl")]
     website_url: Option<String>,
-    #[serde(rename = "logoUrl")]
-    logo_url: Option<String>,
+    #[serde(rename = "logoMediaId")]
+    logo_media_id: Option<uuid::Uuid>,
     #[serde(default)]
     metadata: serde_json::Value,
     #[serde(rename = "isActive")]
     is_active: bool,
-    #[serde(rename = "sortOrder")]
-    sort_order: i32,
     #[serde(rename = "createdAt")]
     created_at: String,
     #[serde(rename = "updatedAt")]
@@ -241,10 +230,8 @@ pub async fn load_directory(
                 name: item.name,
                 description: item.description,
                 website_url: item.website_url,
-                logo_url: item.logo_url,
+                logo_media_id: item.logo_media_id,
                 is_active: item.is_active,
-                sort_order: item.sort_order,
-                products_count: item.products_count,
                 created_at: item.created_at,
                 updated_at: item.updated_at,
             })
@@ -279,10 +266,9 @@ pub async fn load_detail(
         name: item.name,
         description: item.description,
         website_url: item.website_url,
-        logo_url: item.logo_url,
+        logo_media_id: item.logo_media_id,
         metadata: item.metadata,
         is_active: item.is_active,
-        sort_order: item.sort_order,
         created_at: item.created_at,
         updated_at: item.updated_at,
         translations: Vec::new(),
@@ -302,9 +288,8 @@ pub async fn execute_command(
                 "name": draft.name,
                 "description": draft.description,
                 "websiteUrl": draft.website_url,
-                "logoUrl": draft.logo_url,
+                "logoMediaId": draft.logo_media_id,
                 "isActive": draft.is_active,
-                "sortOrder": draft.sort_order,
             });
             let response: CreateResponse = request(
                 CREATE_MUTATION,
@@ -322,10 +307,9 @@ pub async fn execute_command(
                     name: response.brand.name,
                     description: response.brand.description,
                     website_url: response.brand.website_url,
-                    logo_url: response.brand.logo_url,
+                    logo_media_id: response.brand.logo_media_id,
                     metadata: response.brand.metadata,
                     is_active: response.brand.is_active,
-                    sort_order: response.brand.sort_order,
                     created_at: response.brand.created_at,
                     updated_at: response.brand.updated_at,
                     translations: Vec::new(),
@@ -334,15 +318,16 @@ pub async fn execute_command(
             })
         }
         BrandAdminCommand::Update { id, draft } => {
-            let input = serde_json::json!({
+            let mut input = serde_json::json!({
                 "slug": draft.slug,
                 "name": draft.name,
                 "description": draft.description,
                 "websiteUrl": draft.website_url,
-                "logoUrl": draft.logo_url,
                 "isActive": draft.is_active,
-                "sortOrder": draft.sort_order,
             });
+            if let Some(logo) = draft.logo.into_patch() {
+                input["logoMediaId"] = serde_json::json!(logo);
+            }
             let response: UpdateResponse = request(
                 UPDATE_MUTATION,
                 serde_json::json!({ "id": id, "input": input }),
@@ -359,10 +344,9 @@ pub async fn execute_command(
                     name: response.brand.name,
                     description: response.brand.description,
                     website_url: response.brand.website_url,
-                    logo_url: response.brand.logo_url,
+                    logo_media_id: response.brand.logo_media_id,
                     metadata: response.brand.metadata,
                     is_active: response.brand.is_active,
-                    sort_order: response.brand.sort_order,
                     created_at: response.brand.created_at,
                     updated_at: response.brand.updated_at,
                     translations: Vec::new(),
@@ -384,9 +368,5 @@ pub async fn execute_command(
                 success: response.success,
             })
         }
-        BrandAdminCommand::SetTranslation { .. } => Ok(BrandAdminCommandResult {
-            brand: None,
-            success: true,
-        }),
     }
 }

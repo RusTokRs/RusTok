@@ -7,6 +7,7 @@
 
 # testing
 /coverage
+/test-results-auth-session/
 
 # next.js
 /.next/

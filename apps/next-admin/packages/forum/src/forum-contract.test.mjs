@@ -64,6 +64,28 @@ compileFunction(`${cleanNavSource}\nnavModule.forumNav = forumNav;`, [
 ])(navModule);
 const { forumNav } = navModule;
 
+const categoryTreeAdminSource = readFileSync(
+  new URL('./components/category-tree-admin.tsx', import.meta.url),
+  'utf8'
+);
+const categoryEditorDialogSource = readFileSync(
+  new URL('./components/category-editor-dialog.tsx', import.meta.url),
+  'utf8'
+);
+
+test('category administration archives with manage permission and excludes archived parents', () => {
+  assert.ok(categoryTreeAdminSource.includes('archiveAdminCategorySubtree'));
+  assert.ok(!categoryTreeAdminSource.includes('deleteAdminCategory'));
+  assert.ok(categoryTreeAdminSource.includes('!category.isArchived'));
+  assert.ok(categoryTreeAdminSource.includes('!node.isArchived'));
+  assert.ok(categoryTreeAdminSource.includes('flatCategories.some((item) => item.parentId === category.id)'));
+  assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isFirst'));
+  assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isLast'));
+  assert.ok(categoryTreeAdminSource.includes('movingCategoryId !== null'));
+  assert.ok(categoryTreeAdminSource.includes('finally {\n      setMovingCategoryId(null);'));
+  assert.ok(categoryEditorDialogSource.includes('disabled={isSubmitting || isArchiving}'));
+});
+
 test('forumNav specifies correct plugin group and 8 permission-guarded sub-routes', () => {
   assert.equal(forumNav.title, 'Forum');
   assert.equal(forumNav.url, '/dashboard/forum');

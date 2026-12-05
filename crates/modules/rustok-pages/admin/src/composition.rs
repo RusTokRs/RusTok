@@ -63,6 +63,11 @@ pub fn PagesAdmin() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let selected_page_query = use_route_query_value(AdminQueryKey::PageId.as_str());
     let draft_query = use_route_query_value(core::FLY_DRAFT_QUERY_KEY);
+    let list_page_query = use_route_query_value(core::LIST_PAGE_QUERY_KEY);
+    let list_filter_query = use_route_query_value(core::UNPUBLISHED_EDITS_QUERY_KEY);
+    let unpublished_only =
+        Signal::derive(move || list_filter_query.get().as_deref() == Some("true"));
+    let document_query = use_route_query_value(core::DOCUMENT_LOCALE_QUERY_KEY);
     let query_writer = use_route_query_writer();
     let token = use_token();
     let tenant = use_tenant();
@@ -85,10 +90,16 @@ pub fn PagesAdmin() -> impl IntoView {
             (
                 list_token.get(),
                 list_tenant.get(),
+                core::list_page_number(list_page_query.get().as_deref()),
+                unpublished_only.get(),
                 refresh_generation.get(),
             )
         },
-        move |(token, tenant, _generation)| async move { transport::fetch_pages(token, tenant).await },
+        move |(token, tenant, page, unpublished_only, _generation)| async move {
+            transport::fetch_pages(token, tenant, page, unpublished_only)
+                .await
+                .map(|pages| (pages, page, unpublished_only))
+        },
     );
 
     let workspace_token = token;
@@ -97,19 +108,25 @@ pub fn PagesAdmin() -> impl IntoView {
         move || {
             (
                 selected_page_query.get(),
+                document_query.get(),
                 workspace_token.get(),
                 workspace_tenant.get(),
                 refresh_generation.get(),
             )
         },
-        move |(page_id, token, tenant, _generation)| async move {
+        move |(page_id, document_locale, token, tenant, _generation)| async move {
             let Some(page_id) = page_id.filter(|page_id| core::optional_ui_text(page_id).is_some())
             else {
                 return Ok::<_, String>(None);
             };
-            let Some(page) = transport::fetch_page(token.clone(), tenant.clone(), page_id.clone())
-                .await
-                .map_err(|error| error.to_string())?
+            let Some(page) = transport::fetch_page_for_document(
+                token.clone(),
+                tenant.clone(),
+                page_id.clone(),
+                document_locale.as_deref(),
+            )
+            .await
+            .map_err(|error| error.to_string())?
             else {
                 return Ok(None);
             };
@@ -142,7 +159,6 @@ pub fn PagesAdmin() -> impl IntoView {
         },
     );
 
-    let select_writer = query_writer.clone();
     let clear_writer = query_writer.clone();
     let locale = route_context.locale.clone();
     let title = t(locale.as_deref(), "pages.title", "Pages");
@@ -172,6 +188,12 @@ pub fn PagesAdmin() -> impl IntoView {
     let shows_documents = section.shows_documents();
     let shows_workspace = section.shows_workspace();
     let section_name = section.as_str();
+    #[cfg(feature = "ssr")]
+    let usage_lookup = shows_workspace.then(|| {
+        view! { <crate::templates_admin::SiteSymbolUsageLookup default_locale=default_locale.clone() /> }
+    });
+    #[cfg(not(feature = "ssr"))]
+    let usage_lookup = ();
 
     view! {
         <div class="space-y-6" data-pages-section=section_name>
@@ -226,6 +248,8 @@ pub fn PagesAdmin() -> impl IntoView {
                 </div>
             </header>
 
+            {usage_lookup}
+
             <div class=move || {
                 if main_tab.get() != "pages" {
                     "hidden"
@@ -253,6 +277,7 @@ pub fn PagesAdmin() -> impl IntoView {
                                     <h2 class="font-semibold text-card-foreground">"Documents"</h2>
                                     <span class="text-xs text-muted-foreground">"current contract"</span>
                                 </div>
+                                <PagesListFilter unpublished_only />
                                 <Suspense fallback=|| view! {
                                     <div class="space-y-2" aria-label="Loading pages">
                                         <div class="h-16 animate-pulse rounded-xl bg-muted"></div>
@@ -260,17 +285,13 @@ pub fn PagesAdmin() -> impl IntoView {
                                     </div>
                                 }>
                                     {move || {
-                                        let writer = select_writer.clone();
                                         pages_resource.get().map(|result| match result {
-                                            Ok(pages) => view! {
+                                            Ok((pages, list_page, filtered)) => view! {
                                                 <PagesNavigator
                                                     pages
+                                                    list_page
+                                                    filtered
                                                     selected_page_id=selected_page_query.get()
-                                                    on_select=Callback::new(move |page_id: String| {
-                                                        if selected_page_query.get_untracked().as_deref() != Some(page_id.as_str()) {
-                                                            writer.update(core::page_selection_query_update(Some(page_id)), true);
-                                                        }
-                                                    })
                                                 />
                                             }.into_any(),
                                             Err(error) => view! {
@@ -607,7 +628,13 @@ fn CreatePageCard(
                     selected_template.set("default".to_string());
                     refresh_generation
                         .update(|generation| *generation = generation.wrapping_add(1));
-                    writer.update(core::page_selection_query_update(Some(page.id)), true);
+                    writer.update(
+                        core::page_document_selection_query_update(
+                            Some(page.id),
+                            Some(locale_value),
+                        ),
+                        true,
+                    );
                 }
                 Err(create_error) => error.set(Some(create_error.to_string())),
             }
@@ -781,40 +808,86 @@ fn CreatePageCard(
 }
 
 #[component]
+fn PagesListFilter(unpublished_only: Signal<bool>) -> impl IntoView {
+    let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let all = t(ui.as_deref(), "pages.list.all", "All pages");
+    let edits = t(
+        ui.as_deref(),
+        "pages.list.unpublished",
+        "With unpublished edits",
+    );
+    let label = t(ui.as_deref(), "pages.list.filter", "Filter pages");
+    view! {
+        <nav aria-label=label class="mb-3 flex flex-wrap gap-2 text-sm text-primary">
+            <a class="underline aria-[current=true]:font-semibold" href=core::page_list_href(1, false, None) rel="external"
+                aria-current=move || (!unpublished_only.get()).then_some("true")>{all}</a>
+            <a class="underline aria-[current=true]:font-semibold" href=core::page_list_href(1, true, None) rel="external"
+                aria-current=move || unpublished_only.get().then_some("true")>{edits}</a>
+        </nav>
+    }
+}
+
+#[component]
 fn PagesNavigator(
     pages: PageList,
+    list_page: u32,
+    filtered: bool,
     selected_page_id: Option<String>,
-    on_select: Callback<String>,
 ) -> impl IntoView {
-    if pages.items.is_empty() {
-        return view! {
-            <div class="rounded-xl border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
-                "No pages yet. Create the first current Fly document above."
-            </div>
-        }
-        .into_any();
-    }
-
+    let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let empty = t(
+        ui.as_deref(),
+        if pages.total > 0 {
+            "pages.list.emptyPage"
+        } else if filtered {
+            "pages.list.noDraftMatches"
+        } else {
+            "pages.list.empty"
+        },
+        if pages.total > 0 {
+            "No results on this page."
+        } else if filtered {
+            "No pages with reviewable unpublished edits."
+        } else {
+            "No pages yet."
+        },
+    );
+    let previous = t(ui.as_deref(), "pages.list.previous", "Previous");
+    let next = t(ui.as_deref(), "pages.list.next", "Next");
+    let pagination_label = t(ui.as_deref(), "pages.list.pagination", "Result pages");
+    let pagination =
+        rustok_ui_core::UiPaginationState::new(list_page, core::LIST_PAGE_SIZE, Some(pages.total));
+    let last_page = pagination.total_pages().unwrap_or(1);
+    let previous_href = pagination
+        .has_previous()
+        .then(|| core::page_list_href(list_page.saturating_sub(1).min(last_page), filtered, None));
+    let next_href = pagination
+        .next_page()
+        .map(|next| core::page_list_href(next.page, filtered, None));
+    let is_empty = pages.items.is_empty();
     view! {
         <div class="space-y-2">
+            {is_empty.then(|| view! {
+                <p role="status" class="rounded-xl border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">{empty}</p>
+            })}
             {pages.items.into_iter().map(|page| {
-                let page_id = page.id.clone();
                 let selected = selected_page_id.as_deref() == Some(page.id.as_str());
                 let title = page.title.clone().filter(|value| !value.trim().is_empty())
                     .unwrap_or_else(|| "Untitled page".to_string());
                 let slug = page.slug.clone().filter(|value| !value.trim().is_empty())
                     .unwrap_or_else(|| page.id.clone());
                 let status = page.status.clone();
-                let select = on_select;
+                let href = (!selected).then(|| core::page_list_href(list_page, filtered, Some(&page.id)));
                 view! {
-                    <button
-                        type="button"
+                    <a
+                        href=href
+                        rel="external"
+                        aria-current=selected.then_some("page")
                         class=if selected {
-                            "w-full rounded-xl border border-primary bg-primary/5 px-3 py-3 text-left"
+                            "block w-full rounded-xl border border-primary bg-primary/5 px-3 py-3 text-left"
                         } else {
-                            "w-full rounded-xl border border-border bg-background px-3 py-3 text-left hover:bg-muted/50"
+                            "block w-full rounded-xl border border-border bg-background px-3 py-3 text-left hover:bg-muted/50"
                         }
-                        on:click=move |_| select.run(page_id.clone())
                     >
                         <div class="flex items-start justify-between gap-3">
                             <div class="min-w-0">
@@ -826,12 +899,17 @@ fn PagesNavigator(
                                 core::status_badge_class(&status)
                             )>{status.clone()}</span>
                         </div>
-                    </button>
+                    </a>
                 }
             }).collect_view()}
+            {(previous_href.is_some() || next_href.is_some()).then(|| view! {
+                <nav aria-label=pagination_label class="flex flex-wrap gap-3 text-sm text-primary">
+                    {previous_href.map(|href| view! { <a href=href rel="external" class="underline">{previous}</a> })}
+                    {next_href.map(|href| view! { <a href=href rel="external" class="underline">{next}</a> })}
+                </nav>
+            })}
         </div>
     }
-    .into_any()
 }
 
 #[component]
@@ -881,10 +959,32 @@ fn PageWorkspace(
         .or_else(|| page.body.as_ref().map(|body| body.locale.clone()))
         .unwrap_or_else(|| default_locale.clone());
     let revision = builder::page_revision(&page);
-    // The principal may see the page record without its authoring document. The workspace
-    // then names that state instead of opening the starter document in its place.
     let document_readable = page.document_readable;
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let translations_label = t(
+        ui_locale.as_deref(),
+        "pages.builder.documentTranslations",
+        "Document translations",
+    );
+    let saved_draft_label = t(
+        ui_locale.as_deref(),
+        "pages.builder.savedDraft",
+        "Unpublished edits",
+    );
+    let locale_links = page.available_locales.iter().map(|available| {
+        let current = core::document_locale(&page) == Some(available.as_str());
+        let href = core::page_document_href(&page.id, available);
+        let label = available.clone();
+        let draft = document_readable && page.saved_draft_locales.as_ref()
+            .is_some_and(|drafts| drafts.contains(available));
+        let badge = draft.then(|| saved_draft_label.clone());
+        view! {
+            <a href=href rel="external" aria-current=current.then_some("page") class="inline-flex items-center gap-2 text-primary">
+                <span class="underline">{label}</span>
+                {badge.map(|text| view! { <span class="rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground">{text}</span> })}
+            </a>
+        }
+    }).collect_view();
     let document_unavailable_title = t(
         ui_locale.as_deref(),
         "pages.document.unavailableTitle",
@@ -970,18 +1070,20 @@ fn PageWorkspace(
 
     let duplicate_page_id = page.id.clone();
     let duplicate_writer = query_writer.clone();
+    let duplicate_locale = core::document_locale(&page).map(str::to_owned);
     let duplicate_action = move |_| {
         let page_id = duplicate_page_id.clone();
         let token = token.get_untracked();
         let tenant = tenant.get_untracked();
         let writer = duplicate_writer.clone();
+        let locale = duplicate_locale.clone();
         action_busy.set(Some("duplicate".to_string()));
         action_error.set(None);
         spawn_local(async move {
             match transport::duplicate_page(token, tenant, page_id).await {
                 Ok(duplicated) => {
                     writer.update(
-                        core::page_selection_query_update(Some(duplicated.id.clone())),
+                        core::page_document_selection_query_update(Some(duplicated.id), locale),
                         true,
                     );
                     refresh_generation
@@ -1053,6 +1155,10 @@ fn PageWorkspace(
                     <MetadataItem label="Body" value=body_format />
                     <MetadataItem label="Revision" value=revision_label />
                 </dl>
+                <nav class="mt-4 flex flex-wrap items-center gap-3" aria-label=translations_label.clone()>
+                    <span>{translations_label.clone()}</span>
+                    {locale_links}
+                </nav>
                 {move || action_error.get().map(|message| view! {
                     <div class="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
                         {message}
@@ -1535,6 +1641,59 @@ fn PublishSchedulePanel(
     }
 }
 
+// A saved translation is an independent, authorized, read-only preview.
+// Opening it cannot replace the failing draft address or touch tab recovery.
+fn saved_translation_recovery_link(
+    page: &PageDetail,
+    document_locale: &str,
+    ui_locale: Option<&str>,
+) -> AnyView {
+    #[cfg(feature = "ssr")]
+    {
+        let href = if page.document_readable
+            && crate::preview::exact_preview_body(page, document_locale).is_ok()
+        {
+            core::saved_translation_preview_href(&page.id, document_locale)
+        } else {
+            None
+        };
+        href.map(|href| {
+            let label = t(
+                ui_locale,
+                "pages.builder.openSavedTranslation",
+                "View saved translation",
+            );
+            view! {
+                <a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer"
+                    data-pages-saved-translation-preview="true">{label}</a>
+            }
+        }).into_any()
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (page, document_locale, ui_locale);
+        ().into_any()
+    }
+}
+
+fn unavailable_draft_notice(page: &PageDetail, document_locale: &str) -> AnyView {
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let message = t(
+        ui_locale.as_deref(),
+        "pages.builder.draftLoadError",
+        "The draft could not be loaded. Editing is paused to avoid replacing it.",
+    );
+    let saved_translation =
+        saved_translation_recovery_link(page, document_locale, ui_locale.as_deref());
+    view! {
+        <div class="space-y-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            role="alert" data-pages-draft-load-error="true">
+            <p>{message}</p>
+            {saved_translation}
+        </div>
+    }.into_any()
+}
+
 #[component]
 fn PagesFlyBuilder(
     page: PageDetail,
@@ -1548,6 +1707,10 @@ fn PagesFlyBuilder(
     refresh_generation: RwSignal<u64>,
 ) -> impl IntoView {
     let current_user = use_current_user();
+    let Some(document_locale) = core::document_locale(&page).map(str::to_owned) else {
+        let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+        return view! { <p role="alert">{t(ui_locale.as_deref(), "pages.builder.noDocumentLocale", "Select an existing page translation to open the editor.")}</p> }.into_any();
+    };
     let seed = core::edit_form_seed_from_page(&page, &default_locale);
     let revision_id = builder::page_revision(&page);
     let project_data = serde_json::from_str::<Value>(&seed.project_data_text)
@@ -1610,22 +1773,31 @@ fn PagesFlyBuilder(
     ) {
         Ok(Some(draft)) => Some(draft),
         Ok(None) if draft_token.is_none() => None,
-        result => {
-            let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-            let label = t(
-                ui_locale.as_deref(),
-                "pages.builder.draftLoadError",
-                "The draft could not be loaded. The editor is stopped to avoid replacing it. Open the saved page in a private window using an address without fly_draft.",
-            );
-            let message = match result {
-                Err(error) => format!("{label}: {error}"),
-                Ok(_) => label,
-            };
-            return view! {
-                <div class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert" data-pages-draft-load-error="true">{message}</div>
-            }.into_any();
-        }
+        _ => return unavailable_draft_notice(&page, &document_locale).into_any(),
     };
+    if let Some(draft) = route_draft.as_ref()
+        && crate::browser_intent::ensure_draft_locale(draft, Some(&document_locale)).is_err()
+    {
+        let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+        let message = t(
+            ui_locale.as_deref(),
+            "pages.builder.wrongDraftLocale",
+            "This draft has no verified match with this translation. Editing is paused. You can copy the draft JSON separately.",
+        );
+        let project = draft_recovery_project(&draft.controller);
+        let saved_translation =
+            saved_translation_recovery_link(&page, &document_locale, ui_locale.as_deref());
+        return view! {
+            <div class="space-y-3 rounded-xl border border-border bg-card p-4" role="alert">
+                <p>{message}</p>
+                {match project {
+                    Ok(project) => view! { <textarea class="w-full font-mono" readonly rows=8 aria-label="Draft project JSON">{project}</textarea> }.into_any(),
+                    Err(error) => view! { <p>{error}</p> }.into_any(),
+                }}
+                {saved_translation}
+            </div>
+        }.into_any();
+    }
     let stale_draft = route_draft
         .as_ref()
         .is_some_and(|draft| draft.controller.revision_id() != revision_id);
@@ -1648,8 +1820,7 @@ fn PagesFlyBuilder(
         }
         None => {
             let controller =
-                builder::controller_from_project(&page.id, &revision_id, &seed.project_data_text)
-                    .map_err(crate::browser_intent::PagesBrowserIntentError::from);
+                crate::browser_intent::controller_from_page(&page, &revision_id, &default_locale);
             if can_edit {
                 match controller {
                     Ok(controller) => {
@@ -1697,12 +1868,14 @@ fn PagesFlyBuilder(
     // independently cached generation from sessionStorage.
     provide_context(SsrDraftRenderBinding {
         session: rendered_draft.clone(),
+        document_locale_query_key: Some(core::DOCUMENT_LOCALE_QUERY_KEY),
     });
 
     match controller {
         Ok(controller) => {
             let page_id = page.id.clone();
-            let browser_endpoint = format!("/api/admin/pages/{page_id}/builder/intents");
+            let locale_query = rustok_ui_core::encode_ui_query_pairs(&[(core::DOCUMENT_LOCALE_QUERY_KEY, &document_locale)]);
+            let browser_endpoint = format!("/api/admin/pages/{page_id}/builder/intents?{locale_query}");
             // The preview is served by the host as its own document, so its policy is the policy
             // of the page rather than the policy of this console. The address names the session
             // the editor is showing, so a preview of an edited draft is a preview of that draft.
@@ -1711,8 +1884,8 @@ fn PagesFlyBuilder(
             // Draft tokens are restricted to `[A-Za-z0-9_-]` by the store, so they are safe in
             // this query value without introducing a second escaping contract.
             let preview_endpoint = match rendered_draft.as_ref().map(|(token, _)| token.as_str()) {
-                Some(token) => format!("/api/admin/pages/{page_id}/preview?draft={token}"),
-                None => format!("/api/admin/pages/{page_id}/preview"),
+                Some(token) => format!("/api/admin/pages/{page_id}/preview?{locale_query}&draft={token}"),
+                None => format!("/api/admin/pages/{page_id}/preview?{locale_query}"),
             };
             let snapshot_default_locale = default_locale.clone();
             let facade_token = token;
@@ -1723,6 +1896,7 @@ fn PagesFlyBuilder(
                         token: facade_token.get_untracked(),
                         tenant_slug: facade_tenant.get_untracked(),
                         page_id: page_id.clone(),
+                        document_locale: Some(document_locale.clone()),
                         default_locale: snapshot_default_locale.clone(),
                         // The facade save path is a legacy unattributed write, not a draft
                         // owner: the owner of a draft session is the verified caller of the
@@ -1965,6 +2139,57 @@ mod tests {
         .expect("controller")
     }
 
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn unavailable_draft_offers_only_an_exact_read_only_saved_translation() {
+        let mut page = PageDetail {
+            id: "7d4c48cf-f10e-46cf-9755-fbb1d33a7217".to_string(),
+            version: 1,
+            status: "draft".to_string(),
+            template: "default".to_string(),
+            updated_at: "2026-11-13T00:00:00Z".to_string(),
+            available_locales: vec!["fr-CA".to_string(), "en".to_string()],
+            saved_draft_locales: None,
+            channel_slugs: vec!["web".to_string()],
+            translation: None,
+            body: Some(crate::model::PageBody {
+                locale: "fr-CA".to_string(),
+                format: rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string(),
+                content: String::new(),
+                content_json: None,
+                updated_at: "2026-11-13T00:00:00Z".to_string(),
+                state: "draft".to_string(),
+            }),
+            document_readable: true,
+        };
+        let owner = Owner::new();
+        let html = owner.with(|| unavailable_draft_notice(&page, "fr-CA").to_html());
+        assert!(
+            html.contains("data-pages-draft-load-error=\"true\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("href=\"/api/admin/pages/7d4c48cf-f10e-46cf-9755-fbb1d33a7217/preview?locale=fr-CA\""),
+            "{html}"
+        );
+        assert!(html.contains("target=\"_blank\""), "{html}");
+        assert!(html.contains("rel=\"noopener noreferrer\""), "{html}");
+        assert!(!html.contains("fly_draft"), "{html}");
+        for locale in ["en", ""] {
+            let html = owner.with(|| unavailable_draft_notice(&page, locale).to_html());
+            assert!(
+                !html.contains("data-pages-saved-translation-preview"),
+                "{html}"
+            );
+        }
+        page.document_readable = false;
+        let html = owner.with(|| unavailable_draft_notice(&page, "fr-CA").to_html());
+        assert!(
+            !html.contains("data-pages-saved-translation-preview"),
+            "{html}"
+        );
+    }
+
     #[test]
     fn workspace_resource_payload_round_trips_without_inventing_provider_health() {
         use crate::model::PageBody;
@@ -1980,6 +2205,7 @@ mod tests {
                 template: "default".to_string(),
                 updated_at: "2026-11-13T00:00:00Z".to_string(),
                 available_locales: vec!["en".to_string()],
+                saved_draft_locales: None,
                 channel_slugs: vec!["web".to_string()],
                 translation: None,
                 body: Some(PageBody {

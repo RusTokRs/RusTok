@@ -410,6 +410,7 @@ pub async fn add_cart_line_item(
             crate::storefront_cart_runtime::StorefrontCartAddCommand {
                 cart_id: id,
                 variant_id: input.variant_id,
+                expected_product_id: input.expected_product_id,
                 quantity: input.quantity,
                 expected_context: input.expected_context.map(Into::into),
                 expected_locale: input.expected_locale,

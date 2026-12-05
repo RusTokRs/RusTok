@@ -27,10 +27,10 @@ impl PostService {
     /// The one write path of Blog pin state.
     ///
     /// Pin state is presentation state owned by this command, not part of the post
-    /// revision: `CreatePostInput`/`UpdatePostInput` cannot set it, so no writer can
-    /// persist `is_pinned` without `pinned_at` and no writer bypasses the
-    /// published-only rule. The mutation runs in one transaction on a row-locked
-    /// read, so a concurrent delete cannot leave a silently successful pin.
+    /// revision: `CreatePostInput`/`UpdatePostInput` cannot set it. This is the
+    /// only writer of the flag/timestamp pair. PostgreSQL row locking plus
+    /// prior-state compare-and-set predicates on both database profiles prevent
+    /// concurrent pin changes from overwriting one another.
     ///
     /// `version` and the search projection are intentionally untouched: the public
     /// ordering reads `is_pinned`/`pinned_at` from the post row, and the Blog Search
@@ -46,7 +46,7 @@ impl PostService {
     /// state could only stay out of the lifecycle by relying on the values it had just
     /// read. Writing `is_pinned`/`pinned_at`/`updated_at` explicitly makes the
     /// lifecycle columns out of reach for this command by construction, including for
-    /// any writer that reaches this path without the row lock.
+    /// any writer that reaches this path with a stale pin-state snapshot.
     async fn set_pinned(
         &self,
         tenant_id: Uuid,
@@ -61,21 +61,32 @@ impl PostService {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
+        let preflight = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(
+            &security,
+            Resource::BlogPosts,
+            Action::Update,
+            preflight.author_id,
+        )?;
 
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        let post = blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
-            .lock_exclusive()
-            .one(&txn)
-            .await
-            .map_err(BlogError::from)?
-            .ok_or(BlogError::PostNotFound(post_id))?;
+        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
             Action::Update,
             post.author_id,
         )?;
+        validate_persisted_pin_state(post.is_pinned, post.pinned_at.is_some())?;
+
+        // Repeating the same pin command must not move the post to the top
+        // again or churn updated_at. The conditional self-update is the
+        // SQLite write fence; PostgreSQL additionally holds the row lock.
+        if post.is_pinned == pinned {
+            confirm_pin_state_in_tx(&txn, tenant_id, &post).await?;
+            txn.commit().await.map_err(BlogError::from)?;
+            return Ok(());
+        }
         if pinned {
             validate_pin_target(storage_to_status(&post.status)?)?;
         }
@@ -83,7 +94,7 @@ impl PostService {
         let now = chrono::Utc::now();
         let pinned_at: Option<chrono::DateTime<chrono::FixedOffset>> =
             pinned.then(|| now.fixed_offset());
-        let result = blog_post::Entity::update_many()
+        let mut update = blog_post::Entity::update_many()
             .col_expr(
                 blog_post::Column::IsPinned,
                 sea_orm::sea_query::Expr::value(pinned),
@@ -98,18 +109,71 @@ impl PostService {
             )
             .filter(blog_post::Column::Id.eq(post_id))
             .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Version.eq(post.version))
-            .exec(&txn)
-            .await
-            .map_err(BlogError::from)?;
+            .filter(blog_post::Column::IsPinned.eq(post.is_pinned));
+        if let Some(previous_pinned_at) = post.pinned_at.as_ref() {
+            update = update.filter(blog_post::Column::PinnedAt.eq(previous_pinned_at.clone()));
+        } else {
+            update = update.filter(blog_post::Column::PinnedAt.is_null());
+        }
+        if pinned {
+            update = update.filter(
+                blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)),
+            );
+        }
+
+        let result = update.exec(&txn).await.map_err(BlogError::from)?;
         if result.rows_affected != 1 {
             return Err(BlogError::conflict(
-                "Blog post disappeared while its pin state was being written",
+                "Blog post pin state changed concurrently before it could be written",
             ));
         }
 
         txn.commit().await.map_err(BlogError::from)?;
         Ok(())
+    }
+}
+
+/// Confirms a pin no-op against the exact previous presentation state. Unlike
+/// a post revision, pin state is intentionally independent of version, so
+/// the compare-and-set includes both pin columns and the author identity.
+pub(super) async fn confirm_pin_state_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    post: &blog_post::Model,
+) -> BlogResult<()> {
+    let mut confirm = blog_post::Entity::update_many()
+        .col_expr(
+            blog_post::Column::IsPinned,
+            sea_orm::sea_query::Expr::col(blog_post::Column::IsPinned),
+        )
+        .filter(blog_post::Column::Id.eq(post.id))
+        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(blog_post::Column::AuthorId.eq(post.author_id))
+        .filter(blog_post::Column::IsPinned.eq(post.is_pinned));
+    if let Some(previous_pinned_at) = post.pinned_at.as_ref() {
+        confirm = confirm.filter(blog_post::Column::PinnedAt.eq(previous_pinned_at.clone()));
+    } else {
+        confirm = confirm.filter(blog_post::Column::PinnedAt.is_null());
+    }
+
+    let result = confirm.exec(txn).await.map_err(BlogError::from)?;
+    if result.rows_affected != 1 {
+        return Err(BlogError::conflict(
+            "Blog post pin state changed concurrently before the no-op could be confirmed",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_persisted_pin_state(is_pinned: bool, has_pinned_at: bool) -> BlogResult<()> {
+    if is_pinned == has_pinned_at {
+        Ok(())
+    } else {
+        Err(BlogError::invariant(
+            "Blog post pin flag and timestamp are inconsistent",
+        ))
     }
 }
 
@@ -133,5 +197,13 @@ mod pin_tests {
         assert!(validate_pin_target(BlogPostStatus::Published).is_ok());
         assert!(validate_pin_target(BlogPostStatus::Draft).is_err());
         assert!(validate_pin_target(BlogPostStatus::Archived).is_err());
+    }
+
+    #[test]
+    fn persisted_pin_flag_and_timestamp_must_agree() {
+        assert!(super::validate_persisted_pin_state(false, false).is_ok());
+        assert!(super::validate_persisted_pin_state(true, true).is_ok());
+        assert!(super::validate_persisted_pin_state(false, true).is_err());
+        assert!(super::validate_persisted_pin_state(true, false).is_err());
     }
 }

@@ -1,6 +1,6 @@
 use crate::{
-    ComponentNode, ComponentObject, FlyError, FlyResult, ProjectDocument, ProjectPage,
-    StyleRuleIdentity, validate_identifier,
+    ComponentNode, ComponentObject, FlyError, FlyResult, MAXIMUM_IDENTIFIER_LENGTH,
+    ProjectDocument, ProjectPage, StyleRuleIdentity, normalize_slug, validate_identifier,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -92,6 +92,42 @@ impl ProjectDocument {
             .enumerate()
             .map(|(index, page)| page_summary(index, page))
             .collect()
+    }
+
+    /// Suggest an available identifier for a new page without changing its display name.
+    ///
+    /// Page IDs and localized route slugs are separate: the latter may contain Unicode.
+    pub fn suggest_page_id(&self, name: &str) -> String {
+        let existing = self
+            .project()
+            .pages
+            .iter()
+            .filter_map(|page| page.id.as_deref())
+            .collect::<BTreeSet<_>>();
+        let mut base = normalize_slug(
+            name.chars()
+                .map(|character| if character.is_ascii() { character } else { ' ' })
+                .collect(),
+        );
+        base.truncate(MAXIMUM_IDENTIFIER_LENGTH);
+        let base = base.trim_end_matches('-');
+        let base = if base.is_empty() { "page" } else { base };
+        if !existing.contains(base) {
+            return base.to_string();
+        }
+
+        // Each suffix names a different candidate. There must be a free one after
+        // at most existing.len() + 1 probes; unlike the display name, every ID is ASCII.
+        let mut suffix = 2usize;
+        loop {
+            let ending = format!("-{suffix}");
+            let prefix = &base[..base.len().min(MAXIMUM_IDENTIFIER_LENGTH - ending.len())];
+            let candidate = format!("{}{ending}", prefix.trim_end_matches('-'));
+            if !existing.contains(candidate.as_str()) {
+                return candidate;
+            }
+            suffix += 1;
+        }
     }
 
     pub fn page(&self, locator: &PageLocator) -> FlyResult<&ProjectPage> {
@@ -343,6 +379,48 @@ mod tests {
             }]
         }))
         .expect("document")
+    }
+
+    #[test]
+    fn suggested_ids_keep_localized_names_and_find_free_bounded_ids() {
+        let mut document = GrapesJsCodec::decode_value(serde_json::json!({
+            "pages": [
+                {"id": "page", "component": {"type": "wrapper"}},
+                {"id": "page-2", "component": {"type": "wrapper"}}
+            ]
+        }))
+        .unwrap();
+        let name = "Новая страница";
+        let id = document.suggest_page_id(name);
+        assert_eq!(id, "page-3");
+        let page = blank_page(id.clone(), name);
+        assert_eq!(page.extensions["name"], name);
+        apply_page_command(
+            &mut document,
+            &PageCommand::Add {
+                index: 2,
+                page: Box::new(page),
+            },
+        )
+        .unwrap();
+        assert_eq!(document.suggest_page_id(name), "page-4");
+        assert_eq!(document.suggest_page_id("Русский FAQ"), "faq");
+
+        let long_name = "abc".repeat(MAXIMUM_IDENTIFIER_LENGTH);
+        let id = document.suggest_page_id(&long_name);
+        assert_eq!(id.len(), MAXIMUM_IDENTIFIER_LENGTH);
+        apply_page_command(
+            &mut document,
+            &PageCommand::Add {
+                index: 3,
+                page: Box::new(blank_page(id.clone(), &long_name)),
+            },
+        )
+        .unwrap();
+        let next = document.suggest_page_id(&long_name);
+        assert_ne!(next, id);
+        assert!(next.ends_with("-2"));
+        assert!(validate_identifier(&next).is_ok());
     }
 
     #[test]

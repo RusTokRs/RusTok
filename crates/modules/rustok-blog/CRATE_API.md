@@ -200,6 +200,20 @@ without inheriting Blog's local length policy. Taxonomy invalidates tenant Searc
 in the same transaction when a shared global Tag is updated or deleted, including
 exact-locale Translation-target applies.
 
+When no Taxonomy provider is attached, the fallback reads tag labels only from
+Blog-owned `blog_tag_usage` rows. Such snapshots have `scope_type=unavailable`
+and are display-only; they cannot authorize Tag mutations. Tag creation, update,
+deletion, and attachment fail with `TAXONOMY_PROVIDER_UNAVAILABLE` (HTTP 503).
+Blog never reads or writes `taxonomy_terms` directly, and a missing provider
+must not be treated as a successful no-op write.
+Category reads without a provider are empty/not-found rather than invariant
+failures. Category hierarchy mutations also fail with the same 503 until the
+canonical Taxonomy provider is attached.
+Category deletion has a second required capability: the host-owned
+`BlogCategoryDeleteCleanupPort`. If it is missing or a Noop implementation is
+attached, deletion returns `BLOG_CATEGORY_CLEANUP_UNAVAILABLE` (HTTP 503) and
+leaves the canonical Category untouched.
+
 ## Post input length semantics
 
 The Blog Post DTO length contracts use Unicode character counts for title,
@@ -393,6 +407,15 @@ Blog consumes Comments through `CommentsThreadPort` and typed `PortContext` /
 
 `CreateCommentInput.command_id` is the stable logical command identity and must
 be reused by callers across retries so provider idempotency remains stable.
+
+Request-path CommentService calls use the tenant's `comments_port_timeout_ms`
+budget (default 2 seconds, capped at 60 seconds); the event projection uses a
+fixed 2-second budget. Blog enforces both at the consumer boundary because
+`PortContext.deadline_ms` is metadata and does not guarantee cancellation by
+an in-process provider. A caller-side timeout returns HTTP 504
+(`COMMENTS_PROVIDER_TIMEOUT`). A timed-out write may already have committed
+in Comments, so clients must retry with the original command identity rather
+than allocating a new one.
 
 Comment reads and mutations that start from a Comments record revalidate the canonical Blog post in the same Blog service boundary. A stale Comments thread left briefly by asynchronous target-deletion processing is therefore not treated as a valid Blog surface.
 Comment creation also revalidates the canonical post after the external Comments write; if terminal deletion won the race, Blog compensates the created comment with a fresh idempotent delete command and returns post-not-found. The terminal `TargetDeleted` event remains the durable cleanup backstop.

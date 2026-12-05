@@ -8,6 +8,13 @@ use rustok_page_builder::{
     PageBuilderPublishRuntimeReviewError, PageBuilderReviewedPublishRuntime,
 };
 
+/// A page to review after a shared-symbol change in the requested locale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteSymbolUsagePage {
+    pub id: Uuid,
+    pub title: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreatePageInput {
     pub translations: Vec<PageTranslationInput>,
@@ -294,6 +301,9 @@ pub struct SchedulePagePublishInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema, utoipa::IntoParams)]
 pub struct ListPagesFilter {
+    /// Include only pages with a persisted draft the caller may review.
+    #[serde(default)]
+    pub has_unpublished_edits: bool,
     pub status: Option<ContentStatus>,
     pub template: Option<String>,
     pub locale: Option<String>,
@@ -368,6 +378,10 @@ pub struct PageResponse {
     /// effective locale, `false` means the document, if any, is withheld from this reader.
     #[serde(default)]
     pub document_readable: bool,
+    /// Exact locale identities of persisted working drafts, when the source read included them.
+    /// None means they were withheld or the route only requested published/current state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_draft_locales: Option<Vec<String>>,
     pub channel_slugs: Vec<String>,
     pub metadata: Value,
 }
@@ -400,6 +414,8 @@ pub struct PageListItem {
     pub template: String,
     pub title: Option<String>,
     pub slug: Option<String>,
+    /// Locale that actually supplied the title and slug, after fallback.
+    pub effective_locale: Option<String>,
     pub channel_slugs: Vec<String>,
     pub updated_at: String,
 }

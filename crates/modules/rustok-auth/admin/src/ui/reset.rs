@@ -5,7 +5,10 @@ use rustok_auth_ui::ui::leptos::hooks::use_tenant;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
-use crate::core::{AuthFormInputError, prepare_password_reset_request};
+use crate::core::{
+    AuthFormInputError, ResetConfirmationError, prepare_password_reset_confirmation,
+    prepare_password_reset_link, prepare_password_reset_request,
+};
 use crate::i18n::t;
 use crate::transport;
 use crate::ui::components::{Button, Input};
@@ -24,14 +27,12 @@ where
 
     let tenant_signal = use_tenant();
     let query = use_query_map();
-    let query_tenant = query.get_untracked().get("tenant").unwrap_or_default();
-    let initial_tenant = if query_tenant.trim().is_empty() {
-        tenant_signal.get().unwrap_or_default()
-    } else {
-        query_tenant
-    };
-    let initial_token = query.get_untracked().get("token").unwrap_or_default();
-    let confirmation_mode = !initial_token.trim().is_empty();
+    let query = query.get_untracked();
+    let (initial_tenant, initial_token, confirmation_mode) = prepare_password_reset_link(
+        query.get("tenant").unwrap_or_default(),
+        || tenant_signal.get(),
+        query.get("token").unwrap_or_default(),
+    );
 
     let (tenant, set_tenant) = signal(initial_tenant);
     let (email, set_email) = signal(String::new());
@@ -80,26 +81,31 @@ where
     });
 
     let on_confirm = Callback::new(move |_| {
-        let tenant_value = tenant.get().trim().to_string();
-        let token_value = token.get().trim().to_string();
-        let password_value = password.get();
-        if tenant_value.is_empty() || token_value.is_empty() || password_value.is_empty() {
-            set_form_state.set(FormState::with_form_error(confirm_required_msg.get_value()));
-            return;
-        }
-        if password_value != confirm_password.get() {
-            set_form_state.set(FormState::with_form_error(mismatch_msg.get_value()));
-            return;
-        }
+        let request = match prepare_password_reset_confirmation(
+            tenant.get(),
+            token.get(),
+            password.get(),
+            confirm_password.get(),
+        ) {
+            Ok(request) => request,
+            Err(ResetConfirmationError::MissingRequiredFields) => {
+                set_form_state.set(FormState::with_form_error(confirm_required_msg.get_value()));
+                return;
+            }
+            Err(ResetConfirmationError::PasswordMismatch) => {
+                set_form_state.set(FormState::with_form_error(mismatch_msg.get_value()));
+                return;
+            }
+        };
 
         set_form_state.set(FormState::submitting());
         set_success_message.set(None);
 
         spawn_local(async move {
             match rustok_auth_ui::transport::confirm_password_reset(
-                token_value,
-                password_value,
-                tenant_value,
+                request.token,
+                request.password,
+                request.tenant,
             )
             .await
             {

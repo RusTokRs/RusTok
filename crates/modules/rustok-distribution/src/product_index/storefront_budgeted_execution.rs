@@ -287,6 +287,7 @@ mod tests {
     fn comparison_contract_still_uses_raw_identity_count_and_boundary() {
         let entity_id = Uuid::new_v4();
         let authoritative = StorefrontProductList {
+            applied_brand_id: None,
             items: vec![rustok_product::StorefrontProductListItem {
                 id: entity_id,
                 status: rustok_product::ProductStatus::Active,

@@ -10,7 +10,7 @@
 - **API Callers:**
   - `fetchStorefrontCart(graphql, cartId, tenantSlug?, token?): Promise<Cart | null>`
   - `createStorefrontCart(graphql, input?, tenantSlug?, token?): Promise<Cart | null>`
-  - `addStorefrontCartLineItem(graphql, cartId, variantId, quantity, tenantSlug, expectedContext, token?): Promise<Cart | null>` — requires the Product/Pricing observation; it does not invent one.
+  - `addStorefrontCartLineItem(graphql, cartId, variantId, quantity, tenantSlug, expectedContext, token?, expectedProductId?): Promise<Cart | null>` — forwards the observed price context and optional Product identity, never the displayed amount. The Product buyer always supplies `expectedProductId`.
   - `updateStorefrontCartLineItemQuantity(graphql, cartId, lineItemId, quantity, tenantSlug?, token?): Promise<Cart | null>`
   - `removeStorefrontCartLineItem(graphql, cartId, lineItemId, tenantSlug?, token?): Promise<Cart | null>`
   - `updateStorefrontCartShipping(graphql, cartId, shippingOptionId, shippingSelections?, tenantSlug?, token?): Promise<Cart | null>`

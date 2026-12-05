@@ -23,13 +23,20 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
 import { Plus } from 'lucide-react';
+import { parseBrandLogoMediaId } from '../../api/brand-logo';
 import type { CreateBrandPayload } from '../../api/types';
 
+export type BrandLogoPickerRenderer = (
+  onPick: (id: string) => void,
+  disabled: boolean,
+) => React.ReactNode;
+
 interface BrandCreateDialogProps {
+  renderLogoPicker?: BrandLogoPickerRenderer;
   onCreateBrand: (payload: CreateBrandPayload) => Promise<void>;
 }
 
-export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
+export function BrandCreateDialog({ onCreateBrand, renderLogoPicker }: BrandCreateDialogProps) {
   const [open, setOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -38,6 +45,7 @@ export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
   const [slug, setSlug] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [websiteUrl, setWebsiteUrl] = React.useState('');
+  const [logoMediaId, setLogoMediaId] = React.useState('');
 
   const handleNameChange = (val: string) => {
     setName(val);
@@ -72,12 +80,14 @@ export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
         slug: slug.trim(),
         description: description.trim() || null,
         websiteUrl: websiteUrl.trim() || null,
+        logoMediaId: parseBrandLogoMediaId(logoMediaId),
         isActive: true
       });
       setName('');
       setSlug('');
       setDescription('');
       setWebsiteUrl('');
+      setLogoMediaId('');
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create brand');
@@ -105,7 +115,7 @@ export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
 
           <div className='grid gap-4 py-4'>
             {error && (
-              <div className='bg-destructive/15 text-destructive rounded-md p-3 text-sm'>
+              <div role='alert' className='bg-destructive/15 text-destructive rounded-md p-3 text-sm'>
                 {error}
               </div>
             )}
@@ -153,6 +163,16 @@ export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
                 placeholder='https://www.example.com'
               />
             </div>
+            <div className='grid gap-2'>
+              <Label htmlFor='new-brand-logo'>Logo Media UUID</Label>
+              <Input
+                id='new-brand-logo'
+                value={logoMediaId}
+                onChange={(event) => setLogoMediaId(event.target.value)}
+              />
+              {renderLogoPicker?.(setLogoMediaId, busy)}
+              <p className='text-muted-foreground text-xs'>Optional public image from Media.</p>
+            </div>
           </div>
 
           <DialogFooter>
@@ -167,6 +187,75 @@ export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
             <Button type='submit' disabled={busy}>
               {busy ? 'Creating...' : 'Create Brand'}
             </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+
+export function BrandLogoDialog({
+  brandName,
+  logoMediaId,
+  onSave,
+  renderLogoPicker,
+}: {
+  brandName: string;
+  logoMediaId?: string | null;
+  onSave: (logo: string | null) => Promise<void>;
+  renderLogoPicker?: BrandLogoPickerRenderer;
+}) {
+  const inputId = React.useId();
+  const [open, setOpen] = React.useState(false);
+  const [value, setValue] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const onOpenChange = (next: boolean) => {
+    if (busy) return;
+    if (next) {
+      setValue(logoMediaId ?? '');
+      setError(null);
+    }
+    setOpen(next);
+  };
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setError(null);
+    try {
+      const next = parseBrandLogoMediaId(value);
+      if (next !== (logoMediaId ?? null)) {
+        setBusy(true);
+        await onSave(next);
+      }
+      setOpen(false);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not save the brand logo.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger asChild>
+        <Button variant='ghost' size='sm' aria-label={`Edit logo for ${brandName}`}>Edit logo</Button>
+      </DialogTrigger>
+      <DialogContent>
+        <form onSubmit={submit} className='space-y-4'>
+          <DialogHeader>
+            <DialogTitle>Edit brand logo</DialogTitle>
+            <DialogDescription>
+              Use a public image from Media. Leave blank to remove the logo.
+            </DialogDescription>
+          </DialogHeader>
+          <div className='grid gap-2'>
+            <Label htmlFor={inputId}>Logo Media UUID</Label>
+            <Input id={inputId} value={value} disabled={busy} onChange={(event) => setValue(event.target.value)} />
+          </div>
+          {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
+          <DialogFooter>
+            <Button type='submit' disabled={busy}>{busy ? 'Saving…' : 'Save logo'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

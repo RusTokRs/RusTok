@@ -8,18 +8,22 @@
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { BrandLogo } from '@/features/brands/components/brand-logo';
 import { notFound } from 'next/navigation';
+import { getTranslations } from '@rustok/next-fluent/server';
 import { storefrontGraphql } from '@/shared/lib/graphql';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
-import { ExternalLink, Tag } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import {
   fetchStorefrontProducts,
+  parseCatalogPage,
   ProductGrid,
   type StorefrontProductListResponse
 } from '@rustok/product-frontend';
 
 interface BrandDetailPageProps {
   params: Promise<{ locale: string; slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
 interface BrandDetail {
@@ -28,8 +32,8 @@ interface BrandDetail {
   name: string;
   description?: string | null;
   websiteUrl?: string | null;
-  logoUrl?: string | null;
-  productsCount: number;
+  logoImage?: { url: string } | null;
+  isActive: boolean;
 }
 
 const BRAND_BY_SLUG_QUERY = `
@@ -40,84 +44,60 @@ query StorefrontBrandBySlug($slug: String!, $locale: String) {
     name
     description
     websiteUrl
-    logoUrl
-    productsCount
+    logoImage { url }
+    isActive
   }
 }`;
 
+async function loadBrand(locale: string, slug: string, tenantSlug?: string | null) {
+  const response = await storefrontGraphql<{ brandBySlug: BrandDetail | null }>({
+    query: BRAND_BY_SLUG_QUERY,
+    variables: { slug, locale },
+    tenant: tenantSlug ?? undefined
+  });
+  const brand = response.data?.brandBySlug;
+  if (response.errors?.length || brand === undefined ||
+      (brand !== null && typeof brand.isActive !== 'boolean')) {
+    throw new Error('Brand could not be loaded');
+  }
+  return brand?.isActive ? brand : null;
+}
+
 export async function generateMetadata({
   params
-}: BrandDetailPageProps): Promise<Metadata> {
+}: Pick<BrandDetailPageProps, 'params'>): Promise<Metadata> {
   const { locale, slug } = await params;
-  const tenantSlug = await getStorefrontTenantSlug();
-
-  try {
-    const res = await storefrontGraphql<{ brandBySlug: BrandDetail | null }>({
-      query: BRAND_BY_SLUG_QUERY,
-      variables: { slug, locale },
-      tenant: tenantSlug ?? undefined
-    });
-    const brand = res.data?.brandBySlug;
-    if (brand) {
-      return {
-        title: `${brand.name} | RusToK`,
-        description: brand.description || `Products by ${brand.name}`
-      };
-    }
-  } catch {
-    // Fall back to slug title
-  }
-
+  const brand = await loadBrand(locale, slug, await getStorefrontTenantSlug());
+  if (!brand) notFound();
   return {
-    title: `${slug} | RusToK`
+    title: `${brand.name} | RusToK`,
+    description: brand.description || `Products by ${brand.name}`
   };
 }
 
 export default async function BrandDetailPage({
-  params
+  params,
+  searchParams
 }: BrandDetailPageProps) {
-  const { locale, slug } = await params;
+  const [{ locale, slug }, query] = await Promise.all([params, searchParams]);
   const isRu = locale === 'ru';
   const tenantSlug = await getStorefrontTenantSlug();
+  const brand = await loadBrand(locale, slug, tenantSlug);
+  if (!brand) notFound();
 
-  let brand: BrandDetail | null = null;
-  try {
-    const res = await storefrontGraphql<{ brandBySlug: BrandDetail | null }>({
-      query: BRAND_BY_SLUG_QUERY,
-      variables: { slug, locale },
-      tenant: tenantSlug ?? undefined
-    });
-    brand = res.data?.brandBySlug ?? null;
-  } catch {
-    brand = null;
-  }
-
-  if (!brand) {
-    notFound();
-  }
-
-  let productsResponse: StorefrontProductListResponse = {
-    total: 0,
-    page: 1,
-    perPage: 24,
-    hasNext: false,
-    items: [],
-  };
-
+  let productsResponse: StorefrontProductListResponse | null = null;
   try {
     productsResponse = await fetchStorefrontProducts(
       storefrontGraphql,
       locale,
-      {
-        search: brand.name,
-        page: 1,
-        perPage: 24
-      },
-      tenantSlug
+      { page: parseCatalogPage(query.page), perPage: 24 },
+      tenantSlug,
+      brand.id
     );
   } catch {
-    // Graceful fallback if product catalog is unavailable
+    // Keep brand details visible; a failed read does not establish an empty catalog.
   }
+  const catalogText = await getTranslations('Catalog');
 
   return (
     <div className='container mx-auto px-4 py-8 max-w-6xl'>
@@ -137,18 +117,7 @@ export default async function BrandDetailPage({
       {/* Brand Hero Header */}
       <div className='mb-10 rounded-2xl border border-border bg-card p-6 md:p-8 shadow-xs'>
         <div className='flex flex-col sm:flex-row items-start sm:items-center gap-6'>
-          {brand.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={brand.logoUrl}
-              alt={brand.name}
-              className='h-20 w-20 rounded-xl object-contain bg-muted p-2 border'
-            />
-          ) : (
-            <div className='flex h-20 w-20 items-center justify-center rounded-xl bg-primary/10 text-primary font-bold text-2xl border'>
-              {brand.name.charAt(0).toUpperCase()}
-            </div>
-          )}
+          <BrandLogo name={brand.name} url={brand.logoImage?.url} large />
 
           <div className='flex-1'>
             <div className='flex flex-wrap items-center gap-3 mb-2'>
@@ -187,20 +156,15 @@ export default async function BrandDetailPage({
           <h2 className='text-xl font-semibold tracking-tight text-foreground'>
             {isRu ? 'Товары бренда' : 'Brand Products'}
           </h2>
-          <span className='text-xs text-muted-foreground font-mono'>
-            {productsResponse.total} {isRu ? 'товаров' : 'products'}
-          </span>
+          {productsResponse && (
+            <span className='text-xs text-muted-foreground font-mono'>
+              {productsResponse.total} {isRu ? 'товаров' : 'products'}
+            </span>
+          )}
         </div>
 
-        {productsResponse.items.length === 0 ? (
-          <div className='py-12 text-center text-muted-foreground'>
-            <Tag className='h-10 w-10 mx-auto mb-2 opacity-40' />
-            <p className='text-sm'>
-              {isRu
-                ? 'Для этого бренда пока нет доступных товаров.'
-                : 'No products currently listed for this brand.'}
-            </p>
-          </div>
+        {!productsResponse ? (
+          <p role='alert'>{catalogText('unavailable')}</p>
         ) : (
           <ProductGrid
             products={productsResponse.items}
@@ -210,6 +174,7 @@ export default async function BrandDetailPage({
             hasNext={productsResponse.hasNext}
             locale={locale}
             showFilters={false}
+            pagination={{ path: `/${encodeURIComponent(locale)}/brands/${encodeURIComponent(brand.slug)}`, query }}
           />
         )}
       </div>

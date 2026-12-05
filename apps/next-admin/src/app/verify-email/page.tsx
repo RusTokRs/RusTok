@@ -14,8 +14,6 @@ export default async function VerifyEmailPage() {
       <VerifyEmailView
         initialTenantSlug={session?.user.tenantSlug ?? 'demo'}
         initialEmail={session?.user.email ?? ''}
-        requiresVerification={session?.user.emailVerificationRequired ?? false}
-        sessionId={session?.user.rustokSessionId ?? null}
       />
     </Suspense>
   );

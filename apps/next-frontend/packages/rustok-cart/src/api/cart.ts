@@ -196,6 +196,7 @@ export async function addStorefrontCartLineItem(
   tenantSlug: string | null | undefined,
   expectedContext: CartPricingExpectation,
   token?: string | null,
+  expectedProductId?: string,
 ): Promise<Cart | null> {
   const { locale: expectedLocale, ...pricingContext } = expectedContext;
   const response = await graphql<
@@ -205,6 +206,7 @@ export async function addStorefrontCartLineItem(
       input: {
         variantId: string;
         quantity: number;
+        expectedProductId?: string;
         expectedContext: Omit<CartPricingExpectation, "locale">;
         expectedLocale: string;
       };
@@ -218,6 +220,7 @@ export async function addStorefrontCartLineItem(
         quantity,
         expectedContext: pricingContext,
         expectedLocale,
+        expectedProductId,
       },
     },
     tenant: tenantSlug ?? undefined,

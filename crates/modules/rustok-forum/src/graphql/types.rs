@@ -193,6 +193,7 @@ pub struct CreateForumCategoryInput {
     pub parent_id: Option<Uuid>,
     pub position: Option<i32>,
     pub moderated: bool,
+    pub allows_topics: Option<bool>,
 }
 
 #[derive(InputObject)]
@@ -205,6 +206,7 @@ pub struct UpdateForumCategoryInput {
     pub color: Option<String>,
     pub position: Option<i32>,
     pub moderated: Option<bool>,
+    pub allows_topics: Option<bool>,
 }
 
 pub type ForumCategoryConnection = ListConnection<GqlForumCategory>;

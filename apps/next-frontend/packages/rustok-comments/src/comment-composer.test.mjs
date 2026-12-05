@@ -1,28 +1,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-test('commandId idempotency logic: reused on retry, invalidated on document change', () => {
-  let commandId = null;
-  let pending = false;
+import { CommentSubmissionJournal } from './submission-identity.mjs';
 
-  // First submit
-  const firstSubmissionId = commandId ?? 'cmd-uuid-1';
-  commandId = firstSubmissionId;
-  assert.equal(commandId, 'cmd-uuid-1');
+test('command identities are stable per payload and scope until owner acknowledgement', () => {
+  const journal = new CommentSubmissionJournal();
+  let allocated = 0;
+  const allocate = () => `cmd-uuid-${++allocated}`;
 
-  // Retry after failure: commandId stays the same
-  const retrySubmissionId = commandId ?? 'cmd-uuid-2';
-  assert.equal(retrySubmissionId, 'cmd-uuid-1');
+  const first = journal.commandIdFor('tenant:post:en:root', '{"text":"first"}', allocate);
+  const retry = journal.commandIdFor('tenant:post:en:root', '{"text":"first"}', allocate);
+  assert.equal(retry, first);
 
-  // User edits document: commandId is cleared
-  if (!pending && commandId) {
-    commandId = null;
-  }
-  assert.equal(commandId, null);
+  const edited = journal.commandIdFor('tenant:post:en:root', '{"text":"edited"}', allocate);
+  assert.notEqual(edited, first);
 
-  // New submit gets new commandId
-  const newSubmissionId = commandId ?? 'cmd-uuid-3';
-  assert.equal(newSubmissionId, 'cmd-uuid-3');
+  const restored = journal.commandIdFor('tenant:post:en:root', '{"text":"first"}', allocate);
+  assert.equal(restored, first);
+
+  const differentParent = journal.commandIdFor('tenant:post:en:parent', '{"text":"first"}', allocate);
+  assert.notEqual(differentParent, first);
+
+  journal.acknowledge();
+  const afterAcknowledgement = journal.commandIdFor(
+    'tenant:post:en:root',
+    '{"text":"first"}',
+    allocate
+  );
+  assert.notEqual(afterAcknowledgement, first);
 });
 
 test('empty document validation logic checks text content', () => {

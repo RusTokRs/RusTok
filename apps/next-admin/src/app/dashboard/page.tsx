@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import React from 'react';
 import { useCallback } from 'react';
+import { useDashboardProfile } from '@/entities/user/dashboard-profile';
 import { useSession } from 'next-auth/react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
@@ -104,7 +105,8 @@ export default function DashboardPage() {
   const { scope, loading } = useDashboardSessionScope();
   const { data: session } = useSession();
   const { enabledModules } = useEnabledModulesContext();
-  const userName = session?.user?.name ?? session?.user?.email ?? 'Admin';
+  const { observation: { profile } } = useDashboardProfile();
+  const userName = profile?.name?.trim() || profile?.email || session?.user?.email || 'Admin';
   const load = useCallback(async () => {
     if (!scope) throw new Error('No active admin session');
     return loadOverviewData(scope);

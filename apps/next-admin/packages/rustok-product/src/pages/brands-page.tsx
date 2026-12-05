@@ -28,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/shared/ui/shadcn/select';
-import { listBrands, createBrand, deleteBrand } from '../api/brands';
+import { listBrands, createBrand, updateBrand, deleteBrand } from '../api/brands';
 import type {
   GqlOpts,
   BrandSummary,
@@ -36,9 +36,11 @@ import type {
   CatalogCategorySummary
 } from '../api/types';
 import { BrandsTable } from '../components/brands/brands-table';
-import { BrandCreateDialog } from '../components/brands/brand-create-dialog';
+import { BrandCreateDialog, type BrandLogoPickerRenderer } from '../components/brands/brand-create-dialog';
 
-export function BrandsPage() {
+export function BrandsPage({ renderLogoPicker }: {
+  renderLogoPicker?: BrandLogoPickerRenderer;
+}) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   const locale = useLocale();
   const load = React.useCallback(async () => {
@@ -55,16 +57,18 @@ export function BrandsPage() {
         key={JSON.stringify([scope?.key, locale])}
         scope={graphqlScope}
         locale={locale}
+        renderLogoPicker={renderLogoPicker}
         categories={result.status === 'ready' ? result.data : []}
       />
     </>
   );
 }
 
-function BrandDirectory({ scope, locale, categories }: {
+function BrandDirectory({ scope, locale, categories, renderLogoPicker }: {
   scope: NonNullable<ReturnType<typeof useDashboardSessionScope>['graphqlScope']>;
   locale: string;
   categories: CatalogCategorySummary[];
+  renderLogoPicker?: BrandLogoPickerRenderer;
 }) {
   const opts: GqlOpts = React.useMemo(() => ({ ...scope, locale }), [scope, locale]);
 
@@ -110,7 +114,7 @@ function BrandDirectory({ scope, locale, categories }: {
             brand catalogs.
           </p>
         </div>
-        <BrandCreateDialog onCreateBrand={handleCreateBrand} />
+        <BrandCreateDialog onCreateBrand={handleCreateBrand} renderLogoPicker={renderLogoPicker} />
       </div>
 
       {/* Filter and Category Scoping Bar */}
@@ -181,7 +185,15 @@ function BrandDirectory({ scope, locale, categories }: {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <BrandsTable brands={brands} onDeleteBrand={handleDeleteBrand} />
+            <BrandsTable
+              brands={brands}
+              renderLogoPicker={renderLogoPicker}
+              onDeleteBrand={handleDeleteBrand}
+              onUpdateLogo={async (id, logoMediaId) => {
+                await updateBrand(opts, id, { logoMediaId });
+                reload();
+              }}
+            />
           </CardContent>
         </Card>
       )}

@@ -1909,6 +1909,8 @@ pub struct CreateStorefrontCartInput {
 #[derive(InputObject)]
 pub struct AddStorefrontCartLineItemInput {
     pub variant_id: Uuid,
+    /// Refuse if the SKU no longer belongs to the Product the buyer selected.
+    pub expected_product_id: Option<Uuid>,
     pub quantity: i32,
     pub metadata: Option<String>,
     /// An observation/precondition, never an amount or customer price-list eligibility.
@@ -3307,6 +3309,7 @@ pub struct GqlBrandTranslation {
 }
 
 #[derive(SimpleObject, Clone)]
+#[graphql(complex)]
 pub struct GqlBrand {
     pub id: Uuid,
     pub tenant_id: Uuid,
@@ -3383,7 +3386,7 @@ pub struct UpdateBrandInputGql {
     pub slug: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
-    pub logo_media_id: Option<Uuid>,
+    pub logo_media_id: MaybeUndefined<Uuid>,
     pub banner_media_id: Option<Uuid>,
     pub website_url: Option<String>,
     pub is_active: Option<bool>,

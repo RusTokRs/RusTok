@@ -427,6 +427,131 @@ test('strict receipt recovery rejects concurrent retry and ignores an unknown re
   });
 });
 
+test('timed-out write and receipt body release their slots without replaying edits', async ({ page }) => {
+  const source = await readFile(adapterPath, 'utf8');
+  await mountEditor(page, 'same-page', source);
+  const state = await page.evaluate(async () => {
+    const scope = globalThis as PeerScope;
+    scope.__flyPeerAdapter?.stop();
+    const root = document.querySelector<HTMLElement>('#fly-root');
+    if (!root) throw new Error('missing editor root');
+    root.insertAdjacentHTML('afterbegin', `
+      <span role="status">
+        <span data-fly-document-status>Сохранено</span>
+        <span data-fly-network-indicator data-fly-label-saving="Сохранение"
+          data-fly-label-checking="Проверяем сохранение" data-fly-label-error="Не подтверждено"
+          data-fly-label-saved=""></span>
+      </span>`);
+    const status = root.querySelector<HTMLElement>('[data-fly-network-indicator]');
+    const documentStatus = root.querySelector<HTMLElement>('[data-fly-document-status]');
+    const network: Array<[string | undefined, string | null | undefined, boolean | undefined]> = [];
+    root.addEventListener('fly:network-status', () => {
+      network.push([status?.dataset.flyStatus, status?.textContent, documentStatus?.hidden]);
+    });
+    root.dataset.flyDraftContract = 'rendered';
+    root.dataset.flyDraftBinding = 'rendered';
+    root.dataset.flyRenderedDraftToken = 'draft-1';
+    root.dataset.flyRenderedDraftGeneration = '1';
+    const storageKey = 'fly:ssr-pending-operation:same-page';
+    const requests: { intent: string; operation_id: string; payload: unknown }[] = [];
+    const responses: string[] = [];
+    let finishLateBody: ((body: unknown) => void) | undefined;
+    let readReceiptBody = false;
+    const receipt = (operationId: string, revision: string, generation: number) => ({
+      operation_id: operationId, operation_status: 'committed',
+      result: { page_id: 'same-page', revision_id: revision, project_hash: revision, dirty: false },
+      draft_token: 'draft-1', draft_generation: generation
+    });
+    globalThis.fetch = async (_input, init) => {
+      const request = JSON.parse(String(init?.body)) as (typeof requests)[number];
+      requests.push(request);
+      if (requests.length === 1) return new Promise<Response>(() => {});
+      const response = new Response(JSON.stringify(receipt(request.operation_id, 'rev-2', 2)), {
+        headers: { 'content-type': 'application/json' }
+      });
+      if (request.intent === 'resolve_operation') {
+        response.json = () => {
+          readReceiptBody = true;
+          return new Promise((resolve) => { finishLateBody = resolve; });
+        };
+      }
+      return response;
+    };
+    const statuses: Array<{ intent: string; kind: string }> = [];
+    const lookupAborted = new Promise<void>((resolve) => {
+      root.addEventListener('fly:browser-intent-aborted', (event) => {
+        const { intent, kind } = (event as CustomEvent<(typeof statuses)[number]>).detail;
+        statuses.push({ intent, kind });
+        if (intent === 'resolve_operation') resolve();
+      });
+    });
+    root.addEventListener('fly:browser-intent-response', (event) => {
+      responses.push((event as CustomEvent<{ request: { intent: string } }>).detail.request.intent);
+    });
+    const adapter = scope.FlyBrowser?.mount(root, {
+      intentEndpoint: '/fly-intent', intentRequestTimeoutMs: 50
+    });
+    if (!adapter) throw new Error('missing adapter');
+    const write = adapter.emitIntent('save', { selected: 'hero' });
+    const queued = adapter.emitIntent('patch_selected', { value: 'never-send' });
+    const settled = await Promise.all([write, queued]);
+    await lookupAborted;
+    const pending = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')?.request;
+    const afterTimeout = {
+      requests: requests.map(({ intent }) => intent),
+      revision: root.dataset.flyRevision,
+      lookupUsesOriginalId: requests[1]?.operation_id === pending?.operation_id,
+      retryEnabled: root.querySelector<HTMLButtonElement>('[data-fly-pending-operation-retry]')?.disabled === false,
+      readReceiptBody
+    };
+    const blocked = await adapter.emitIntent('save', { replacement: true });
+    const retry = await adapter.retryPendingOperation();
+    if (!finishLateBody || !pending) throw new Error('missing timed-out receipt body or pending envelope');
+    finishLateBody(receipt(pending.operation_id, 'stale-revision', 99));
+    // Let the abandoned body and transport promises settle before observing state.
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    return {
+      settled, afterTimeout, blocked, statuses, responses, network,
+      retryCommitted: retry !== null,
+      retriedExactEnvelope: JSON.stringify(requests[2]) === JSON.stringify(requests[0]),
+      sentIntents: requests.map(({ intent }) => intent),
+      revision: root.dataset.flyRevision,
+      generation: root.dataset.flyRenderedDraftGeneration,
+      pending: sessionStorage.getItem(storageKey)
+    };
+  });
+  expect(state).toEqual({
+    settled: [null, null],
+    afterTimeout: {
+      requests: ['save', 'resolve_operation'],
+      revision: 'rev-1',
+      lookupUsesOriginalId: true,
+      retryEnabled: true,
+      readReceiptBody: true
+    },
+    blocked: null,
+    statuses: [
+      { intent: 'save', kind: 'timeout' },
+      { intent: 'resolve_operation', kind: 'timeout' }
+    ],
+    responses: ['save'],
+    network: [
+      ['saving', 'Сохранение', true],
+      ['error', 'Не подтверждено', true],
+      ['checking', 'Проверяем сохранение', true],
+      ['error', 'Не подтверждено', true],
+      ['saving', 'Сохранение', true],
+      ['saved', '', false]
+    ],
+    retryCommitted: true,
+    retriedExactEnvelope: true,
+    sentIntents: ['save', 'resolve_operation', 'save'],
+    revision: 'rev-2',
+    generation: '2',
+    pending: null
+  });
+});
+
 test('strict draft view requests use the same receipt-ordered transport as edits', async ({ page }) => {
   const source = await readFile(adapterPath, 'utf8');
   await mountEditor(page, 'same-page', source);

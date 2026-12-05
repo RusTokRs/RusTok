@@ -16,9 +16,11 @@ use rustok_api::{HOST_AUTHORITY_REQUIRED, Permission, has_effective_permission};
 use rustok_core::SecurityActorKind;
 
 use crate::auth::decode_access_token;
+use crate::controllers::graphql::GRAPHQL_HTTP_PATH;
 use crate::controllers::oauth::{USERINFO_PATH, userinfo_admission_error};
 use crate::extractors::auth::{
-    HttpUserAdmission, resolve_current_user, resolve_current_user_from_access_token,
+    HttpUserAdmission, HttpUserResolutionError, resolve_current_user_from_access_token,
+    resolve_current_user_with_admission,
 };
 use crate::host_authority::{take_host_authority, with_host_authority_scope};
 use crate::middleware::metrics_auth::is_observability_auth_path;
@@ -26,6 +28,8 @@ use crate::middleware::tenant_route_policy::{TenantRouteScope, tenant_route_scop
 use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
 use crate::services::server_runtime_context::ServerAuthRuntime;
 
+const AUTH_ADMISSION_HEADER: &str = "x-rustok-auth-admission";
+const DIRECT_SESSION_UNAVAILABLE: &str = "direct-session-unavailable";
 const PAGES_AUTHORING_CACHE_CONTROL: &str = "private, no-store";
 const PAGES_AUTHORING_ROBOTS_POLICY: &str = "noindex, nofollow, noarchive";
 
@@ -136,11 +140,13 @@ pub async fn resolve_optional(
         .get::<crate::context::TenantContextExtension>()
         .is_some()
     {
-        resolve_current_user(&mut parts, &ctx).await
+        resolve_current_user_with_admission(&mut parts, &ctx).await
     } else if auth_can_resolve_without_tenant_context(request_path.as_str()) {
-        resolve_current_user_without_tenant_context(&mut parts, &ctx).await
+        resolve_current_user_without_tenant_context(&mut parts, &ctx)
+            .await
+            .map_err(HttpUserResolutionError::from)
     } else {
-        resolve_current_user(&mut parts, &ctx).await
+        resolve_current_user_with_admission(&mut parts, &ctx).await
     };
 
     match current_user_result {
@@ -216,7 +222,10 @@ pub async fn resolve_optional(
             let Some(admission) = HttpUserAdmission::authenticated(&parts, current_user.clone())
             else {
                 if is_userinfo {
-                    return userinfo_admission_error(StatusCode::UNAUTHORIZED, presented_credentials);
+                    return userinfo_admission_error(
+                        StatusCode::UNAUTHORIZED,
+                        presented_credentials,
+                    );
                 }
                 return pages_inline_authoring_response(
                     auth_error_response(StatusCode::UNAUTHORIZED, "Missing or invalid token"),
@@ -243,12 +252,12 @@ pub async fn resolve_optional(
                 grant_type: current_user.grant_type,
             }));
         }
-        Err((status, _)) if is_userinfo => {
-            return userinfo_admission_error(status, presented_credentials);
+        Err(error) if is_userinfo => {
+            return userinfo_admission_error(error.into_status().0, presented_credentials);
         }
-        Err((status, message)) if presented_credentials || pages_inline_authoring => {
+        Err(error) if presented_credentials || pages_inline_authoring => {
             return pages_inline_authoring_response(
-                auth_error_response(status, message),
+                user_admission_error_response(&request_method, &request_path, error),
                 pages_inline_authoring,
                 pages_inline_authoring_surface,
             );
@@ -306,6 +315,31 @@ fn verified_tenant_id_from_access_token(
         return Err((StatusCode::UNAUTHORIZED, "Token tenant claim is invalid"));
     }
     Ok(claims.tenant_id)
+}
+
+fn user_admission_error_response(
+    method: &Method,
+    path: &str,
+    error: HttpUserResolutionError,
+) -> Response {
+    let session_unavailable = *method == Method::POST
+        && path == GRAPHQL_HTTP_PATH
+        && matches!(error, HttpUserResolutionError::DirectSessionUnavailable(_));
+    let (status, message) = error.into_status();
+    let mut response = auth_error_response(status, message);
+    if session_unavailable {
+        // This middleware returns before invoking GraphQL. Do not put this
+        // marker on resolver/RBAC refusals or generic auth errors.
+        response.headers_mut().insert(
+            AUTH_ADMISSION_HEADER,
+            HeaderValue::from_static(DIRECT_SESSION_UNAVAILABLE),
+        );
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        );
+    }
+    response
 }
 
 fn auth_error_response(status: StatusCode, message: &str) -> Response {
@@ -509,6 +543,55 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
+    fn terminal_direct_session_is_marked_only_on_graphql_post_admission() {
+        use super::{
+            AUTH_ADMISSION_HEADER, DIRECT_SESSION_UNAVAILABLE, GRAPHQL_HTTP_PATH,
+            HttpUserResolutionError, user_admission_error_response,
+        };
+
+        let response = user_admission_error_response(
+            &Method::POST,
+            GRAPHQL_HTTP_PATH,
+            HttpUserResolutionError::DirectSessionUnavailable("Session not found"),
+        );
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response.headers()[AUTH_ADMISSION_HEADER],
+            DIRECT_SESSION_UNAVAILABLE
+        );
+        assert_eq!(
+            response.headers()[axum::http::header::CACHE_CONTROL],
+            "no-store"
+        );
+
+        for (method, path, error) in [
+            (
+                Method::POST,
+                GRAPHQL_HTTP_PATH,
+                HttpUserResolutionError::Other(StatusCode::UNAUTHORIZED, "Invalid token signature"),
+            ),
+            (
+                Method::POST,
+                GRAPHQL_HTTP_PATH,
+                HttpUserResolutionError::Other(StatusCode::FORBIDDEN, "Tenant is unavailable"),
+            ),
+            (
+                Method::GET,
+                GRAPHQL_HTTP_PATH,
+                HttpUserResolutionError::DirectSessionUnavailable("Session expired"),
+            ),
+            (
+                Method::POST,
+                "/api/auth/me",
+                HttpUserResolutionError::DirectSessionUnavailable("Session expired"),
+            ),
+        ] {
+            let response = user_admission_error_response(&method, path, error);
+            assert!(!response.headers().contains_key(AUTH_ADMISSION_HEADER));
+        }
+    }
+
+    #[test]
     fn tenantless_auth_resolution_is_limited_to_non_tenant_route_scopes() {
         for path in [
             "/health/ready",
@@ -646,8 +729,8 @@ mod tests {
 
     #[tokio::test]
     async fn userinfo_auth_errors_keep_the_bearer_challenge_through_middleware() {
-        use axum::{Router, body::Body, http::Request, middleware, routing::get};
         use axum::http::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
+        use axum::{Router, body::Body, http::Request, middleware, routing::get};
         use tower::ServiceExt;
 
         let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
@@ -678,11 +761,7 @@ mod tests {
 
         for method in [Method::GET, Method::POST] {
             for (credentials, status, challenge) in [
-                (
-                    &[][..],
-                    StatusCode::UNAUTHORIZED,
-                    "Bearer realm=\"oauth\"",
-                ),
+                (&[][..], StatusCode::UNAUTHORIZED, "Bearer realm=\"oauth\""),
                 (
                     &["Basic dGVzdDp0ZXN0"][..],
                     StatusCode::UNAUTHORIZED,

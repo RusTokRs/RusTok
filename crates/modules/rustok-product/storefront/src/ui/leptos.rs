@@ -7,9 +7,9 @@ use crate::core::{
     build_catalog_facet_filters_view_model, build_catalog_rail_view_model, build_fetch_request,
     build_product_catalog_rail_labels, build_selected_product_empty_view_model,
     build_selected_product_view_model, build_shell_view_model, build_transport_error_dom_evidence,
-    resolve_route_segment,
+    catalog_page_href, catalog_page_targets, parse_catalog_page, resolve_route_segment,
 };
-use crate::model::{ProductDetail, ProductListItem, StorefrontProductsData};
+use crate::model::{ProductDetail, ProductList, StorefrontProductsData};
 use crate::transport;
 use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
@@ -60,17 +60,26 @@ pub fn ProductView() -> impl IntoView {
     let facet_labels = build_catalog_facet_labels(route_input.locale.as_deref());
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
-    let catalog_support_resource = Resource::new_blocking(
+    let catalog_options_resource = Resource::new_blocking(
+        {
+            let options_locale = options_locale.clone();
+            move || options_locale.clone()
+        },
+        transport::fetch_catalog_search_options,
+    );
+    let catalog_facets_resource = Resource::new_blocking(
         move || (options_locale.clone(), support_controls.clone()),
         move |(locale, controls)| async move {
-            let options = transport::fetch_catalog_search_options(locale.clone()).await?;
-            let facets = transport::fetch_catalog_facets(
-                locale,
-                controls,
-                build_catalog_facet_codes(&options),
-            )
-            .await?;
-            Ok::<_, transport::ProductTransportError>((options, facets))
+            // The category control shows its own options error. Facets have no codes
+            // to request in that case; avoid showing the same error twice.
+            let Ok(options) = catalog_options_resource.await else {
+                return None;
+            };
+            let facet_codes = build_catalog_facet_codes(&options);
+            if facet_codes.is_empty() {
+                return None;
+            }
+            Some(transport::fetch_catalog_facets(locale, controls, facet_codes).await)
         },
     );
     let search_label = control_labels.search_label;
@@ -102,9 +111,12 @@ pub fn ProductView() -> impl IntoView {
     let facets_load_error = shell.load_error.clone();
     let fetch_request = build_fetch_request(&route_input);
 
+    let page = parse_catalog_page(route_context.query_value("page"));
     let resource = Resource::new_blocking(
-        move || (fetch_request.clone(), catalog_input.clone()),
-        move |(request, controls)| async move { transport::fetch_products(request, controls).await },
+        move || (fetch_request.clone(), catalog_input.clone(), page),
+        move |(request, controls, page)| async move {
+            transport::fetch_products(request, controls, page).await
+        },
     );
 
     view! {
@@ -142,14 +154,16 @@ pub fn ProductView() -> impl IntoView {
                         </select>
                     }>
                         {move || {
-                            let catalog_support_resource = catalog_support_resource;
                             let selected_category_id = category_options_selected.clone();
                             let all_categories = category_options_all_label.clone();
                             let load_error = category_load_error.clone();
                             Suspend::new(async move {
-                                let (options, _facets) = match catalog_support_resource.await {
-                                    Ok(support) => support,
-                                    Err(error) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                                let options = match catalog_options_resource.await {
+                                    Ok(options) => options,
+                                    Err(error) => return view! {
+                                        <input type="hidden" name="category_id" value=selected_category_id />
+                                        <ProductTransportErrorMessage context=load_error error />
+                                    }.into_any(),
                                 };
                                 view! {
                                     <select
@@ -225,15 +239,15 @@ pub fn ProductView() -> impl IntoView {
             </form>
             <Suspense fallback=move || view! { <div class="mt-6 h-24 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
-                    let catalog_support_resource = catalog_support_resource;
                     let facet_route_base = facet_route_base.clone();
                     let facet_controls = facet_controls.clone();
                     let facet_labels = facet_labels.clone();
                     let load_error = facets_load_error.clone();
                     Suspend::new(async move {
-                        let (_options, facets) = match catalog_support_resource.await {
-                            Ok(support) => support,
-                            Err(error) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                        let facets = match catalog_facets_resource.await {
+                            Some(Ok(facets)) => facets,
+                            Some(Err(error)) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                            None => return ().into_any(),
                         };
                         let view_model = build_catalog_facet_filters_view_model(
                             facet_route_base.as_str(),
@@ -384,7 +398,7 @@ fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
         <div class="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
             {match data.selected_product {
                 Ok(product) => view! {
-                    <SelectedProductCard product=product selected_handle=data.selected_handle />
+                    <SelectedProductCard product=product />
                 }.into_any(),
                 Err(error) => view! {
                     <ProductTransportErrorMessage
@@ -393,16 +407,13 @@ fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
                     />
                 }.into_any(),
             }}
-            <CatalogRail items=data.products.items total=data.products.total />
+            <CatalogRail catalog=data.products />
         </div>
     }
 }
 
 #[component]
-fn SelectedProductCard(
-    product: Option<ProductDetail>,
-    selected_handle: Option<String>,
-) -> impl IntoView {
+fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let Some(product) = product else {
@@ -425,9 +436,8 @@ fn SelectedProductCard(
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
     #[cfg(not(feature = "ssr"))]
     let tenant = rustok_auth_ui::ui::leptos::storage::get_tenant();
-    let buyer = selected_handle.and_then(|handle| {
-        let tenant = tenant?;
-        crate::core::buyer::snapshot(product.clone(), route_context.clone(), handle, tenant).ok()
+    let buyer = tenant.and_then(|tenant| {
+        crate::core::buyer::snapshot(product.clone(), route_context.clone(), tenant).ok()
     });
     let is_bundle = product
         .product_type
@@ -518,23 +528,45 @@ fn SelectedProductCard(
 }
 
 #[component]
-fn CatalogRail(items: Vec<ProductListItem>, total: u64) -> impl IntoView {
+fn CatalogRail(catalog: ProductList) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
     let module_route_base = route_context.module_route_base(route_segment.as_str());
     let view_model = build_catalog_rail_view_model(
         module_route_base.as_str(),
-        &items,
-        total,
+        &catalog.items,
+        catalog.total,
         locale.as_deref(),
         build_product_catalog_rail_labels(locale.as_deref()),
     );
 
+    let (previous, next) = catalog_page_targets(
+        catalog.page, catalog.per_page, catalog.total, catalog.has_next, catalog.items.is_empty(),
+    );
+    let previous = previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
+    let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
+    let message = |key, fallback| crate::i18n::t(locale.as_deref(), key, fallback);
+
     if view_model.show_empty_state {
-        return view! { <article class="rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">{view_model.empty_message}</article> }.into_any();
+        let first_label = message("product-list-firstPage", "Back to the first page");
+        let empty_message = if previous.is_some() {
+            message("product-list-pageEmpty", "No products on this page.")
+        } else {
+            view_model.empty_message
+        };
+        return view! {
+            <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+                <p>{empty_message}</p>
+                {previous.map(|href| view! { <a class="underline" href=href>{first_label}</a> })}
+            </article>
+        }.into_any();
     }
 
+    let has_links = previous.is_some() || next.is_some();
+    let previous_label = message("product-list-previousPage", "Previous page");
+    let next_label = message("product-list-nextPage", "Next page");
+    let pagination_label = message("product-list-pagination", "Catalog pages");
     let open_label = view_model.open_label.clone();
     let price_missing_label = view_model.price_missing_label.clone();
     let is_ru = locale.as_deref() == Some("ru");
@@ -608,6 +640,13 @@ fn CatalogRail(items: Vec<ProductListItem>, total: u64) -> impl IntoView {
                     }
                 }).collect_view()}
             </div>
+            {has_links.then(|| view! {
+                <nav aria-label=pagination_label class="flex items-center gap-4 text-sm">
+                    {previous.map(|href| view! { <a class="underline" href=href rel="prev">{previous_label}</a> })}
+                    <span>{catalog.page}</span>
+                    {next.map(|href| view! { <a class="underline" href=href rel="next">{next_label}</a> })}
+                </nav>
+            })}
         </div>
     }.into_any()
 }

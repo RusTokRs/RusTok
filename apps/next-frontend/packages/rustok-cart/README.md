@@ -45,6 +45,8 @@ The real host supplies these values from its shared auth and enabled-module cont
   across provider remounts; an overlapping same-realm write also invalidates an older in-flight
   read. An unresolved persisted marker is not automatically cleared by a restore. A confirmed
   create that stopped before sending an add keeps its owner reference and clears its settled marker.
+  Product supplies a synchronous selection check, so a pending create cannot continue to a line add
+  after its confirmed route has changed.
 - Local mutation markers are uncertainty hints, not durable server receipts, cross-tab locks or an
   exactly-once protocol. They do not synchronize already rendered providers or other tabs: an
   uncoordinated write can start and finish while a read is in flight, leaving a stale observation.

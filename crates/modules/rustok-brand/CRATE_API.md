@@ -109,5 +109,7 @@ Canonical public contract and domain architecture specification for `rustok-bran
 - `BrandError::SlugNotFound(String)`: Brand not found by slug for the given tenant.
 - `BrandError::SlugAlreadyExists(String)`: Duplicate slug within the same tenant.
 - `BrandError::InvalidInput(String)`: Invalid input payload (empty slug, invalid values).
+- `BrandError::InvalidLogo`: Provided ID does not identify a public image in the tenant.
+- `BrandError::LogoUnavailable`: Media could not confirm an assignment; no write was made.
 - `BrandError::Database(DbErr)`: Database query or transaction failure.
 - `BrandError::Outbox(String)`: Outbox dispatch or publishing failure.

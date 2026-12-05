@@ -1,4 +1,7 @@
-import { RUSTOK_EXPECTED_SESSION_ID_HEADER } from '@/shared/api/auth-session';
+import {
+  notifyAdminSignInRequired,
+  RUSTOK_EXPECTED_SESSION_ID_HEADER
+} from '@/shared/api/auth-session';
 
 type StreamOptions<T> = {
   sessionId: string;
@@ -29,7 +32,11 @@ export async function readAiSessionEvents<T>({
     redirect: 'error',
     signal
   });
-  if (!response.ok || !response.body) throw new Error('AI event stream unavailable.');
+  if (!response.ok) {
+    if (!signal.aborted) notifyAdminSignInRequired(response, expectedSessionId);
+    throw new Error('AI event stream unavailable.');
+  }
+  if (!response.body) throw new Error('AI event stream unavailable.');
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
   try {

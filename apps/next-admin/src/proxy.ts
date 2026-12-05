@@ -1,5 +1,6 @@
 // Next.js 16 Proxy entry point.
 import { auth } from '@/auth';
+import { adminSignInHref } from '@/shared/api/auth-session';
 import {
   EFFECTIVE_LOCALE_HEADER,
   LOCALE_COOKIE,
@@ -35,9 +36,12 @@ export default auth((req) => {
       return NextResponse.redirect(new URL('/verify-email', nextUrl.origin));
     }
     if (!isAuthenticated) {
-      const signInUrl = new URL('/auth/sign-in', nextUrl.origin);
-      signInUrl.searchParams.set('callbackUrl', nextUrl.pathname);
-      return NextResponse.redirect(signInUrl);
+      return NextResponse.redirect(
+        new URL(
+          adminSignInHref(nextUrl.pathname + nextUrl.search),
+          nextUrl.origin
+        )
+      );
     }
   }
 

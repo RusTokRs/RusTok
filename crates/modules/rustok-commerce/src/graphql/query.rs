@@ -394,7 +394,6 @@ impl CommerceQuery {
             tenant.id,
             &locale,
             selected_slug.as_deref(),
-            "catalog",
             request_context,
         );
         in_process_pricing_read_port(
@@ -428,7 +427,8 @@ impl CommerceQuery {
     async fn storefront_pricing_product(
         &self,
         ctx: &Context<'_>,
-        handle: String,
+        handle: Option<String>,
+        id: Option<Uuid>,
         locale: Option<String>,
         currency_code: Option<String>,
         region_id: Option<Uuid>,
@@ -469,7 +469,14 @@ impl CommerceQuery {
         } else {
             request_public_channel_slug(ctx)
         };
-        let requested_handle = handle.trim().to_string();
+        use rustok_product::StorefrontProductProjectionSubject;
+        let subject = match (id, handle.as_deref().map(str::trim)) {
+            (Some(product_id), None) if !product_id.is_nil() =>
+                StorefrontProductProjectionSubject::ProductId { product_id },
+            (None, Some(handle)) if !handle.is_empty() && handle.len() <= 255 =>
+                StorefrontProductProjectionSubject::Handle { handle: handle.to_owned() },
+            _ => return Err(BoundaryError::new("Exactly one valid Product id or handle is required")),
+        };
         let resolution_context = build_pricing_resolution_context(
             currency_code,
             region_id,
@@ -492,12 +499,11 @@ impl CommerceQuery {
                     tenant_id,
                     requested_locale.as_str(),
                     selected_channel_slug.as_deref(),
-                    requested_handle.as_str(),
                     request_context,
                 ),
                 StorefrontProductPricingProjectionRequest {
                     public_channel_id: selected_channel_id,
-                    handle: requested_handle.clone(),
+                    subject,
                     fallback_locale: Some(tenant.default_locale.clone()),
                     public_channel_slug: selected_channel_slug.clone(),
                 },
@@ -515,7 +521,6 @@ impl CommerceQuery {
                             tenant_id,
                             requested_locale.as_str(),
                             context.channel_slug.as_deref(),
-                            requested_handle.as_str(),
                             request_context,
                         ),
                         &mut detail,
@@ -2766,7 +2771,6 @@ fn pricing_storefront_product_port_context(
     tenant_id: Uuid,
     locale: &str,
     channel_slug: Option<&str>,
-    handle: &str,
     request_context: Option<&RequestContext>,
 ) -> rustok_api::PortContext {
     let context = rustok_api::PortContext::new(
@@ -2775,7 +2779,7 @@ fn pricing_storefront_product_port_context(
         locale,
         request_context
             .map(|request| request.correlation_id.clone())
-            .unwrap_or_else(|| format!("storefront-pricing-product:{handle}")),
+            .unwrap_or_else(|| "storefront-pricing-product".to_string()),
     )
     .with_deadline(std::time::Duration::from_secs(2));
     channel_slug

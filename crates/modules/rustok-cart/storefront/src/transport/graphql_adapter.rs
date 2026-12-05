@@ -385,7 +385,8 @@ pub(super) async fn add_variant(
     let context = request.expected_context;
     let response: AddBuyerVariantResponse = execute_graphql(&graphql_url(), GraphqlRequest::new(
         ADD_BUYER_VARIANT, Some(serde_json::json!({ "cartId": request.cart_id, "input": {
-            "variantId": request.variant_id, "quantity": request.quantity, "expectedLocale": request.locale,
+            "variantId": request.variant_id, "expectedProductId": request.expected_product_id,
+            "quantity": request.quantity, "expectedLocale": request.locale,
             "expectedContext": { "currencyCode": context.currency_code, "regionId": context.region_id,
                 "priceListId": context.price_list_id, "channelId": context.channel_id,
                 "channelSlug": context.channel_slug, "quantity": context.quantity },

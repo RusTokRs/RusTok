@@ -16,6 +16,9 @@ Leptos admin UI adapter package for the `rustok-auth` module.
 - Keeps auth-specific UI, view models, transport DTOs, and translation lookup inside the module package.
 - Participates in manifest-driven admin UI composition through `rustok-module.toml`.
 - Keeps the admin surface in FFA shape: Leptos-free `core.rs`, module-owned `transport/` facade, and explicit `ui/leptos.rs` render adapter.
+- Prepares recovery links, reset confirmations, and email-change inputs in
+  Leptos-free core. Presentation trims surrounding whitespace from identifiers
+  and tokens through those helpers; passwords are passed through unchanged.
 - Uses the host-provided effective locale for translation lookup; it does not introduce package-local locale negotiation.
 
 ## Entry Points

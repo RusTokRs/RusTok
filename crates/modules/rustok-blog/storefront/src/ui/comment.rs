@@ -23,15 +23,32 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
     let content_locale = props.content_locale.clone();
     let comments_available =
         crate::core::discussion::comments_view(&props.comments, props.comments_page).can_reply;
+    let (submission_identity, set_submission_identity) =
+        signal(crate::core::discussion::CommentSubmissionIdentity::default());
     let submit = Action::new_local(move |content: &rustok_api::RichTextDocument| {
-        let request = crate::core::discussion::prepare_comment(
-            &post_id,
-            &content_locale,
-            parent.get_untracked(),
-            content.clone(),
-        );
+        let content = content.clone();
+        let post_id = post_id.clone();
+        let content_locale = content_locale.clone();
+        let parent_comment_id = parent.get_untracked();
         let token = token.get_untracked();
+        let submission_identity = submission_identity;
+        let set_submission_identity = set_submission_identity;
         async move {
+            let mut identity = submission_identity.get_untracked();
+            let command_id = identity.command_id_for(
+                &post_id,
+                &content_locale,
+                parent_comment_id.as_deref(),
+                &content,
+            )?;
+            set_submission_identity.set_untracked(identity);
+            let request = crate::core::discussion::prepare_comment(
+                &post_id,
+                &content_locale,
+                parent_comment_id,
+                command_id,
+                content,
+            );
             transport::create_comment(token, request)
                 .await
                 .map(|_| ())
@@ -39,7 +56,10 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
         }
     });
     Effect::new(move |_| {
-        if matches!(submit.value().get(), Some(Ok(()))) {
+        if !submit.pending().get() && matches!(submit.value().get(), Some(Ok(()))) {
+            let mut identity = submission_identity.get_untracked();
+            identity.acknowledge();
+            set_submission_identity.set_untracked(identity);
             set_parent.set(None);
         }
     });

@@ -73,6 +73,7 @@ const PAGE_BY_ID_QUERY: &str = r#"
 query Page($id: UUID!, $locale: String) {
   page(id: $id, locale: $locale) {
     id
+    savedDraftLocales
     body { locale content format }
     landing { locale html css artifactHash }
   }
@@ -152,6 +153,7 @@ async fn unpublished_body_mutation_never_reaches_public_readers() -> TestResult<
     )
     .await?;
     assert_eq!(by_id["page"]["body"], Value::Null);
+    assert_eq!(by_id["page"].get("savedDraftLocales"), Some(&Value::Null));
     assert_eq!(by_id["page"]["landing"], before["landing"]);
     assert!(!by_id.to_string().contains("Draft-only mutation"));
     Ok(())
@@ -355,6 +357,7 @@ async fn an_unpublished_page_does_not_exist_for_visitors() -> TestResult<()> {
     let author_schema = schema(&db, tenant_id, Some("web"), Some(author));
     let data = execute(&author_schema, PAGE_BY_ID_QUERY, by_id).await?;
     assert_eq!(data["page"]["id"], json!(page_id.to_string()));
+    assert_eq!(data["page"]["savedDraftLocales"], json!([]));
     assert_eq!(data["page"]["landing"], Value::Null);
 
     // The by-slug read is the storefront route lookup: it resolves published pages only,

@@ -2,10 +2,21 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { stripTypeScriptTypes } from 'node:module';
+import {
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  ADMIN_SESSION_STATE_HEADER,
+  RUSTOK_EXPECTED_SESSION_ID_HEADER,
+  notifyAdminSignInRequired,
+  subscribeAdminSignInRequired
+} from './auth-session.ts';
 
 const source = await readFile(new URL('./modules.ts', import.meta.url), 'utf8');
 const js =
   stripTypeScriptTypes(source)
+    .replace(
+      /import \{[^}]*\} from ['"]\.\/auth-session['"];?/,
+      "const { notifyAdminSignInRequired, RUSTOK_EXPECTED_SESSION_ID_HEADER } = require('./auth-session');"
+    )
     .replace(
       /import \{[^}]*\} from ['\"]\.\/graphql['\"];?/,
       "const { graphqlRequest } = require('./graphql');"
@@ -19,14 +30,15 @@ const js =
   '\nmodule.exports = { fetchEnabledModules, fetchRegistryPublishRequestStatus, holdRegistryPublishRequest, rollbackModuleTransition, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
 
 function client(
-  graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } }
+  graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } },
+  reply
 ) {
   const requests = [];
   const graphqlCalls = [];
   const mockModule = { exports: {} };
   const fetch = async (url, options) => {
     requests.push({ url, ...options });
-    return { ok: true, json: async () => ({ accepted: true }) };
+    return reply ? reply() : { ok: true, json: async () => ({ accepted: true }) };
   };
   const graphqlRequest = async (...args) => {
     graphqlCalls.push(args);
@@ -36,6 +48,7 @@ function client(
   const require = (name) => {
     if (name === './graphql') return { graphqlRequest };
     if (name === './http') return { readHttpError };
+    if (name === './auth-session') return { notifyAdminSignInRequired, RUSTOK_EXPECTED_SESSION_ID_HEADER };
     assert.fail(`unexpected require: ${name}`);
   };
   const crypto = { randomUUID: () => 'generated-key' };
@@ -295,7 +308,7 @@ test('registry status and decisions preserve the request identity and replay key
   assert.equal(requests[1].headers['Idempotency-Key'], '22222222-2222-4222-8222-222222222222');
   assert.equal(requests[2].headers['Idempotency-Key'], '22222222-2222-4222-8222-222222222222');
   assert.equal(requests[1].headers.Authorization, undefined);
-  assert.equal(requests[1].headers['X-Rustok-Expected-Session-ID'], opts.expectedSessionId);
+  assert.equal(requests[1].headers[RUSTOK_EXPECTED_SESSION_ID_HEADER], opts.expectedSessionId);
   assert.deepEqual(JSON.parse(requests[1].body), {
     schema_version: 1,
     dry_run: false,
@@ -372,4 +385,36 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
     reason: 'false alarm resolved',
     reason_code: 'reinstated'
   });
+});
+
+
+test('registry signals the dispatched session on a marked 401 without replaying the write', async () => {
+  const first = '11111111-1111-4111-8111-111111111111';
+  const next = '22222222-2222-4222-8222-222222222222';
+  const opts = { expectedSessionId: first, tenantId: 'tenant-id', tenantSlug: 'tenant' };
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  globalThis.window = {};
+  let notices = 0;
+  const unsubscribe = subscribeAdminSignInRequired(first, () => { notices++; });
+  const unsubscribeNext = subscribeAdminSignInRequired(next, () => assert.fail('wrong lineage'));
+  const requestId = 'rpr_' + 'a'.repeat(64);
+  try {
+    const { api, requests } = client(undefined, () => {
+      opts.expectedSessionId = next;
+      return Response.json({ code: 'UNAUTHORIZED' }, {
+        status: 401,
+        headers: { [ADMIN_SESSION_STATE_HEADER]: ADMIN_SESSION_SIGN_IN_REQUIRED }
+      });
+    });
+    await assert.rejects(api.holdRegistryPublishRequest(requestId, undefined, undefined, false, opts, first));
+    assert.equal(notices, 1);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].headers[RUSTOK_EXPECTED_SESSION_ID_HEADER], first);
+    assert.equal(requests[0].headers['Idempotency-Key'], first);
+  } finally {
+    unsubscribe();
+    unsubscribeNext();
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  }
 });

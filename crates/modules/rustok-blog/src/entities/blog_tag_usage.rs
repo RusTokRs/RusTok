@@ -11,6 +11,7 @@ pub struct Model {
     pub tag_id: Uuid,
     pub canonical_key: String,
     pub use_count: i32,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

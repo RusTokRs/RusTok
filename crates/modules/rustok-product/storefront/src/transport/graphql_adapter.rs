@@ -3,15 +3,15 @@
 use super::native_server_adapter::ApiError;
 use crate::catalog_controls::CatalogListInput;
 use crate::model::{
-    ProductCatalogFacet, ProductCatalogSearchOptions, ProductDetail, ProductList,
-    ProductPricingDetail,
+    ProductCatalogFacet, ProductCatalogSearchOption, ProductCatalogSearchOptions, ProductDetail,
+    ProductList, ProductPricingDetail,
 };
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
 const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
-const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $handle: String!) { storefrontProduct(locale: $locale, handle: $handle) { id status sellerId vendor productType tags publishedAt images { mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
-const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $handle: String!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, handle: $handle, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
+const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status sellerId vendor productType tags publishedAt images { mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
+const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
 const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label } attributeOptions { value label } } }";
 const STOREFRONT_CATALOG_FACETS_QUERY: &str = "query StorefrontCatalogFacets($locale: String, $filter: StorefrontProductCatalogFilter, $facetCodes: [String!]!) { storefrontProductCatalogFacets(locale: $locale, filter: $filter, facetCodes: $facetCodes) { code label valueType isLocalized isEnumerable isTruncated totalProducts values { value label count } } }";
 
@@ -29,7 +29,11 @@ struct StorefrontProductsResponse {
 
 #[derive(Debug, Deserialize)]
 struct StorefrontProductResponse {
-    #[serde(rename = "storefrontProduct")]
+    // GraphQL must include the requested field, even when the product is absent.
+    #[serde(
+        rename = "storefrontProduct",
+        deserialize_with = "Deserialize::deserialize"
+    )]
     storefront_product: Option<ProductDetail>,
 }
 
@@ -48,13 +52,14 @@ struct StorefrontProductsVariables {
 #[derive(Debug, Serialize)]
 struct StorefrontProductVariables {
     locale: Option<String>,
-    handle: String,
+    id: Option<uuid::Uuid>,
+    handle: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 struct StorefrontPricingProductVariables {
     locale: Option<String>,
-    handle: String,
+    id: String,
     #[serde(rename = "currencyCode")]
     currency_code: Option<String>,
     #[serde(rename = "regionId")]
@@ -109,7 +114,14 @@ struct CatalogSearchOptionsVariables {
 #[derive(Deserialize)]
 struct CatalogSearchOptionsResponse {
     #[serde(rename = "storefrontCatalogSearchOptions")]
-    options: ProductCatalogSearchOptions,
+    options: GraphqlCatalogSearchOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphqlCatalogSearchOptions {
+    category_options: Vec<ProductCatalogSearchOption>,
+    attribute_options: Vec<ProductCatalogSearchOption>,
 }
 
 async fn request<V, T>(query: &str, variables: V) -> Result<T, ApiError>
@@ -136,7 +148,10 @@ pub async fn fetch_catalog_search_options(
         CatalogSearchOptionsVariables { locale },
     )
     .await?;
-    Ok(response.options)
+    Ok(ProductCatalogSearchOptions {
+        category_options: response.options.category_options,
+        attribute_options: response.options.attribute_options,
+    })
 }
 
 /// Facet counting shares the catalog filter set but never paginates: buckets are aggregated over
@@ -174,6 +189,7 @@ pub async fn fetch_catalog_facets(
 pub(super) async fn fetch_products(
     locale: Option<String>,
     controls: CatalogListInput,
+    page: u64,
 ) -> Result<ProductList, ApiError> {
     let products_response: StorefrontProductsResponse = request(
         STOREFRONT_PRODUCTS_QUERY,
@@ -186,8 +202,8 @@ pub(super) async fn fetch_products(
                 sort_direction: controls.sort_direction,
                 attribute_filters: controls.attribute_filters,
                 currency_code: controls.currency_code,
-                page: Some(1),
-                per_page: Some(12),
+                page: Some(page),
+                per_page: Some(crate::core::CATALOG_PER_PAGE),
             },
         },
     )
@@ -197,12 +213,13 @@ pub(super) async fn fetch_products(
 }
 
 pub(super) async fn fetch_product_detail(
-    handle: String,
+    id: Option<uuid::Uuid>,
+    handle: Option<String>,
     locale: Option<String>,
 ) -> Result<Option<ProductDetail>, ApiError> {
     let response: StorefrontProductResponse = request(
         STOREFRONT_PRODUCT_QUERY,
-        StorefrontProductVariables { locale, handle },
+        StorefrontProductVariables { locale, id, handle },
     )
     .await?;
     Ok(response.storefront_product)
@@ -218,7 +235,7 @@ pub(super) async fn fetch_buyer_quote(
         STOREFRONT_PRICING_PRODUCT_QUERY,
         StorefrontPricingProductVariables {
             locale: input.locale,
-            handle: input.handle,
+            id: input.product_id,
             currency_code: Some(pricing.currency_code),
             region_id: pricing.region_id,
             price_list_id: pricing.price_list_id,
@@ -231,4 +248,37 @@ pub(super) async fn fetch_buyer_quote(
     response
         .storefront_pricing_product
         .ok_or_else(|| ApiError::Graphql("The selected product quote is not available".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CatalogSearchOptionsResponse, StorefrontProductResponse};
+
+    #[test]
+    fn missing_product_field_is_a_decode_error_not_an_authoritative_miss() {
+        assert!(serde_json::from_str::<StorefrontProductResponse>(r#"{}"#).is_err());
+        let response =
+            serde_json::from_str::<StorefrontProductResponse>(r#"{"storefrontProduct":null}"#)
+                .expect("explicit null is a valid storefront Product response");
+        assert!(response.storefront_product.is_none());
+    }
+
+    #[test]
+    fn search_option_projection_reads_graphql_camel_case() {
+        let response = serde_json::from_str::<CatalogSearchOptionsResponse>(
+            r#"{"storefrontCatalogSearchOptions":{
+                "categoryOptions":[{"value":"category","label":"Category"}],
+                "attributeOptions":[{"value":"color","label":"Color"}]
+            }}"#,
+        )
+        .expect("Commerce search option envelope should decode");
+        assert_eq!(response.options.category_options[0].value, "category");
+        assert_eq!(response.options.attribute_options[0].value, "color");
+        assert!(
+            serde_json::from_str::<CatalogSearchOptionsResponse>(
+                r#"{"storefrontCatalogSearchOptions":{"categoryOptions":[]}}"#
+            )
+            .is_err()
+        );
+    }
 }

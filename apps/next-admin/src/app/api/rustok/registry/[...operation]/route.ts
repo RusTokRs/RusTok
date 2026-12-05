@@ -1,4 +1,7 @@
-import { isSameOriginRequest } from '@/shared/api/auth-session';
+import {
+  isSameOriginRequest,
+  markAdminSessionAdmissionFailure
+} from '@/shared/api/auth-session';
 import {
   gatewaySessionHeaders,
   MAX_BODY_BYTES,
@@ -57,7 +60,10 @@ async function forwardRegistryOperation(request: Request, context: Context): Pro
   const admission = await gatewaySessionHeaders(request, { requireSession: true });
   if ('error' in admission) {
     const { status, code, message } = admission.error;
-    return errorResponse(status, code, message);
+    return markAdminSessionAdmissionFailure(
+      errorResponse(status, code, message),
+      admission.error
+    );
   }
   if (idempotencyKey) admission.headers.set('idempotency-key', idempotencyKey);
 

@@ -62,6 +62,45 @@ verified against a running server.
 
 - `PagesAdmin`
 
+## Shared symbol review list
+
+The interactive symbol catalog shows affected saved pages after a successful save
+and can refresh the list on demand. It fences delayed responses by request and
+tenant/session/locale. The standalone SSR workbench exposes the same report via a
+read-only GET form, without relying on hydration. Page titles come from the exact
+document locale. On the standalone admin host the links open that exact locale's
+saved working copy in a separate read-only preview. It uses the existing permission
+checks for document source and layout composition (`pages:manage`), current layout
+and shared symbols. It does not recover an editor session, show another translation,
+submit forms or publish. The report covers saved bodies, working copies and current
+layout assignments, not historical published artifacts. “Open in Pages” uses
+the reported document locale without carrying a draft from another translation.
+
+## Editing translations
+
+“Document translations” opens an existing translation in the same workspace.
+The “With unpublished edits” list filter finds pages with a saved draft in any
+translation you can review. Its pagination runs against the filtered result, not
+just the current list page. It does not include unsaved browser sessions.
+A badge marks each locale with saved, unpublished document edits on a
+published page. It comes from the existing authorized working-copy read,
+not from browser sessions, the selected locale or publication status guesses.
+The standalone SSR editor binds the route, browser caches, pending operations,
+peer-write notices, server draft, preview, conditional document save and save
+receipt to that exact document locale. Changing the interface language or Fly
+preview-language controls does not change what receives the save. A missing
+translation does not open a fallback document. An owner can copy JSON from a
+legacy draft or a draft linked to the wrong translation; it cannot be applied
+automatically. The source revision and review-before-publish rules still apply.
+
+## Site symbol deletion
+
+The Leptos catalog checks both page and template references for the captured
+tenant and locale. It offers confirmation only after both reads succeed and
+report no references. Dismissed or superseded checks do not alter the dialog.
+The Pages server still validates all dependencies at deletion time. A mounted
+browser regression for failed reads and scope switches remains open.
+
 ## SSR save attempt correlation
 
 The Pages browser dispatcher retains the hash and command sequence emitted by
@@ -95,9 +134,11 @@ metadata. Unknown receipts remain read-only and do not resubmit operations.
   Compilation and behavioral verification remain pending.
 - **A draft that cannot be loaded is reported, not recovered.** A missing, expired or refused
   route draft stops the editor instead of opening a different document under that token. The intent
-  endpoint returns `DRAFT_UNAVAILABLE` for a missing token, and preview fails closed too. The error is not logged (no `tracing`
-  dependency); reopening the saved page requires an address without `fly_draft` in a separate
-  private window to avoid the existing tab's stored session token. When the saved-page render
+  endpoint returns `DRAFT_UNAVAILABLE` for a missing token, and draft preview fails closed too.
+  If the exact translation has a saved visual document, the alert links to its authorized,
+  read-only saved preview in a new tab. This needs no private window, starts no editing
+  session, and leaves the original URL, draft and pending operation alone. Do not offer a
+  fallback language, or keep backend store diagnostics in the user-facing alert. When the saved-page render
   finds a cached draft, the browser now stops editing and offers a route to restore it; first
   requests use the generation of the SSR-rendered snapshot. Page changes clear the previous
   route token in the same query update without deleting its session. Store outage/eviction

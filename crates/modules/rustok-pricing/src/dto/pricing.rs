@@ -107,7 +107,7 @@ pub struct AdminProductPricingProjectionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StorefrontProductPricingProjectionRequest {
     pub public_channel_id: Option<Uuid>,
-    pub handle: String,
+    pub subject: rustok_product::StorefrontProductProjectionSubject,
     pub fallback_locale: Option<String>,
     pub public_channel_slug: Option<String>,
 }

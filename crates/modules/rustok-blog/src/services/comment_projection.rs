@@ -1,7 +1,7 @@
 use crate::services::comment::comments_public_read_port_context;
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_api::PLATFORM_FALLBACK_LOCALE;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortContext};
 use rustok_comments::{CommentsThreadPort, ListCommentsFilter};
 use rustok_core::Error;
 use rustok_core::events::TransactionalEventBus;
@@ -16,6 +16,47 @@ use uuid::Uuid;
 
 use crate::entities::{blog_comment_projection_delivery, blog_post};
 use crate::services::BLOG_POST_TARGET_TYPE;
+
+const COMMENTS_PROJECTION_PORT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Reads the current public total from the Comments owner under a real caller-side
+/// deadline. PortContext carries deadline metadata, but in-process providers only
+/// validate that metadata and do not enforce elapsed time themselves.
+async fn read_authoritative_comment_count(
+    comments_thread_port: &dyn CommentsThreadPort,
+    context: PortContext,
+    post_id: Uuid,
+    timeout: Duration,
+) -> Result<i32, Error> {
+    let (_, owner_total) = tokio::time::timeout(
+        timeout,
+        comments_thread_port.list_public_comments_for_target(
+            context,
+            BLOG_POST_TARGET_TYPE.to_string(),
+            post_id,
+            ListCommentsFilter {
+                locale: PLATFORM_FALLBACK_LOCALE.to_string(),
+                page: 1,
+                per_page: 1,
+            },
+            Some(PLATFORM_FALLBACK_LOCALE.to_string()),
+        ),
+    )
+    .await
+    .map_err(|_| {
+        Error::External(format!(
+            "Blog comment projection timed out while reading authoritative Comments state for post {post_id}"
+        ))
+    })?
+    .map_err(|error| {
+        Error::External(format!(
+            "Blog comment projection could not read authoritative Comments state: {}",
+            error.message
+        ))
+    })?;
+
+    authoritative_comment_count(owner_total)
+}
 
 /// Stable identity extracted from a Comments lifecycle event. The event is an
 /// invalidation signal only: its status and envelope ordering are not state
@@ -157,29 +198,16 @@ impl BlogCommentProjectionHandler {
                 envelope.tenant_id,
                 PLATFORM_FALLBACK_LOCALE,
                 change.post_id,
-                Duration::from_secs(2),
+                COMMENTS_PROJECTION_PORT_TIMEOUT,
             )
             .with_causation_id(envelope.id.to_string());
-            let (_, owner_total) = comments_thread_port
-                .list_public_comments_for_target(
-                    port_context,
-                    BLOG_POST_TARGET_TYPE.to_string(),
-                    change.post_id,
-                    ListCommentsFilter {
-                        locale: PLATFORM_FALLBACK_LOCALE.to_string(),
-                        page: 1,
-                        per_page: 1,
-                    },
-                    Some(PLATFORM_FALLBACK_LOCALE.to_string()),
-                )
-                .await
-                .map_err(|error| {
-                    Error::Internal(format!(
-                        "Blog comment projection could not read authoritative Comments state: {}",
-                        error.message
-                    ))
-                })?;
-            let authoritative_count = authoritative_comment_count(owner_total)?;
+            let authoritative_count = read_authoritative_comment_count(
+                comments_thread_port.as_ref(),
+                port_context,
+                change.post_id,
+                COMMENTS_PROJECTION_PORT_TIMEOUT,
+            )
+            .await?;
 
             let txn = self.db.begin().await?;
             let Some(post) = blog_post::Entity::find_by_id(change.post_id)
@@ -389,6 +417,40 @@ mod tests {
         });
         (remote_comments_thread_port(transport.clone()), transport)
     }
+
+    struct NeverCompletingTransport;
+
+    #[async_trait]
+    impl CommentsThreadTransport for NeverCompletingTransport {
+        async fn execute(
+            &self,
+            _request: CommentsThreadRequest,
+        ) -> Result<CommentsThreadResponse, PortError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn authoritative_comment_count_enforces_the_caller_side_deadline() {
+        let comments_port = remote_comments_thread_port(Arc::new(NeverCompletingTransport));
+        let tenant_id = id(1);
+        let post_id = id(2);
+        let timeout = Duration::from_millis(1);
+        let context = comments_public_read_port_context(
+            tenant_id,
+            PLATFORM_FALLBACK_LOCALE,
+            post_id,
+            timeout,
+        );
+
+        let error =
+            read_authoritative_comment_count(comments_port.as_ref(), context, post_id, timeout)
+                .await
+                .expect_err("a stalled Comments provider must be cancelled at the caller deadline");
+
+        assert!(matches!(error, Error::External(message) if message.contains("timed out")));
+    }
+
     struct DelayedFirstReadTransport {
         calls: AtomicUsize,
         entered: Arc<Notify>,

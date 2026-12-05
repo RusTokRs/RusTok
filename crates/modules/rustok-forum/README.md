@@ -279,7 +279,11 @@ See the canonical settings contract in
   not executed, so category-route runtime readiness is still unverified. See
   `docs/implementation-plan.md`.
   This shared admission applies to every transactional settings consumer, not just
-  edits. See [transactional settings capability](../../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md).
+  edits. Topic and reply creation revalidate caller content lengths and enforce
+  cooldowns using the transactional settings snapshot after acquiring the write
+  fence; reply content edits also revalidate the supplied body in the transaction.
+  Preflight settings cannot authorize a write rejected by current transactional
+  policy. See [transactional settings capability](../../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md).
   Guard fixtures cover
   loss of either transport's settings injection; the Rust policy-change regression
   remains unexecuted without Cargo.
@@ -470,13 +474,18 @@ wrappers. Each one has an owner decision or a follow-up task in
   REST and GraphQL pass the host facts composer to the shared create owners. Facts are prepared before
   the transaction; inside it, current rules must match that snapshot before the pure decision runs.
   A settings change during preparation rejects the write rather than using stale rules. Configured
-  rules fail closed without required context or facts. These observed counts are not concurrency-safe
-  reservations. No admin fields are added, and edit/bump policy remains open. See
-  [Posting-policy window enforcement](../../../DECISIONS/2026-11-27-forum-posting-policy-window-enforcement.md).
+  rules fail closed without required context or facts. The create owner refreshes its own persisted
+  window in the write transaction after the category-tree lock and before insertion. A stale
+  successful preflight count cannot authorize another create. This is not a distributed reservation.
+  No admin fields are added, and edit/bump policy remains open. See
+  [Create-window admission](../../../DECISIONS/2026-12-04-forum-create-window-admission.md).
   Rust compilation and configured-window runtime verification remain pending.
 - User reports on topics and replies are filed with the Moderation owner through the `reportForumTopic` and
   `reportForumReply` GraphQL mutations, which return the report id. Forum checks the reporter's read audience, rejects
-  self-reports, and pins the current subject revision; the host adapter forwards the report through
+  self-reports, and pins the current subject revision. Soft-deleted topics and their replies are
+  not reportable; archived/pending parent topics follow owner-read visibility. The Forum checks and
+  revision read share the category-tree transaction, released before calling Moderation.
+  The host adapter forwards the report through
   `ForumModerationReportPort`. Without that adapter the mutations fail closed. The Leptos storefront
   files the same mutations from topic and reply report actions. Not yet implemented: automatic flags
   (a `rustok-moderation` policy, not a forum setting), free-text descriptions, report rate limits, and REST transport.
@@ -547,7 +556,7 @@ wrappers. Each one has an owner decision or a follow-up task in
   additionally scan a bounded number of pages (see
   `DECISIONS/2026-10-11-forum-reply-anchor-route-contract.md`). The category rail,
   overview and composer fetch all audience-visible categories in aligned 100-item
-  GraphQL pages (up to the owner's 512-node bound) using `pageInfo.totalCount`;
+  GraphQL pages (up to the owner's 2048-node bound) using `pageInfo.totalCount`;
   the overview also includes deeper descendants. A search match on a root
   category retains its complete visible branch, including siblings whose own
   names/slugs do not match. The composer requires an explicit category when opened from the unfiltered feed: it never silently

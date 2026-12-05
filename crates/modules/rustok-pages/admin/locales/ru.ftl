@@ -1,5 +1,5 @@
 pages-badge = страницы
-pages-builder-draftLoadError = Не удалось загрузить черновик. Редактор остановлен, чтобы не заменить его. Откройте сохранённую страницу в приватном окне по адресу без fly_draft.
+pages-builder-draftLoadError = Не удалось загрузить черновик. Редактирование приостановлено, чтобы не заменить его.
 pages-builder-loadError = Не удалось загрузить выбранную страницу для визуального редактирования
 pages-builder-loading = Загрузка визуального редактора...
 pages-builder-missing = Выберите существующую страницу, чтобы открыть визуальный редактор Fly.
@@ -131,3 +131,32 @@ pages-layout-permissionsHint = Для работы билдера с неста�
 
 pages-builder-staleDraft = Сохранённая страница изменилась в другом сеансе. Черновик сохранён, но его нельзя записать поверх новой версии. Скопируйте JSON проекта сейчас: срок хранения черновика ограничен. Откройте сохранённую страницу в приватном окне по адресу без fly_draft и вручную перенесите изменения.
 pages-builder-recoveryProject = JSON черновика для копирования
+
+pages-symbolUsage-title = Страницы для проверки
+pages-symbolUsage-view = Показать затронутые страницы
+pages-symbolUsage-loading = Проверяем ссылки на символ…
+pages-symbolUsage-failed = Не удалось проверить, какие страницы используют символ
+pages-symbolUsage-empty = В этой локали символ не используется в сохранённых документах и назначенных макетах страниц.
+pages-symbolUsage-help = Откройте сохранённую рабочую версию в этой локали для проверки. Предпросмотр ничего не сохраняет и не публикует.
+pages-symbolUsage-noAutoPublish = Перед публикацией проверьте указанную локаль. Автоматической перепубликации нет.
+pages-symbolUsage-retry = Повторить
+pages-symbolUsage-close = Закрыть
+pages-symbolUsage-symbol = ID символа
+pages-symbolUsage-locale = Локаль документа
+
+pages-builder-documentTranslations = Переводы страницы
+pages-builder-noDocumentLocale = Выберите существующий перевод, чтобы открыть редактор.
+pages-builder-wrongDraftLocale = Не удалось подтвердить, что черновик относится к этому переводу. Редактирование приостановлено. JSON черновика можно скопировать отдельно.
+pages-builder-openSavedTranslation = Посмотреть сохранённый перевод
+pages-symbolUsage-openTranslation = Открыть в Pages
+pages-builder-savedDraft = Неопубликованные правки
+
+pages-list-all = Все страницы
+pages-list-unpublished = Есть неопубликованные правки
+pages-list-filter = Фильтр страниц
+pages-list-emptyPage = На этой странице нет результатов.
+pages-list-noDraftMatches = Нет страниц с доступными для проверки неопубликованными правками.
+pages-list-empty = Страниц пока нет.
+pages-list-previous = Назад
+pages-list-next = Далее
+pages-list-pagination = Страницы результатов

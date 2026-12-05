@@ -57,10 +57,11 @@ Apply the Ports & Adapters (Hexagonal / FBA) architecture pattern to decouple `r
 - `CategoryService`, `CategoryCommandService`, and `TagService` accept an optional `Arc<dyn BlogTaxonomyPort>`.
 
 ### 2. Standalone Mode & Graceful Degradation
-- Provide `NoopBlogTaxonomyPort` for standalone microservice execution and unit/integration testing:
-  - Category operations operate purely on local `blog_categories` rows.
-  - Tag queries return fallback values without failing SQL queries.
-  - No foreign table errors when `taxonomy_terms` is absent.
+- Provide `NoopBlogTaxonomyPort` for hosts without the Taxonomy capability and for tests:
+  - Category list reads are empty and individual reads behave as not found.
+  - Tag reads use only Blog-owned `blog_tag_usage` projections and return display-only fallback labels.
+  - Category and Tag mutations fail closed with `TAXONOMY_PROVIDER_UNAVAILABLE` (503); the fallback never mutates Taxonomy-owned rows.
+  - No foreign-table errors occur when `taxonomy_terms` is absent.
 
 ### 3. Acyclic Architecture & Host Wiring
 - `BlogTaxonomyPort` and `NoopBlogTaxonomyPort` are defined within `rustok-blog::ports::taxonomy`.
@@ -123,10 +124,18 @@ Apply the Ports & Adapters (Hexagonal / FBA) architecture pattern to decouple `r
 
 ## Failure semantics
 
-- No adapter attached: `NoopBlogTaxonomyPort` answers reads with empty or locally-derived values and accepts writes as no-ops, so a standalone blog runs on a Blog-only schema. Tag creation in that mode stores nothing in Taxonomy and returns a generated identifier, which is why the README records it as open rather than complete.
+- No adapter attached: `NoopBlogTaxonomyPort` returns empty Category reads and reads Tag labels only from Blog-owned usage projections. Fallback Tag snapshots are marked `scope_type=unavailable` and are display-only. It never queries or mutates `taxonomy_terms`.
+- Category and Tag create/update/delete/move/reorder/attach operations require the Taxonomy owner. Without an attached provider they fail closed with `TAXONOMY_PROVIDER_UNAVAILABLE` (503); Blog does not acknowledge unsupported writes or leave orphaned relations.
 - Adapter attached and the provider refuses: the refusal reaches the caller as a `BlogError` and the operation is not committed. A malformed snapshot (missing locale) is rejected the same way and rolls the update back.
-- A Blog Category delete without a `BlogCategoryDeleteCleanupPort` leaves the canonical term in place; the port is what asks Taxonomy to clean up.
-- Not decided here: whether a missing adapter should fail closed for write paths the way the pricing decision does. Today it does not.
+- A Blog Category delete also requires a real `BlogCategoryDeleteCleanupPort`; missing or Noop cleanup fails with `BLOG_CATEGORY_CLEANUP_UNAVAILABLE` (503) before Taxonomy removes the canonical term.
+
+### Follow-up decision — 2026-12-04
+
+The missing-provider write policy is resolved as fail-closed for Category and
+Tag operations. The Blog-only storage cutover for tag foreign keys remains a
+separate prerequisite for a fully standalone Tag lifecycle; this decision
+prevents the current fallback from mutating Taxonomy tables directly or returning
+false success in the meantime.
 
 ## Migration and cutover
 

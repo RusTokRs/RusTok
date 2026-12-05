@@ -221,3 +221,15 @@ Clients can recover acknowledged save and restore revisions across sessions
 by receipt lookup or exact-command replay. Pages keeps the newest 64 document
 operation response snapshots per page and retains older key tombstones until
 page deletion.
+
+
+### Document locale
+
+The standalone Pages editor carries an exact document locale independently of
+the interface locale and Fly runtime preview context. A bound SSR draft cannot
+change its document locale. Draft restore, prepared-save replay, revision
+caches and receipt observation use the same scope. Existing unattributed
+records remain inaccessible; an owner-bound record without a locale can be
+exported for manual recovery but is not admitted to editing or saving. This is
+an admin/draft contract; the Pages GraphQL save still receives the original
+body revision and exact locale and applies its existing compare-and-swap.

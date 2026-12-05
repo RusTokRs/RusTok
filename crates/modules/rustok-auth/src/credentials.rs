@@ -1,6 +1,9 @@
 use argon2::{
     Argon2, Params,
-    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
+    password_hash::{
+        PasswordHasher, PasswordVerifier,
+        phc::{PasswordHash, Salt},
+    },
 };
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
@@ -245,9 +248,9 @@ fn verify_password_admitted(password: &str, parsed: &PasswordHash) -> bool {
 /// Whether a stored password hash predates the current Argon2id parameters
 /// and should be transparently rehashed at the next successful login.
 ///
-/// Only a *weaker-than-current* hash counts: a future parameter raise then
-/// upgrades every active account on its next login without a mass reset, and
-/// hashes already at (or above) the target parameters are left untouched.
+/// A weaker-than-current cost, salt or digest length triggers an upgrade at
+/// the next successful login without a mass reset. Hashes already at (or
+/// above) all target parameters are left untouched.
 /// Malformed, incomplete and over-budget hashes report `true` as well.
 /// They cannot pass verification or be transparently upgraded, but failed
 /// login paths use this signal to run fixed-cost dummy Argon2 work.
@@ -264,6 +267,13 @@ pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
     params.m_cost() < Params::DEFAULT_M_COST
         || params.t_cost() < Params::DEFAULT_T_COST
         || params.p_cost() < Params::DEFAULT_P_COST
+        || params
+            .output_len()
+            .is_none_or(|len| len < Params::DEFAULT_OUTPUT_LEN)
+        || parsed
+            .salt
+            .as_ref()
+            .is_none_or(|salt| salt.len() < Salt::RECOMMENDED_LENGTH)
 }
 
 /// Generate a cryptographically secure 256-bit refresh token (64 hex chars).
@@ -508,6 +518,30 @@ mod tests {
     fn current_argon2id_hash_needs_no_rehash() {
         let hash = hash_password("correct horse battery staple").unwrap();
         assert!(!password_hash_needs_rehash(&hash));
+    }
+
+    #[test]
+    fn legacy_short_salt_or_digest_needs_rehash_even_at_current_cost() {
+        // PHC fixtures use canonical base64 lengths; digest bytes are not
+        // credentials. Check the classifier without expensive Argon2 work.
+        for (salt_chars, digest_chars, needs_rehash) in [
+            (11, 43, true),  // 8-byte salt, 32-byte digest
+            (22, 22, true),  // 16-byte salt, 16-byte digest
+            (22, 42, true),  // 16-byte salt, 31-byte digest
+            (22, 43, false), // 16-byte salt, 32-byte digest
+            (32, 64, false), // 24-byte salt, 48-byte digest
+        ] {
+            let hash = format!(
+                "$argon2id$v=19$m={},t={},p={}${}${}",
+                Params::DEFAULT_M_COST,
+                Params::DEFAULT_T_COST,
+                Params::DEFAULT_P_COST,
+                "A".repeat(salt_chars),
+                "A".repeat(digest_chars),
+            );
+            assert!(parse_bounded_password_hash(&hash).is_some());
+            assert_eq!(password_hash_needs_rehash(&hash), needs_rehash);
+        }
     }
 
     #[test]

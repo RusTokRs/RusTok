@@ -12,7 +12,8 @@ import { Button } from '@/shared/ui/base/button';
  */
 
 import { useTranslations } from '@rustok/next-fluent';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PreviewRequestGuard, tokenFromPreviewHash } from '../utils/preview-request';
 import Image from 'next/image';
 import { Calendar, Clock, Eye, Tag } from 'lucide-react';
 import { storefrontGraphql } from '@/shared/lib/graphql';
@@ -27,7 +28,7 @@ import { calculateReadingTime, formatReadingTime } from '../utils/reading-time';
 /**
  * Draft preview surface for Blog preview-token links.
  *
- * The token arrives in the URL *fragment* (`/blog/preview#token=…`) so it is
+ * The token arrives in the localized URL *fragment* (`/{locale}/blog/preview#token=…`) so it is
  * never sent to the server in a request, never logged by proxies and never
  * leaks through a referrer. Fragments are only readable in the browser, which
  * is why this island is a client component: it parses the hash on mount (and
@@ -41,13 +42,6 @@ interface BlogDraftPreviewProps {
   tenantSlug: string | null;
 }
 
-function tokenFromHash(hash: string): string | null {
-  const raw = hash.replace(/^#/, '');
-  if (!raw) return null;
-  const parsed = new URLSearchParams(raw);
-  return parsed.get('token') || null;
-}
-
 export function BlogDraftPreview({ locale, tenantSlug }: BlogDraftPreviewProps) {
   const t = useTranslations('Blog');
   const [tokenInput, setTokenInput] = useState('');
@@ -55,12 +49,20 @@ export function BlogDraftPreview({ locale, tenantSlug }: BlogDraftPreviewProps) 
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const requestGuard = useRef(new PreviewRequestGuard());
+  const translateRef = useRef(t);
+  translateRef.current = t;
 
   const openPreview = useCallback(
     async (token: string) => {
       const trimmed = token.trim();
-      if (!trimmed || loading) return;
+      if (!trimmed) return;
+      const requestKey = JSON.stringify([tenantSlug, locale, trimmed]);
+      const generation = requestGuard.current.begin(requestKey);
+      if (generation === null) return;
+
       setLoading(true);
+      setPost(null);
       setNotFound(false);
       setFailure(null);
       try {
@@ -70,6 +72,7 @@ export function BlogDraftPreview({ locale, tenantSlug }: BlogDraftPreviewProps) 
           trimmed,
           locale
         );
+        if (!requestGuard.current.isCurrent(generation)) return;
         if (!resolved) {
           setPost(null);
           setNotFound(true);
@@ -77,19 +80,22 @@ export function BlogDraftPreview({ locale, tenantSlug }: BlogDraftPreviewProps) 
         }
         setPost(resolved);
       } catch {
-        setPost(null);
-        setFailure(
-          t('preview.loadError')
-        );
+        if (requestGuard.current.isCurrent(generation)) {
+          setPost(null);
+          setFailure(translateRef.current('preview.loadError'));
+        }
       } finally {
-        setLoading(false);
+        if (requestGuard.current.isCurrent(generation)) {
+          requestGuard.current.complete(generation);
+          setLoading(false);
+        }
       }
     },
-    [locale, loading, tenantSlug, t]
+    [locale, tenantSlug]
   );
 
   useEffect(() => {
-    const token = tokenFromHash(window.location.hash);
+    const token = tokenFromPreviewHash(window.location.hash);
     if (token) {
       setTokenInput(token);
       void openPreview(token);
@@ -98,15 +104,28 @@ export function BlogDraftPreview({ locale, tenantSlug }: BlogDraftPreviewProps) 
 
   useEffect(() => {
     const onHashChange = () => {
-      const token = tokenFromHash(window.location.hash);
+      const token = tokenFromPreviewHash(window.location.hash);
       if (token) {
         setTokenInput(token);
         void openPreview(token);
+        return;
       }
+
+      requestGuard.current.invalidate();
+      setTokenInput('');
+      setPost(null);
+      setNotFound(false);
+      setFailure(null);
+      setLoading(false);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [openPreview]);
+
+  useEffect(
+    () => () => requestGuard.current.invalidate(),
+    []
+  );
 
   const publishedDate = post?.publishedAt
     ? new Date(post.publishedAt).toLocaleDateString(locale, {

@@ -721,6 +721,21 @@ async fn render_module_page_response(
         .await;
     }
 
+    if matches!(route_segment, "product" | "products") && query_params.contains_key("product_id") {
+        // This navigation state pins a Product UUID; handle-based SEO must not
+        // redirect it to, or attach canonical metadata from, another Product.
+        let mut response = policy_document_response(
+            render_module_page_with_nonce(locale, route_segment, query_params, None, csp_nonce, None)
+                .await,
+            locale,
+            csp_nonce,
+        );
+        response
+            .headers_mut()
+            .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+        return response;
+    }
+
     match fetch_seo_page_context(locale, route_segment, &query_params).await {
         Ok(Some(resolved)) => {
             if let Some(redirect) = resolved.route.redirect.as_ref() {

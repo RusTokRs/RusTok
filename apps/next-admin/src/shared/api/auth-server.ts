@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { cookies, headers } from 'next/headers';
+import { NextResponse } from 'next/server';
 import {
   RUSTOK_ACCESS_COOKIE_NAME,
   RUSTOK_ACCESS_COOKIE_PATH,
@@ -372,16 +373,20 @@ export async function readRustokSessionCookies(): Promise<RustokHostCookies> {
   return parseRustokHostCookies((await headers()).get('cookie'));
 }
 
-export async function clearRustokSessionCookies(): Promise<void> {
-  const store = await cookies();
-  store.set(RUSTOK_SESSION_COOKIE_NAME, '', {
-    ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH),
+function rustokCookieExpirations() {
+  return [
+    { name: RUSTOK_SESSION_COOKIE_NAME, ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH) },
+    { name: RUSTOK_ACCESS_COOKIE_NAME, ...cookieOptions(RUSTOK_ACCESS_COOKIE_PATH) }
+  ].map((cookie) => ({
+    ...cookie,
+    value: '',
     maxAge: 0,
     expires: new Date(0)
-  });
-  store.set(RUSTOK_ACCESS_COOKIE_NAME, '', {
-    ...cookieOptions(RUSTOK_ACCESS_COOKIE_PATH),
-    maxAge: 0,
-    expires: new Date(0)
-  });
+  }));
+}
+
+export function prepareRustokLogoutCookies(): string[] {
+  const response = new NextResponse();
+  for (const cookie of rustokCookieExpirations()) response.cookies.set(cookie);
+  return response.headers.getSetCookie();
 }

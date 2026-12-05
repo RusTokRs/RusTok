@@ -254,3 +254,37 @@ test('unmount clears timer and emits only adapter-stop abort', async ({
   ]);
   await expect(page.locator('[data-fly-browser-status]')).toHaveCount(0);
 });
+
+
+test('a timeout listener can unmount without a late error repaint', async ({ page }) => {
+  await mountTimeoutContract(page, 80);
+  await page.evaluate(() => {
+    document.querySelector('#fly-root')?.addEventListener('fly:browser-intent-timeout', () => {
+      (globalThis as TimeoutScope).FlyBrowser?.unmountAll?.();
+    }, { once: true });
+  });
+  await emitSave(page);
+  await awaitSave(page, 0);
+  const evidence = await page.evaluate(() => {
+    const scope = globalThis as TimeoutScope;
+    const root = document.querySelector<HTMLElement>('#fly-root');
+    return {
+      mounted: root?.dataset.flyBrowserMounted,
+      network: root?.dataset.flyNetworkStatus,
+      aborts: scope.__flyAborts ?? [],
+      errors: scope.__flyErrors ?? [],
+      problems: scope.__flyProblems ?? []
+    };
+  });
+  expect(evidence.mounted).toBe('false');
+  expect(evidence.network).not.toBe('error');
+  expect(evidence.errors).toEqual([]);
+  expect(evidence.problems).toEqual([]);
+  expect(evidence.aborts).toEqual([
+    expect.objectContaining({
+      code: 'INTENT_REQUEST_ABORTED',
+      kind: 'adapter_stop',
+      current: false
+    })
+  ]);
+});

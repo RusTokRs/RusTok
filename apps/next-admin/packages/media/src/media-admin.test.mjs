@@ -81,11 +81,11 @@ test('GraphQL documents expose required schema queries and mutations', () => {
   const api = createApiModule(async () => ({}));
   assert.match(
     api.MEDIA_LIST_QUERY,
-    /query MediaList\(\$tenantId: UUID!, \$pagination: PaginationInput!\)/
+    /query MediaList\(\$tenantId: UUID!, \$pagination: PaginationInput!, \$publicImagesOnly: Boolean! = false, \$filenameSearch: String\)/
   );
   assert.match(
     api.MEDIA_LIST_QUERY,
-    /media\(tenantId: \$tenantId, pagination: \$pagination\)/
+    /media\(tenantId: \$tenantId, pagination: \$pagination, publicImagesOnly: \$publicImagesOnly, filenameSearch: \$filenameSearch\)/
   );
   assert.match(api.MEDIA_USAGE_QUERY, /query MediaUsage\(\$tenantId: UUID!\)/);
   assert.match(api.MEDIA_USAGE_QUERY, /mediaUsage\(tenantId: \$tenantId\)/);
@@ -196,4 +196,42 @@ test('deleteMedia dispatches deletion mutation with tenantId and asset ID', asyn
 
   const ok = await api.deleteMedia('asset-99', { tenantId: 't-1' });
   assert.equal(ok, true);
+});
+
+test('image picker excludes foreign, non-image, private and unsafe Media rows', async () => {
+  const { mediaImageCandidates } = await import('./components/media-image-candidates.ts');
+  const id = '00000000-0000-4000-8000-000000000001';
+  const base = { id, tenantId: 'owner', mimeType: 'image/png', publicUrl: '/api/media/public/images/example' };
+  const cdn = { ...base, publicUrl: 'https://cdn.example/image.png' };
+  assert.deepEqual(mediaImageCandidates([
+    base,
+    cdn,
+    { ...base, tenantId: 'different' },
+    { ...base, mimeType: 'application/pdf' },
+    { ...base, publicUrl: 'tenant/private/logo.png' },
+    { ...base, publicUrl: '//unexpected.example/logo.png' },
+    { ...base, publicUrl: 'https://demo:password@unexpected.example/logo.png' },
+  ], 'owner'), [base, cdn]);
+});
+
+
+test('image picker requests owner-filtered pagination and ordinary library paging stays unfiltered', async () => {
+  const calls = [];
+  const api = createApiModule(async (document, variables) => {
+    calls.push({ document, variables });
+    return { media: { items: [], total: 3 } };
+  });
+  const session = { tenantId: '00000000-0000-0000-0000-000000000001' };
+  const page = await api.listMedia(session, { page: 2, perPage: 2, publicImagesOnly: true, filenameSearch: '  Герб_100%!  ' });
+  assert.equal(page.total, 3);
+  assert.match(calls[0].document, /publicImagesOnly: \$publicImagesOnly/);
+  assert.deepEqual(calls[0].variables, {
+    tenantId: session.tenantId,
+    pagination: { offset: 2, limit: 2 },
+    publicImagesOnly: true,
+    filenameSearch: 'Герб_100%!',
+  });
+  await api.listMedia(session, { filenameSearch: '  ' });
+  assert.equal(Object.hasOwn(calls[1].variables, 'publicImagesOnly'), false);
+  assert.equal(Object.hasOwn(calls[1].variables, 'filenameSearch'), false);
 });

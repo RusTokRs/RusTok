@@ -35,6 +35,9 @@ pub struct PublishedProductsRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilteredPublishedProductsRequest {
+    /// Optional exact Product-owned brand membership (any assigned role).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand_id: Option<Uuid>,
     pub locale: Option<String>,
     pub fallback_locale: Option<String>,
     pub public_channel_slug: Option<String>,
@@ -157,6 +160,9 @@ pub struct ProductVariantIdentitySnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorefrontProductList {
+    /// Echo of the applied owner scope, including on empty pages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applied_brand_id: Option<Uuid>,
     pub items: Vec<StorefrontProductListItem>,
     pub total: u64,
     pub page: u64,

@@ -59,6 +59,12 @@ PostgreSQL lockout deadlines are normalized to the persisted microsecond
 precision before the write and verification. An attempt against an obsolete
 identity does not update the current account's lockout counters.
 
+## Account creation settlement
+
+The transactional runtime account-creation path verifies the final account and
+exact role after writing the registration event. Inconsistent account or
+membership state aborts the transaction instead of returning a stale account.
+
 ## Account recovery settlement
 
 Confirming password-reset or email-verification proofs and creating or
@@ -101,8 +107,11 @@ These are fixed admission ceilings, not recommended issuance settings or a
 measured CPU-time guarantee. The current Argon2id defaults remain unchanged;
 a compile-time assertion keeps their cost inside the verifier budget.
 Supported legacy Argon2 variants and versions remain verifiable within the
-budget, with existing successful-login rehash behavior. The same parser
-feeds the login rehash/timing-mask decision: rejected hashes fail verification
+budget. Successful login also upgrades hashes whose decoded salt or digest
+is shorter than the issuance defaults (16 and 32 bytes respectively), even
+when their cost parameters already meet the target. Verification admission is
+unchanged; OAuth client secrets retain their explicit rotation lifecycle.
+The same parser feeds the login rehash/timing-mask decision: rejected hashes fail verification
 without Argon2 work and are eligible for the existing fixed-cost dummy check.
 This does not make all accepted legacy costs constant-time.
 
@@ -1977,8 +1986,10 @@ account-specific admission requirement. Next Admin carries this value in its
 Auth.js session, redirects unverified accounts away from protected dashboard
 routes, and provides a resend/confirm screen. Missing verification claims in
 legacy Auth.js sessions fail closed and require a fresh credential sign-in.
-After verification, the pending session is revoked and the user signs in again
-with the now-verified account.
+After verification, Next Admin offers a fresh sign-in with the verified
+account. The public acknowledgement does not authorize revocation or an update
+of the browser's existing session. Its projected verification state is unchanged
+until a new credential sign-in.
 
 The browser lifecycle proxy accepts only the four public operations required
 for reset and verification. It enforces same-origin requests, bounded JSON

@@ -74,6 +74,7 @@ impl PostService {
                     &txn,
                     post.tenant_id,
                     post.id,
+                    post.author_id,
                     post.version,
                     BlogPostStatus::Published,
                     Some(post.published_at.map(Into::into).unwrap_or(now)),

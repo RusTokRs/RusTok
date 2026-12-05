@@ -15,7 +15,7 @@ import type {
   ProductCatalogSearchOption,
   StorefrontProductListItem,
 } from "../api/types";
-import { applyQueryPairs, serializeAttributeFilters } from "../catalog/facets";
+import { catalogPageHref, catalogPageTargets } from "../catalog/pagination";
 import { ProductCard } from "./product-card";
 import { ProductFilters } from "./product-filters";
 
@@ -35,6 +35,8 @@ interface ProductGridProps {
   facets?: ProductCatalogFacet[];
   currencyCode?: string;
   showFilters?: boolean;
+  /** Omit on embedded previews that do not own a paginated route. */
+  pagination?: { path: string; query: Record<string, string | string[] | undefined> };
 }
 
 export function ProductGrid({
@@ -53,27 +55,21 @@ export function ProductGrid({
   facets = [],
   currencyCode,
   showFilters = true,
+  pagination,
 }: ProductGridProps) {
   const isRu = locale === "ru";
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
-  // Every control the catalog page accepts rides along on a page change: a facet selection that
-  // survives pagination is what makes the drill-down panel usable on multi-page catalogs.
-  const buildPageUrl = (page: number) => {
-    const serializedFilters = serializeAttributeFilters(currentAttributeFilters);
-    return applyQueryPairs(`/${locale}/products`, [
-      ["search", currentSearch || null],
-      ["category_id", currentCategory || null],
-      ["sort_by", currentSortBy !== "published_at" ? currentSortBy : null],
-      [
-        "sort_direction",
-        currentSortDirection !== "desc" ? currentSortDirection : null,
-      ],
-      ["attribute_filters", serializedFilters || null],
-      ["currency", currencyCode || null],
-      ["page", page > 1 ? String(page) : null],
-    ]);
-  };
+  const { previous, next } = catalogPageTargets(
+    currentPage, perPage, total, hasNext, products.length === 0,
+  );
+  const previousHref = pagination && previous !== null
+    ? catalogPageHref(pagination.path, pagination.query, previous)
+    : null;
+  const nextHref = pagination && next !== null
+    ? catalogPageHref(pagination.path, pagination.query, next)
+    : null;
+  const pageLinkClass = "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-accent";
 
   return (
     <div className="space-y-6">
@@ -99,22 +95,32 @@ export function ProductGrid({
             <PackageOpen className="h-7 w-7" />
           </div>
           <h3 className="mt-4 text-base font-semibold text-foreground">
-            {isRu ? "Товары не найдены" : "No products found"}
+            {previousHref
+              ? (isRu ? "На этой странице нет товаров" : "No products on this page")
+              : (isRu ? "Товары не найдены" : "No products found")}
           </h3>
-          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-            {isRu
-              ? "Попробуйте изменить параметры поиска или сбросить активные фильтры."
-              : "Try adjusting your search query or clear the active category filters."}
-          </p>
-          {(currentSearch ||
-            currentCategory ||
-            currentAttributeFilters.length > 0) && (
-            <Link
-              href={`/${locale}/products`}
-              className="mt-4 inline-flex h-9 items-center justify-center rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 transition"
-            >
-              {isRu ? "Сбросить фильтры" : "Clear filters"}
+          {previousHref ? (
+            <Link href={previousHref} className="mt-4 text-sm underline">
+              {isRu ? "На первую страницу" : "Back to the first page"}
             </Link>
+          ) : (
+            <>
+              <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                {isRu
+                  ? "Попробуйте изменить параметры поиска или сбросить активные фильтры."
+                  : "Try adjusting your search query or clear the active category filters."}
+              </p>
+              {(currentSearch ||
+                currentCategory ||
+                currentAttributeFilters.length > 0) && (
+                <Link
+                  href={`/${locale}/products`}
+                  className="mt-4 inline-flex h-9 items-center justify-center rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 transition"
+                >
+                  {isRu ? "Сбросить фильтры" : "Clear filters"}
+                </Link>
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -130,7 +136,7 @@ export function ProductGrid({
           </div>
 
           {/* Pagination Controls */}
-          {totalPages > 1 && (
+          {(previousHref || nextHref) && (
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-border pt-6">
               <div className="text-xs text-muted-foreground">
                 {isRu
@@ -144,35 +150,31 @@ export function ProductGrid({
                     )} of ${total} products`}
               </div>
 
-              <div className="flex items-center gap-2">
-                <Link
-                  href={buildPageUrl(Math.max(1, currentPage - 1))}
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-accent ${
-                    currentPage <= 1
-                      ? "pointer-events-none opacity-40"
-                      : ""
-                  }`}
-                  aria-label="Previous page"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Link>
-
+              <nav aria-label={isRu ? "Страницы каталога" : "Catalog pages"} className="flex items-center gap-2">
+                {previousHref && (
+                  <Link
+                    href={previousHref}
+                    className={pageLinkClass}
+                    aria-label={isRu ? "Предыдущая страница" : "Previous page"}
+                    rel="prev"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </Link>
+                )}
                 <span className="px-3 text-xs font-medium text-foreground">
                   {currentPage} / {totalPages}
                 </span>
-
-                <Link
-                  href={buildPageUrl(currentPage + 1)}
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-accent ${
-                    !hasNext || currentPage >= totalPages
-                      ? "pointer-events-none opacity-40"
-                      : ""
-                  }`}
-                  aria-label="Next page"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Link>
-              </div>
+                {nextHref && (
+                  <Link
+                    href={nextHref}
+                    className={pageLinkClass}
+                    aria-label={isRu ? "Следующая страница" : "Next page"}
+                    rel="next"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </Link>
+                )}
+              </nav>
             </div>
           )}
         </>

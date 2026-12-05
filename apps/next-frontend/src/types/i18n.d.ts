@@ -220,6 +220,8 @@ export type AppMessageKey =
   | 'Catalog.bundleBadge'
   | 'Catalog-empty'
   | 'Catalog.empty'
+  | 'Catalog-filtersUnavailable'
+  | 'Catalog.filtersUnavailable'
   | 'Catalog-fromPrice'
   | 'Catalog.fromPrice'
   | 'Catalog-inStock'
@@ -1082,6 +1084,8 @@ export interface AppMessageArgs {
   'Catalog.bundleBadge'?: Record<string, never>;
   'Catalog-empty'?: Record<string, never>;
   'Catalog.empty'?: Record<string, never>;
+  'Catalog-filtersUnavailable'?: Record<string, never>;
+  'Catalog.filtersUnavailable'?: Record<string, never>;
   'Catalog-fromPrice'?: Record<string, never>;
   'Catalog.fromPrice'?: Record<string, never>;
   'Catalog-inStock'?: Record<string, never>;
@@ -1945,6 +1949,8 @@ export interface AppMessages {
   'Catalog.bundleBadge': Record<string, never>;
   'Catalog-empty': Record<string, never>;
   'Catalog.empty': Record<string, never>;
+  'Catalog-filtersUnavailable': Record<string, never>;
+  'Catalog.filtersUnavailable': Record<string, never>;
   'Catalog-fromPrice': Record<string, never>;
   'Catalog.fromPrice': Record<string, never>;
   'Catalog-inStock': Record<string, never>;

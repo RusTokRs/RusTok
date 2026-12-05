@@ -385,14 +385,28 @@ tenant/locale data before retrying a refused migration.
 - Product translation title search predicates are not owned by `apps/server`;
   shared ecommerce readers use the owner/foundation search helper instead of a
   host-local `product_search` service. Product list searches are bounded to
-  1022 effective UTF-8 bytes, match literal substrings (including `%`, `_` and
-  `!`), and scope translation predicates to the authenticated tenant.
+  1022 effective UTF-8 bytes. Admin, storefront lists and facets use the same
+  tenant-scoped, case-insensitive title predicate: trim outer whitespace, ignore
+  blank input, and match literal substrings (including `%`, `_` and `!`).
 - The legacy storefront REST list applies public-channel visibility, total count,
   stable ordering and bounded pagination in SQL, rather than loading and
   filtering the entire tenant catalog in application memory.
 - `StorefrontProductListQuery` owns storefront filters, sorting, and validated
   page/per-page input as one Product query contract across native and GraphQL
-  transports.
+  transports. All SQL-backed catalog lists reject offsets outside the signed
+  64-bit database range before querying; deep representable pages are not clamped.
+- Storefront catalog cards read at most one image per listed Product directly
+  from SQL, then load alt-text translations only for those images. The image
+  with the lowest position wins; equal positions use image ID as a tie breaker.
+
+Catalog navigation keeps Product identity independent of localization. Next.js catalog
+links and locale recovery carry `product_id`; Leptos catalog links and automatic first-row
+preview use the listed Product UUID. Direct handle-only links still resolve normally.
+Buyer links, price observations and adds to Cart are pinned to the loaded Product UUID.
+Commerce re-resolves the SKU and refuses a different Product before writing a Cart line.
+The Product owner still enforces tenant, publication and public-channel visibility; the
+Buyer precondition is not a reservation or a promise of cross-owner atomicity. On an identity-pinned
+Next.js URL, a slug that resolves to a different Product cannot supply canonical metadata.
 
 ## Interactions
 
@@ -606,10 +620,12 @@ This is not a public discovery API, visibility bypass or SKU reservation; public
 Product visibility and cart/checkout revalidation remain their existing owners.
 
 Pricing's bounded batch/snapshot/source contract is in its
-[crate API](../rustok-pricing/CRATE_API.md). The next Product storefront block still
-must connect real sparse tuples, stable SKU/quantity URLs, complete context validation,
-live quote refresh and cart-context handoff in both clients. Current source/type
-checks do not certify that unfinished buyer flow or runtime concurrency.
+[crate API](../rustok-pricing/CRATE_API.md). Both Next.js and Leptos storefronts
+implement sparse SKU selection, URL-owned SKU/quantity and context, live quote
+refresh, and Commerce's guarded Cart handoff in source. The
+[buyer handoff and release gates](docs/implementation-plan.md#buyer-source-implementation-and-handoff-2026-10-30)
+separate that implementation from still-unverified mounted buyer behavior,
+backend concurrency, and selected remote capabilities.
 
 Product's unscoped Inventory projection now carries the current tenant. Inventory verifies the
 complete Variant/parent set and every saved level's location before returning a quantity: foreign

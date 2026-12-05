@@ -11,15 +11,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  fetchCatalogSearchOptions,
+  fetchStorefrontCatalogFacets,
   fetchStorefrontProducts,
   fetchStorefrontProduct,
+  fetchStorefrontProductPricing,
   loadStorefrontCatalog,
+  storefrontProductHref,
+  storefrontProductSubject,
 } from "./api/products.ts";
+import { catalogPageHref, catalogPageTargets, parseCatalogPage } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
   formatSpecificationValue,
 } from "./catalog/specifications.ts";
+
+test("catalog page routes use whole GraphQL Int values and recover after pages disappear", () => {
+  for (const invalid of [undefined, [], ["1", "3"], "", "0", "-2", "+2", " 2", "2\n", "2x", "2.0", "2147483648"])
+    assert.equal(parseCatalogPage(invalid), 1);
+  assert.equal(parseCatalogPage("002"), 2);
+  assert.equal(parseCatalogPage("2147483647"), 2147483647);
+  assert.deepEqual(catalogPageTargets(1, 12, 25, true, false), { previous: null, next: 2 });
+  assert.deepEqual(catalogPageTargets(2, 12, 25, false, false), { previous: 1, next: null });
+  assert.deepEqual(catalogPageTargets(5, 12, 25, false, true), { previous: 1, next: null });
+  assert.deepEqual(catalogPageTargets(1, 12, 0, false, true), { previous: null, next: null });
+});
+
+test("pagination replaces only page, including recovery to the canonical first-page URL", () => {
+  const base = "/en/products";
+  const query = { page: ["2", "3"], attribute_filters: "color=blue", cart_id: "cart", campaign: ["a", "b"], quantity: "" };
+  assert.equal(catalogPageHref(base, query, 2), "/en/products?attribute_filters=color%3Dblue&cart_id=cart&campaign=a&campaign=b&quantity=&page=2");
+  assert.equal(catalogPageHref(base, query, 1), "/en/products?attribute_filters=color%3Dblue&cart_id=cart&campaign=a&campaign=b&quantity=");
+});
 
 test("published rows survive unavailable catalog search options", async () => {
   const page = { items: [{ id: "remote-product" }], total: 1, page: 1, perPage: 12, hasNext: false };
@@ -48,6 +72,41 @@ test("available search options do not turn a catalog read failure into an empty 
   assert.equal(result.products.status, "rejected");
   assert.equal(result.products.reason.message, "Product catalog provider unavailable");
   assert.deepEqual(result.searchOptions, { status: "fulfilled", value: options });
+});
+
+test("malformed catalog envelopes do not become authoritative empty results", async () => {
+  const graphql = async () => ({ data: {} });
+  await assert.rejects(fetchStorefrontProducts(graphql, "en"), /catalog response is unavailable/);
+  await assert.rejects(
+    fetchStorefrontProducts(async () => ({ data: { storefrontProductCatalog: {} } }), "en"),
+    /catalog response is unavailable/,
+  );
+  await assert.rejects(fetchStorefrontProduct(graphql, { handle: "cup" }), /catalog response is unavailable/);
+  await assert.rejects(fetchCatalogSearchOptions(graphql, "en"), /options response is unavailable/);
+  await assert.rejects(
+    fetchCatalogSearchOptions(async () => ({
+      data: { storefrontCatalogSearchOptions: { categoryOptions: [] } },
+    }), "en"),
+    /options response is unavailable/,
+  );
+  await assert.rejects(fetchStorefrontCatalogFacets(graphql, "en", undefined, ["color"]), /facets response is unavailable/);
+});
+
+test("explicit empty owner results still load successfully", async () => {
+  const catalog = { items: [], total: 0, page: 1, perPage: 12, hasNext: false };
+  const options = { categoryOptions: [], attributeOptions: [] };
+  const graphql = async () => ({
+    data: {
+      storefrontProduct: null,
+      storefrontProductCatalog: catalog,
+      storefrontCatalogSearchOptions: options,
+      storefrontProductCatalogFacets: [],
+    },
+  });
+  assert.equal(await fetchStorefrontProduct(graphql, { handle: "cup" }), null);
+  assert.deepEqual(await fetchStorefrontProducts(graphql, "en"), catalog);
+  assert.deepEqual(await fetchCatalogSearchOptions(graphql, "en"), options);
+  assert.deepEqual(await fetchStorefrontCatalogFacets(graphql, "en", undefined, ["color"]), []);
 });
 
 test("specifications localizes boolean values and formats attributes correctly", () => {
@@ -117,11 +176,61 @@ test("fetchStorefrontProduct propagates GraphQL errors (anti-swallowing)", async
 
   await assert.rejects(
     async () => {
-      await fetchStorefrontProduct(mockFailingGraphql, "widget-1", "en");
+      await fetchStorefrontProduct(mockFailingGraphql, { handle: "widget-1" }, "en");
     },
     {
       name: "Error",
       message: "Product query error",
     }
+  );
+});
+
+test("catalog links and the pricing read keep the Product UUID when locale slugs collide", async () => {
+  const fallback = "00000000-0000-0000-0000-000000000001";
+  const local = "00000000-0000-0000-0000-000000000002";
+  for (const locale of ["en", "ru"]) {
+    const url = new URL(storefrontProductHref(locale, "cup", fallback), "https://shop.example");
+    const competing = new URL(storefrontProductHref(locale, "cup", local), "https://shop.example");
+    assert.equal(url.pathname, competing.pathname);
+    assert.notEqual(url.href, competing.href);
+    const subject = storefrontProductSubject("cup", url.searchParams.get("product_id"));
+    const product = await fetchStorefrontProduct(async ({ variables }) => {
+      assert.deepEqual(variables, { id: fallback, locale });
+      return { data: { storefrontProduct: { id: fallback } } };
+    }, subject, locale);
+    assert.equal(product.id, fallback);
+  }
+  assert.deepEqual(storefrontProductSubject("cup", undefined), { handle: "cup" });
+  assert.throws(() => storefrontProductSubject("cup", [fallback, local]));
+  await assert.rejects(fetchStorefrontProduct(
+    async () => ({ data: { storefrontProduct: { id: local } } }),
+    { id: fallback },
+  ), /does not match/);
+  await assert.rejects(fetchStorefrontProductPricing(async ({ variables }) => {
+    assert.equal(variables.id, fallback);
+    assert.equal(variables.handle, undefined);
+    return { data: { storefrontPricingProduct: { id: local } } };
+  }, fallback, "ru", { currencyCode: "USD" }), /does not match/);
+});
+
+
+test("brand catalog uses an exact UUID and forwards pagination without a title search", async () => {
+  const brandId = "00000000-0000-0000-0000-0000000000ab";
+  const page = { items: [], total: 24, page: 2, perPage: 24, hasNext: false };
+  const graphql = async ({ query, variables, tenant }) => {
+    assert.match(query, /brandId: \$brandId/);
+    assert.equal(variables.brandId, brandId);
+    assert.equal(variables.filter.page, 2);
+    assert.equal(variables.filter.perPage, 24);
+    assert.equal(variables.filter.search, undefined);
+    assert.equal(tenant, "fixture");
+    return { data: { storefrontProductCatalog: page } };
+  };
+  assert.deepEqual(
+    await fetchStorefrontProducts(graphql, "ru", { page: 2, perPage: 24 }, "fixture", brandId),
+    page,
+  );
+  await assert.rejects(
+    fetchStorefrontProducts(graphql, "ru", { page: 2 }, "fixture", "brand-name"),
   );
 });

@@ -150,44 +150,15 @@ async fn resolve_create_window_fact(
             "Forum create-window request omitted its normalized observation window",
         )
     })?;
-    let observed_at = now();
-    let cutoff = observed_at
-        .checked_sub_signed(Duration::seconds(i64::from(window_seconds)))
-        .ok_or_else(|| {
-            PortError::invariant_violation(
-                STORAGE_INVARIANT_CODE,
-                "Forum create-window observation boundary is outside the supported range",
-            )
-        })?;
-
-    let statement = create_window_statement(
-        db.get_database_backend(),
+    let window = observe_create_window(
+        db,
         expected_fact,
         request.tenant_id,
         request.user_id,
-        cutoff,
-        observed_at,
-    )?;
-    let row = db
-        .query_one_raw(statement)
-        .await
-        .map_err(|_| {
-            PortError::unavailable(
-                STORAGE_UNAVAILABLE_CODE,
-                "Forum create-window owner storage is unavailable",
-            )
-        })?
-        .ok_or_else(|| {
-            PortError::invariant_violation(
-                STORAGE_INVARIANT_CODE,
-                "Forum create-window owner returned no aggregate row",
-            )
-        })?;
-    let count = read_count(&row)?;
-    let window = ForumPostingWindowCount {
-        count,
         window_seconds,
-    };
+        now(),
+    )
+    .await?;
     let value = match expected_fact {
         ForumPostingPolicyFactKind::TopicCreatesWindow => {
             ForumPostingPolicyOwnerFactValue::TopicCreatesWindow(window)
@@ -209,6 +180,54 @@ async fn resolve_create_window_fact(
         action: request.action,
         fact: request.fact,
         value,
+    })
+}
+
+/// Owner-local observation shared by the read port and create transaction.
+pub(super) async fn observe_create_window(
+    db: &impl ConnectionTrait,
+    fact: ForumPostingPolicyFactKind,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    window_seconds: u32,
+    observed_at: DateTime<Utc>,
+) -> Result<ForumPostingWindowCount, PortError> {
+    let cutoff = observed_at
+        .checked_sub_signed(Duration::seconds(i64::from(window_seconds)))
+        .ok_or_else(|| {
+            PortError::invariant_violation(
+                STORAGE_INVARIANT_CODE,
+                "Forum create-window observation boundary is outside the supported range",
+            )
+        })?;
+
+    let statement = create_window_statement(
+        db.get_database_backend(),
+        fact,
+        tenant_id,
+        user_id,
+        cutoff,
+        observed_at,
+    )?;
+    let row = db
+        .query_one_raw(statement)
+        .await
+        .map_err(|_| {
+            PortError::unavailable(
+                STORAGE_UNAVAILABLE_CODE,
+                "Forum create-window owner storage is unavailable",
+            )
+        })?
+        .ok_or_else(|| {
+            PortError::invariant_violation(
+                STORAGE_INVARIANT_CODE,
+                "Forum create-window owner returned no aggregate row",
+            )
+        })?;
+    let count = read_count(&row)?;
+    Ok(ForumPostingWindowCount {
+        count,
+        window_seconds,
     })
 }
 

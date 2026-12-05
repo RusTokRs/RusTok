@@ -45,7 +45,7 @@ pub use core::{
 };
 pub use model::{
     BrandAdminCommand, BrandAdminCommandResult, BrandAdminCreateDraft, BrandAdminDirectory,
-    BrandAdminFilters, BrandAdminListItem, BrandAdminRecord, BrandAdminShell,
+    BrandAdminFilters, BrandAdminListItem, BrandAdminLogoUpdate, BrandAdminRecord, BrandAdminShell,
     BrandAdminTranslation, BrandAdminUpdateDraft,
 };
 pub use transport::{

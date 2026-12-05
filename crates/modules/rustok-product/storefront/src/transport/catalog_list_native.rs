@@ -15,6 +15,7 @@ const PRODUCT_STOREFRONT_CATALOG_OPERATION: &str = "storefront_catalog_list";
 pub async fn fetch_products(
     locale: Option<String>,
     controls: CatalogListInput,
+    page: u64,
 ) -> Result<ProductList, ApiError> {
     storefront_catalog_list_native(
         locale,
@@ -24,6 +25,7 @@ pub async fn fetch_products(
         controls.sort_direction,
         controls.attribute_filters,
         controls.currency_code,
+        page,
     )
     .await
     .map_err(ApiError::from)
@@ -81,6 +83,7 @@ async fn storefront_catalog_list_native(
     sort_direction: Option<String>,
     attribute_filters: Vec<String>,
     currency_code: Option<String>,
+    page: u64,
 ) -> Result<ProductList, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -103,7 +106,7 @@ async fn storefront_catalog_list_native(
             attribute_filters,
         )
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?
-        .with_pagination(1, 12)
+        .with_pagination(page, crate::core::CATALOG_PER_PAGE)
         .with_currency_code(currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?;
         let products = native_server_adapter::product_read_call(
@@ -115,6 +118,7 @@ async fn storefront_catalog_list_native(
                     public_channel_slug.clone(),
                 ),
                 rustok_product::FilteredPublishedProductsRequest {
+                    brand_id: None,
                     locale: Some(requested_locale),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),
                     public_channel_slug,
@@ -137,6 +141,7 @@ async fn storefront_catalog_list_native(
             sort_direction,
             attribute_filters,
             currency_code,
+            page,
         );
         Err(ServerFnError::new(
             "product/storefront/catalog-list requires the `ssr` feature",

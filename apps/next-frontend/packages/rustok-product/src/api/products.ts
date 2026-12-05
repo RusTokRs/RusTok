@@ -12,6 +12,7 @@ import {
   assertPricingGraphqlSuccess,
   assertPricingQuoteResponse,
   normalizePricingQuery,
+  parsePricingUuid,
 } from "@rustok/pricing-frontend/core";
 import type { storefrontGraphql } from "@/shared/lib/graphql";
 import type {
@@ -24,10 +25,29 @@ import type {
 } from "./types";
 
 export type ProductGraphqlExecutor = typeof storefrontGraphql;
+export type StorefrontProductSubject = { id: string } | { handle: string };
+
+export function storefrontProductSubject(
+  slug: string,
+  productId: string | string[] | undefined,
+): StorefrontProductSubject {
+  if (productId === undefined) return { handle: slug };
+  if (typeof productId !== "string") throw new Error("Invalid Product identifier");
+  return { id: parsePricingUuid(productId) };
+}
+
+export function storefrontProductPath(locale: string, handle: string): string {
+  return `/${encodeURIComponent(locale)}/products/${encodeURIComponent(handle)}`;
+}
+
+export function storefrontProductHref(locale: string, handle: string, id: string): string {
+  const productId = parsePricingUuid(id);
+  return `${storefrontProductPath(locale, handle.trim() || productId)}?product_id=${productId}`;
+}
 
 const STOREFRONT_PRODUCTS_QUERY = `
-  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) {
-    storefrontProductCatalog(locale: $locale, filter: $filter) {
+  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID) {
+    storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) {
       total
       page
       perPage
@@ -61,8 +81,8 @@ const STOREFRONT_PRODUCTS_QUERY = `
 `;
 
 const STOREFRONT_PRODUCT_QUERY = `
-  query StorefrontCommerceProduct($locale: String, $handle: String!) {
-    storefrontProduct(locale: $locale, handle: $handle) {
+  query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) {
+    storefrontProduct(locale: $locale, id: $id, handle: $handle) {
       id
       status
       sellerId
@@ -118,7 +138,7 @@ const STOREFRONT_PRODUCT_QUERY = `
 const STOREFRONT_PRICING_PRODUCT_QUERY = `
   query StorefrontProductPricing(
     $locale: String,
-    $handle: String!,
+    $id: UUID!,
     $currencyCode: String,
     $regionId: UUID,
     $priceListId: UUID,
@@ -128,7 +148,7 @@ const STOREFRONT_PRICING_PRODUCT_QUERY = `
   ) {
     storefrontPricingProduct(
       locale: $locale,
-      handle: $handle,
+      id: $id,
       currencyCode: $currencyCode,
       regionId: $regionId,
       priceListId: $priceListId,
@@ -267,7 +287,7 @@ export async function fetchCatalogSearchOptions(
 
   const normLocale = locale.trim();
   if (!normLocale) {
-    return { categoryOptions: [], attributeOptions: [] };
+    throw new Error("Catalog search options require a locale");
   }
 
   const response = await graphql<
@@ -287,12 +307,10 @@ export async function fetchCatalogSearchOptions(
     throw new Error(response.errors[0]?.message ?? "Catalog search options query failed");
   }
 
-  return (
-    response.data?.storefrontCatalogSearchOptions ?? {
-      categoryOptions: [],
-      attributeOptions: [],
-    }
-  );
+  const options = response.data?.storefrontCatalogSearchOptions;
+  if (!options || !Array.isArray(options.categoryOptions) || !Array.isArray(options.attributeOptions))
+    throw new Error("Catalog search options response is unavailable");
+  return options;
 }
 
 export async function fetchStorefrontProducts(
@@ -300,6 +318,7 @@ export async function fetchStorefrontProducts(
   locale: string,
   filter?: StorefrontCatalogFilter,
   tenantSlug?: string | null,
+  brandId?: string,
 ): Promise<StorefrontProductListResponse> {
   const response = await graphql<
     {
@@ -308,12 +327,14 @@ export async function fetchStorefrontProducts(
     {
       locale?: string;
       filter?: CatalogFilterVariables;
+      brandId?: string;
     }
   >({
     query: STOREFRONT_PRODUCTS_QUERY,
     variables: {
       locale: locale.trim() || undefined,
       filter: toCatalogFilterVariables(filter, true),
+      ...(brandId === undefined ? {} : { brandId: parsePricingUuid(brandId) }),
     },
     tenant: tenantSlug ?? undefined,
   });
@@ -321,9 +342,16 @@ export async function fetchStorefrontProducts(
   if (response.errors?.length) {
     throw new Error(response.errors[0]?.message ?? "Product catalog query failed");
   }
-  if (!response.data?.storefrontProductCatalog)
-    throw new Error("Product catalog response is unavailable");
-  return response.data.storefrontProductCatalog;
+  const catalog = response.data?.storefrontProductCatalog;
+  if (
+    !catalog ||
+    !Array.isArray(catalog.items) ||
+    !Number.isSafeInteger(catalog.total) || catalog.total < 0 ||
+    !Number.isSafeInteger(catalog.page) || catalog.page < 1 ||
+    !Number.isSafeInteger(catalog.perPage) || catalog.perPage < 1 ||
+    typeof catalog.hasNext !== "boolean"
+  ) throw new Error("Product catalog response is unavailable");
+  return catalog;
 }
 
 export async function loadStorefrontCatalog(
@@ -380,17 +408,22 @@ export async function fetchStorefrontCatalogFacets(
     throw new Error(response.errors[0]?.message ?? "Catalog facets query failed");
   }
 
-  return response.data?.storefrontProductCatalogFacets ?? [];
+  const facets = response.data?.storefrontProductCatalogFacets;
+  if (!Array.isArray(facets))
+    throw new Error("Catalog facets response is unavailable");
+  return facets;
 }
 
 export async function fetchStorefrontProduct(
   graphql: ProductGraphqlExecutor,
-  handle: string,
+  subject: StorefrontProductSubject,
   locale?: string,
   tenantSlug?: string | null,
 ): Promise<StorefrontProductDetail | null> {
-  const cleanHandle = handle.trim();
-  if (!cleanHandle) return null;
+  const selector = "id" in subject
+    ? { id: parsePricingUuid(subject.id) }
+    : { handle: subject.handle.trim() };
+  if ("handle" in selector && !selector.handle) return null;
 
   const response = await graphql<
     {
@@ -398,12 +431,13 @@ export async function fetchStorefrontProduct(
     },
     {
       locale?: string;
-      handle: string;
+      id?: string;
+      handle?: string;
     }
   >({
     query: STOREFRONT_PRODUCT_QUERY,
     variables: {
-      handle: cleanHandle,
+      ...selector,
       locale: locale?.trim() || undefined,
     },
     tenant: tenantSlug ?? undefined,
@@ -415,7 +449,13 @@ export async function fetchStorefrontProduct(
   }
   if (!response.data || response.data.storefrontProduct === undefined)
     throw new Error("Product catalog response is unavailable");
-  return response.data.storefrontProduct;
+  const product = response.data.storefrontProduct;
+  if (product === null) return null;
+  if (typeof product !== "object" || typeof product.id !== "string" || !product.id)
+    throw new Error("Product catalog response is unavailable");
+  if ("id" in selector && product.id !== selector.id)
+    throw new Error("Product response does not match the selected identifier");
+  return product;
 }
 
 export type StorefrontPricingOptions = {
@@ -429,14 +469,13 @@ export type StorefrontPricingOptions = {
 
 export async function fetchStorefrontProductPricing(
   graphql: ProductGraphqlExecutor,
-  handle: string,
+  productId: string,
   locale?: string,
   currencyOrOptions?: string | StorefrontPricingOptions,
   tenantSlug?: string | null,
   token?: string | null,
 ): Promise<StorefrontProductPricingDetail | null> {
-  const cleanHandle = handle.trim();
-  if (!cleanHandle) return null;
+  const id = parsePricingUuid(productId);
 
   const options: StorefrontPricingOptions =
     typeof currencyOrOptions === "string"
@@ -453,7 +492,7 @@ export async function fetchStorefrontProductPricing(
     },
     {
       locale?: string;
-      handle: string;
+      id: string;
       currencyCode?: string;
       regionId?: string;
       priceListId?: string;
@@ -464,7 +503,7 @@ export async function fetchStorefrontProductPricing(
   >({
     query: STOREFRONT_PRICING_PRODUCT_QUERY,
     variables: {
-      handle: cleanHandle,
+      id,
       locale: request.locale ?? undefined,
       currencyCode: request.currencyCode,
       regionId: request.regionId ?? undefined,
@@ -482,6 +521,8 @@ export async function fetchStorefrontProductPricing(
   if (!response.data || pricing === undefined)
     throw new Error("Pricing response is unavailable");
   if (!pricing) return pricing;
+  if (pricing.id !== id)
+    throw new Error("Pricing response does not match the selected Product");
   // A requested quote with missing/mismatched metadata is unavailable, never raw-price inspection.
   assertPricingQuoteResponse(pricing, request);
   return pricing;

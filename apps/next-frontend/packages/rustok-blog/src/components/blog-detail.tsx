@@ -73,7 +73,7 @@ export async function BlogPostDetailView({
   });
 
   const comments = post.publicComments;
-  const degradedMessageKey = blogCommentsMessageKey(comments.availability);
+  const degradedMessageKey = blogCommentsMessageKey(comments.availability, comments.cachedSnapshot);
   const degradedCommentsMessage = degradedMessageKey ? t(degradedMessageKey) : null;
 
   return (

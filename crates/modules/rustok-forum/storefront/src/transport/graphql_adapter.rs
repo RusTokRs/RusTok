@@ -7,7 +7,8 @@ use std::{
 
 use crate::model::{
     ForumCategoryConnection, ForumMemberCard, ForumReplyPage, ForumTopicDetail, ForumTopicPage,
-    StorefrontForumData, bounded_forum_read_limit,
+    StorefrontForumData, MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH,
+    MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, bounded_forum_read_limit,
 };
 
 use super::StorefrontForumBulkReadResult;
@@ -29,7 +30,7 @@ impl Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-const STOREFRONT_FORUM_CATEGORIES_QUERY: &str = "query StorefrontForumCategories($tenantId: UUID, $locale: String, $pagination: PaginationInput) { forumStorefrontCategories(tenantId: $tenantId, locale: $locale, pagination: $pagination) { pageInfo { totalCount } items { id effectiveLocale name slug description icon color parentId topicCount replyCount } } }";
+const STOREFRONT_FORUM_CATEGORY_TREE_QUERY: &str = "query StorefrontForumCategoryTree($tenantId: UUID, $locale: String) { forumStorefrontCategoryTree(tenantId: $tenantId, locale: $locale) { totalNodes roots { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount } } } } } } } } } } } } } } } } } } }";
 const STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY: &str = "query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!) { forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore } } }";
 const STOREFRONT_FORUM_UNREAD_TOPICS_QUERY: &str = "query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $unreadOnly: Boolean!) { forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: $unreadOnly, search: $search, order: $order, solvedOnly: $solvedOnly) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread } } }";
 const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) { id effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tags isPinned isLocked replyCount createdAt updatedAt } }";
@@ -40,22 +41,33 @@ const MARK_STOREFRONT_FORUM_CATEGORY_READ_MUTATION: &str = "mutation MarkStorefr
 const MARK_ALL_STOREFRONT_FORUM_TOPICS_READ_MUTATION: &str = "mutation MarkAllStorefrontForumTopicsRead($tenantId: UUID, $input: MarkForumTopicsReadBatchGraphqlInput, $locale: String) { markAllForumStorefrontTopicsRead(tenantId: $tenantId, input: $input, locale: $locale) { processed nextCursor hasMore snapshotAt } }";
 
 #[derive(Debug, Deserialize)]
-struct StorefrontForumCategoriesResponse {
-    #[serde(rename = "forumStorefrontCategories")]
-    forum_storefront_categories: StorefrontCategoryConnection,
+struct StorefrontForumCategoryTreeResponse {
+    #[serde(rename = "forumStorefrontCategoryTree")]
+    forum_storefront_category_tree: StorefrontForumCategoryTree,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct StorefrontCategoryConnection {
-    items: Vec<crate::model::ForumCategoryListItem>,
-    page_info: StorefrontCategoryPageInfo,
+struct StorefrontForumCategoryTree {
+    total_nodes: i32,
+    roots: Vec<StorefrontForumCategoryTreeNode>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct StorefrontCategoryPageInfo {
-    total_count: u64,
+struct StorefrontForumCategoryTreeNode {
+    id: String,
+    parent_id: Option<String>,
+    effective_locale: String,
+    name: String,
+    slug: String,
+    description: Option<String>,
+    icon: Option<String>,
+    color: Option<String>,
+    topic_count: i32,
+    reply_count: i32,
+    #[serde(default)]
+    children: Vec<StorefrontForumCategoryTreeNode>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,17 +125,10 @@ struct MarkAllStorefrontForumTopicsReadResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct PaginationInput {
-    offset: i64,
-    limit: i64,
-}
-
-#[derive(Debug, Serialize)]
-struct CategoriesVariables {
+struct CategoryTreeVariables {
     #[serde(rename = "tenantId")]
     tenant_id: Option<String>,
     locale: Option<String>,
-    pagination: PaginationInput,
 }
 
 #[derive(Debug, Serialize)]
@@ -258,6 +263,67 @@ where
         .map_err(|error| ApiError::Graphql(error.to_string()))
 }
 
+/// Convert the bounded audience-filtered tree into the flat rail/composer projection.
+/// The owner enforces node/depth limits and audience visibility; this adapter verifies
+/// completeness and identity uniqueness before exposing the category list.
+fn category_tree_to_connection(
+    tree: StorefrontForumCategoryTree,
+) -> Result<ForumCategoryConnection, ApiError> {
+    let total = usize::try_from(tree.total_nodes).map_err(|_| {
+        ApiError::Graphql("Forum category tree returned an invalid node count".into())
+    })?;
+    if total > MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES {
+        return Err(ApiError::Graphql(
+            "Forum category tree exceeded the owner node limit".into(),
+        ));
+    }
+
+    let mut items = Vec::with_capacity(total);
+    let mut seen = HashSet::with_capacity(total);
+    flatten_category_tree_nodes(tree.roots, &mut items, &mut seen)?;
+    if items.len() != total {
+        return Err(ApiError::Graphql(
+            "Forum category tree response is incomplete".into(),
+        ));
+    }
+
+    Ok(ForumCategoryConnection {
+        items,
+        total: total as u64,
+    })
+}
+
+fn flatten_category_tree_nodes(
+    nodes: Vec<StorefrontForumCategoryTreeNode>,
+    output: &mut Vec<crate::model::ForumCategoryListItem>,
+    seen: &mut HashSet<String>,
+) -> Result<(), ApiError> {
+    for node in nodes {
+        if !seen.insert(node.id.clone()) {
+            return Err(ApiError::Graphql(
+                "Forum category tree contains a duplicate category".into(),
+            ));
+        }
+        let children = node.children;
+        output.push(crate::model::ForumCategoryListItem {
+            id: node.id,
+            effective_locale: node.effective_locale,
+            name: node.name,
+            slug: node.slug,
+            description: node.description,
+            icon: node.icon,
+            color: node
+                .color
+                .and_then(|value| rustok_ui_core::normalize_css_hex_color(value.as_str())),
+            parent_id: node.parent_id,
+            topic_count: node.topic_count,
+            reply_count: node.reply_count,
+        });
+        flatten_category_tree_nodes(children, output, seen)?;
+    }
+    Ok(())
+}
+
 /// Whether a personalized storefront query failed only because the caller cannot see
 /// the personalization surface at all: no session, or none of the Forum topic read
 /// permissions these queries require. In that case the storefront may still show the
@@ -286,18 +352,17 @@ pub async fn fetch_storefront_forum_graphql(
     locale: Option<String>,
     selection: crate::model::ForumTopicSelection,
 ) -> Result<StorefrontForumData, ApiError> {
-    let categories_response: StorefrontForumCategoriesResponse = request(
-        STOREFRONT_FORUM_CATEGORIES_QUERY,
-        CategoriesVariables {
+    let category_tree_response: StorefrontForumCategoryTreeResponse = request(
+        STOREFRONT_FORUM_CATEGORY_TREE_QUERY,
+        CategoryTreeVariables {
             tenant_id: None,
             locale: locale.clone(),
-            pagination: PaginationInput {
-                offset: 0,
-                limit: 12,
-            },
         },
     )
     .await?;
+    let categories = category_tree_to_connection(
+        category_tree_response.forum_storefront_category_tree,
+    )?;
 
     let mut selected_topic = if let Some(topic_id) = selected_topic_id.clone() {
         let response: StorefrontForumTopicResponse = request(
@@ -321,11 +386,7 @@ pub async fn fetch_storefront_forum_graphql(
                 .map(|topic| topic.category_id.clone())
         })
         .or_else(|| {
-            categories_response
-                .forum_storefront_categories
-                .items
-                .first()
-                .map(|item| item.id.clone())
+            categories.items.first().map(|item| item.id.clone())
         });
 
     let personalized = request_raw::<_, StorefrontForumUnreadTopicsResponse>(
@@ -404,13 +465,7 @@ pub async fn fetch_storefront_forum_graphql(
 
     Ok(StorefrontForumData {
         topic_selection: selection,
-        categories: ForumCategoryConnection {
-            total: categories_response
-                .forum_storefront_categories
-                .page_info
-                .total_count,
-            items: categories_response.forum_storefront_categories.items,
-        },
+        categories,
         topics,
         selected_category_id: resolved_category_id,
         selected_topic_id: resolved_topic_id,
@@ -933,28 +988,108 @@ mod revision_tests {
 
 #[cfg(test)]
 mod category_connection_tests {
-    use super::{StorefrontForumCategoriesResponse, UnreadTopicsVariables};
+    use super::{
+        StorefrontForumCategoryTree, StorefrontForumCategoryTreeNode, UnreadTopicsVariables,
+        category_tree_to_connection, STOREFRONT_FORUM_CATEGORY_TREE_QUERY,
+        MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH, MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES,
+    };
     use crate::model::ForumTopicSelection;
 
     #[test]
-    fn categories_decode_the_owner_page_info_including_an_empty_page() {
-        let response: StorefrontForumCategoriesResponse =
-            serde_json::from_value(serde_json::json!({
-                "forumStorefrontCategories": { "items": [], "pageInfo": { "totalCount": 42 } }
-            }))
-            .unwrap();
-        assert!(response.forum_storefront_categories.items.is_empty());
+    fn storefront_tree_query_matches_the_owner_depth_bound() {
         assert_eq!(
-            response.forum_storefront_categories.page_info.total_count,
-            42
+            STOREFRONT_FORUM_CATEGORY_TREE_QUERY.matches("children {").count(),
+            MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH
         );
-        assert!(
-            serde_json::from_value::<StorefrontForumCategoriesResponse>(serde_json::json!({
-                "forumStorefrontCategories": { "items": [], "total": 42 }
-            }))
-            .is_err(),
-            "a stale response must not silently turn into an empty/zero category list"
+        assert!(STOREFRONT_FORUM_CATEGORY_TREE_QUERY.contains("forumStorefrontCategoryTree"));
+        assert!(STOREFRONT_FORUM_CATEGORY_TREE_QUERY.contains("totalNodes"));
+    }
+
+    #[test]
+    fn category_tree_decodes_and_flattens_every_nested_visible_category() {
+        let tree: StorefrontForumCategoryTree = serde_json::from_value(serde_json::json!({
+            "totalNodes": 3,
+            "roots": [{
+                "id": "root",
+                "parentId": null,
+                "effectiveLocale": "en",
+                "name": "Community",
+                "slug": "community",
+                "description": null,
+                "icon": null,
+                "color": "#0ea5e9",
+                "topicCount": 1,
+                "replyCount": 2,
+                "children": [{
+                    "id": "child",
+                    "parentId": "root",
+                    "effectiveLocale": "en",
+                    "name": "Guides",
+                    "slug": "guides",
+                    "description": null,
+                    "icon": null,
+                    "color": null,
+                    "topicCount": 3,
+                    "replyCount": 4,
+                    "children": [{
+                        "id": "leaf",
+                        "parentId": "child",
+                        "effectiveLocale": "en",
+                        "name": "Setup",
+                        "slug": "setup",
+                        "description": null,
+                        "icon": null,
+                        "color": null,
+                        "topicCount": 5,
+                        "replyCount": 6
+                    }]
+                }]
+            }]
+        })).unwrap();
+
+        let connection = category_tree_to_connection(tree).unwrap();
+        assert_eq!(connection.total, 3);
+        assert_eq!(
+            connection.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            vec!["root", "child", "leaf"]
         );
+        assert_eq!(connection.items[2].parent_id.as_deref(), Some("child"));
+        assert_eq!(connection.items[0].color.as_deref(), Some("#0ea5e9"));
+    }
+
+    #[test]
+    fn category_tree_rejects_partial_duplicate_and_over_limit_wire_data() {
+        let partial = StorefrontForumCategoryTree {
+            total_nodes: 2,
+            roots: vec![StorefrontForumCategoryTreeNode {
+                id: "root".into(),
+                parent_id: None,
+                effective_locale: "en".into(),
+                name: "Root".into(),
+                slug: "root".into(),
+                description: None,
+                icon: None,
+                color: None,
+                topic_count: 0,
+                reply_count: 0,
+                children: Vec::new(),
+            }],
+        };
+        assert!(category_tree_to_connection(partial).is_err());
+
+        let duplicate: StorefrontForumCategoryTree = serde_json::from_value(serde_json::json!({
+            "totalNodes": 2,
+            "roots": [
+                { "id":"same", "parentId":null, "effectiveLocale":"en", "name":"A", "slug":"a", "topicCount":0, "replyCount":0 },
+                { "id":"same", "parentId":null, "effectiveLocale":"en", "name":"B", "slug":"b", "topicCount":0, "replyCount":0 }
+            ]
+        })).unwrap();
+        assert!(category_tree_to_connection(duplicate).is_err());
+
+        assert!(category_tree_to_connection(StorefrontForumCategoryTree {
+            total_nodes: MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES as i32 + 1,
+            roots: Vec::new(),
+        }).is_err());
     }
 
     #[test]

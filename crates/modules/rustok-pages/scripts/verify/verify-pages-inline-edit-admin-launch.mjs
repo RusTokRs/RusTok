@@ -109,7 +109,7 @@ for (const key of [
 
 for (const marker of [
   'inline-edit-launch = ["dep:url", "dep:uuid"]',
-  'url = { version = "2.5", optional = true }',
+  'url = { workspace = true, optional = true }',
   'uuid = { workspace = true, optional = true }',
 ]) need(pagesAdminCargo, marker, "Pages admin feature contract");
 forbid(
@@ -153,7 +153,7 @@ for (const marker of [
   'value.eq_ignore_ascii_case("true")',
   "Uuid::parse_str",
   "page_id.is_nil()",
-  "transport::fetch_page(token, tenant, page_id).await?",
+  "transport::fetch_page_for_document(",
   'page.status.eq_ignore_ascii_case("published")',
   "translation.locale.as_str()",
   "body.locale.as_str()",

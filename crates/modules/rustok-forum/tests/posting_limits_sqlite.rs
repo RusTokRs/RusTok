@@ -92,6 +92,38 @@ impl StaticModuleSettingsTransactionReader for TestForumSettingsReader {
     }
 }
 
+// Simulate a settings change between preparation and transaction admission.
+struct StalePreflightSettings;
+
+#[async_trait]
+impl StaticModuleSettingsReader for StalePreflightSettings {
+    async fn settings(
+        &self,
+        _tenant_id: Uuid,
+        _module_slug: &str,
+    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+        Ok(Some(StaticModuleSettingsSnapshot {
+            enabled: Some(true),
+            settings: serde_json::json!({
+                "min_topic_title_length": 1,
+                "max_topic_title_length": 0,
+                "min_post_body_length": 1,
+                "max_post_body_length": 0,
+                "rate_limit_new_topic_seconds": 0,
+                "rate_limit_new_reply_seconds": 0,
+                "use_reactions": false,
+            }),
+        }))
+    }
+}
+
+fn stale_preflight_providers(db: DatabaseConnection) -> rustok_forum::ForumSettingsProviders {
+    rustok_forum::ForumSettingsProviders::default().with_static_readers(
+        SharedStaticModuleSettingsReader(Arc::new(StalePreflightSettings)),
+        SharedStaticModuleSettingsTransactionReader(Arc::new(TestForumSettingsReader { db })),
+    )
+}
+
 fn test_settings_providers(db: DatabaseConnection) -> rustok_forum::ForumSettingsProviders {
     let reader = Arc::new(TestForumSettingsReader { db });
     rustok_forum::ForumSettingsProviders::default().with_static_readers(
@@ -445,6 +477,109 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
         )
         .await
         .expect("reply update within the limits should be accepted");
+}
+
+#[tokio::test]
+async fn transactional_content_and_cooldown_settings_override_stale_preflight() {
+    let (db, event_bus, tenant_id) = setup().await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let author = author_security(Uuid::new_v4());
+    let other = author_security(Uuid::new_v4());
+    let category =
+        create_category(&CategoryService::new(db.clone()), tenant_id, admin, false).await;
+    let providers = stale_preflight_providers(db.clone());
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(providers.clone());
+    let replies =
+        ReplyService::new(db.clone(), event_bus).with_settings_providers(providers);
+    set_forum_module_settings(
+        &db,
+        tenant_id,
+        serde_json::json!({
+            "min_topic_title_length": 1,
+            "max_topic_title_length": 8,
+            "min_post_body_length": 1,
+            "max_post_body_length": 8,
+            "rate_limit_new_topic_seconds": 3600,
+            "rate_limit_new_reply_seconds": 3600,
+            "use_reactions": false,
+        }),
+    )
+    .await;
+
+    let topic = topics
+        .create(
+            tenant_id,
+            author.clone(),
+            topic_input(category.id, "Topic", "topic", "Body"),
+        )
+        .await
+        .expect("first valid topic should be admitted");
+    let reply_input = |text: &str| CreateReplyInput {
+        locale: "en".to_string(),
+        content: rustok_api::RichTextDocument::single_paragraph(text),
+        parent_reply_id: None,
+    };
+    let reply = replies
+        .create(tenant_id, author.clone(), topic.id, reply_input("First"))
+        .await
+        .expect("first valid reply should be admitted");
+
+    let before = posting_policy_database_snapshot(&db).await;
+    assert_validation(
+        topics
+            .create(
+                tenant_id,
+                other.clone(),
+                topic_input(category.id, "Long title", "long-title", "Body"),
+            )
+            .await,
+        "transactional title limit",
+    );
+    assert_validation(
+        topics
+            .create(
+                tenant_id,
+                other.clone(),
+                topic_input(category.id, "Valid", "long-body", "Long body"),
+            )
+            .await,
+        "transactional topic body limit",
+    );
+    assert_validation(
+        replies
+            .create(tenant_id, other, topic.id, reply_input("Long body"))
+            .await,
+        "transactional reply body limit",
+    );
+    assert_validation(
+        replies
+            .update(
+                tenant_id,
+                reply.id,
+                author.clone(),
+                reply_content_update("Long body"),
+            )
+            .await,
+        "transactional reply edit body limit",
+    );
+    assert_rate_limited(
+        topics
+            .create(
+                tenant_id,
+                author.clone(),
+                topic_input(category.id, "Second", "second", "Body"),
+            )
+            .await,
+        "transactional topic cooldown",
+    );
+    assert_rate_limited(
+        replies
+            .create(tenant_id, author, topic.id, reply_input("Second"))
+            .await,
+        "transactional reply cooldown",
+    );
+    assert_eq!(posting_policy_database_snapshot(&db).await, before);
 }
 
 #[tokio::test]
@@ -1364,6 +1499,134 @@ fn create_window_composer(
         ])
         .expect("distinct window fact providers"),
     )
+}
+
+/// A valid zero-count observation taken before a competing create committed.
+struct StaleCreateWindowFact(rustok_forum::ForumPostingPolicyFactKind);
+
+#[async_trait]
+impl rustok_forum::ForumPostingPolicyOwnerFactPort for StaleCreateWindowFact {
+    fn fact_kind(&self) -> rustok_forum::ForumPostingPolicyFactKind {
+        self.0
+    }
+
+    async fn resolve_forum_posting_policy_fact(
+        &self,
+        _context: rustok_api::PortContext,
+        request: rustok_forum::ForumPostingPolicyOwnerFactRequest,
+    ) -> Result<rustok_forum::ForumPostingPolicyOwnerFactResponse, PortError> {
+        use rustok_forum::{ForumPostingPolicyFactKind, ForumPostingPolicyOwnerFactValue};
+        let window = rustok_forum::ForumPostingWindowCount {
+            count: 0,
+            window_seconds: request.window_seconds.expect("create window"),
+        };
+        let value = match self.0 {
+            ForumPostingPolicyFactKind::TopicCreatesWindow => {
+                ForumPostingPolicyOwnerFactValue::TopicCreatesWindow(window)
+            }
+            ForumPostingPolicyFactKind::ReplyCreatesWindow => {
+                ForumPostingPolicyOwnerFactValue::ReplyCreatesWindow(window)
+            }
+            _ => unreachable!("fixture only provides create-window facts"),
+        };
+        Ok(rustok_forum::ForumPostingPolicyOwnerFactResponse {
+            tenant_id: request.tenant_id,
+            user_id: request.user_id,
+            action: request.action,
+            fact: request.fact,
+            value,
+        })
+    }
+}
+
+#[tokio::test]
+async fn posting_policy_create_windows_reject_stale_preflight_observations() {
+    use rustok_forum::ForumPostingPolicyFactKind;
+
+    let (db, event_bus, tenant_id) = setup().await;
+    let author_id = Uuid::new_v4();
+    let category = create_category(
+        &CategoryService::new(db.clone()),
+        tenant_id,
+        SecurityContext::system(),
+        false,
+    )
+    .await;
+    set_forum_module_settings(
+        &db,
+        tenant_id,
+        serde_json::json!({
+            "rate_limit_new_topic_seconds": 0,
+            "rate_limit_new_reply_seconds": 0,
+            "posting_policy_topic_create_limit": { "maximum_count": 1, "window_seconds": 3600 },
+            "posting_policy_reply_create_limit": { "maximum_count": 1, "window_seconds": 3600 },
+        }),
+    )
+    .await;
+    let composer = Arc::new(
+        rustok_forum::ForumPostingPolicyFactsComposer::new(vec![
+            Arc::new(StaleCreateWindowFact(ForumPostingPolicyFactKind::TopicCreatesWindow)),
+            Arc::new(StaleCreateWindowFact(ForumPostingPolicyFactKind::ReplyCreatesWindow)),
+        ])
+        .expect("distinct window providers"),
+    );
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(test_settings_providers(db.clone()))
+        .with_posting_policy_facts(composer.clone());
+    let replies = ReplyService::new(db.clone(), event_bus)
+        .with_settings_providers(test_settings_providers(db.clone()))
+        .with_posting_policy_facts(composer);
+    let topic = topics
+        .create_with_audience_context(
+            tenant_id,
+            author_security(author_id),
+            posting_policy_context(tenant_id, author_id),
+            topic_input(category.id, "First topic", "first-topic", "Body"),
+        )
+        .await
+        .expect("first topic is within its window");
+    replies
+        .create_with_audience_context(
+            tenant_id,
+            author_security(author_id),
+            topic.id,
+            posting_policy_context(tenant_id, author_id),
+            posting_policy_reply_input(),
+        )
+        .await
+        .expect("first reply is within its own window");
+
+    let before = posting_policy_database_snapshot(&db).await;
+    assert_eq!(
+        assert_rate_limited(
+            topics
+                .create_with_audience_context(
+                    tenant_id,
+                    author_security(author_id),
+                    posting_policy_context(tenant_id, author_id),
+                    topic_input(category.id, "Second topic", "second-topic", "Body"),
+                )
+                .await,
+            "stale zero-count topic window",
+        ),
+        3600,
+    );
+    assert_eq!(
+        assert_rate_limited(
+            replies
+                .create_with_audience_context(
+                    tenant_id,
+                    author_security(author_id),
+                    topic.id,
+                    posting_policy_context(tenant_id, author_id),
+                    posting_policy_reply_input(),
+                )
+                .await,
+            "stale zero-count reply window",
+        ),
+        3600,
+    );
+    assert_eq!(posting_policy_database_snapshot(&db).await, before);
 }
 
 fn posting_policy_reply_input() -> CreateReplyInput {

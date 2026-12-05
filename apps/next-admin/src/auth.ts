@@ -1,11 +1,12 @@
 import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { fetchCurrentTenant } from '@/shared/api/tenant-api';
-import { handleConfirmedLogout } from '@/shared/api/auth-session';
+import { handleConfirmedLogout, isCanonicalSessionId } from '@/shared/api/auth-session';
+import { prepareAuthJsLogoutCookies } from '@/shared/api/auth-logout-cookies';
 import {
-  clearRustokSessionCookies,
   createRustokSession,
   persistRustokSessionCookies,
+  prepareRustokLogoutCookies,
   readRustokSessionCookies,
   revokeRustokSession
 } from '@/shared/api/auth-server';
@@ -14,11 +15,12 @@ function asString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
+const { handlers, signIn, auth } = NextAuth({
   providers: [
     Credentials({
       credentials: {
         action: { label: 'Action', type: 'text' },
+        credentialAttemptId: { label: 'Attempt', type: 'text' },
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
         name: { label: 'Name', type: 'text' },
@@ -41,6 +43,9 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
         const name = asString(credentials?.name)?.trim() || undefined;
 
         if (!email || !password || !tenantSlug) return null;
+        const attempt = credentials?.credentialAttemptId;
+        if (attempt !== undefined && !isCanonicalSessionId(attempt)) return null;
+        const credentialAttemptId = attempt ?? null;
 
         let issued: Awaited<
           ReturnType<typeof createRustokSession>
@@ -79,7 +84,8 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
             emailVerificationRequired: issued.user.emailVerificationRequired,
             tenantSlug,
             tenantId: issued.tenantId,
-            rustokSessionId: issued.sessionId
+            rustokSessionId: issued.sessionId,
+            credentialAttemptId
           };
         } catch {
           if (issued) {
@@ -100,9 +106,11 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
     })
   ],
   callbacks: {
-    jwt({ token, user, trigger, session }) {
+    jwt({ token, user }) {
       if (user) {
         token.id = user.id ?? '';
+        token.credentialAttemptId = isCanonicalSessionId(user.credentialAttemptId)
+          ? user.credentialAttemptId : null;
         token.role = String(user.role ?? '');
         token.status = String(user.status ?? '');
         token.emailVerificationRequired = user.emailVerificationRequired === true;
@@ -113,18 +121,12 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
         token.rustokSessionId = typeof user.rustokSessionId === 'string' ? user.rustokSessionId : null;
       }
 
-      if (
-        trigger === 'update' &&
-        session &&
-        typeof (session as { name?: unknown }).name === 'string'
-      ) {
-        token.name = (session as { name: string }).name;
-      }
-
       return token;
     },
     session({ session, token }) {
       session.user.id = String(token.id ?? '');
+      session.user.credentialAttemptId = isCanonicalSessionId(token.credentialAttemptId)
+        ? token.credentialAttemptId : null;
       session.user.role = String(token.role ?? '');
       session.user.status = String(token.status ?? '');
       // A legacy JWT without an explicit verification claim must not be
@@ -153,25 +155,6 @@ const { handlers, signIn, signOut: clearAuthJsSession, auth } = NextAuth({
 
 export { handlers, signIn, auth };
 
-// The raw Auth.js signOut helper stays private. The route admits the caller
-// before any mutation; Auth.js cleanup runs only after owner confirmation.
-// Password reset revokes every server-side session before returning success.
-// Clear the corresponding browser credentials locally without attempting a second
-// revocation against an already-revoked session.
-export async function clearLocalAuthAfterPasswordReset(): Promise<void> {
-  try {
-    const target = await clearAuthJsSession({
-      redirect: false,
-      redirectTo: '/auth/sign-in'
-    });
-    if (typeof target !== 'string') {
-      throw new Error('Auth.js local session cleanup was not confirmed');
-    }
-  } finally {
-    await clearRustokSessionCookies();
-  }
-}
-
 export async function confirmedSignOut(request: Request): Promise<Response> {
   return handleConfirmedLogout(request, {
     async readIdentity() {
@@ -184,15 +167,9 @@ export async function confirmedSignOut(request: Request): Promise<Response> {
     },
     readCookies: readRustokSessionCookies,
     revoke: revokeRustokSession,
-    async clearApplicationSession() {
-      const target = await clearAuthJsSession({ redirect: false, redirectTo: '/auth/sign-in' });
-      // The supported server helper returns the target URL when redirect is
-      // false. An Auth.js error redirect is not local cleanup confirmation.
-      if (typeof target !== 'string' ||
-          new URL(target, request.url).href !== new URL('/auth/sign-in', request.url).href) {
-        throw new Error('Auth.js sign-out was not confirmed');
-      }
-    },
-    clearRustokCookies: clearRustokSessionCookies
+    async prepareCookieCleanup() {
+      const authJsExpirations = await prepareAuthJsLogoutCookies(request, handlers);
+      return [...authJsExpirations, ...prepareRustokLogoutCookies()];
+    }
   });
 }

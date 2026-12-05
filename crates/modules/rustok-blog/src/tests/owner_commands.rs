@@ -476,6 +476,15 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be pinnable");
     let pinned = post_row(&db, post_id).await;
     assert!(pinned.is_pinned, "the pin flag is written");
+    let pinned_at = pinned.pinned_at.clone();
+    let pinned_updated_at = pinned.updated_at.clone();
+    service
+        .pin_post(tenant_id, post_id, admin())
+        .await
+        .expect("repeating a pin must be an idempotent no-op");
+    let repeated_pin = post_row(&db, post_id).await;
+    assert_eq!(repeated_pin.pinned_at, pinned_at);
+    assert_eq!(repeated_pin.updated_at, pinned_updated_at);
     assert_eq!(
         pinned.status, published.status,
         "pin state must not be written through the lifecycle column"
@@ -503,6 +512,13 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be releasable");
     let released = post_row(&db, post_id).await;
     assert!(!released.is_pinned, "unpin clears the flag");
+    let released_updated_at = released.updated_at.clone();
+    service
+        .unpin_post(tenant_id, post_id, admin())
+        .await
+        .expect("repeating an unpin must be an idempotent no-op");
+    let repeated_unpin = post_row(&db, post_id).await;
+    assert_eq!(repeated_unpin.updated_at, released_updated_at);
     assert_eq!(
         released.status, published.status,
         "unpin must not be written through the lifecycle column either"
@@ -527,7 +543,8 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     let service = post_service(&db, &events);
     let post_id = create_draft_post(&db, &events, tenant_id, "lifecycle").await;
 
-    // Already in the target state: no-op success, no event.
+    // Already in the target state: no-op success, no event or revision churn.
+    let draft_before_noops = post_row(&db, post_id).await;
     service
         .restore_post(tenant_id, post_id, admin())
         .await
@@ -536,15 +553,23 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .unpublish_post(tenant_id, post_id, admin())
         .await
         .expect("unpublish on a draft is an idempotent no-op");
+    let draft_after_noops = post_row(&db, post_id).await;
+    assert_eq!(draft_after_noops.version, draft_before_noops.version);
+    assert_eq!(draft_after_noops.updated_at, draft_before_noops.updated_at);
+    assert_eq!(outbox_event_count(&db, "blog.post.unpublished").await, 0);
 
     service
         .publish_post(tenant_id, post_id, admin())
         .await
         .expect("a draft should publish");
+    let published_before_noop = post_row(&db, post_id).await;
     service
         .publish_post(tenant_id, post_id, admin())
         .await
         .expect("publishing a published post is an idempotent no-op");
+    let published_after_noop = post_row(&db, post_id).await;
+    assert_eq!(published_after_noop.version, published_before_noop.version);
+    assert_eq!(published_after_noop.updated_at, published_before_noop.updated_at);
     assert_eq!(
         outbox_event_count(&db, "blog.post.published").await,
         1,
@@ -568,6 +593,15 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .archive_post(tenant_id, post_id, admin(), None)
         .await
         .expect("a published post should archive");
+    let archived_before_noop = post_row(&db, post_id).await;
+    service
+        .archive_post(tenant_id, post_id, admin(), None)
+        .await
+        .expect("archiving an archived post is an idempotent no-op");
+    let archived_after_noop = post_row(&db, post_id).await;
+    assert_eq!(archived_after_noop.version, archived_before_noop.version);
+    assert_eq!(archived_after_noop.updated_at, archived_before_noop.updated_at);
+    assert_eq!(outbox_event_count(&db, "blog.post.archived").await, 1);
 
     let error = service
         .unpublish_post(tenant_id, post_id, admin())
@@ -586,6 +620,14 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .restore_post(tenant_id, post_id, admin())
         .await
         .expect("an archived post restores to draft");
+    let restored_before_noop = post_row(&db, post_id).await;
+    service
+        .restore_post(tenant_id, post_id, admin())
+        .await
+        .expect("restoring a draft is an idempotent no-op");
+    let restored_after_noop = post_row(&db, post_id).await;
+    assert_eq!(restored_after_noop.version, restored_before_noop.version);
+    assert_eq!(restored_after_noop.updated_at, restored_before_noop.updated_at);
     assert_status(
         &db,
         post_id,
@@ -693,7 +735,9 @@ async fn tag_usage_projection_is_recomputed_from_relations() {
 async fn updating_a_tag_rederives_its_usage_projection_row() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
-    let tags = TagService::new(db.clone(), events.clone());
+    let tags = TagService::new(db.clone(), events.clone()).with_taxonomy_port(
+        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
+    );
     let posts = post_service(&db, &events);
 
     let tag_id = tags
@@ -750,18 +794,23 @@ async fn updating_a_tag_rederives_its_usage_projection_row() {
         .await
         .expect("the projection row should be updatable");
 
-    tags.update_tag(
-        tenant_id,
-        tag_id,
-        admin(),
-        UpdateTagInput {
-            locale: "en".to_string(),
-            name: Some("Aardvark".to_string()),
-            slug: None,
-        },
-    )
-    .await
-    .expect("the tag should be renamed");
+    let updated = tags
+        .update_tag(
+            tenant_id,
+            tag_id,
+            admin(),
+            UpdateTagInput {
+                locale: "en".to_string(),
+                name: Some("Aardvark".to_string()),
+                slug: None,
+            },
+        )
+        .await
+        .expect("the tag should be renamed");
+    assert_eq!(
+        updated.use_count, 1,
+        "the mutation acknowledgement includes the transactionally refreshed usage count"
+    );
 
     let projection = blog_tag_usage::Entity::find()
         .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))

@@ -45,10 +45,10 @@ fn strict_receipt_fence_blocks_view_state_intents_before_dom_dispatch() {
 fn strict_draft_operation_identity_survives_reload_and_is_reconciled_without_auto_retry() {
     let source = include_str!("../assets/fly-browser.js");
     assert!(source.contains("PENDING_OPERATION_PREFIX"));
-    assert!(source.contains("writePendingOperation(this.pageId, request, retryPending)"));
+    assert!(source.contains("writePendingOperation(this.documentScope, request, retryPending)"));
     assert!(source.contains("samePendingRequest(readPendingOperation(pageId)?.request, request)"));
     assert!(source.contains("isCommittedOperationReceipt(result, this.pendingOperation.request)"));
-    assert!(source.contains("readPendingOperation(this.pageId)"));
+    assert!(source.contains("readPendingOperation(this.documentScope)"));
     assert!(source.contains("this.resolvePendingOperation()"));
     assert!(source.contains("adapter.retryPendingOperation()"));
     assert!(source.contains("async retryPendingOperation()"));
@@ -70,7 +70,7 @@ fn strict_mount_uses_server_rendered_draft_identity_not_stale_storage() {
     let source = include_str!("../assets/fly-browser.js");
     assert!(source.contains("this.requiresOperationReceipts = root.dataset.flyDraftContract ==="));
     assert!(source.contains("authoritative: root.dataset.flyDraftBinding ==="));
-    assert!(source.contains("readDraftSession(this.pageId, {"));
+    assert!(source.contains("readDraftSession(this.documentScope, {"));
     assert!(source.contains("token: root.dataset.flyRenderedDraftToken"));
     assert!(source.contains("generation: root.dataset.flyRenderedDraftGeneration"));
     let rendered = source

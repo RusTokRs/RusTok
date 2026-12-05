@@ -16,7 +16,7 @@
 - Resolve active `followers_only` access through bounded Social Graph owner reads before presentation summaries are loaded.
 - Validate avatar/banner references through the Media owner read port before self-service profile writes.
 - Consume Media-selected direct or immutable capability image descriptors without inventing storage or proxy URLs.
-- Publish `ProfileMediaPublicImageProvider` as the transport-neutral runtime seam for embedded or extracted Media presentation providers.
+- Use the Media-owned `MediaPublicImageProvider` for embedded or extracted public image presentation.
 - Provide explicit backfill helpers for provisioning missing profiles from existing user/customer data.
 - Expose `ProfileMutationService` as the preferred production mutation boundary; its constructor requires a database connection and transactional event bus, and every mutation delegates to an owner-write/outbox transaction.
 - Keep the older mutation methods on `ProfileService` only as deprecated compatibility shims. New callers must use the corresponding event-aware `ProfileMutationService` methods; repository production call sites are rejected by the Forum Search mutation boundary verifier.
@@ -35,7 +35,7 @@
 - Uses SeaORM-backed storage and module-local migrations for profile persistence.
 - Depends on `rustok-taxonomy` for shared scope-aware tags while keeping `profile_tags` module-owned. Profiles consumes Taxonomy vocabulary through its owner read/service boundaries and does not read Taxonomy persistence entities directly.
 - Depends on Media owner ports for tenant-scoped asset lookup and public descriptor selection; Profiles accepts only owner-uploaded image assets and revalidates tenant/uploader/MIME before exposing the Media-selected descriptor.
-- Server composition prefers a deployment-preseeded `ProfileMediaPublicImageProvider`, then an existing module extension, then the embedded owner service. It publishes the same selected wrapper to GraphQL and native server-function host contexts.
+- Server composition prefers a deployment-preseeded `MediaPublicImageProvider`, then an existing module extension, then the embedded owner service. It publishes the same selected wrapper to GraphQL and native server-function host contexts.
 - Profiles never imports the Media gRPC adapter, endpoint configuration, object keys, or capability route construction.
 - Depends on the `rustok-social-graph` owner port for directional, tenant-scoped, bounded follower checks; profiles do not read social relation tables directly.
 - Sits above the platform `users` identity model and references it by `user_id`.
@@ -56,7 +56,7 @@
 - `ProfilesReader`
 - `ProfilePrivacyService`
 - `ProfilePrivacyReadPort`
-- `ProfileMediaPublicImageProvider`
+- `MediaPublicImageProvider`
 - `ProfileMediaSlot`
 - `ProfileImagePresentation`
 - `profile_image_presentation`

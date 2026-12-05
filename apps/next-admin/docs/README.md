@@ -87,10 +87,14 @@ Local documentation for `apps/next-admin`.
   journal requires a separate secure design and owner outcome contract;
 - shell availability is derived only from the owner-issued enabled-module
   projection; lifecycle results do not locally edit the projection. A failed
-  policy read or missing session scope is surfaced as a localized retryable
-  error rather than interpreted as a disabled module, including reads made by
-  the dashboard layout and nested module guards. Retrying refreshes the current
-  server-rendered route. The GraphQL `enabledModules` list is capped at 100
+  policy read offers a localized retry for the current session rather than
+  being interpreted as a disabled module. When the dashboard no longer has a
+  usable browser session scope, or the GraphQL gateway explicitly rejects
+  session admission with HTTP 401 and its sign-in-required marker, it hides the
+  shell and offers explicit sign-in. Permission failures, conflicts and outages
+  are not sign-in signals. Sign-in returns to the same local dashboard path,
+  query and fragment. The screen does not clear Rustok cookies, recover identity
+  from those cookies alone, or replay any pending action. The GraphQL `enabledModules` list is capped at 100
   entries without a completeness marker. At the cap, shell and dashboard use a
   separate complete `moduleEffectivePolicy` read, which the server permits only
   with `modules:read`, `modules:list` or `modules:manage`. They validate the
@@ -122,7 +126,14 @@ and surface read errors. Runtime and browser verification remain required.
   short-lived access token in an HttpOnly cookie scoped to `/api/rustok`.
   Both are Secure in production. The seed never enters JavaScript, Auth.js
   session claims or logs.
-- Auth.js contains identity and tenant scope only. Rustok access/refresh tokens
+- The credential forms block duplicate submissions from the same mounted form.
+  An Auth.js callback acknowledgement is not sufficient: the browser must read
+  a session with the exact non-secret form attempt ID and workspace it just
+  submitted. An earlier session, even for the same account, cannot confirm the
+  new attempt. The attempt ID never authorizes a request and is not sent to
+  Rustok. Unknown outcomes are not automatically replayed.
+- Auth.js contains an identity projection, tenant scope and the last credential
+  attempt ID. Rustok access/refresh tokens
   are not exposed by the Auth.js session endpoint or client components.
 - Browser GraphQL requests use the same-origin BFF. It ignores browser bearer
   headers, binds tenant scope to the authenticated identity, refreshes expiring
@@ -133,15 +144,32 @@ and surface read errors. Runtime and browser verification remain required.
   operations, and Product workspaces use the GraphQL gateway.
   Requests carry tenant scope and the expected session ID so the gateway can
   reject actions prepared before an account switch.
+- Account profile, password, email, and active-session operations use the same
+  observed session ID and tenant scope. A scope change drops the previous
+  forms, session list and pending UI results. The profile uses the verified
+  owner's `me` query and update receipt, not a browser-supplied Auth.js
+  profile patch. The dashboard shares this read between Profile, the header,
+  sidebar, and greeting for the active session. A confirmed profile write
+  updates those views without rewriting the Auth.js identity projection or
+  accepting a late read from the previous observation. A replacement login starts a new
+  observation; a missing name falls back to the email address, not the
+  sign-in name. This is a per-tab projection, not a way to authorize requests.
+  Session revocation requires a confirmed receipt; if the result is unknown,
+  refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a
   same-origin registry route for the existing REST governance operations.
   The registry route admits only publish-request status, review decisions and
   release governance commands. It validates the session with the same server
-  adapter and forwards the original idempotency key on writes.
+  adapter and forwards the original idempotency key on writes. Only a
+  confirmed rejection by local session admission can prompt sign-in;
+  Registry owner 401s are not interpreted as session loss.
 - The AI workspace opens the owner’s `aiSessionEvents` subscription through a
   same-origin stream route. The route validates the session and uses the
   server-held access token for the upstream WebSocket. The browser receives
-  newline-delimited events for its selected AI session.
+  newline-delimited events for its selected AI session. A confirmed local
+  session refusal before stream creation prompts sign-in for the displayed
+  session. Abort, upstream disconnect, and stream errors remain stream
+  outcomes, not authentication signals.
 - Confirmed logout revokes the expected backend refresh lineage before clearing
   Auth.js and Rustok host cookies. Generic Auth.js signout is not forwarded.
   The Auth backend derives a generation-specific HMAC-SHA256 operation proof
@@ -153,7 +181,25 @@ and surface read errors. Runtime and browser verification remain required.
   grace. If the successor cookie was already applied, the next refresh uses
   a fresh generation-specific proof. Only refresh is retried automatically,
   never the GraphQL operation. An unrecoverable conflict preserves cookies;
-  failures before upstream GraphQL dispatch report the operation as unforwarded.
+  The GraphQL gateway preserves the difference between a request it did not
+  forward (for example a session refresh conflict) and a request whose upstream
+  response it did not receive. The gateway separately reports when the Rust
+  auth middleware received the request but confirmed a terminal direct
+  session before GraphQL execution. None of these states is a domain-owner
+  write receipt or settles a previous attempt. A sign-in request does not
+  clear cookies or a pending write journal.
+  From a gateway response, the dashboard prompts for sign-in only on an explicit signal:
+  a local session-admission 401 or the owner's marked direct-session 401 for
+  a request sent with server-held credentials. This also applies when an
+  already-open workspace receives the refusal. Only requests scoped to the
+  displayed session can replace that dashboard with the sign-in prompt;
+  responses from a previous login cannot affect the replacement. The
+  notification stays in the current document and neither clears cookies nor
+  resends any operation. Unmarked 401 responses and permission failures
+  remain ordinary errors.
+  The gateway generates its own markers and never relays the owner's marker
+  or retries the operation. An older Rust API without the marker still
+  denies access; the dashboard cannot identify the denial as terminal.
   Rejected refreshes never emit a clearing cookie; a later response could otherwise erase a new session. Refresh responses
   must match the Auth.js subject before being persisted. Backend redirects are
   refused to avoid forwarding credentials to another destination.
@@ -168,6 +214,70 @@ and surface read errors. Runtime and browser verification remain required.
   OAuth tokens, and notifies the previous mailbox.
 - HMAC-SHA256/HKDF-SHA256 and Argon2id are not JWT signing alternatives; the
   backend JWT runtime is RS256-only.
+
+### Public email verification
+
+Confirming an email only verifies the account named by the token. Next Admin
+does not sign out or promote the browser's existing session. The completed screen
+removes the token from the URL and offers fresh sign-in. Lifecycle requests send
+no cookies and use an origin-only referrer so the same-origin admission check
+can work without receiving the token-bearing page URL.
+
+### Password reset acknowledgement
+
+The public reset response confirms only that Auth changed the recovery
+account's password and revoked that account's server sessions. The Next Admin
+proxy never clears the browser's cookies in response; it cannot bind the reset
+token's account to the session currently open in the browser. Fresh sign-in
+replaces the local credentials. A lost response, timeout or invalid owner
+acknowledgement is unconfirmed, not a definitive rejection. The reset screen
+clears the submitted token and password, removes the token from the URL and
+offers sign-in rather than replaying the old confirmation.
+
+### Two-tab session regression
+
+Use a disposable local Rust server and a verified test admin account; do not
+point this suite at a production or shared API. With app dependencies and
+Chromium installed, stop any Next dev process using the same checkout and
+set `RUSTOK_AUTH_E2E_TENANT`, `RUSTOK_AUTH_E2E_EMAIL`, and
+`RUSTOK_AUTH_E2E_PASSWORD` in your shell. Run from the repository root:
+
+```sh
+npm --prefix apps/next-admin run test:e2e:auth
+```
+
+The runner starts Next on loopback port 3517 and a test-only loopback proxy
+on port 3516. It forwards to the live Rust API at `http://127.0.0.1:5150`
+or `RUSTOK_AUTH_E2E_API_ORIGIN` (an explicit HTTP origin on IPv4 loopback).
+The fixture uses two tabs in one browser context and removes only the
+short-lived access cookie to trigger refresh without waiting for TTL. It
+waits for the two refresh requests, drops one already-successful owner
+response, then checks both authenticated reads, the unchanged session identity,
+and confirmed logout through the UI. The proxy records only status codes and
+counters. Traces, screenshots, and videos are disabled for this suite.
+
+A second scenario drops the owner's first successful logout response. The
+browser must show an unconfirmed outcome and keep its existing credentials
+until the operator explicitly retries logout. The retry receives the owner's
+idempotent confirmation, clears the local session, and returns to sign-in.
+
+A third scenario removes only the Auth.js identity from an open dashboard
+and triggers its normal session recheck. The dashboard must offer sign-in
+instead of a policy retry, leave Rustok cookies in place, and return to the
+original path, query and fragment after a fresh credential sign-in. The fourth
+scenario keeps the Auth.js identity, expires only the Rustok cookies, and checks
+the gateway's explicit refusal and the same return path through the real UI.
+
+The verification scenario uses a synthetic owner receipt rather than sending to
+a mailbox. It exercises the real Next route and browser, checking origin-only
+referrers, unchanged sign-in and a token-free confirmation URL.
+
+The credential form scenario checks that two immediate submissions result in
+only one credentials callback.
+
+The scenarios are authored but no run is recorded here. They use one owner
+instance and do not cover cross-replica timing, a refresh response arriving
+after logout, or failure during local cookie cleanup.
 
 ## Ownership contract for module UI
 
@@ -305,17 +415,21 @@ and handles POST signout itself. Exact same-origin Origin and the frozen
 expected session ID are required. The authenticated identity, tenant UUID
 and refresh envelope must be present and match the owner precondition.
 An ambiguous or rejected revocation leaves both cookie sets untouched.
-After owner confirmation, the private Auth.js server helper clears its
-session and the host clears the Rustok cookies. The browser requires HTTP 200
+After owner confirmation, the host stages the Auth.js session expirations
+through its CSRF-validated handler and stages Rustok cookie expirations without
+writing either set to the ambient cookie store. It emits both sets only on the
+confirmed response. If either set cannot be prepared, the failure response
+emits neither set and the same admitted session can retry. The browser requires HTTP 200
 with `status: ok`, rejects redirects, and navigates to sign-in only on
 confirmation. Header/sidebar and credential-change flows use the shared
 hook; localized failures do not imply a committed password/email change
 failed. Rejected sign-in does not clear another existing session.
 
-This does not make cookie delivery transactional. Cleanup errors after
-revocation, expired Auth.js identity with a remaining Rustok cookie,
-concurrent login/logout and stale domain intent remain recovery gates.
-Mounted verification with the locked Auth.js dependency is pending.
+Staging prevents partial responses assembled by the host, but does not make
+browser cookie delivery transactional. A previously expired Auth.js identity
+with a remaining Rustok cookie, concurrent login/logout and stale responses
+remain separate recovery gates. Mounted verification with the locked Auth.js
+dependency is pending.
 
 ### Accept-Language field bounds
 

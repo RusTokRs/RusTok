@@ -223,6 +223,189 @@ async fn scheduled_publish_executes_the_captured_command_once() -> TestResult<()
 }
 
 #[tokio::test]
+async fn a_schedule_postponed_after_discovery_is_not_claimed() -> TestResult<()> {
+    let fixture = fixture().await?;
+    let (first, first_revision, first_version) = fixture.create_draft_page("First due").await?;
+    let (second, second_revision, second_version) = fixture.create_draft_page("Postponed").await?;
+    let now = Utc::now();
+    for (page_id, revision, version, minute) in [
+        (first, first_revision, first_version, 10),
+        (second, second_revision, second_version, 20),
+    ] {
+        fixture
+            .service
+            .schedule_publish(
+                fixture.tenant_id,
+                SecurityContext::system(),
+                page_id,
+                fixture.schedule_input(
+                    &(now + ChronoDuration::minutes(minute)).to_rfc3339(),
+                    page_id,
+                    &revision,
+                    version,
+                ),
+            )
+            .await?;
+    }
+
+    // Inject the reschedule after both candidates have been discovered but before
+    // the sweep can claim the second job.
+    fixture
+        .db
+        .execute_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "CREATE TRIGGER postpone_next_after_first_claim
+         AFTER UPDATE OF state ON page_publish_jobs
+         WHEN NEW.state = 'executing'
+         BEGIN
+           UPDATE page_publish_jobs SET publish_at = NEW.lease_until
+           WHERE state = 'scheduled' AND id != NEW.id;
+         END"
+            .to_string(),
+        ))
+        .await?;
+    let due = (now + ChronoDuration::hours(1)).into();
+    assert_eq!(
+        fixture
+            .service
+            .process_due_publish_jobs_as_of(due, 10)
+            .await?,
+        1
+    );
+    assert_eq!(fixture.job(first).await?.state, "published");
+    let postponed = fixture.job(second).await?;
+    assert_eq!(postponed.state, "scheduled");
+    assert_eq!(postponed.attempts, 0);
+    assert!(postponed.publish_at > due);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_malformed_stored_command_does_not_block_the_next_job() -> TestResult<()> {
+    let fixture = fixture().await?;
+    let (first, first_revision, first_version) = fixture.create_draft_page("Malformed job").await?;
+    let (second, second_revision, second_version) = fixture.create_draft_page("Valid job").await?;
+    let now = Utc::now();
+    for (page_id, revision, version, minute) in [
+        (first, first_revision, first_version, 10),
+        (second, second_revision, second_version, 20),
+    ] {
+        fixture
+            .service
+            .schedule_publish(
+                fixture.tenant_id,
+                SecurityContext::system(),
+                page_id,
+                fixture.schedule_input(
+                    &(now + ChronoDuration::minutes(minute)).to_rfc3339(),
+                    page_id,
+                    &revision,
+                    version,
+                ),
+            )
+            .await?;
+    }
+    page_publish_job::Entity::update_many()
+        .col_expr(page_publish_job::Column::Command, Expr::value(json!({})))
+        .filter(page_publish_job::Column::PageId.eq(first))
+        .exec(&fixture.db)
+        .await?;
+
+    let due = (now + ChronoDuration::hours(1)).into();
+    assert_eq!(
+        fixture
+            .service
+            .process_due_publish_jobs_as_of(due, 10)
+            .await?,
+        1
+    );
+    let failed = fixture.job(first).await?;
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.attempts, 1);
+    assert!(failed.lease_until.is_none());
+    assert!(
+        failed
+            .last_error_message
+            .as_deref()
+            .is_some_and(|message| { message.contains("Stored page publish command") })
+    );
+    assert_eq!(fixture.job(second).await?.state, "published");
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_job_completion_rolls_back_the_page_publication() -> TestResult<()> {
+    let fixture = fixture().await?;
+    let (page_id, revision, version) = fixture.create_draft_page("Atomic publication").await?;
+    let now = Utc::now();
+    fixture
+        .service
+        .schedule_publish(
+            fixture.tenant_id,
+            SecurityContext::system(),
+            page_id,
+            fixture.schedule_input(
+                &(now + ChronoDuration::minutes(10)).to_rfc3339(),
+                page_id,
+                &revision,
+                version,
+            ),
+        )
+        .await?;
+    fixture
+        .db
+        .execute_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "CREATE TRIGGER reject_publish_completion
+         BEFORE UPDATE OF state ON page_publish_jobs
+         WHEN NEW.state = 'published'
+         BEGIN
+           SELECT RAISE(ABORT, 'test: job completion unavailable');
+         END"
+            .to_string(),
+        ))
+        .await?;
+
+    let due = (now + ChronoDuration::hours(1)).into();
+    assert_eq!(
+        fixture
+            .service
+            .process_due_publish_jobs_as_of(due, 10)
+            .await?,
+        0
+    );
+    let page = page::Entity::find_by_id(page_id)
+        .one(&fixture.db)
+        .await?
+        .ok_or_else(|| std::io::Error::other("page is missing"))?;
+    assert_eq!(page.status, "draft");
+    assert_eq!(page.version, version);
+    let job = fixture.job(page_id).await?;
+    assert_eq!(job.state, "scheduled");
+    assert!(job.publish_operation_id.is_none());
+
+    fixture
+        .db
+        .execute_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "DROP TRIGGER reject_publish_completion".to_string(),
+        ))
+        .await?;
+    assert_eq!(
+        fixture
+            .service
+            .process_due_publish_jobs_as_of(due, 10)
+            .await?,
+        1
+    );
+    let job = fixture.job(page_id).await?;
+    assert_eq!(job.state, "published");
+    assert_eq!(job.attempts, 2);
+    assert!(job.publish_operation_id.is_some());
+    Ok(())
+}
+
+#[tokio::test]
 async fn non_due_schedule_is_untouched() -> TestResult<()> {
     let fixture = fixture().await?;
     let (page_id, revision, version) = fixture.create_draft_page("Not due yet").await?;
@@ -937,6 +1120,78 @@ async fn scheduler_adapter_claims_stranded_jobs_and_publishes_them() -> TestResu
     let job = fixture.job(page_id).await?;
     assert_eq!(job.state, "published");
     assert!(job.publish_operation_id.is_some());
+    Ok(())
+}
+
+#[cfg(feature = "runtime")]
+#[tokio::test]
+async fn scheduler_adapter_leaves_other_tenants_jobs_untouched() -> TestResult<()> {
+    let fixture = fixture().await?;
+    let second_tenant = Uuid::new_v4();
+    fixture
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [second_tenant.into()],
+        ))
+        .await?;
+    let foreign = Fixture {
+        db: fixture.db.clone(),
+        service: fixture.service.clone(),
+        tenant_id: second_tenant,
+    };
+    let (local, local_revision, local_version) = fixture.create_draft_page("Local").await?;
+    let (remote_due, due_revision, due_version) = foreign.create_draft_page("Foreign due").await?;
+    let (remote_expired, expired_revision, expired_version) =
+        foreign.create_draft_page("Foreign expired").await?;
+    let now = Utc::now();
+    let future = (now + ChronoDuration::hours(1)).to_rfc3339();
+    for (owner, page_id, revision, version) in [
+        (&fixture, local, local_revision, local_version),
+        (&foreign, remote_due, due_revision, due_version),
+        (&foreign, remote_expired, expired_revision, expired_version),
+    ] {
+        owner
+            .service
+            .schedule_publish(
+                owner.tenant_id,
+                SecurityContext::system(),
+                page_id,
+                owner.schedule_input(&future, page_id, &revision, version),
+            )
+            .await?;
+    }
+    page_publish_job::Entity::update_many()
+        .col_expr(
+            page_publish_job::Column::PublishAt,
+            Expr::value((now - ChronoDuration::minutes(1)).fixed_offset()),
+        )
+        .filter(page_publish_job::Column::PageId.is_in([local, remote_due]))
+        .exec(&fixture.db)
+        .await?;
+    strand_job(
+        &foreign,
+        remote_expired,
+        1,
+        Some((now - ChronoDuration::minutes(1)).fixed_offset()),
+    )
+    .await?;
+    let due_before = foreign.job(remote_due).await?;
+    let expired_before = foreign.job(remote_expired).await?;
+    let adapter = PageScheduledPublishWorkAdapter::new(fixture.service.clone());
+    adapter
+        .execute(ModuleWorkItem {
+            id: fixture.tenant_id,
+            tenant_id: fixture.tenant_id,
+            worker_slug: PAGE_SCHEDULED_PUBLISH_WORKER.into(),
+            lease_token: Uuid::new_v4().to_string(),
+            payload: json!({ "tenant_id": fixture.tenant_id }),
+        })
+        .await?;
+    assert_eq!(fixture.job(local).await?.state, "published");
+    assert_eq!(foreign.job(remote_due).await?, due_before);
+    assert_eq!(foreign.job(remote_expired).await?, expired_before);
     Ok(())
 }
 

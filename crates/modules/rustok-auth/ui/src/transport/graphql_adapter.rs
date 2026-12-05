@@ -27,6 +27,9 @@ pub(super) async fn forgot_password_graphql(
     .await
     .map_err(|error| map_graphql_auth_error(error, false))?;
 
+    if !response.forgot_password.success {
+        return Err(AuthError::Network);
+    }
     Ok(response.forgot_password.message)
 }
 

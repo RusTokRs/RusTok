@@ -111,7 +111,7 @@ impl GraphqlCallContext {
             owner_operation: "fetch_buyer_quote",
             correlation_id: correlation_id("fetch_buyer_quote"),
             tenant_slug_length: configured_tenant_slug_length(),
-            selected_handle_length: Some(request.handle.chars().count()),
+            selected_handle_length: None,
             locale_length: text_length(request.locale.as_deref()),
             currency_code_length: Some(request.pricing.currency_code.chars().count()),
             region_id_length: text_length(request.pricing.region_id.as_deref()),

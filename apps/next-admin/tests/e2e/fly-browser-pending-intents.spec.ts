@@ -215,7 +215,7 @@ test('pending limit rejects newest work and releases settled slots', async ({
   );
 });
 
-test('unmount settles queued and active work without late browser events', async ({
+test('unmount settles queued work and reports only the active cancellation', async ({
   page
 }) => {
   await mountPendingContract(page);
@@ -246,7 +246,14 @@ test('unmount settles queued and active work without late browser events', async
   });
   expect(state.errors).toEqual([]);
   expect(state.problems).toEqual([]);
-  expect(state.aborts).toEqual([]);
+  expect(state.aborts).toEqual([
+    expect.objectContaining({
+      code: 'INTENT_REQUEST_ABORTED',
+      kind: 'adapter_stop',
+      requestGeneration: 1,
+      current: false
+    })
+  ]);
   expect(await page.evaluate(() =>
     (globalThis as PendingScope).__flyPendingFetches?.[0]?.signal.aborted
   )).toBe(true);

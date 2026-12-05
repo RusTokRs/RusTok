@@ -117,6 +117,7 @@ export function CategoryEditorDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isArchiving) return;
     if (!name.trim()) {
       setError('Category name is required.');
       return;
@@ -166,7 +167,7 @@ export function CategoryEditorDialog({
   };
 
   const handleToggleSubtreeArchive = async () => {
-    if (!initialCategory) return;
+    if (!initialCategory || isSubmitting || isArchiving) return;
     setIsArchiving(true);
     setError(null);
     try {
@@ -208,7 +209,8 @@ export function CategoryEditorDialog({
           <button
             type='button'
             onClick={onClose}
-            className='border-border text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border p-2 transition'
+            disabled={isSubmitting || isArchiving}
+            className='border-border text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border p-2 transition disabled:opacity-50'
           >
             ✕
           </button>
@@ -423,13 +425,14 @@ export function CategoryEditorDialog({
               <button
                 type='button'
                 onClick={onClose}
-                className='border-border text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border px-4 py-2 text-sm font-medium transition'
+                disabled={isSubmitting || isArchiving}
+                className='border-border text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border px-4 py-2 text-sm font-medium transition disabled:opacity-50'
               >
                 Cancel
               </button>
               <button
                 type='submit'
-                disabled={isSubmitting}
+                disabled={isSubmitting || isArchiving}
                 className='bg-primary text-primary-foreground rounded-full px-5 py-2 text-sm font-medium shadow-xs transition hover:opacity-95 disabled:opacity-50'
               >
                 {isSubmitting

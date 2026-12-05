@@ -8,7 +8,7 @@ acknowledged command, the workspace reloads the affected Forum data.
 
 ## Responsibilities
 
-- **Category Hierarchy Management**: Full administrative tree workspace for forum categories with reordering, nesting, topic policy toggles, and archival/restoration (`CategoryTreeAdmin`, `CategoryEditorDialog`).
+- **Category Hierarchy Management**: Full administrative tree workspace for the complete owner-supported depth (0–16, up to 2048 nodes), with paginated category selectors, reordering, nesting, transactionally saved topic policy toggles, and archival/restoration (`CategoryTreeAdmin`, `CategoryEditorDialog`).
 - **Topic & Reply Composition**: Rich-text authoring interfaces for editorial forum topics and discussion replies with draft protection and validation (`ForumTopicEditor`, `ForumReplyEditor`).
 - **Topic Lifecycle Moderation**: Pinned status toggles, locking, closing, reopening, deletion, and restoration actions.
 - **Advanced Discussion Restructuring**:

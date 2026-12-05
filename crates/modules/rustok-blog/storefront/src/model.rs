@@ -90,8 +90,17 @@ pub struct BlogCommentCreateRequest {
 
 impl BlogCommentCreateRequest {
     pub fn for_post(post_id: String, locale: String, content: RichTextDocument) -> Self {
+        Self::for_post_with_command_id(post_id, locale, rustok_api::new_command_id(), content)
+    }
+
+    pub fn for_post_with_command_id(
+        post_id: String,
+        locale: String,
+        command_id: String,
+        content: RichTextDocument,
+    ) -> Self {
         Self {
-            command_id: rustok_api::new_command_id(),
+            command_id,
             post_id,
             locale,
             content,

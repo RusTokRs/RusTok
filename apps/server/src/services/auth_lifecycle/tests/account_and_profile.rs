@@ -767,6 +767,86 @@ async fn profile_update_rolls_back_if_name_or_credential_state_does_not_settle()
 }
 
 #[tokio::test]
+async fn account_creation_rolls_back_when_event_write_changes_the_account() {
+    use rustok_core::events::{EventTransport, ReliabilityLevel};
+    use rustok_events::EventEnvelope;
+    use sea_orm::sea_query::Expr;
+    use std::sync::Arc;
+
+    struct RewritingTransport {
+        tenant_id: Uuid,
+    }
+
+    #[async_trait::async_trait]
+    impl EventTransport for RewritingTransport {
+        async fn publish(&self, _envelope: EventEnvelope) -> rustok_core::Result<()> {
+            panic!("transactional Auth writes must not publish outside the transaction");
+        }
+
+        fn supports_transactional_writes(&self) -> bool {
+            true
+        }
+
+        async fn write_root_in_transaction(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            _envelope: EventEnvelope,
+        ) -> rustok_core::Result<()> {
+            let result = users::Entity::update_many()
+                .col_expr(users::Column::Name, Expr::value("Unexpected name"))
+                .filter(users::Column::TenantId.eq(self.tenant_id))
+                .filter(users::Column::Email.eq("settlement@example.com"))
+                .exec(transaction)
+                .await
+                .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+            assert_eq!(result.rows_affected, 1);
+            Ok(())
+        }
+
+        fn reliability_level(&self) -> ReliabilityLevel {
+            ReliabilityLevel::Outbox
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant = tenants::ActiveModel::new("Settlement tenant", "settlement-tenant")
+        .insert(&db)
+        .await
+        .expect("tenant");
+    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let transport = RewritingTransport {
+        tenant_id: tenant.id,
+    };
+    ctx.shared_insert(Arc::new(transport) as Arc<dyn EventTransport>);
+
+    let result = AuthLifecycleService::create_user_runtime(
+        &ctx,
+        tenant.id,
+        "settlement@example.com",
+        "Password123!",
+        Some("Expected name".to_owned()),
+        rustok_core::UserRole::Customer,
+        None,
+        rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(AuthLifecycleError::Internal(Error::Message(_)))
+    ));
+    assert!(
+        users::Entity::find_by_email(&db, tenant.id, "settlement@example.com")
+            .await
+            .expect("query account")
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn profile_update_rolls_back_when_registered_event_transport_fails() {
     use rustok_core::events::{EventTransport, ReliabilityLevel};
     use rustok_events::EventEnvelope;

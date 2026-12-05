@@ -1,5 +1,5 @@
 pages-badge = pages
-pages-builder-draftLoadError = The draft could not be loaded. The editor is stopped to avoid replacing it. Open the saved page in a private window using an address without fly_draft.
+pages-builder-draftLoadError = The draft could not be loaded. Editing is paused to avoid replacing it.
 pages-builder-loadError = Failed to load the selected page for visual editing
 pages-builder-loading = Loading visual editor...
 pages-builder-missing = Select an existing page to open the Fly visual editor.
@@ -135,3 +135,32 @@ pages-layout-permissionsHint = Non-default layouts require pages:manage for buil
 
 pages-builder-staleDraft = The saved page changed in another session. This draft is preserved but cannot be saved over the newer page. Copy the project JSON now; it can expire. Open the saved page in a private window using an address without fly_draft and merge your changes manually.
 pages-builder-recoveryProject = Draft project JSON to copy
+
+pages-symbolUsage-title = Pages to review
+pages-symbolUsage-view = View affected pages
+pages-symbolUsage-loading = Checking page references…
+pages-symbolUsage-failed = Could not check affected pages
+pages-symbolUsage-empty = No saved page documents or assigned layouts use this symbol in this locale.
+pages-symbolUsage-help = Open a saved working copy in this locale to review it. Nothing is saved or published from the preview.
+pages-symbolUsage-noAutoPublish = Review the reported locale before publishing. Nothing is published automatically.
+pages-symbolUsage-retry = Retry
+pages-symbolUsage-close = Close
+pages-symbolUsage-symbol = Symbol ID
+pages-symbolUsage-locale = Document locale
+
+pages-builder-documentTranslations = Document translations
+pages-builder-noDocumentLocale = Select an existing page translation to open the editor.
+pages-builder-wrongDraftLocale = This draft has no verified match with this translation. Editing is paused. You can copy the draft JSON separately.
+pages-builder-openSavedTranslation = View saved translation
+pages-symbolUsage-openTranslation = Open in Pages
+pages-builder-savedDraft = Unpublished edits
+
+pages-list-all = All pages
+pages-list-unpublished = With unpublished edits
+pages-list-filter = Filter pages
+pages-list-emptyPage = No results on this page.
+pages-list-noDraftMatches = No pages with reviewable unpublished edits.
+pages-list-empty = No pages yet.
+pages-list-previous = Previous
+pages-list-next = Next
+pages-list-pagination = Result pages

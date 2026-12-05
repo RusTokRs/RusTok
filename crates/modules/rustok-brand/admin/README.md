@@ -22,3 +22,10 @@ The package calls Brand owner contracts and shared UI transport libraries. Admin
 For the formal Rust API contract and guarantees, see [`CRATE_API.md`](CRATE_API.md).
 See the [Brand documentation](../docs/README.md) and the [module UI guide](../../../../docs/UI/module-package-implementation.md).
 
+
+The logo field accepts an existing public Media image UUID, not a URL. On edit, an
+unchanged UUID is omitted and a cleared field removes the logo. Both native and GraphQL
+writes use Brand's Media validation; a failed validation leaves the form open.
+
+The logo field can open Media's paginated image picker. It fills the UUID without saving;
+Brand still validates the assignment on submit. Manual UUID entry and clearing remain available.

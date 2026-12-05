@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
-import { graphqlRequest } from './graphql.ts';
+import { compileFunction } from 'node:vm';
+import {
+  ADMIN_GRAPHQL_DISPATCH_HEADER,
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  ADMIN_SESSION_STATE_HEADER,
+  RUSTOK_AUTH_ADMISSION_HEADER,
+  RUSTOK_DIRECT_SESSION_UNAVAILABLE,
+  isSameOriginRequest,
+  markAdminSessionAdmissionFailure,
+  markAdminSignInRequired,
+  subscribeAdminSignInRequired
+} from './auth-session.ts';
+import {
+  AdminGraphqlGatewayError,
+  AdminSignInRequiredError,
+  graphqlRequest
+} from './graphql.ts';
 
 const query =
   'query AdminScopeProbe($slug: String!) { scopeProbe(slug: $slug) }';
@@ -76,29 +94,345 @@ test('partial GraphQL errors do not become successful policy results', async () 
   }
 });
 
-test('browser GraphQL requests use same-origin BFF without bearer or token-derived tenant ID', async () => {
-  const originalFetch=globalThis.fetch;
-  const hadWindow=Object.prototype.hasOwnProperty.call(globalThis,'window');
-  const originalWindow=globalThis.window;
+test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   let observed;
-  globalThis.window={};
-  globalThis.fetch=async (url,options)=>{
-    observed={url,headers:new Headers(options.headers)};
-    return new Response(JSON.stringify({data:{scopeProbe:'browser'}}),{status:200,headers:{'Content-Type':'application/json'}});
+  let response;
+  let sends = 0;
+  const currentId = '11111111-1111-4111-8111-111111111111';
+  const otherId = '22222222-2222-4222-8222-222222222222';
+  const notices = [];
+  const unsubscribe = subscribeAdminSignInRequired(currentId, () =>
+    notices.push(currentId)
+  );
+  const unsubscribeOther = subscribeAdminSignInRequired(otherId, () =>
+    notices.push(otherId)
+  );
+  globalThis.window = {};
+  globalThis.fetch = async (url, options) => {
+    sends += 1;
+    observed = { url, headers: new Headers(options.headers) };
+    return response;
   };
-  try {
-    await graphqlRequest(query,{slug:'x'},'secret-access-token','tenant-a',{
-      graphqlUrl:'https://attacker.example.test/graphql',
-      expectedSessionId:'11111111-1111-4111-8111-111111111111'
+
+  function errorResponse(
+    status,
+    marker,
+    redirected = false,
+    dispatch = 'not-forwarded'
+  ) {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    if (marker) headers.set(ADMIN_SESSION_STATE_HEADER, marker);
+    if (dispatch) headers.set(ADMIN_GRAPHQL_DISPATCH_HEADER, dispatch);
+    const reply = new Response(
+      JSON.stringify({
+        errors: [
+          { message: 'Sign in again.', extensions: { code: 'UNAUTHORIZED' } }
+        ]
+      }),
+      { status, headers }
+    );
+    if (redirected) Object.defineProperty(reply, 'redirected', { value: true });
+    return reply;
+  }
+
+  const request = (expectedSessionId = currentId) =>
+    graphqlRequest(query, { slug: 'x' }, 'unused-token', 'tenant-a', {
+      graphqlUrl: 'https://not-the-browser-bff.invalid/graphql',
+      expectedSessionId
     });
-    assert.equal(observed.url,'/api/rustok/graphql');
-    assert.equal(observed.headers.get('authorization'),null);
-    assert.equal(observed.headers.get('x-tenant-id'),null);
-    assert.equal(observed.headers.get('x-tenant-slug'),'tenant-a');
-    assert.equal(observed.headers.get('x-rustok-expected-session-id'),'11111111-1111-4111-8111-111111111111');
+
+  try {
+    response = Response.json({ data: { scopeProbe: 'browser' } });
+    await request();
+    assert.equal(observed.url, '/api/rustok/graphql');
+    assert.equal(observed.headers.get('authorization'), null);
+    assert.equal(observed.headers.get('x-tenant-id'), null);
+    assert.equal(observed.headers.get('x-tenant-slug'), 'tenant-a');
+    assert.equal(
+      observed.headers.get('x-rustok-expected-session-id'),
+      '11111111-1111-4111-8111-111111111111'
+    );
+
+    response = errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    await assert.rejects(
+      request,
+      (error) =>
+        error instanceof AdminSignInRequiredError &&
+        error.dispatch === 'not-forwarded' &&
+        error.outcome === undefined &&
+        error.retryable === false
+    );
+
+    assert.deepEqual(
+      notices,
+      [currentId],
+      'only the rejected lineage is notified'
+    );
+
+    // Keep an unscoped error local to its caller, even with a valid marker.
+    response = errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    await assert.rejects(() => request(null), AdminSignInRequiredError);
+    assert.deepEqual(notices, [currentId]);
+
+    const otherFailures = [
+      [401, null],
+      [401, ADMIN_SESSION_SIGN_IN_REQUIRED, false, null],
+      [401, 'other-state'],
+      [401, ADMIN_SESSION_SIGN_IN_REQUIRED, true],
+      [401, ADMIN_SESSION_SIGN_IN_REQUIRED, false, 'unknown'],
+      [403, null],
+      [409, null],
+      [429, null],
+      [503, ADMIN_SESSION_SIGN_IN_REQUIRED],
+      [200, ADMIN_SESSION_SIGN_IN_REQUIRED]
+    ];
+    for (const [status, marker, redirected, dispatch] of otherFailures) {
+      response = errorResponse(status, marker, redirected, dispatch);
+      await assert.rejects(
+        request,
+        (error) =>
+          error instanceof Error && !(error instanceof AdminSignInRequiredError)
+      );
+    }
+    assert.deepEqual(
+      notices,
+      [currentId],
+      'ordinary errors must not prompt sign-in'
+    );
+    assert.equal(
+      sends,
+      3 + otherFailures.length,
+      'no rejected or unknown operation is automatically replayed'
+    );
+
+    // Exercise the actual route's receipt over the pinned Apollo HTTP adapter.
+    // A plain, disposable mutation document is never sent to a real owner.
+    const routeSource = stripTypeScriptTypes(
+      readFileSync(
+        new URL('../../app/api/rustok/graphql/route.ts', import.meta.url),
+        'utf8'
+      )
+        .replace(/^import[\s\S]+?;\n/gm, '')
+        .replace('export async function POST', 'async function POST')
+    );
+    let admission;
+    let ownerReply;
+    let forwards = 0;
+    const post = compileFunction(routeSource + '\nreturn POST;', [
+      'ADMIN_GRAPHQL_DISPATCH_HEADER',
+      'markAdminSessionAdmissionFailure',
+      'markAdminSignInRequired',
+      'RUSTOK_AUTH_ADMISSION_HEADER',
+      'RUSTOK_DIRECT_SESSION_UNAVAILABLE',
+      'isSameOriginRequest',
+      'gatewaySessionHeaders',
+      'MAX_BODY_BYTES',
+      'readBoundedBody',
+      'RUSTOK_API_BASE_URL',
+      'fetch'
+    ])(
+      ADMIN_GRAPHQL_DISPATCH_HEADER,
+      markAdminSessionAdmissionFailure,
+      markAdminSignInRequired,
+      RUSTOK_AUTH_ADMISSION_HEADER,
+      RUSTOK_DIRECT_SESSION_UNAVAILABLE,
+      isSameOriginRequest,
+      () => admission(),
+      1024,
+      (request) => request.text(),
+      'https://rustok.example.test',
+      () => {
+        forwards += 1;
+        return ownerReply();
+      }
+    );
+    const browserMutation = () =>
+      graphqlRequest('mutation SaveDraft { saveDraft { id } }');
+    async function gatewayResponse() {
+      return post(
+        new Request('https://admin.example.test/api/rustok/graphql', {
+          method: 'POST',
+          headers: {
+            origin: 'https://admin.example.test',
+            'content-type': 'application/json'
+          },
+          body: '{"query":"mutation SaveDraft { saveDraft { id } }"}'
+        })
+      );
+    }
+
+    admission = () => ({
+      error: {
+        status: 409,
+        code: 'SESSION_REFRESH_CONFLICT',
+        message: 'Recheck the signed-in session.',
+        retryable: false
+      }
+    });
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminGraphqlGatewayError &&
+        !(error instanceof AdminSignInRequiredError) &&
+        error.code === 'SESSION_REFRESH_CONFLICT' &&
+        error.status === 409 &&
+        error.dispatch === 'not-forwarded' &&
+        error.outcome === undefined &&
+        !error.retryable
+    );
+
+    admission = () => {
+      throw new Error('Session service unavailable');
+    };
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminGraphqlGatewayError &&
+        error.code === 'SERVICE_UNAVAILABLE' &&
+        error.status === 503 &&
+        error.dispatch === 'not-forwarded' &&
+        error.outcome === undefined &&
+        error.retryable
+    );
+    assert.equal(forwards, 0);
+
+    admission = () => ({ headers: new Headers() });
+    ownerReply = () => {
+      throw new Error('Connection closed');
+    };
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminGraphqlGatewayError &&
+        error.status === 503 &&
+        error.dispatch === 'unknown' &&
+        error.outcome === undefined &&
+        !error.retryable
+    );
+    assert.equal(forwards, 1);
+
+    ownerReply = () => errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    response = await gatewayResponse();
+    assert.equal(response.headers.get(ADMIN_GRAPHQL_DISPATCH_HEADER), null);
+    assert.equal(response.headers.get(ADMIN_SESSION_STATE_HEADER), null);
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof Error && !(error instanceof AdminGraphqlGatewayError)
+    );
+    assert.equal(forwards, 2);
+    ownerReply = () =>
+      Response.json(
+        { error: 'unauthorized' },
+        {
+          status: 401,
+          headers: {
+            [RUSTOK_AUTH_ADMISSION_HEADER]: RUSTOK_DIRECT_SESSION_UNAVAILABLE
+          }
+        }
+      );
+
+    // The marker never becomes session advice for an anonymous dispatch.
+    response = await gatewayResponse();
+    assert.equal(response.headers.get(RUSTOK_AUTH_ADMISSION_HEADER), null);
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof Error && !(error instanceof AdminGraphqlGatewayError)
+    );
+
+    admission = () => ({
+      headers: new Headers({ authorization: 'Bearer test-only' })
+    });
+    response = await gatewayResponse();
+    assert.equal(response.headers.get(RUSTOK_AUTH_ADMISSION_HEADER), null);
+    assert.equal(response.headers.get('set-cookie'), null);
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminSignInRequiredError &&
+        error.dispatch === 'not-executed' &&
+        error.outcome === undefined &&
+        !error.retryable
+    );
+    assert.equal(forwards, 4);
+
+    response = new Response('incomplete receipt', {
+      status: 503,
+      headers: {
+        'content-type': 'application/json',
+        [ADMIN_GRAPHQL_DISPATCH_HEADER]: 'unknown'
+      }
+    });
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof Error && !(error instanceof AdminGraphqlGatewayError)
+    );
+
+    ownerReply = () =>
+      Response.json({
+        errors: [
+          {
+            message: 'Owner refused the draft',
+            extensions: {
+              code: 'INVALID_DRAFT',
+              retryable: false,
+              outcome: 'rejected'
+            }
+          }
+        ]
+      });
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        !(error instanceof AdminGraphqlGatewayError) &&
+        error.code === 'INVALID_DRAFT' &&
+        error.outcome === 'rejected'
+    );
+    assert.equal(forwards, 5);
+    assert.equal(sends, 11 + otherFailures.length);
+    assert.deepEqual(notices, [currentId]);
+
+    // The identity comes from the actual outbound request, not the current
+    // mutable options object when an older response arrives.
+    const options = { expectedSessionId: currentId };
+    response = errorResponse(
+      401,
+      ADMIN_SESSION_SIGN_IN_REQUIRED,
+      false,
+      'not-executed'
+    );
+    const pending = graphqlRequest(
+      query,
+      { slug: 'x' },
+      undefined,
+      'tenant-a',
+      options
+    );
+    options.expectedSessionId = otherId;
+    await assert.rejects(pending, AdminSignInRequiredError);
+    assert.equal(
+      observed.headers.get('x-rustok-expected-session-id'),
+      currentId
+    );
+    assert.deepEqual(notices, [currentId, currentId]);
+    unsubscribe();
+    response = errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    await assert.rejects(() => request(currentId), AdminSignInRequiredError);
+    assert.deepEqual(notices, [currentId, currentId]);
   } finally {
-    globalThis.fetch=originalFetch;
-    if(hadWindow) Object.defineProperty(globalThis,'window',{configurable:true,writable:true,value:originalWindow});
+    unsubscribe();
+    unsubscribeOther();
+    globalThis.fetch = originalFetch;
+    if (originalWindow)
+      Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;
   }
 });

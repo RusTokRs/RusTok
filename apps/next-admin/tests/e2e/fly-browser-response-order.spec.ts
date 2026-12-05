@@ -299,7 +299,14 @@ test('unmount aborts in-flight work instead of accepting a late response', async
     problems: [],
     responses: []
   });
-  expect(state.aborts).toEqual([]);
+  expect(state.aborts).toEqual([
+    expect.objectContaining({
+      code: 'INTENT_REQUEST_ABORTED',
+      kind: 'adapter_stop',
+      requestGeneration: 1,
+      current: false
+    })
+  ]);
 });
 
 test('rejected queued admission settles every remaining write', async ({ page }) => {

@@ -594,6 +594,8 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         rebased_descriptor.url
     );
 
-    drop(shutdown_tx.send(()));
+    shutdown_tx
+        .send(())
+        .expect("loopback server should receive shutdown");
     server.await.expect("loopback server task should stop");
 }

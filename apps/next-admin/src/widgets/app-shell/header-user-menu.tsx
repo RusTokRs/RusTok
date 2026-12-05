@@ -15,6 +15,7 @@ import {
   IconLogout,
   IconUserCircle
 } from '@tabler/icons-react';
+import { useDashboardProfile } from '@/entities/user/dashboard-profile';
 import { useSession } from 'next-auth/react';
 import { useConfirmedSignOut } from '@/shared/hooks/use-confirmed-sign-out';
 import { useTranslations } from '@rustok/next-fluent/client';
@@ -31,9 +32,10 @@ export function HeaderUserMenu() {
   const { data: session } = useSession();
   const tMenu = useTranslations('app.menu');
   const user = session?.user;
-  const displayName = user?.name || user?.email || tMenu('defaultUser');
-  const email = user?.email ?? '';
-  const role = user?.role || 'user';
+  const { observation: { profile } } = useDashboardProfile();
+  const email = profile?.email ?? user?.email ?? '';
+  const displayName = profile?.name?.trim() || email || tMenu('defaultUser');
+  const role = profile?.role || user?.role || 'user';
   const initial = getInitials(displayName, tMenu('userInitial'));
 
   const { signOut, isSigningOut } = useConfirmedSignOut(user?.rustokSessionId);
@@ -66,7 +68,7 @@ export function HeaderUserMenu() {
             <p className='text-popover-foreground truncate text-sm font-medium'>
               {displayName}
             </p>
-            {email && (
+            {email && email !== displayName && (
               <p className='text-muted-foreground truncate text-xs'>{email}</p>
             )}
           </div>

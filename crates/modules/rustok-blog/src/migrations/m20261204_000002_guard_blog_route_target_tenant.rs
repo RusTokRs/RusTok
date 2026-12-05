@@ -27,8 +27,7 @@ async fn validate_existing_targets(manager: &SchemaManager<'_>) -> Result<(), Db
         .ok_or_else(|| DbErr::Migration("Blog route target preflight returned no row".into()))?;
     if row.try_get::<i64>("", "invalid_count")? != 0 {
         return Err(DbErr::Migration(
-            "Blog route target migration blocked: a Blog redirect points outside its tenant"
-                .into(),
+            "Blog route target migration blocked: a Blog redirect points outside its tenant".into(),
         ));
     }
     Ok(())
@@ -97,7 +96,11 @@ BEGIN
 END;
 "#
             }
-            _ => return Err(DbErr::Migration("Unsupported Blog route target backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "Unsupported Blog route target backend".into(),
+                ));
+            }
         };
         manager.get_connection().execute_unprepared(sql).await?;
         Ok(())
@@ -113,7 +116,11 @@ END;
                 "DROP TRIGGER IF EXISTS blog_post_routes_target_tenant_guard_insert; \
                  DROP TRIGGER IF EXISTS blog_post_routes_target_tenant_guard_update;"
             }
-            _ => return Err(DbErr::Migration("Unsupported Blog route target backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "Unsupported Blog route target backend".into(),
+                ));
+            }
         };
         manager.get_connection().execute_unprepared(sql).await?;
         Ok(())

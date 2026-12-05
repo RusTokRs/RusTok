@@ -196,6 +196,41 @@ async fn publish_reviewed_composes_page_template_layout_into_published_artifact(
         )
         .await?;
 
+    // The persisted body has no explicit symbol node; the assigned layout is the dependency.
+    let affected = service
+        .site_symbol_usage_pages(tenant_id, actor.clone(), "en", "site-header")
+        .await?;
+    assert_eq!(affected.len(), 1);
+    assert_eq!(affected[0].id, page.id);
+    assert_eq!(affected[0].title.as_deref(), Some("About RusToK"));
+    assert_eq!(
+        service
+            .site_symbol_usage(tenant_id, actor.clone(), "en", "site-footer")
+            .await?,
+        vec![page.id],
+    );
+
+    // An exact-locale catalog can contain the same symbol and layout, but a page
+    // without a saved Fly body in that locale must not appear in its report.
+    insert_site_symbol(&db, tenant_id, "fr", "site-header", "En-tête").await?;
+    template_service
+        .save(
+            tenant_id,
+            &actor,
+            "main-layout",
+            "fr",
+            vec!["site-header".into()],
+            vec![],
+            None,
+        )
+        .await?;
+    assert!(
+        service
+            .site_symbol_usage_pages(tenant_id, actor.clone(), "fr", "site-header")
+            .await?
+            .is_empty()
+    );
+
     let body_response = page
         .body
         .as_ref()

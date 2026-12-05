@@ -1,58 +1,55 @@
 'use client';
+import { adminSignInDestination } from '@/shared/api/auth-session';
+import { submitAdminCredentials } from '@/shared/api/auth-credentials';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
-import { signIn } from 'next-auth/react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
 
 export default function UserAuthForm() {
   const t = useTranslations('auth');
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const requestedCallback = searchParams.get('callbackUrl') || '/dashboard';
-  const callbackUrl =
-    requestedCallback.startsWith('/') &&
-    !requestedCallback.startsWith('//') &&
-    !requestedCallback.includes('\\')
-      ? requestedCallback
-      : '/dashboard';
+  const callbackUrl = adminSignInDestination(searchParams.get('callbackUrl'));
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [tenantSlug, setTenantSlug] = useState('demo');
   const [isLoading, setIsLoading] = useState(false);
+  const submitting = useRef(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password || !tenantSlug) {
+    if (submitting.current) return;
+    if (!email.trim() || !password || !tenantSlug.trim()) {
       toast.error(t('errorRequired'));
       return;
     }
 
+    submitting.current = true;
     setIsLoading(true);
-    try {
-      const result = await signIn('credentials', {
-        action: 'login',
-        email: email.trim(),
-        password,
-        tenantSlug: tenantSlug.trim(),
-        redirect: false
-      });
+    const outcome = await submitAdminCredentials({
+      action: 'login',
+      email: email.trim(),
+      password,
+      tenantSlug: tenantSlug.trim()
+    });
 
-      if (!result || result.error || !result.ok) {
-        toast.error(t('errorSignInFailed'));
-      } else {
-        router.push(callbackUrl);
-        router.refresh();
-      }
-    } catch {
-      toast.error(t('errorSignInFailed'));
-    } finally {
-      setIsLoading(false);
+    if (outcome.kind === 'confirmed') {
+      window.location.replace(
+        outcome.emailVerificationRequired ? '/verify-email' : callbackUrl
+      );
+      return;
     }
+    submitting.current = false;
+    setIsLoading(false);
+    toast.error(
+      t(
+        outcome.kind === 'rejected' ? 'errorSignInFailed' : 'sessionUnavailable'
+      )
+    );
   };
 
   return (

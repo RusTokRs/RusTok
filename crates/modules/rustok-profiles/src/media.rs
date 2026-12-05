@@ -1,31 +1,8 @@
-use std::sync::Arc;
-
-use rustok_media::{MediaImageDescriptor, MediaItem, MediaPublicImageReadPort};
+use rustok_media::{MediaImageDescriptor, MediaItem};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{ProfileError, ProfileResult};
-
-/// Host-selected Media public-image provider used by profile presentation adapters.
-///
-/// The wrapper is intentionally transport-neutral. Embedded deployments may wrap
-/// `MediaPublicImageService`; extracted deployments may wrap `GrpcMediaProvider`.
-/// Profiles receives only the owner port and never sees endpoints, storage handles,
-/// or Media route construction.
-#[derive(Clone)]
-pub struct ProfileMediaPublicImageProvider {
-    port: Arc<dyn MediaPublicImageReadPort>,
-}
-
-impl ProfileMediaPublicImageProvider {
-    pub fn new(port: Arc<dyn MediaPublicImageReadPort>) -> Self {
-        Self { port }
-    }
-
-    pub fn port(&self) -> Arc<dyn MediaPublicImageReadPort> {
-        Arc::clone(&self.port)
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProfileMediaSlot {

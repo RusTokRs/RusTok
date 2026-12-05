@@ -13,16 +13,21 @@ pub(crate) fn selection_target(path: &str, href: &str, current_search: &str) -> 
     )
     .ok()?;
     let mut target = rustok_ui_core::decode_single_value_ui_query(query).ok()?;
-    // The catalog may initially select its first product without a `handle` query.
-    // Preserve that resolved identity in the deep link, but never combine the old
-    // Product snapshot's selection with a different handle already in the URL.
+    // The hydrated Product snapshot must not overwrite a newer route's identity.
+    // Handle-only bookmarks can acquire the resolved UUID on the first edit.
+    let selected_id = target.get("product_id").cloned();
     let selected_handle = target.get("handle").cloned();
-    if current
-        .get("handle")
-        .zip(selected_handle.as_ref())
-        .is_some_and(|(current, selected)| current != selected)
-    {
-        return None;
+    if let Some(current_id) = current.get("product_id") {
+        let current_id = uuid::Uuid::parse_str(current_id.trim()).ok().filter(|id| !id.is_nil())?;
+        if selected_id.as_deref().and_then(|id| uuid::Uuid::parse_str(id).ok()) != Some(current_id) {
+            return None;
+        }
+    } else if let Some(current_handle) = current.get("handle") {
+        if selected_handle.as_ref() != Some(current_handle)
+            && (selected_id.is_some() || selected_handle.is_some())
+        {
+            return None;
+        }
     }
     let is_selection_key = |key: &str| {
         key.starts_with("axis.")
@@ -43,7 +48,9 @@ pub(crate) fn selection_target(path: &str, href: &str, current_search: &str) -> 
             target.insert(key, value);
         }
     }
-    if !target.contains_key("handle") {
+    if let Some(id) = selected_id {
+        target.insert("product_id".into(), id);
+    } else if !target.contains_key("handle") {
         if let Some(handle) = selected_handle {
             target.insert("handle".into(), handle);
         }
@@ -105,6 +112,24 @@ mod tests {
         assert_eq!(
             selection_target("/en/products", "/en/products?quantity=2", "??campaign=a"),
             Some("/en/products?%3Fcampaign=a&quantity=2".into())
+        );
+    }
+
+    #[test]
+    fn selection_pins_the_product_and_does_not_overwrite_a_different_route() {
+        let product = "00000000-0000-0000-0000-000000000001";
+        let href = format!("/en/products?product_id={product}&handle=boots&quantity=2");
+        assert_eq!(
+            selection_target("/en/products", &href, "?handle=boots&cart_id=live"),
+            Some(format!("/en/products?cart_id=live&handle=boots&product_id={product}&quantity=2"))
+        );
+        assert_eq!(
+            selection_target("/en/products", &href, "?product_id=00000000-0000-0000-0000-000000000002"),
+            None
+        );
+        assert_eq!(
+            selection_target("/en/products", &href, "?handle=another"),
+            None
         );
     }
 

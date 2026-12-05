@@ -187,11 +187,15 @@ pub fn AdminCanvas(
     let strict_draft_receipts = runtime
         .controller
         .with(|controller| controller.ui().state.capabilities.edit);
+    let render_binding = use_context::<SsrDraftRenderBinding>();
+    let document_locale_query_key = render_binding
+        .as_ref()
+        .and_then(|binding| binding.document_locale_query_key);
+    let document_locale = runtime
+        .controller
+        .with(|controller| controller.document_locale().map(str::to_owned));
     let (draft_binding, draft_contract, rendered_draft_token, rendered_draft_generation) =
-        browser_draft_binding_attributes(
-            use_context::<SsrDraftRenderBinding>(),
-            strict_draft_receipts,
-        );
+        browser_draft_binding_attributes(render_binding, strict_draft_receipts);
     let draft_recovery_message = t(
         locale.as_deref(),
         "page_builder.draftRecovery.message",
@@ -245,6 +249,8 @@ pub fn AdminCanvas(
             data-fly-runtime="ssr"
             data-fly-peer-write-scope-id=peer_write_scope_id
             data-fly-page-id=browser_page_id
+            data-fly-document-locale=document_locale
+            data-fly-document-locale-query-key=document_locale_query_key
             data-fly-revision=browser_revision
             data-fly-project-hash=browser_project_hash
             data-fly-command-sequence=browser_command_sequence.to_string()
@@ -352,7 +358,13 @@ mod browser_draft_binding_tests {
     #[test]
     fn editable_no_session_binding_keeps_strict_contract_fail_closed() {
         assert_eq!(
-            browser_draft_binding_attributes(Some(SsrDraftRenderBinding { session: None }), true,),
+            browser_draft_binding_attributes(
+                Some(SsrDraftRenderBinding {
+                    session: None,
+                    document_locale_query_key: None
+                }),
+                true,
+            ),
             (Some("rendered"), Some("rendered"), None, None),
         );
     }
@@ -360,7 +372,13 @@ mod browser_draft_binding_tests {
     #[test]
     fn read_only_no_session_binding_does_not_advertise_strict_receipts() {
         assert_eq!(
-            browser_draft_binding_attributes(Some(SsrDraftRenderBinding { session: None }), false,),
+            browser_draft_binding_attributes(
+                Some(SsrDraftRenderBinding {
+                    session: None,
+                    document_locale_query_key: None
+                }),
+                false,
+            ),
             (Some("rendered"), None, None, None),
         );
         assert_eq!(
@@ -375,6 +393,7 @@ mod browser_draft_binding_tests {
             browser_draft_binding_attributes(
                 Some(SsrDraftRenderBinding {
                     session: Some(("draft-token".to_string(), 42)),
+                    document_locale_query_key: None
                 }),
                 false,
             ),
@@ -393,6 +412,7 @@ mod browser_draft_binding_tests {
             browser_draft_binding_attributes(
                 Some(SsrDraftRenderBinding {
                     session: Some(("draft-token".to_string(), 42)),
+                    document_locale_query_key: None
                 }),
                 true,
             ),

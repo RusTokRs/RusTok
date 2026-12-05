@@ -14906,6 +14906,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-media-ports",
  "rustok-outbox",
  "sea-orm",
  "sea-orm-migration",
@@ -14914,6 +14915,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -14930,6 +14932,8 @@ dependencies = [
  "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
+ "rustok-media-admin",
+ "rustok-media-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",
@@ -15465,6 +15469,7 @@ dependencies = [
  "rustok-marketplace-allocation",
  "rustok-marketplace-balance",
  "rustok-marketplace-commission",
+ "rustok-media-ports",
  "rustok-order",
  "rustok-outbox",
  "rustok-payment",
@@ -16867,7 +16872,6 @@ dependencies = [
 name = "rustok-media-admin"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "js-sys",
  "leptos",
  "leptos-ui-routing",
@@ -16884,6 +16888,7 @@ dependencies = [
  "rustok-ui-transport",
  "sea-orm",
  "serde",
+ "url",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",

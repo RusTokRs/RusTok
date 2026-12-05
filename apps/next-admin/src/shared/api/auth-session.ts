@@ -4,7 +4,79 @@ export const RUSTOK_SESSION_COOKIE_PATH = '/api';
 export const RUSTOK_ACCESS_COOKIE_PATH = '/api/rustok';
 export const RUSTOK_SESSION_REQUEST_HEADER = 'x-rustok-session-request';
 export const RUSTOK_EXPECTED_SESSION_ID_HEADER = 'x-rustok-expected-session-id';
+export const ADMIN_SESSION_STATE_HEADER = 'x-rustok-admin-session-state';
+export const ADMIN_SESSION_SIGN_IN_REQUIRED = 'sign-in-required';
+// Response-only evidence from the Next Admin GraphQL gateway, not the owner.
+export const ADMIN_GRAPHQL_DISPATCH_HEADER = 'x-rustok-admin-graphql-dispatch';
+export type AdminGraphqlDispatch = 'not-forwarded' | 'not-executed' | 'unknown';
+// Rust HTTP authentication middleware sets this only before GraphQL executes.
+export const RUSTOK_AUTH_ADMISSION_HEADER = 'x-rustok-auth-admission';
+export const RUSTOK_DIRECT_SESSION_UNAVAILABLE = 'direct-session-unavailable';
 export const RUSTOK_ACCESS_REFRESH_SKEW_MS = 60_000;
+
+const adminSessionEvents = new EventTarget();
+
+/** Set only on a trusted gateway-generated response, never an upstream pass-through. */
+export function markAdminSignInRequired(response: Response): Response {
+  response.headers.set(
+    ADMIN_SESSION_STATE_HEADER,
+    ADMIN_SESSION_SIGN_IN_REQUIRED
+  );
+  return response;
+}
+
+/** The gateway is the authority for its own pre-dispatch admission result. */
+export function markAdminSessionAdmissionFailure(
+  response: Response,
+  failure: { code: string; retryable: boolean }
+): Response {
+  return response.status === 401 &&
+    failure.code === 'UNAUTHORIZED' &&
+    failure.retryable === false
+    ? markAdminSignInRequired(response)
+    : response;
+}
+
+export function isAdminSignInRequiredResponse(response: Response): boolean {
+  return (
+    response.status === 401 &&
+    !response.redirected &&
+    response.headers.get(ADMIN_SESSION_STATE_HEADER) ===
+      ADMIN_SESSION_SIGN_IN_REQUIRED
+  );
+}
+
+/** Document-local UI notification only; it cannot grant or revoke authority. */
+export function subscribeAdminSignInRequired(
+  expectedSessionId: string,
+  onSignInRequired: () => void
+): () => void {
+  if (!isCanonicalSessionId(expectedSessionId)) return () => {};
+  const listener = (event: Event) => {
+    if ((event as CustomEvent<string>).detail === expectedSessionId) {
+      onSignInRequired();
+    }
+  };
+  adminSessionEvents.addEventListener(ADMIN_SESSION_SIGN_IN_REQUIRED, listener);
+  return () =>
+    adminSessionEvents.removeEventListener(ADMIN_SESSION_SIGN_IN_REQUIRED, listener);
+}
+
+/** Call only for the fixed, same-origin admin gateway response. */
+export function notifyAdminSignInRequired(
+  response: Response,
+  expectedSessionId: unknown
+): void {
+  if (
+    typeof window !== 'undefined' &&
+    isCanonicalSessionId(expectedSessionId) &&
+    isAdminSignInRequiredResponse(response)
+  ) {
+    adminSessionEvents.dispatchEvent(
+      new CustomEvent(ADMIN_SESSION_SIGN_IN_REQUIRED, { detail: expectedSessionId })
+    );
+  }
+}
 
 const MAX_SESSION_COOKIE_AGE_SECONDS = 90 * 24 * 60 * 60;
 
@@ -182,6 +254,42 @@ export function isRustokAccessTokenExpiring(
   }
 }
 
+/** Only a local dashboard route can be resumed after credentials sign-in. */
+export function adminSignInDestination(value: string | null): string {
+  const fallback = '/dashboard';
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) {
+    return fallback;
+  }
+  if (Array.from(value).some((character) => {
+    const code = character.charCodeAt(0);
+    return code <= 32 || code === 127;
+  })) {
+    return fallback;
+  }
+
+  const base = 'https://admin.invalid';
+  try {
+    const target = new URL(value, base);
+    if (
+      target.origin === base &&
+      (target.pathname === fallback || target.pathname.startsWith(fallback + '/'))
+    ) {
+      return target.pathname + target.search + target.hash;
+    }
+  } catch {
+    // An invalid redirect is equivalent to an absent one.
+  }
+  return fallback;
+}
+
+/** Build the same local sign-in URL for the route guard and the open dashboard. */
+export function adminSignInHref(destination: string): string {
+  const query = new URLSearchParams({
+    callbackUrl: adminSignInDestination(destination)
+  });
+  return '/auth/sign-in?' + query.toString();
+}
+
 export function isSameOriginRequest(
   requestUrl: string,
   origin: string | null,
@@ -223,8 +331,7 @@ interface ConfirmedLogoutDependencies {
   readIdentity(): Promise<LogoutIdentity | null>;
   readCookies(): Promise<RustokHostCookies>;
   revoke(credential: RustokRefreshCredential, tenantSlug: string, sessionId: string, tenantId: string): Promise<void>;
-  clearApplicationSession(): Promise<void>;
-  clearRustokCookies(): Promise<void>;
+  prepareCookieCleanup(): Promise<readonly string[]>;
 }
 
 function logoutResponse(status: number, code: string): Response {
@@ -267,11 +374,17 @@ export async function handleConfirmedLogout(
       }
       return logoutResponse(503, 'SESSION_REVOCATION_UNCONFIRMED');
     }
-    // Both writes belong to this response. An ambiguous revocation leaves
-    // both credentials intact, allowing a repeat against the same lineage.
-    await dependencies.clearApplicationSession();
-    await dependencies.clearRustokCookies();
-    return logoutResponse(200, 'OK');
+    // Stage all expirations before publishing any. A preparation failure
+    // must leave the browser able to repeat its exact, owner-confirmed logout.
+    const expirations = await dependencies.prepareCookieCleanup();
+    if (expirations.length === 0) {
+      throw new Error('Logout cookie cleanup was not prepared');
+    }
+    const response = logoutResponse(200, 'OK');
+    for (const expiration of expirations) {
+      response.headers.append('set-cookie', expiration);
+    }
+    return response;
   } catch {
     return logoutResponse(503, 'SESSION_LOGOUT_UNCONFIRMED');
   }

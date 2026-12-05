@@ -35,10 +35,13 @@ this package links to it per page ("Open in builder", configured with
 from this surface: publish uses the builder's reviewed runtime flow, and the
 GraphQL `createPage` mutation rejects `publish: true` by design.
 
+The “With unpublished edits” filter uses the owner GraphQL list and applies to
+all result pages and all translations the signed-in operator can review.
+
 Host wiring (already done in `apps/next-admin`):
 
 - `package.json`: `"@rustok/pages-admin": "file:./packages/pages"`
 - `src/modules/index.ts`: `import '@rustok/pages-admin';` (registers nav)
 - `src/app/dashboard/pages/page.tsx`: renders `PagesPage` with the session
   token/tenant, Rust admin origin (`builderBaseUrl`), and Storefront origin (`storefrontBaseUrl`).
-- Provides deep links to visual editing (`builderUrlForPage`) and, for published pages, to the live storefront page (`storefrontUrlForPage`). A page that is not published has no storefront link; its working copy is previewed in the builder.
+- Provides deep links to visual editing (`builderUrlForPage`) and, for published pages, to the live storefront page (`storefrontUrlForPage`). Both use the effective locale of the list row rather than the UI language when the row falls back to another translation. A page that is not published has no storefront link; its working copy is previewed in the builder.

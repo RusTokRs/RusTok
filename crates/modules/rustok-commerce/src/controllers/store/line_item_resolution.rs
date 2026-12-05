@@ -335,6 +335,14 @@ pub(crate) async fn resolve_store_line_item_input(
             "Commerce resource not found",
         ))?;
 
+    if input.expected_product_id.is_some_and(|id| id != product.id) {
+        return Err(HttpError::new(
+            axum::http::StatusCode::CONFLICT,
+            "commerce.cart_product_mismatch",
+            "The SKU no longer belongs to the selected Product",
+        ));
+    }
+
     let variant = product
         .variants
         .iter()

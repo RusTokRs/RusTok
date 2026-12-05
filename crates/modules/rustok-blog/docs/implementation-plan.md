@@ -2192,6 +2192,7 @@ Runtime, build, browser, gatekeeper, and automated tests remain maintainer-owned
 - Blog FBA registry schema v16 and Comments projection evidence schema v7 describe the authoritative absolute-count projection. Event IDs are exact-delivery identities, not causal order. Runtime/remote evidence is still pending.
 - `storefront_comment_form_active_source_verified`: Blog owns the public comment write surface; the composer is available only when Comments is `AVAILABLE`.
 - `comment_form_policy = source_verified_hide_on_provider_absence`: unavailable and timeout states preserve the article and explicit read-availability message while hiding the composer.
+- The active storefront writes only when Comments is available; the active storefront hides the comment write surface when the provider is unavailable or times out.
 - `storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending`: both storefront transports suppress cached items through `suppress_cached_thread_items` on Comments unavailability/timeout; degraded responses set `cachedSnapshot=false`, `items=[]`, and `total=0`. The bounded snapshot writer remains transition-only until persisted-count reconciliation and post-cutover observation are complete.
 - `fallback_vocabulary_for_active_storefront_write_surface`: `comment_form_fallback = source_verified`; source guards and evidence describe the fail-closed contract. Runtime/browser execution and compile tests remain pending and were not run in this review.
 
@@ -2226,3 +2227,40 @@ Runtime, build, browser, gatekeeper, and automated tests remain maintainer-owned
   - `cargo test -p rustok-blog --test database_profiles sqlite_blog_storage_identity_is_immutable -- --exact`
   - `RUSTOK_BLOG_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-blog --test database_profiles postgres_blog_storage_identity_is_immutable -- --ignored --exact`
   - `RUSTOK_BLOG_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-blog --test database_profiles postgres_blog_route_target_insert_and_delete_are_serialized -- --ignored --exact`
+
+## 2026-12-05 Post lifecycle and pin-state concurrency hardening
+
+A scoped review found that several commands treated a pre-transaction read as a
+serialization boundary even though SQLite does not implement row-level
+`SELECT FOR UPDATE`.
+
+- Manual publish, unpublish, archive and restore now preflight ownership, then
+  reload the tenant-scoped post inside the owner transaction. Already-target-state
+  no-ops confirm the exact tenant, author, status and version with a conditional
+  self-update before commit. Version-matched empty `UpdatePost` patches use the
+  same confirmation.
+- The lifecycle transition CAS and post update/delete CAS include the author
+  snapshot, so a concurrent ownership change cannot reuse an earlier
+  authorization decision. Delete keeps the established tag-attachment ->
+  post -> child-row lock order and evaluates the Published prohibition inside
+  that transaction.
+- Pin/unpin keeps its separate presentation-state revision contract. Both
+  mutation and no-op paths compare the prior flag/timestamp/author snapshot;
+  a new pin also requires the row to remain Published at the write boundary.
+  Unpin remains available for every status. Persisted flag/timestamp mismatch
+  now fails as an invariant instead of being acknowledged as a no-op.
+- Added regressions for empty-patch side-effect freedom, stale lifecycle and pin
+  snapshots, no-op lifecycle revision/event stability, and pin-state consistency.
+
+The GitHub-only editing environment cannot execute Cargo tests or the local
+remediation gate. Maintainer verification remains required:
+
+```bash
+cargo test -p rustok-blog --lib empty_post_patch_confirms_the_current_revision_without_side_effects
+cargo test -p rustok-blog --lib post_snapshot_confirmation_rejects_a_concurrent_lifecycle_change
+cargo test -p rustok-blog --lib pin_snapshot_confirmation_rejects_a_concurrent_pin_change
+cargo test -p rustok-blog --lib lifecycle_commands_are_source_scoped_and_idempotent
+cargo test -p rustok-blog --lib persisted_pin_flag_and_timestamp_must_agree
+cargo test -p rustok-blog --lib
+cargo check -p rustok-blog
+```

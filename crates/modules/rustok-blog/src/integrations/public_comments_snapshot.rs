@@ -259,7 +259,10 @@ pub async fn list_public_comments_with_snapshot(
                     per_page,
                     projection_revision,
                 );
-                if load_snapshot_best_effort(store.as_ref(), &identity).await.is_some() {
+                if load_snapshot_best_effort(store.as_ref(), &identity)
+                    .await
+                    .is_some()
+                {
                     tracing::debug!(
                         tenant_id = %tenant_id,
                         post_id = %post_id,
@@ -458,6 +461,9 @@ fn degraded_availability(error: &BlogError) -> Option<PublicCommentsAvailability
     if matches!(error, BlogError::CommentsUnavailable) {
         return Some(PublicCommentsAvailability::Unavailable);
     }
+    if matches!(error, BlogError::CommentsTimeout) {
+        return Some(PublicCommentsAvailability::Timeout);
+    }
 
     let BlogError::Rich(error) = error else {
         return None;
@@ -645,10 +651,13 @@ mod tests {
             degraded_availability(&timeout),
             Some(PublicCommentsAvailability::Timeout)
         );
+        assert_eq!(
+            degraded_availability(&BlogError::CommentsTimeout),
+            Some(PublicCommentsAvailability::Timeout)
+        );
         assert_eq!(degraded_availability(&validation), None);
     }
 }
-
 
 #[cfg(test)]
 mod degraded_read_tests {

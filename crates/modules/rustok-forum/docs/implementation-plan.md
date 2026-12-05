@@ -889,13 +889,21 @@ Findings are ordered by risk and by dependency (owner correctness before transpo
    `posting_policy_topic_create_limit` / `posting_policy_reply_create_limit`
    module settings (absent = evaluator inert), facts are composed before the
    transaction, and the decision is enforced after authorization and the
-   cooldown with the same system/service actor exemption as `posting_rate`
+   cooldown with the same system/service actor exemption as `posting_rate`.
+   Topic/reply create length limits and cooldowns now use the transactional
+   settings snapshot; reply edits revalidate supplied content in the transaction.
+   The SQLite stale-preflight regression is authored but unexecuted
+   (including unchanged persisted state on refusal)
    (see `DECISIONS/2026-11-27-forum-posting-policy-window-enforcement.md`).
    Three authored SQLite service tests (`posting_limits_sqlite::posting_policy_*`)
    cover real window providers, denials without persisted side effects,
    author isolation, expiry and missing dependencies; they remain unexecuted.
-   Concurrent-writer precision, temporal boundaries and failure modes are
-   reasoned in source but unverified — no cargo ran in this pass; edits,
+   Create-window admission now refreshes successful owner-local facts after the writer
+   lock, using the same query as the fact ports; a stale-zero-count regression covers both
+   owners and unchanged persisted state on denial. See
+   `DECISIONS/2026-12-04-forum-create-window-admission.md`.
+   Concurrent-writer precision, temporal boundaries and failure modes remain
+   runtime-unverified — no cargo ran in this pass; edits,
    bumps, non-window rules, distributed reservation and policy administration
    remain open.
 8. **P2, outstanding:** Add report rate limits through the Moderation owner,

@@ -35,6 +35,12 @@ pub enum BlogError {
     #[error("Taxonomy term not found: {0}")]
     TaxonomyTermNotFound(Uuid),
 
+    #[error("Taxonomy capability is unavailable")]
+    TaxonomyUnavailable,
+
+    #[error("Blog Category deletion cleanup capability is unavailable")]
+    CategoryCleanupUnavailable,
+
     #[error("Duplicate slug: {slug} already exists")]
     DuplicateSlug { slug: String },
 
@@ -79,6 +85,9 @@ pub enum BlogError {
 
     #[error("Blog comments policy is unavailable")]
     CommentsPolicyUnavailable,
+
+    #[error("Comments provider timed out")]
+    CommentsTimeout,
 
     #[error("Comments are disabled for this Blog")]
     CommentsDisabled,
@@ -149,6 +158,18 @@ impl From<BlogError> for RichError {
             .with_user_message("The requested taxonomy term does not exist")
             .with_field("term_id", id.to_string())
             .with_error_code("TAXONOMY_TERM_NOT_FOUND"),
+            BlogError::TaxonomyUnavailable => RichError::new(
+                ErrorKind::ExternalService,
+                "The Blog Taxonomy provider is not configured",
+            )
+            .with_user_message("Category and Tag operations are temporarily unavailable")
+            .with_error_code("TAXONOMY_PROVIDER_UNAVAILABLE"),
+            BlogError::CategoryCleanupUnavailable => RichError::new(
+                ErrorKind::ExternalService,
+                "The Blog Category deletion cleanup provider is not configured",
+            )
+            .with_user_message("Category deletion is temporarily unavailable")
+            .with_error_code("BLOG_CATEGORY_CLEANUP_UNAVAILABLE"),
             BlogError::DuplicateSlug { slug } => {
                 RichError::new(ErrorKind::Conflict, format!("Slug '{slug}' already exists"))
                     .with_user_message("A post with this URL slug already exists")
@@ -214,6 +235,12 @@ impl From<BlogError> for RichError {
             )
             .with_user_message("Comments are temporarily unavailable")
             .with_error_code("COMMENTS_POLICY_UNAVAILABLE"),
+            BlogError::CommentsTimeout => RichError::new(
+                ErrorKind::Timeout,
+                "Comments provider call exceeded the Blog caller deadline",
+            )
+            .with_user_message("Comments are taking too long to respond")
+            .with_error_code("COMMENTS_PROVIDER_TIMEOUT"),
             BlogError::CommentsDisabled => RichError::new(
                 ErrorKind::BusinessLogic,
                 "Comments are disabled for this Blog",

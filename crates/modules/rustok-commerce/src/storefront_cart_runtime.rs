@@ -27,6 +27,8 @@ use crate::storefront_shipping::effective_shipping_profile_slug;
 pub struct StorefrontCartAddCommand {
     pub cart_id: Uuid,
     pub variant_id: Uuid,
+    /// Product observed by the buyer; SKU-only callers may omit it.
+    pub expected_product_id: Option<Uuid>,
     pub quantity: i32,
     pub expected_context: Option<PriceResolutionContext>,
     pub expected_locale: Option<String>,
@@ -68,10 +70,14 @@ impl StorefrontCartRuntime {
         command: StorefrontCartAddCommand,
     ) -> Result<CartResponse, PortError> {
         context.require_write_semantics()?;
-        if command.cart_id.is_nil() || command.variant_id.is_nil() || command.quantity < 1 {
+        if command.cart_id.is_nil()
+            || command.variant_id.is_nil()
+            || command.expected_product_id.is_some_and(|id| id.is_nil())
+            || command.quantity < 1
+        {
             return Err(PortError::validation(
                 "commerce.cart_add_invalid",
-                "A valid cart, SKU and positive quantity are required",
+                "Valid Cart, Product (when supplied), SKU and positive quantity are required",
             ));
         }
         if command.expected_context.as_ref().is_some_and(|expected| {
@@ -132,7 +138,7 @@ impl StorefrontCartRuntime {
         let pricing_context = CartPricingContextGuard::capture_add(&cart)?;
         // Only the Cart-owned observation is adopted later; no post-IO snapshot refresh.
         let pricing_request = ResolveProductPriceRequest {
-            product_id: None,
+            product_id: command.expected_product_id,
             variant_id: command.variant_id,
             currency_code: cart.currency_code.clone(),
             region_id: cart.region_id,
@@ -145,7 +151,18 @@ impl StorefrontCartRuntime {
             .pricing
             .resolve_product_price(read_context.clone(), pricing_request.clone())
             .await
-            .map_err(|error| dependency_error("pricing", error))?;
+            .map_err(|error| {
+                if command.expected_product_id.is_some()
+                    && error.kind == rustok_api::PortErrorKind::Validation
+                    && error.code == "pricing.variant_product_mismatch"
+                {
+                    return PortError::conflict(
+                        "commerce.cart_product_mismatch",
+                        "The SKU no longer belongs to the selected Product; reopen the product before adding it",
+                    );
+                }
+                dependency_error("pricing", error)
+            })?;
         if !cart_quote_matches(&pricing_request, &price) {
             return Err(PortError::invariant_violation(
                 "commerce.cart_quote_mismatch",

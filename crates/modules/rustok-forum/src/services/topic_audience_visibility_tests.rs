@@ -2,10 +2,14 @@
 use super::*;
 use crate as forum_under_test;
 use crate::entities::*;
+use rustok_api::{Permission, PortActor};
+use rustok_core::UserRole;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, Database, DatabaseBackend, Schema, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, Database, DatabaseBackend, Schema, Statement,
+    TransactionTrait,
 };
 use std::sync::Arc;
+use std::time::Duration;
 
 #[path = "../../tests/support/taxonomy_reads.rs"]
 mod taxonomy_reads;
@@ -138,4 +142,78 @@ async fn anonymous_owner_transaction_propagates_selected_provider_failure() {
     ));
     txn.rollback().await.unwrap();
     assert_eq!(port.calls.lock().unwrap().as_slice(), &["parents"]);
+}
+
+
+#[tokio::test]
+async fn owner_visibility_hides_archived_topics_from_non_authors_and_keeps_author_access() {
+    let port = TestTaxonomy::new();
+    let (db, topic_id) = fixture(&port).await;
+    let author_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "UPDATE forum_topics SET status = ?1, author_id = ?2 WHERE tenant_id = ?3 AND id = ?4",
+        vec![
+            TopicStatus::Archived.to_string().into(),
+            author_id.into(),
+            port.tenant.into(),
+            topic_id.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
+    let visibility = ForumTopicAudienceVisibilityService::new(db.clone(), None)
+        .with_taxonomy_port(Arc::new(port.clone()));
+    let make_viewer = |user_id: Uuid| {
+        ForumTopicAudienceViewer::authenticated(
+            SecurityContext::from_permissions(
+                UserRole::Customer,
+                Some(user_id),
+                [Permission::FORUM_TOPICS_READ],
+            ),
+            PortContext::new(
+                port.tenant.to_string(),
+                PortActor::user(user_id.to_string()),
+                "en",
+                "forum-archived-owner-visibility",
+            )
+            .with_deadline(Duration::from_secs(1)),
+        )
+        .expect("authenticated viewer context should match")
+    };
+
+    let outsider = make_viewer(Uuid::new_v4());
+    assert!(
+        !visibility
+            .is_topic_owner_visible(port.tenant, topic_id, &outsider)
+            .await
+            .unwrap(),
+        "an approved reply's parent archive must not pass the shared owner visibility gate"
+    );
+    let author = make_viewer(author_id);
+    assert!(
+        visibility
+            .is_topic_owner_visible(port.tenant, topic_id, &author)
+            .await
+            .unwrap(),
+        "the topic author retains owner access to archived content"
+    );
+
+    let txn = db.begin().await.unwrap();
+    assert!(
+        !visibility
+            .is_topic_owner_visible_in_tx(&txn, port.tenant, topic_id, &outsider)
+            .await
+            .unwrap(),
+        "transactional write gates must apply the same archived-topic rule"
+    );
+    assert!(
+        visibility
+            .is_topic_owner_visible_in_tx(&txn, port.tenant, topic_id, &author)
+            .await
+            .unwrap(),
+        "transactional owner access must preserve the author's archive access"
+    );
+    txn.rollback().await.unwrap();
 }

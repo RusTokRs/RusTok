@@ -1,14 +1,63 @@
 use crate::core::{self, SymbolValidationError, TemplateValidationError};
+use crate::i18n::t;
+use crate::model::SiteSymbolUsagePage;
 use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_ui_core::UiRouteContext;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplatesTab {
     Templates,
     Symbols,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SymbolCatalogScope {
+    token: Option<String>,
+    tenant: Option<String>,
+    locale: String,
+}
+
+#[derive(Clone)]
+struct SymbolDeleteDialog {
+    request_id: u64,
+    symbol_id: String,
+    scope: SymbolCatalogScope,
+    // None means the lookup is still running; Err is never an empty dependency list.
+    usage: Option<Result<core::SiteSymbolUsageInfo, String>>,
+}
+
+impl SymbolDeleteDialog {
+    fn is_current(&self, request_id: u64, scope: &SymbolCatalogScope) -> bool {
+        self.request_id == request_id && &self.scope == scope
+    }
+
+    fn can_confirm(&self, request_id: u64, scope: &SymbolCatalogScope) -> bool {
+        self.is_current(request_id, scope)
+            && self.usage.as_ref().is_some_and(|usage| {
+                usage
+                    .as_ref()
+                    .is_ok_and(core::SiteSymbolUsageInfo::can_delete_safely)
+            })
+    }
+}
+
+#[derive(Clone)]
+struct SymbolUsageReport {
+    request_id: u64,
+    scope: SymbolCatalogScope,
+    symbol_id: String,
+    // None is pending; a failed lookup is not an empty report.
+    pages: Option<Result<Vec<SiteSymbolUsagePage>, String>>,
+}
+
+impl SymbolUsageReport {
+    fn is_current(&self, request_id: u64, scope: &SymbolCatalogScope) -> bool {
+        self.request_id == request_id && &self.scope == scope
+    }
 }
 
 #[component]
@@ -34,9 +83,213 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let symbol_content_json = RwSignal::new(core::default_symbol_content_json("Header"));
     let symbol_is_editing = RwSignal::new(false);
     let symbol_busy = RwSignal::new(false);
-    let delete_dialog_target =
-        RwSignal::new(None::<(String, Option<core::SiteSymbolUsageInfo>, bool)>);
+    let delete_dialog_target = RwSignal::new(None::<SymbolDeleteDialog>);
+    let delete_request_id = RwSignal::new(0_u64);
     let delete_busy = RwSignal::new(false);
+    let usage_report = RwSignal::new(None::<SymbolUsageReport>);
+    let usage_request_id = RwSignal::new(0_u64);
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let usage_title = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.title",
+        "Pages to review",
+    );
+    let usage_view = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.view",
+        "View affected pages",
+    );
+    let usage_loading = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.loading",
+        "Checking page references…",
+    );
+    let usage_failed = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.failed",
+        "Could not check affected pages",
+    );
+    let usage_empty = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.empty",
+        "No saved page documents or assigned layouts use this symbol in this locale.",
+    );
+    #[cfg(feature = "ssr")]
+    let usage_help = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.help",
+        "Open a saved working copy in this locale to review it. Nothing is saved or published from the preview.",
+    );
+    #[cfg(not(feature = "ssr"))]
+    let usage_help = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.noAutoPublish",
+        "Review the reported locale before publishing. Nothing is published automatically.",
+    );
+    let usage_retry = t(ui_locale.as_deref(), "pages.symbolUsage.retry", "Retry");
+    let usage_close = t(ui_locale.as_deref(), "pages.symbolUsage.close", "Close");
+    let catalog_scope = move || SymbolCatalogScope {
+        token: token.get(),
+        tenant: tenant.get(),
+        locale: selected_locale.get(),
+    };
+    let catalog_scope_now = move || {
+        Some(SymbolCatalogScope {
+            token: token.try_get_untracked()?,
+            tenant: tenant.try_get_untracked()?,
+            locale: selected_locale.try_get_untracked()?,
+        })
+    };
+
+    // Changing account, tenant or locale invalidates the inspected scope.
+    Effect::new(move |_| {
+        let scope = catalog_scope();
+        if delete_dialog_target
+            .get_untracked()
+            .is_some_and(|dialog| dialog.scope != scope)
+        {
+            delete_dialog_target.set(None);
+        }
+        if usage_report
+            .get_untracked()
+            .is_some_and(|report| report.scope != scope)
+        {
+            usage_report.set(None);
+        }
+    });
+
+    let load_symbol_usage = move |id: String, scope: SymbolCatalogScope| {
+        usage_request_id.update(|value| *value = value.wrapping_add(1));
+        let request_id = usage_request_id.get_untracked();
+        usage_report.set(Some(SymbolUsageReport {
+            request_id,
+            scope: scope.clone(),
+            symbol_id: id.clone(),
+            pages: None,
+        }));
+        spawn_local(async move {
+            let result = transport::fetch_site_symbol_usage_pages(
+                scope.token.clone(),
+                scope.tenant.clone(),
+                id,
+                scope.locale.clone(),
+            )
+            .await
+            .map_err(|error| error.to_string());
+            if catalog_scope_now().as_ref() == Some(&scope) {
+                let _report_present = usage_report.try_update(|current| {
+                    if let Some(report) = current
+                        .as_mut()
+                        .filter(|report| report.is_current(request_id, &scope))
+                    {
+                        report.pages = Some(result);
+                    }
+                });
+            }
+        });
+    };
+
+    let check_symbol_deletion = move |symbol_id: String| {
+        if delete_busy.get_untracked() {
+            return;
+        }
+        delete_request_id.update(|id| *id = id.wrapping_add(1));
+        let request_id = delete_request_id.get_untracked();
+        let Some(scope) = catalog_scope_now() else {
+            return;
+        };
+        delete_dialog_target.set(Some(SymbolDeleteDialog {
+            request_id,
+            symbol_id: symbol_id.clone(),
+            scope: scope.clone(),
+            usage: None,
+        }));
+        spawn_local(async move {
+            let usage = async {
+                let pages = transport::fetch_site_symbol_usage(
+                    scope.token.clone(),
+                    scope.tenant.clone(),
+                    symbol_id.clone(),
+                    scope.locale.clone(),
+                )
+                .await?;
+                let templates = transport::fetch_page_templates(
+                    scope.token.clone(),
+                    scope.tenant.clone(),
+                    scope.locale.clone(),
+                )
+                .await?;
+                Ok(core::compute_symbol_usage(&symbol_id, &templates, pages))
+            }
+            .await
+            .map_err(|err: transport::TransportError| err.to_string());
+
+            if catalog_scope_now().as_ref() == Some(&scope) {
+                // A disposed dialog has no result to display.
+                let _dialog_present = delete_dialog_target.try_update(|target| {
+                    if let Some(dialog) =
+                        target.as_mut().filter(|d| d.is_current(request_id, &scope))
+                    {
+                        dialog.usage = Some(usage);
+                    }
+                });
+            }
+        });
+    };
+
+    let confirm_symbol_deletion = move |request_id: u64| {
+        if delete_busy.get_untracked() {
+            return;
+        }
+        let Some(scope) = catalog_scope_now() else {
+            return;
+        };
+        let Some(dialog) = delete_dialog_target
+            .get_untracked()
+            .filter(|dialog| dialog.can_confirm(request_id, &scope))
+        else {
+            return;
+        };
+        delete_busy.set(true);
+        spawn_local(async move {
+            let SymbolDeleteDialog {
+                scope, symbol_id, ..
+            } = dialog;
+            let result = transport::delete_site_symbol(
+                scope.token.clone(),
+                scope.tenant.clone(),
+                symbol_id.clone(),
+                scope.locale.clone(),
+            )
+            .await;
+            if delete_busy.try_get_untracked().is_none() {
+                return;
+            }
+            if catalog_scope_now().as_ref() == Some(&scope) {
+                if delete_dialog_target
+                    .get_untracked()
+                    .is_some_and(|current| current.is_current(request_id, &scope))
+                {
+                    delete_dialog_target.set(None);
+                }
+                match result {
+                    Ok(true) => feedback.set(Some((
+                        false,
+                        format!("Symbol `{symbol_id}` deleted successfully"),
+                    ))),
+                    Ok(false) => feedback.set(Some((
+                        true,
+                        format!("Symbol `{symbol_id}` no longer exists."),
+                    ))),
+                    Err(err) => {
+                        feedback.set(Some((true, format!("Failed to delete symbol: {err}"))))
+                    }
+                }
+                refresh_generation.update(|g| *g = g.wrapping_add(1));
+            }
+            delete_busy.set(false);
+        });
+    };
 
     let templates_token = token;
     let templates_tenant = tenant;
@@ -52,8 +305,10 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 refresh_generation.get(),
             )
         },
-        move |(token, tenant, locale, _generation)| async move {
-            transport::fetch_page_templates(token, tenant, locale).await
+        move |(token, tenant, locale, generation)| async move {
+            let result =
+                transport::fetch_page_templates(token, tenant.clone(), locale.clone()).await;
+            ((tenant, locale, generation), result)
         },
     );
 
@@ -69,8 +324,9 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 refresh_generation.get(),
             )
         },
-        move |(token, tenant, locale, _generation)| async move {
-            transport::fetch_site_symbols(token, tenant, locale).await
+        move |(token, tenant, locale, generation)| async move {
+            let result = transport::fetch_site_symbols(token, tenant.clone(), locale.clone()).await;
+            ((tenant, locale, generation), result)
         },
     );
 
@@ -210,34 +466,40 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
             let n = symbol_name.get_untracked().trim().to_string();
             if n.is_empty() { None } else { Some(n) }
         };
-        let loc = selected_locale.get_untracked();
-        let tok = token.get_untracked();
-        let ten = tenant.get_untracked();
+        let Some(scope) = catalog_scope_now() else {
+            return;
+        };
 
         symbol_busy.set(true);
         feedback.set(None);
 
         spawn_local(async move {
-            match transport::save_site_symbol(
-                tok,
-                ten,
-                validated_id.clone(),
-                loc,
+            let result = transport::save_site_symbol(
+                scope.token.clone(),
+                scope.tenant.clone(),
+                validated_id,
+                scope.locale.clone(),
                 name_val,
                 raw_json,
             )
-            .await
-            {
-                Ok(saved) => {
-                    feedback.set(Some((
-                        false,
-                        format!("Symbol `{}` saved successfully", saved.symbol_id),
-                    )));
-                    reset_symbol_form();
-                    refresh_generation.update(|g| *g = g.wrapping_add(1));
-                }
-                Err(err) => {
-                    feedback.set(Some((true, format!("Failed to save symbol: {err}"))));
+            .await;
+            if symbol_busy.try_get_untracked().is_none() {
+                return;
+            }
+            if catalog_scope_now().as_ref() == Some(&scope) {
+                match result {
+                    Ok(saved) => {
+                        feedback.set(Some((
+                            false,
+                            format!("Symbol `{}` saved successfully", saved.symbol_id),
+                        )));
+                        reset_symbol_form();
+                        refresh_generation.update(|g| *g = g.wrapping_add(1));
+                        load_symbol_usage(saved.symbol_id, scope);
+                    }
+                    Err(err) => {
+                        feedback.set(Some((true, format!("Failed to save symbol: {err}"))));
+                    }
                 }
             }
             symbol_busy.set(false);
@@ -335,7 +597,9 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 </div>
                             }>
                                 {move || {
-                                    templates_resource.get().map(|result| match result {
+                                    let scope = (tenant.get(), selected_locale.get(), refresh_generation.get());
+                                    templates_resource.get().filter(|(loaded_scope, _)| *loaded_scope == scope)
+                                        .map(|(_, result)| match result {
                                         Ok(templates) if templates.is_empty() => view! {
                                             <div class="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                                                 "No custom layout templates found for this locale. The default canvas layout is available."
@@ -544,11 +808,74 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                     </div>
                 }.into_any(),
 
-                TemplatesTab::Symbols => view! {
+                TemplatesTab::Symbols => {
+                    let usage_title = usage_title.clone();
+                    let usage_view = usage_view.clone();
+                    let usage_loading = usage_loading.clone();
+                    let usage_failed = usage_failed.clone();
+                    let usage_empty = usage_empty.clone();
+                    let usage_help = usage_help.clone();
+                    let usage_retry = usage_retry.clone();
+                    let usage_close = usage_close.clone();
+                    view! {
                     <div class="grid gap-6 lg:grid-cols-[1fr_24rem]">
                         // Site Symbols catalog list
                         <section class="space-y-4">
                             <h2 class="text-lg font-semibold text-card-foreground">"Active Site Symbols"</h2>
+                            {move || {
+                                let scope = catalog_scope();
+                                usage_report.get().filter(|report| report.scope == scope).map(|report| {
+                                    let title = usage_title.clone();
+                                    let close = usage_close.clone();
+                                    let loading = usage_loading.clone();
+                                    let failed = usage_failed.clone();
+                                    let empty = usage_empty.clone();
+                                    let help = usage_help.clone();
+                                    let retry = usage_retry.clone();
+                                    let caption = format!("{title}: {} ({})", report.symbol_id, report.scope.locale);
+                                    let locale = report.scope.locale;
+                                    let aria_label = caption.clone();
+                                    let retry_id = report.symbol_id;
+                                    view! {
+                                        <section class="space-y-3 rounded-xl border border-border bg-card p-4" aria-label=aria_label>
+                                            <div class="flex items-start justify-between gap-2">
+                                                <h3 class="font-semibold">{caption}</h3>
+                                                <button
+                                                    type="button"
+                                                    class="text-sm underline"
+                                                    on:click=move |_| usage_report.set(None)
+                                                >{close}</button>
+                                            </div>
+                                            {match report.pages {
+                                                None => view! { <p role="status">{loading}</p> }.into_any(),
+                                                Some(Err(error)) => view! {
+                                                    <p role="alert">{format!("{failed}: {error}")}</p>
+                                                    <button
+                                                        type="button"
+                                                        class="text-sm underline"
+                                                        on:click=move |_| {
+                                                            if let Some(scope) = catalog_scope_now() {
+                                                                load_symbol_usage(retry_id.clone(), scope);
+                                                            }
+                                                        }
+                                                    >{retry}</button>
+                                                }.into_any(),
+                                                Some(Ok(pages)) if pages.is_empty() => view! {
+                                                    <p role="status">{empty}</p>
+                                                }.into_any(),
+                                                Some(Ok(pages)) => view! {
+                                                    <p>{help}</p>
+                                                    <ul class="max-h-64 list-disc space-y-1 overflow-auto pl-5">
+                                                        {pages.into_iter().map(|page| {
+                                                            view! { <SymbolUsagePageLink page locale=locale.clone() /> }
+                                                        }).collect_view()}
+                                                    </ul>
+                                                }.into_any(),
+                                            }}
+                                        </section>
+                                    }
+                                })
+                            }}
                             <Suspense fallback=|| view! {
                                 <div class="space-y-3">
                                     <div class="h-24 animate-pulse rounded-2xl border border-border bg-muted"></div>
@@ -556,14 +883,20 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 </div>
                             }>
                                 {move || {
-                                    symbols_resource.get().map(|result| match result {
+                                    let scope = (tenant.get(), selected_locale.get(), refresh_generation.get());
+                                    symbols_resource.get().filter(|(loaded_scope, _)| *loaded_scope == scope)
+                                        .map(|(_, result)| match result {
                                         Ok(symbols) if symbols.is_empty() => view! {
                                             <div class="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                                                 "No site symbols found for this locale. Define headers, footers, or promo banners to attach to layout templates."
                                             </div>
                                         }.into_any(),
                                         Ok(symbols) => {
-                                            let current_templates = templates_resource.get().and_then(Result::ok).unwrap_or_default();
+                                            let templates = templates_resource.get()
+                                                .filter(|(loaded_scope, _)| *loaded_scope == scope)
+                                                .and_then(|(_, result)| result.ok());
+                                            let templates_available = templates.is_some();
+                                            let current_templates = templates.unwrap_or_default();
                                             view! {
                                                 <div class="space-y-3">
                                                     {symbols.into_iter().map(|symbol| {
@@ -571,12 +904,9 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         let edit_name = symbol.name.clone().unwrap_or_default();
                                                         let edit_json = symbol.content_json.clone();
                                                         let delete_id = symbol.symbol_id.clone();
+                                                        let usage_id = symbol.symbol_id.clone();
+                                                        let usage_view = usage_view.clone();
                                                         let sym_id_check = symbol.symbol_id.clone();
-                                                        let tok = token;
-                                                        let ten = tenant;
-                                                        let loc = selected_locale;
-                                                        let templates_res = templates_resource;
-                                                        let target_sig = delete_dialog_target;
 
                                                         let used_in_templates: Vec<String> = current_templates
                                                             .iter()
@@ -615,7 +945,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                             view! {
                                                                                 <span class="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                                                                                     <span class="inline-block h-1.5 w-1.5 rounded-full bg-muted-foreground/50"></span>
-                                                                                    "No template references"
+                                                                                    {if templates_available { "No template references" } else { "Template references not checked" }}
                                                                                 </span>
                                                                             }.into_any()
                                                                         }}
@@ -639,22 +969,21 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                     </button>
                                                                     <button
                                                                         type="button"
-                                                                        class="rounded-lg border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10"
+                                                                        disabled=move || symbol_busy.get()
+                                                                        class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
                                                                         on:click=move |_| {
-                                                                            let id = delete_id.clone();
-                                                                            target_sig.set(Some((id.clone(), None, true)));
-                                                                            let t = tok.get_untracked();
-                                                                            let tn = ten.get_untracked();
-                                                                            let l = loc.get_untracked();
-                                                                            spawn_local(async move {
-                                                                                let pages = transport::fetch_site_symbol_usage(t, tn, id.clone(), l)
-                                                                                    .await
-                                                                                    .unwrap_or_default();
-                                                                                let templates = templates_res.get_untracked().and_then(Result::ok).unwrap_or_default();
-                                                                                let usage = core::compute_symbol_usage(&id, &templates, pages);
-                                                                                target_sig.set(Some((id, Some(usage), false)));
-                                                                            });
+                                                                            if let Some(scope) = catalog_scope_now() {
+                                                                                load_symbol_usage(usage_id.clone(), scope);
+                                                                            }
                                                                         }
+                                                                    >
+                                                                        {usage_view}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        class="rounded-lg border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10"
+                                                                        disabled=move || delete_busy.get()
+                                                                        on:click=move |_| check_symbol_deletion(delete_id.clone())
                                                                     >
                                                                         "Delete"
                                                                     </button>
@@ -751,13 +1080,16 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                             </form>
                         </aside>
                     </div>
-                }.into_any(),
+                    }.into_any()
+                },
             }}
 
             // Safe Deletion Modal Dialog
             {move || {
-                delete_dialog_target.get().map(|(sym_id, usage_opt, is_loading)| {
-                    let sym_id_for_delete = sym_id.clone();
+                let scope = catalog_scope();
+                delete_dialog_target.get().filter(|dialog| dialog.scope == scope).map(|dialog| {
+                    let SymbolDeleteDialog { request_id, symbol_id: sym_id, usage, .. } = dialog;
+                    let retry_id = sym_id.clone();
                     let is_deleting = delete_busy.get();
 
                     view! {
@@ -782,14 +1114,14 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                     </button>
                                 </div>
 
-                                {if is_loading {
+                                {if usage.is_none() {
                                     view! {
                                         <div class="flex items-center gap-3 py-6 text-sm text-muted-foreground">
                                             <div class="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent shrink-0"></div>
                                             <span>"Analyzing site-wide symbol references across templates and pages..."</span>
                                         </div>
                                     }.into_any()
-                                } else if let Some(usage) = usage_opt {
+                                } else if let Some(Ok(usage)) = usage {
                                     if !usage.can_delete_safely() {
                                         let dep_count = usage.total_dependents();
                                         view! {
@@ -831,40 +1163,6 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                     >
                                                         "Cancel"
                                                     </button>
-                                                    <button
-                                                        type="button"
-                                                        class="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
-                                                        disabled=is_deleting
-                                                        on:click={
-                                                            let id = sym_id_for_delete.clone();
-                                                            let tok = token;
-                                                            let ten = tenant;
-                                                            let loc = selected_locale;
-                                                            move |_| {
-                                                                delete_busy.set(true);
-                                                                let sym = id.clone();
-                                                                let t = tok.get_untracked();
-                                                                let tn = ten.get_untracked();
-                                                                let l = loc.get_untracked();
-                                                                spawn_local(async move {
-                                                                    match transport::delete_site_symbol(t, tn, sym.clone(), l).await {
-                                                                        Ok(_) => {
-                                                                            feedback.set(Some((false, format!("Symbol `{sym}` deleted"))));
-                                                                            delete_dialog_target.set(None);
-                                                                            refresh_generation.update(|g| *g = g.wrapping_add(1));
-                                                                        }
-                                                                        Err(err) => {
-                                                                            feedback.set(Some((true, format!("Server rejected deletion: {err}"))));
-                                                                            delete_dialog_target.set(None);
-                                                                        }
-                                                                    }
-                                                                    delete_busy.set(false);
-                                                                });
-                                                            }
-                                                        }
-                                                    >
-                                                        {if is_deleting { "Deleting..." } else { "Force Delete Attempt" }}
-                                                    </button>
                                                 </div>
                                             </div>
                                         }.into_any()
@@ -873,7 +1171,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                             <div class="space-y-4">
                                                 <div class="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-800 dark:text-emerald-300">
                                                     <p class="text-xs leading-relaxed">
-                                                        "No dependencies found. This symbol is not referenced by any layout templates or page documents and can be safely deleted."
+                                                        "No dependencies found in this check. The server checks again before deleting."
                                                     </p>
                                                 </div>
 
@@ -893,33 +1191,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         type="button"
                                                         class="rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
                                                         disabled=is_deleting
-                                                        on:click={
-                                                            let id = sym_id_for_delete.clone();
-                                                            let tok = token;
-                                                            let ten = tenant;
-                                                            let loc = selected_locale;
-                                                            move |_| {
-                                                                delete_busy.set(true);
-                                                                let sym = id.clone();
-                                                                let t = tok.get_untracked();
-                                                                let tn = ten.get_untracked();
-                                                                let l = loc.get_untracked();
-                                                                spawn_local(async move {
-                                                                    match transport::delete_site_symbol(t, tn, sym.clone(), l).await {
-                                                                        Ok(_) => {
-                                                                            feedback.set(Some((false, format!("Symbol `{sym}` deleted successfully"))));
-                                                                            delete_dialog_target.set(None);
-                                                                            refresh_generation.update(|g| *g = g.wrapping_add(1));
-                                                                        }
-                                                                        Err(err) => {
-                                                                            feedback.set(Some((true, format!("Failed to delete symbol: {err}"))));
-                                                                            delete_dialog_target.set(None);
-                                                                        }
-                                                                    }
-                                                                    delete_busy.set(false);
-                                                                });
-                                                            }
-                                                        }
+                                                        on:click=move |_| confirm_symbol_deletion(request_id)
                                                     >
                                                         {if is_deleting { "Deleting..." } else { "Confirm Delete" }}
                                                     </button>
@@ -927,8 +1199,23 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                             </div>
                                         }.into_any()
                                     }
+                                } else if let Some(Err(error)) = usage {
+                                    view! {
+                                        <div class="space-y-3">
+                                            <p role="alert" class="text-sm text-destructive">
+                                                {format!("Could not verify symbol references: {error}")}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                class="rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted"
+                                                on:click=move |_| check_symbol_deletion(retry_id.clone())
+                                            >
+                                                "Retry"
+                                            </button>
+                                        </div>
+                                    }.into_any()
                                 } else {
-                                    view! { <div /> }.into_any()
+                                    ().into_any()
                                 }}
                             </div>
                         </div>
@@ -936,5 +1223,214 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 })
             }}
         </div>
+    }
+}
+
+#[component]
+fn SymbolUsagePageLink(page: SiteSymbolUsagePage, locale: String) -> impl IntoView {
+    #[cfg(feature = "ssr")]
+    let href = core::saved_translation_preview_href(&page.id, &locale);
+    #[cfg(not(feature = "ssr"))]
+    let href = None::<String>;
+    let editor_href = core::page_document_href(&page.id, &locale);
+    let label = page.title.unwrap_or(page.id);
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let open = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.openTranslation",
+        "Open in Pages",
+    );
+
+    view! {
+        <li class="space-x-2">
+            {match href {
+                Some(href) => view! { <a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer">{label}</a> }.into_any(),
+                None => label.into_any(),
+            }}
+            <a class="text-xs text-primary underline" href=editor_href rel="external">{open}</a>
+        </li>
+    }
+}
+
+/// Module-owned read-only report parameters, distinct from workspace page selection.
+#[cfg(feature = "ssr")]
+const SYMBOL_USAGE_QUERY_KEY: &str = "pages_symbol_usage_id";
+#[cfg(feature = "ssr")]
+const SYMBOL_USAGE_LOCALE_QUERY_KEY: &str = "pages_symbol_usage_locale";
+
+/// Standalone admin intentionally ships without hydration. A native GET form
+/// runs the same authorized lookup without requiring an event handler.
+#[cfg(feature = "ssr")]
+#[component]
+pub(crate) fn SiteSymbolUsageLookup(default_locale: String) -> impl IntoView {
+    use leptos_ui_routing::use_route_query_value;
+
+    let token = use_token();
+    let tenant = use_tenant();
+    let symbol = use_route_query_value(SYMBOL_USAGE_QUERY_KEY);
+    let usage_locale = use_route_query_value(SYMBOL_USAGE_LOCALE_QUERY_KEY);
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let title = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.title",
+        "Pages to review",
+    );
+    let label = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.symbol",
+        "Symbol ID",
+    );
+    let locale_label = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.locale",
+        "Document locale",
+    );
+    let submit = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.view",
+        "View affected pages",
+    );
+    let loading = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.loading",
+        "Checking page references…",
+    );
+    let failed = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.failed",
+        "Could not check affected pages",
+    );
+    let empty = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.empty",
+        "No saved page documents or assigned layouts use this symbol in this locale.",
+    );
+    let help = t(
+        ui_locale.as_deref(),
+        "pages.symbolUsage.help",
+        "Open a saved working copy in this locale to review it. Nothing is saved or published from the preview.",
+    );
+    let fallback_locale = default_locale.clone();
+    let report = Resource::new(
+        move || {
+            symbol.get().map(|id| {
+                (
+                    token.get(),
+                    tenant.get(),
+                    id,
+                    usage_locale
+                        .get()
+                        .unwrap_or_else(|| fallback_locale.clone()),
+                )
+            })
+        },
+        |request| async move {
+            let Some((token, tenant, id, locale)) = request else {
+                return Ok(None);
+            };
+            transport::fetch_site_symbol_usage_pages(token, tenant, id, locale.clone())
+                .await
+                .map(|pages| Some((locale, pages)))
+                .map_err(|error| error.to_string())
+        },
+    );
+
+    view! {
+        <details class="space-y-3 rounded-xl border border-border bg-card p-4" open=move || symbol.get().is_some()>
+            <summary class="cursor-pointer font-semibold">{title}</summary>
+            <form method="get" class="flex flex-wrap items-end gap-3">
+                <label class="flex flex-col gap-1">
+                    {label}
+                    <input name=SYMBOL_USAGE_QUERY_KEY value=move || symbol.get().unwrap_or_default() required maxlength=128 class="rounded border border-border bg-background px-2 py-1" />
+                </label>
+                <label class="flex flex-col gap-1">
+                    {locale_label}
+                    <input name=SYMBOL_USAGE_LOCALE_QUERY_KEY value=move || usage_locale.get().unwrap_or_else(|| default_locale.clone()) required maxlength=32 class="rounded border border-border bg-background px-2 py-1" />
+                </label>
+                <button type="submit" class="rounded border border-border px-3 py-1">{submit}</button>
+            </form>
+            <Suspense fallback=move || { let loading = loading.clone(); view! { <p role="status">{loading}</p> } }>
+                {move || {
+                    let failed = failed.clone();
+                    let empty = empty.clone();
+                    let help = help.clone();
+                    report.get().map(|result| match result {
+                        Err(error) => view! { <p role="alert">{format!("{failed}: {error}")}</p> }.into_any(),
+                        Ok(Some((_, pages))) if pages.is_empty() => view! { <p role="status">{empty}</p> }.into_any(),
+                        Ok(Some((locale, pages))) => view! {
+                            <p>{help}</p>
+                            <ul class="max-h-64 list-disc space-y-1 overflow-auto pl-5">
+                                {pages.into_iter().map(|page| {
+                                    view! { <SymbolUsagePageLink page locale=locale.clone() /> }
+                                }).collect_view()}
+                            </ul>
+                        }.into_any(),
+                        Ok(None) => ().into_any(),
+                    })
+                }}
+            </Suspense>
+        </details>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_report_result_cannot_replace_a_newer_request_or_other_locale() {
+        let scope = SymbolCatalogScope {
+            token: Some("session".into()),
+            tenant: Some("store".into()),
+            locale: "ru".into(),
+        };
+        let report = SymbolUsageReport {
+            request_id: 2,
+            symbol_id: "header".into(),
+            scope: scope.clone(),
+            pages: None,
+        };
+        assert!(report.is_current(2, &scope));
+        assert!(!report.is_current(1, &scope));
+        assert!(!report.is_current(
+            2,
+            &SymbolCatalogScope {
+                locale: "en".into(),
+                ..scope
+            }
+        ));
+    }
+
+    #[test]
+    fn confirm_requires_a_successful_unused_lookup_in_the_same_request_and_scope() {
+        let scope = SymbolCatalogScope {
+            token: Some("session".into()),
+            tenant: Some("tenant".into()),
+            locale: "ru".into(),
+        };
+        let mut dialog = SymbolDeleteDialog {
+            request_id: 7,
+            symbol_id: "site-header".into(),
+            scope: scope.clone(),
+            usage: None,
+        };
+        assert!(!dialog.can_confirm(7, &scope));
+        dialog.usage = Some(Err("network error".into()));
+        assert!(!dialog.can_confirm(7, &scope));
+
+        let mut usage = core::compute_symbol_usage("site-header", &[], vec!["page".into()]);
+        dialog.usage = Some(Ok(usage.clone()));
+        assert!(!dialog.can_confirm(7, &scope));
+        usage.dependent_page_ids.clear();
+        dialog.usage = Some(Ok(usage));
+        assert!(dialog.can_confirm(7, &scope));
+        assert!(!dialog.can_confirm(8, &scope));
+        assert!(!dialog.can_confirm(
+            7,
+            &SymbolCatalogScope {
+                locale: "en".into(),
+                ..scope
+            }
+        ));
     }
 }

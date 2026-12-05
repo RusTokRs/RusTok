@@ -39,10 +39,45 @@ function assertNotContains(text, marker, description) {
   if (text.includes(marker)) failures.push(description);
 }
 
+// Follow the production Rust owner, not a test fixture or a similar call
+// elsewhere in the same file. These source checks complement runtime tests.
+function rustFunction(source, name) {
+  const start = new RegExp(`^([ \t]*)(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?fn\\s+${name}\\b`, "m").exec(source);
+  if (!start) return "";
+  const tail = source.slice(start.index);
+  const end = new RegExp(`^${start[1]}}(?:\\s*$)`, "m").exec(tail);
+  return end ? tail.slice(0, end.index).replace(/^\s*\/\/.*$/gm, "") : "";
+}
+
+function assertOrder(source, markers, description) {
+  let end = 0;
+  for (const marker of markers) {
+    const remaining = source.slice(end);
+    const match = typeof marker === "string"
+      ? { index: remaining.indexOf(marker), length: marker.length }
+      : (() => {
+        const found = marker.exec(remaining);
+        return found && { index: found.index, length: found[0].length };
+      })();
+    if (!match || match.index === -1) {
+      failures.push(`${description}: missing or out-of-order ${marker}`);
+      return;
+    }
+    end += match.index + match.length;
+  }
+}
+
+function assertPattern(text, regex, description) {
+  if (!regex.test(text)) failures.push(description);
+}
+
 const corePath = "crates/modules/rustok-auth/admin/src/core.rs";
 const mutationPortPath = "crates/modules/rustok-auth/src/admin_mutations.rs";
 const restContractPath = "crates/modules/rustok-auth/src/rest.rs";
 const authConfigPath = "crates/modules/rustok-auth/src/config.rs";
+const keyringPath = "crates/modules/rustok-auth/src/jwt_keyring.rs";
+const recoveryPath = "apps/server/src/services/auth_lifecycle/recovery.rs";
+const sessionsPath = "apps/server/src/services/auth_lifecycle/sessions.rs";
 const oauthTenantIntegrityMigrationPath =
   "crates/modules/rustok-auth/src/migrations/m20260720_000002_enforce_oauth_tenant_integrity.rs";
 const oauthConsentModelPath = "apps/server/src/models/oauth_consents.rs";
@@ -81,7 +116,7 @@ const planPath = "crates/modules/rustok-auth/docs/implementation-plan.md";
 const registryPath = "docs/modules/registry.md";
 const packagePath = "package.json";
 
-for (const filePath of [corePath, mutationPortPath, restContractPath, authConfigPath, oauthTenantIntegrityMigrationPath, oauthConsentModelPath, oauthAppServicePath, oauthTokenServicePath, serverAuthControllerPath, serverOauthControllerPath, serverUsersControllerPath, authProviderPath, userAdminProviderPath, lifecycleProviderPath, authLifecycleServicePath, boundPasswordResetPath, runtimeExtensionsPath, authGraphqlPath, oauthGraphqlPath, authGraphqlModPath, userGraphqlPath, transportPath, nativeTransportPath, uiPath, detailUiPath, oauthUiPath, loginUiPath, registerUiPath, resetUiPath, profileUiPath, securityUiPath, authAdminUiPath, modelPath, i18nPath, planPath, registryPath, packagePath]) {
+for (const filePath of [corePath, mutationPortPath, restContractPath, authConfigPath, keyringPath, recoveryPath, sessionsPath, oauthTenantIntegrityMigrationPath, oauthConsentModelPath, oauthAppServicePath, oauthTokenServicePath, serverAuthControllerPath, serverOauthControllerPath, serverUsersControllerPath, authProviderPath, userAdminProviderPath, lifecycleProviderPath, authLifecycleServicePath, boundPasswordResetPath, runtimeExtensionsPath, authGraphqlPath, oauthGraphqlPath, authGraphqlModPath, userGraphqlPath, transportPath, nativeTransportPath, uiPath, detailUiPath, oauthUiPath, loginUiPath, registerUiPath, resetUiPath, profileUiPath, securityUiPath, authAdminUiPath, modelPath, i18nPath, planPath, registryPath, packagePath]) {
   assertExists(filePath);
 }
 assertNotExists(legacyOauthTokenMiddlewarePath);
@@ -129,9 +164,9 @@ const plan = readRepo(planPath);
 const registry = readRepo(registryPath);
 const packageJson = readRepo(packagePath);
 
-assertContains(
-  serverOauthController,
-  "OAuthTokenService::exchange(&ctx, tenant_ctx.id, &req)",
+assertPattern(
+  rustFunction(serverOauthController, "token_handler"),
+  /OAuthTokenService::exchange\s*\(\s*&ctx\s*,\s*tenant_ctx\.id\s*,\s*&req\s*,\s*retry_key\.as_ref\(\)\s*,?\s*\)/,
   `${serverOauthControllerPath}: token endpoint must call the hardened transactional service directly`,
 );
 for (const marker of [
@@ -147,7 +182,6 @@ for (const marker of [
 }
 for (const marker of [
   "commit_authorization_code_exchange",
-  "consume_authorization_code(&tx, code)",
   "commit_refresh_rotation",
   "OAuthTokens::update_many()",
   "rows_affected != 1",
@@ -159,6 +193,11 @@ for (const marker of [
     `${oauthTokenServicePath}: missing one-shot OAuth transaction marker ${marker}`,
   );
 }
+assertPattern(
+  rustFunction(oauthTokenService, "commit_authorization_code_exchange"),
+  /consume_authorization_code\s*\(\s*&tx\s*,\s*code\s*,\s*now\s*,?\s*\)/,
+  `${oauthTokenServicePath}: authorization code must be consumed in the exchange transaction`,
+);
 for (const marker of [
   "issue_client_credentials_token",
   "exchange_authorization_code",
@@ -172,18 +211,24 @@ for (const marker of [
   );
 }
 
-for (const marker of [
-  "validate_rs256_key_pair",
-  "EncodingKey::from_rsa_pem",
-  "DecodingKey::from_rsa_pem",
-  "RS256 private/public keys do not form a pair",
-]) {
-  assertContains(
-    authConfig,
-    marker,
-    `${authConfigPath}: missing fail-fast RS256 key validation marker ${marker}`,
-  );
-}
+const keyring = readRepo(keyringPath);
+assertOrder(
+  rustFunction(authConfig, "validate_rs256_key_pair"),
+  ["rsa_signing_key(", "verification_key(", "Header::new(Algorithm::RS256)",
+    "Validation::new(Algorithm::RS256)", "decode::<Rs256KeyPairProbe>("],
+  `${authConfigPath}: key-pair probe must sign and verify with RS256`,
+);
+assertOrder(
+  rustFunction(keyring, "rsa_signing_key"),
+  ["EncodingKey::from_rsa_pem", "verification_key(public_pem)", "rsa_public_components(",
+    "rsa_pub_components_from_private_key", "from_private != public"],
+  `${keyringPath}: signing key must match the selected public key`,
+);
+assertOrder(
+  rustFunction(keyring, "verification_key"),
+  ["DecodingKey::from_rsa_pem", "rsa_public_components("],
+  `${keyringPath}: verification key must parse and validate RSA public components`,
+);
 
 for (const marker of [
   "fk_oauth_tokens_tenant_app",
@@ -208,19 +253,35 @@ assertNotContains(
   "confirm_password_reset_runtime",
   `${authLifecycleServicePath}: unbound password-reset execution path must not return`,
 );
-for (const marker of [
-  "confirm_bound_password_reset_runtime",
-  "password_reset_credential_matches",
-  "PasswordHash.eq(previous_hash)",
-  "sessions::Entity::update_many()",
-  "tx.commit()",
-]) {
-  assertContains(
-    boundPasswordReset,
-    marker,
-    `${boundPasswordResetPath}: missing single-use credential-bound reset marker ${marker}`,
-  );
-}
+assertOrder(
+  rustFunction(boundPasswordReset, "confirm_bound_password_reset_runtime"),
+  [
+    "password_reset_credential_matches(",
+    "lock_user_for_recovery(",
+    "current.password_hash != user.password_hash",
+    "update_password_if_active(&tx, &current, &new_hash, now)",
+    /revoke_user_sessions_db_with_connection\s*\(\s*&tx\s*,/,
+    /revoke_user_delegated_tokens_in_tx\s*\(\s*&tx\s*,/,
+    "verify_recovery_credential_retirement(",
+    "commit_auth_transaction(",
+  ],
+  `${boundPasswordResetPath}: reset must bind the credential and revoke sessions before commit`,
+);
+assertOrder(
+  rustFunction(boundPasswordReset, "update_password_if_active"),
+  ["users::Column::PasswordHash.eq(&observed_user.password_hash)",
+    "users::Column::RecoveryRevision.eq(observed_user.recovery_revision)", ".exec(db)", "rows_affected == 1"],
+  `${boundPasswordResetPath}: password update must compare the exact observed credential and affect one row`,
+);
+assertOrder(
+  rustFunction(readRepo(sessionsPath), "revoke_user_sessions_db_with_connection"),
+  ["lock_user_sessions_for_bulk_revocation(", "sessions::Entity::update_many()", ".exec(db)", "receipt.verify(db)"],
+  `${sessionsPath}: reset must use verified, transaction-scoped direct-session revocation`,
+);
+assertContains(
+  rustFunction(readRepo(recoveryPath), "commit_auth_transaction"), "tx.commit()",
+  `${recoveryPath}: credential updates must commit the owning transaction`,
+);
 for (const marker of [
   "tenant_id: Uuid",
   "oauth_consents::Column::TenantId.eq(tenant_id)",
@@ -301,15 +362,53 @@ for (const marker of [
 assertContains(serverUsersController, "use rustok_auth::{UserItem, UsersListParams, UsersResponse};", `${serverUsersControllerPath}: users HTTP adapter must import owner REST DTOs`);
 assertNotContains(serverUsersController, "use serde::{Deserialize, Serialize}", `${serverUsersControllerPath}: users controller must not own serde DTO definitions`);
 assertNotContains(serverUsersController, "use utoipa::ToSchema", `${serverUsersControllerPath}: users controller must not own OpenAPI DTO derives`);
-for (const marker of ["impl OAuthAdminPort for ServerAuthAdminMutationProvider", "impl UserAdminMutationPort for ServerAuthAdminMutationProvider", "OAuthAppService::create_app", "OAuthAppService::update_app", "OAuthAppService::rotate_secret", "OAuthAppService::revoke_app", "AuthLifecycleService::create_user_in_tx", "has_any_effective_permission", "FlexAttachedValuesService::prepare_update"]) {
+for (const marker of ["impl OAuthAdminPort for ServerAuthAdminMutationProvider", "impl UserAdminMutationPort for ServerAuthAdminMutationProvider", "AuthLifecycleService::create_user_in_tx", "has_any_effective_permission"]) {
   assertContains(authMutationProvider, marker, `${authProviderPath}: missing shared server auth mutation provider marker ${marker}`);
 }
-for (const marker of ["impl AuthLifecyclePort for ServerAuthLifecycleProvider", "AuthLifecycleService::login", "AuthLifecycleService::register", "AuthLifecycleService::refresh", "AuthLifecycleService::list_sessions", "email_service_from_ctx", "encode_password_reset_token"]) {
+for (const [fn, write] of [
+  ["create_oauth_app", "OAuthAppService::create_prepared_app_in_transaction("],
+  ["update_oauth_app", "OAuthAppService::update_locked_app("],
+  ["commit_prepared_oauth_secret_rotation", "OAuthAppService::rotate_locked_secret("],
+  ["revoke_oauth_app", "OAuthAppService::revoke_locked_app("],
+]) {
+  assertOrder(
+    rustFunction(authProvider, fn),
+    ["lock_oauth_admin_authority(", write, "ensure_admin_settlement(", "tx.commit()"],
+    `${authProviderPath}: ${fn} must write under live authority and verify settlement`,
+  );
+}
+assertOrder(
+  rustFunction(authProvider, "rotate_oauth_app_secret"),
+  ["OAuthAppService::prepare_secret(", "commit_prepared_oauth_secret_rotation("],
+  `${authProviderPath}: secret rotation must use the locked transaction`,
+);
+for (const marker of ["impl AuthLifecyclePort for ServerAuthLifecycleProvider", "AuthLifecycleService::login", "AuthLifecycleService::register", "AuthLifecycleService::refresh", "AuthLifecycleService::list_sessions"]) {
   assertContains(lifecycleProvider, marker, `${lifecycleProviderPath}: missing auth lifecycle provider marker ${marker}`);
 }
-for (const marker of [".begin()", ".update(&tx)", "persist_localized_values(\n                &tx", "tx.commit()"]) {
-  assertContains(authMutationProvider, marker, `${userAdminProviderPath}: create user custom-field lifecycle must stay atomic with the shared provider transaction (${marker})`);
+for (const [fn, call] of [
+  ["forgot_password", "AuthLifecycleService::request_password_reset_runtime("],
+  ["reset_password", "AuthLifecycleService::confirm_bound_password_reset_runtime("],
+]) {
+  assertContains(
+    rustFunction(lifecycleProvider, fn), call,
+    `${lifecycleProviderPath}: ${fn} must delegate to the credential owner`,
+  );
 }
+const createUser = rustFunction(userAdminProvider, "create_user");
+assertPattern(
+  createUser, /persist_localized_values\s*\(\s*&tx\s*,/,
+  `${userAdminProviderPath}: localized values must share the create-user transaction`,
+);
+assertOrder(
+  createUser,
+  ["prepare_admin_transaction(", ".update(&tx)", "persist_localized_values(", "verify_creation_settlement(",
+    'commit_auth_transaction(tx, "create_user")'],
+  `${userAdminProviderPath}: user and localized values must be settled together before commit`,
+);
+assertContains(
+  rustFunction(userAdminProvider, "update_user"), "FlexAttachedValuesService::prepare_user_update(",
+  `${userAdminProviderPath}: user update must use the owner custom-field preparation`,
+);
 for (const marker of ["fn parse_user_role", "value.trim().to_ascii_lowercase()", ".map(parse_user_role)", "parses_admin_user_enums_case_insensitively"]) {
   assertContains(authMutationProvider, marker, `${userAdminProviderPath}: shared provider must normalize admin user role/status enums from native and GraphQL adapters (${marker})`);
 }
@@ -390,6 +489,15 @@ for (const [filePath, source, helper] of [
 ]) {
   assertContains(source, helper, `${filePath}: UI must consume core helper ${helper}`);
   assertNotContains(source, ".trim()", `${filePath}: request normalization must remain core-owned`);
+}
+for (const [file, source, helpers] of [
+  [resetUiPath, resetUi, ["prepare_password_reset_link", "prepare_password_reset_confirmation"]],
+  [profileUiPath, profileUi, ["prepare_email_change_request", "prepare_email_change_confirmation"]],
+]) {
+  for (const helper of helpers) {
+    assertContains(core, `fn ${helper}(`, `${corePath}: missing form boundary ${helper}`);
+    assertContains(source, `${helper}(`, `${file}: form must use ${helper}`);
+  }
 }
 assertContains(profileUi, "initial_profile_preferred_locale", `${profileUiPath}: profile UI must derive preference defaults through core-owned host-locale policy`);
 assertNotContains(profileUi, "String::from(\"ru\")", `${profileUiPath}: profile UI must not hardcode a package-local locale default`);

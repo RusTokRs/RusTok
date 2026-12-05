@@ -160,8 +160,14 @@ Taxonomy copy, journal evidence, Blog revision and the Blog Search reindex
 event commit together. Tags expose name and slug and reuse the normal tag
 alias history when a localized slug changes.
 
-Custom hosts that omit the port still get `NoopBlogTaxonomyPort`. A standalone
-Blog with working Category and Tag lifecycle needs a real provider and a
+Custom hosts that omit the port still get `NoopBlogTaxonomyPort`. Category
+list reads return an empty result; tag reads use only Blog-owned usage
+projections and expose fallback labels as display-only. Category and Tag
+create/update/delete/move/reorder/attach operations fail with
+`TAXONOMY_PROVIDER_UNAVAILABLE` (503) until a real provider is attached.
+Category deletion additionally requires a real cleanup port; a missing cleanup
+capability returns `BLOG_CATEGORY_CLEANUP_UNAVAILABLE` (503). A standalone Blog
+with a working Category and Tag lifecycle still needs a real provider and a
 separate storage cutover for its tag foreign keys.
 
 Do not reintroduce a second `blog/category` Translation provider or direct

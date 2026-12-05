@@ -1,3 +1,4 @@
+mod brand_media;
 #[cfg(feature = "marketplace-financial")]
 mod marketplace_financial;
 mod mutations;

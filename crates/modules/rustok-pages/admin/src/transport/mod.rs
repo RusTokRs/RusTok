@@ -78,8 +78,10 @@ pub async fn instantiate_page_starter(
 pub async fn fetch_pages(
     token: Option<String>,
     tenant_slug: Option<String>,
+    page: u32,
+    has_unpublished_edits: bool,
 ) -> Result<PageList, TransportError> {
-    graphql_adapter::fetch_pages(token, tenant_slug).await
+    graphql_adapter::fetch_pages(token, tenant_slug, page, has_unpublished_edits).await
 }
 
 pub async fn fetch_page(
@@ -88,6 +90,38 @@ pub async fn fetch_page(
     id: String,
 ) -> Result<Option<PageDetail>, TransportError> {
     graphql_adapter::fetch_page(token, tenant_slug, id).await
+}
+
+pub(crate) async fn fetch_page_at_locale(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    id: String,
+    locale: String,
+) -> Result<Option<PageDetail>, TransportError> {
+    graphql_adapter::fetch_page_at_locale(token, tenant_slug, id, Some(locale)).await
+}
+
+pub(crate) async fn fetch_page_for_document(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    id: String,
+    locale: Option<&str>,
+) -> Result<Option<PageDetail>, TransportError> {
+    let Some(locale) = locale else {
+        return fetch_page(token, tenant_slug, id).await;
+    };
+    let locale = rustok_ui_i18n::normalize_locale_tag(locale)
+        .ok_or_else(|| TransportError::Graphql("Invalid page document locale".to_string()))?;
+    let page = fetch_page_at_locale(token, tenant_slug, id, locale.clone()).await?;
+    if let Some(page) = page.as_ref()
+        && (crate::core::document_locale(page) != Some(locale.as_str())
+            || page.body.as_ref().is_some_and(|body| body.locale != locale))
+    {
+        return Err(TransportError::Graphql(format!(
+            "Page translation is not available in {locale}"
+        )));
+    }
+    Ok(page)
 }
 
 pub async fn fetch_page_builder_rollout_snapshot(
@@ -160,27 +194,7 @@ pub async fn patch_page_metadata(request: PageMetadataPatch) -> Result<PageDetai
     graphql_adapter::patch_page_metadata(request).await
 }
 
-pub async fn save_page_document(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    id: String,
-    expected_revision: String,
-    locale: String,
-    project_data: Value,
-) -> Result<PageDetail, TransportError> {
-    graphql_adapter::save_page_document(
-        token,
-        tenant_slug,
-        id,
-        expected_revision,
-        locale,
-        project_data,
-    )
-    .await
-}
-
-/// Same save as `save_page_document`, but retryable by an explicit
-/// persisted operation identity (never generate the key inside transport).
+/// Submit the Pages-owned save, retaining any stable retry identity.
 pub async fn save_page_document_with_key(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -431,4 +445,13 @@ pub async fn fetch_site_symbol_usage(
     locale: String,
 ) -> Result<Vec<String>, TransportError> {
     graphql_adapter::fetch_site_symbol_usage(token, tenant_slug, symbol_id, locale).await
+}
+
+pub async fn fetch_site_symbol_usage_pages(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    symbol_id: String,
+    locale: String,
+) -> Result<Vec<crate::model::SiteSymbolUsagePage>, TransportError> {
+    graphql_adapter::fetch_site_symbol_usage_pages(token, tenant_slug, symbol_id, locale).await
 }

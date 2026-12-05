@@ -25,6 +25,7 @@ const owner = requireMarkers(ownerPath, [
   // typed Validation error instead of saturating into a wrong page.
   '.checked_sub(1)',
   '.and_then(|page| page.checked_mul(per_page))',
+  '.filter(|offset| i64::try_from(*offset).is_ok())',
   '"page and per_page are too large"',
   'query.offset(offset).limit(per_page).all(&self.db).await?',
 ]);
@@ -32,6 +33,10 @@ const modernList = owner.slice(
   owner.indexOf('pub async fn list_published_products_with_query('),
   owner.indexOf('pub(crate) async fn list_legacy_storefront_products_with_locale_fallback('),
 );
+requireMarkers(ownerPath, ['fn page_offset_must_fit_the_database_signed_integer()']);
+if (!modernList.includes('let offset = catalog_page_offset(page, per_page)?;')) {
+  fail(`${ownerPath} must validate the SQL offset before executing the modern Storefront query`);
+}
 if (modernList.includes('10_000')) {
   fail(`${ownerPath} must not silently narrow owner-valid modern Storefront depth to the Index bound`);
 }

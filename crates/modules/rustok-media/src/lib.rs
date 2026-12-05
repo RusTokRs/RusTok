@@ -52,7 +52,7 @@ pub use ports::{
 };
 pub use public_image::{
     MEDIA_PUBLIC_IMAGE_PATH_PREFIX, MediaPublicImageAsset, MediaPublicImageBody,
-    MediaPublicImageReadPort, MediaPublicImageService, public_image_path,
+    MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService, public_image_path,
 };
 pub use service::{
     MediaReconciliationDecision, MediaService, MediaUsageSnapshot, load_media_usage_snapshot,

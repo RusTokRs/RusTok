@@ -1101,7 +1101,25 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
     let actor_id = Uuid::new_v4();
     let editor = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let (page_id, body_token) = seed_published_page(&db, tenant_id).await?;
+    page_translation::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        page_id: Set(page_id),
+        tenant_id: Set(tenant_id),
+        locale: Set("fr".to_string()),
+        title: Set("Accueil".to_string()),
+        slug: Set("accueil".to_string()),
+        meta_title: Set(None),
+        meta_description: Set(None),
+        revision: Set(1),
+    }
+    .insert(&db)
+    .await?;
     let service = PageService::new(db.clone(), mock_transactional_event_bus());
+
+    let before = service
+        .get_with_locale_fallback(tenant_id, editor.clone(), page_id, "fr", None)
+        .await?;
+    assert_eq!(before.saved_draft_locales, Some(Vec::new()));
 
     service
         .save_document(
@@ -1115,6 +1133,17 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
         )
         .await?;
 
+    // Listing drafts does not depend on which translation is currently open.
+    let french = service
+        .get_with_locale_fallback(tenant_id, editor.clone(), page_id, "fr", None)
+        .await?;
+    assert_eq!(french.effective_locale.as_deref(), Some("fr"));
+    assert!(
+        french.body.is_none(),
+        "never substitute another locale's body"
+    );
+    assert_eq!(french.saved_draft_locales, Some(vec!["en".to_string()]));
+
     // The editor reads the working copy by id and the current body through the public slug.
     let seen_by_editor = service
         .get_with_locale_fallback(tenant_id, editor.clone(), page_id, "en", None)
@@ -1122,12 +1151,12 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
         .body
         .expect("editor body");
     assert!(matches!(seen_by_editor.state, PageBodyState::Draft));
-    let slug_body_for_editor = service
+    let slug_for_editor = service
         .get_by_slug_with_locale_fallback(tenant_id, editor, "en", "home", None)
         .await?
-        .expect("published page resolves for the editor")
-        .body
-        .expect("editor slug body");
+        .expect("published page resolves for the editor");
+    assert_eq!(slug_for_editor.saved_draft_locales, None);
+    let slug_body_for_editor = slug_for_editor.body.expect("editor slug body");
     assert!(matches!(slug_body_for_editor.state, PageBodyState::Current));
     assert_eq!(slug_body_for_editor.content, builder_content("v1"));
 
@@ -1146,6 +1175,7 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
     assert!(seen_by_reader.body.is_none());
     // The response says that the document is withheld, not that the page has none.
     assert!(!seen_by_reader.document_readable);
+    assert_eq!(seen_by_reader.saved_draft_locales, None);
     assert!(matches!(
         service
             .body_revision_history(tenant_id, reader, page_id, "en")
@@ -1167,6 +1197,10 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
         .get_with_locale_fallback(tenant_id, publisher.clone(), page_id, "en", None)
         .await?;
     assert!(seen_by_publisher.document_readable);
+    assert_eq!(
+        seen_by_publisher.saved_draft_locales,
+        Some(vec!["en".to_string()])
+    );
     let seen_by_publisher = seen_by_publisher.body.expect("publisher body");
     assert!(matches!(seen_by_publisher.state, PageBodyState::Draft));
     // The revision journal describes the document and follows the same rule.
@@ -1190,6 +1224,7 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
     assert_eq!(seen_by_own_pages_editor.id, page_id);
     assert!(seen_by_own_pages_editor.body.is_none());
     assert!(!seen_by_own_pages_editor.document_readable);
+    assert_eq!(seen_by_own_pages_editor.saved_draft_locales, None);
 
     let public_by_id = service
         .get_with_locale_fallback(
@@ -1203,6 +1238,7 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
     assert_eq!(public_by_id.id, page_id);
     assert!(public_by_id.body.is_none());
     assert!(!public_by_id.document_readable);
+    assert_eq!(public_by_id.saved_draft_locales, None);
 
     let public_by_slug = service
         .get_by_slug_with_locale_fallback(
@@ -1218,6 +1254,149 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
     assert_eq!(public_by_slug.effective_locale.as_deref(), Some("en"));
     assert!(public_by_slug.translation.is_some());
     assert!(public_by_slug.body.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_draft_filter_is_source_scoped_and_runs_before_pagination() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db().await?;
+    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let owner_id = Uuid::new_v4();
+    let (own, own_revision) = seed_published_page(&db, tenant_id).await?;
+    // The seed helper uses the same English slug for each page; release it before seeding again.
+    let english = page_translation::Entity::find()
+        .filter(page_translation::Column::PageId.eq(own))
+        .one(&db)
+        .await?
+        .expect("seeded English translation");
+    let mut english: page_translation::ActiveModel = english.into();
+    english.slug = Set("own-page".into());
+    english.update(&db).await?;
+    let (other, _) = seed_published_page(&db, tenant_id).await?;
+    let english = page_translation::Entity::find()
+        .filter(page_translation::Column::PageId.eq(other))
+        .one(&db)
+        .await?
+        .expect("seeded English translation");
+    let mut english: page_translation::ActiveModel = english.into();
+    english.slug = Set("other-page".into());
+    english.update(&db).await?;
+    let mut own_page: page::ActiveModel = page_model(&db, own).await?.into();
+    own_page.author_id = Set(Some(owner_id));
+    own_page.update(&db).await?;
+    let (clean, _) = seed_published_page(&db, tenant_id).await?;
+    let mut clean_page: page::ActiveModel = page_model(&db, clean).await?.into();
+    clean_page.updated_at = Set((Utc::now() + chrono::Duration::seconds(1)).into());
+    clean_page.update(&db).await?;
+
+    for (page_id, slug) in [(own, "accueil"), (other, "autre")] {
+        page_translation::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant_id),
+            page_id: Set(page_id),
+            locale: Set("fr".into()),
+            title: Set("Accueil".into()),
+            slug: Set(slug.into()),
+            meta_title: Set(None),
+            meta_description: Set(None),
+            revision: Set(1),
+        }
+        .insert(&db)
+        .await?;
+    }
+    service
+        .save_document(
+            tenant_id,
+            admin.clone(),
+            own,
+            SavePageDocumentInput {
+                expected_revision: own_revision,
+                body: builder_body("Edited English"),
+            },
+        )
+        .await?;
+    service
+        .save_document(
+            tenant_id,
+            admin.clone(),
+            own,
+            SavePageDocumentInput {
+                expected_revision: format!("page:{own}:initial"),
+                body: PageBodyInput {
+                    locale: "fr".into(),
+                    document: builder_document("Edited French"),
+                },
+            },
+        )
+        .await?;
+    service
+        .save_document(
+            tenant_id,
+            admin.clone(),
+            other,
+            SavePageDocumentInput {
+                expected_revision: format!("page:{other}:initial"),
+                body: PageBodyInput {
+                    locale: "fr".into(),
+                    document: builder_document("Edited other page"),
+                },
+            },
+        )
+        .await?;
+
+    let filter = rustok_pages::ListPagesFilter {
+        has_unpublished_edits: true,
+        locale: Some("en".into()),
+        per_page: 1,
+        ..Default::default()
+    };
+    let (first, total) = service
+        .list(tenant_id, admin.clone(), filter.clone())
+        .await?;
+    let (second, second_total) = service
+        .list(
+            tenant_id,
+            admin,
+            rustok_pages::ListPagesFilter {
+                page: 2,
+                ..filter.clone()
+            },
+        )
+        .await?;
+    assert_eq!((total, second_total), (2, 2));
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_ne!(first[0].id, second[0].id);
+    assert!([own, other].contains(&first[0].id) && [own, other].contains(&second[0].id));
+
+    let owner = SecurityContext::from_permissions(
+        UserRole::Customer,
+        Some(owner_id),
+        [
+            Permission::PAGES_LIST,
+            Permission::PAGES_READ,
+            Permission::PAGES_UPDATE,
+        ],
+    );
+    let (items, total) = service.list(tenant_id, owner, filter.clone()).await?;
+    assert_eq!(total, 1);
+    assert_eq!(items[0].id, own);
+
+    let reader = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_LIST, Permission::PAGES_READ],
+    );
+    assert_eq!(service.list(tenant_id, reader, filter.clone()).await?.1, 0);
+    assert_eq!(
+        service
+            .list_public_visible(tenant_id, filter, None)
+            .await?
+            .1,
+        0
+    );
     Ok(())
 }
 

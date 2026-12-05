@@ -48,7 +48,7 @@ const paths = {
   transportClient: "crates/modules/rustok-media/ports/src/grpc/client.rs",
   transportServer: "crates/modules/rustok-media/ports/src/grpc/server.rs",
   transportTest: "crates/modules/rustok-media/tests/port_conformance.rs",
-  profileMedia: "crates/modules/rustok-profiles/src/media.rs",
+  brandGraphql: "crates/modules/rustok-commerce/src/graphql/brand_media.rs",
   profileGraphql: "crates/modules/rustok-profiles/src/graphql/types.rs",
   profileNative: "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs",
 };
@@ -68,7 +68,7 @@ const transportProto = readRepo(paths.transportProto);
 const transportClient = readRepo(paths.transportClient);
 const transportServer = readRepo(paths.transportServer);
 const transportTest = readRepo(paths.transportTest);
-const profileMedia = readRepo(paths.profileMedia);
+const brandGraphql = readRepo(paths.brandGraphql);
 const profileGraphql = readRepo(paths.profileGraphql);
 const profileNative = readRepo(paths.profileNative);
 
@@ -169,19 +169,30 @@ for (const marker of [
 }
 
 for (const marker of [
-  "pub struct ProfileMediaPublicImageProvider",
+  "pub struct MediaPublicImageProvider",
   "Arc<dyn MediaPublicImageReadPort>",
   "pub fn port(&self) -> Arc<dyn MediaPublicImageReadPort>",
 ]) {
-  assertContains(profileMedia, marker, `${paths.profileMedia}: missing runtime provider marker ${marker}`);
+  assertContains(mediaPorts, marker, `${paths.mediaPublic}: missing owner runtime provider marker ${marker}`);
 }
+
+for (const marker of [
+  ".get::<MediaPublicImageProvider>()",
+  "get_public_image_asset(context, media_id, None)",
+  "image.asset.id != media_id",
+  "image.asset.tenant_id != tenant_id",
+  "descriptor.normalized_public_url()",
+]) {
+  assertContains(brandGraphql, marker, `${paths.brandGraphql}: missing public Brand logo boundary ${marker}`);
+}
+assertNotContains(brandGraphql, "public_image_path(", "Commerce must not construct Media URLs");
 
 for (const [source, sourcePath] of [
   [profileGraphql, paths.profileGraphql],
   [profileNative, paths.profileNative],
 ]) {
   assertContains(source, "MediaPublicImageReadPort", `${sourcePath}: must use Media public image owner port`);
-  assertContains(source, "ProfileMediaPublicImageProvider", `${sourcePath}: must select a typed runtime provider`);
+  assertContains(source, "MediaPublicImageProvider", `${sourcePath}: must select a typed runtime provider`);
   assertContains(source, "get_public_image_asset", `${sourcePath}: must request owner descriptor`);
   assertContains(source, "validate_profile_media_asset", `${sourcePath}: must revalidate profile uploader/tenant/MIME`);
   assertNotContains(source, "GrpcMediaProvider", `${sourcePath}: consumer must not know the gRPC adapter type`);
@@ -191,13 +202,13 @@ for (const [source, sourcePath] of [
 }
 for (const marker of [
   "data_opt::<Arc<ModuleRuntimeExtensions>>()",
-  "extensions.get::<ProfileMediaPublicImageProvider>()",
+  "extensions.get::<MediaPublicImageProvider>()",
   "MediaPublicImageService::new(",
 ]) {
   assertContains(profileGraphql, marker, `${paths.profileGraphql}: missing provider-selection marker ${marker}`);
 }
 for (const marker of [
-  "shared_get::<ProfileMediaPublicImageProvider>()",
+  "shared_get::<MediaPublicImageProvider>()",
   "Arc<dyn MediaPublicImageReadPort>",
   "media: &dyn rustok_media::MediaPublicImageReadPort",
   "MediaPublicImageService::new(",

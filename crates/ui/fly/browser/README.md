@@ -102,8 +102,22 @@ for a nonexistent transport completion. Synchronous response or network-status l
 unmount the adapter; the stopped continuation cannot rebase the root or initiate navigation.
 This is intentionally a safety gate, not automatic retry or reconciliation.
 
+The browser indicator reports transport progress separately from the rendered
+document state: `saving` submits a save, `checking` looks up its existing receipt,
+`working` runs another editor command, and `reading` is silent in the SSR toolbar.
+A non-current request may not replace another request's progress. The toolbar
+localizes the transient labels and restores its document status after a confirmed
+response; a successful transport response is not a new document-state label.
+
 Timeout notifications use the same authoritative/read-only request ordering rule as response
-and error notifications. A newer selection request cannot hide the timeout of a pending write.
+and error notifications. The current request's deadline sets the network indicator to an error
+without waiting for Fetch to settle; a selection made while a write is in flight cannot hide the
+write's timeout. Cancellation bounds the whole transport, including response-body reads. Even
+if Fetch ignores the signal, the adapter settles the request, releases its slot, and ignores any
+late response. A timeout does not prove that a write failed on the server. Stop and external
+cancellation remain typed aborts, not generic network errors. A current external cancellation
+ends the saving indicator without acknowledging the operation. If a timeout listener stops the
+adapter, the stopped mount is not repainted.
 
 Expected iframe origins use the same explicit HTTP(S) origin grammar as Fly Web:
 canonical host and default port normalization are supported, while paths (including
@@ -128,8 +142,11 @@ sending it. A reload or ambiguous response triggers a read-only receipt lookup.
 The adapter blocks new mutations while the outcome is unknown and exposes
 explicit status-check and same-request retry controls; it never automatically
 retries the mutation. A restored pending envelope immediately shows its recovery
-notice and starts a receipt lookup. Lookups and retries of the same operation are
-mutually exclusive. A tab/page pending slot cannot be overwritten by a second mounted root, and clearing it requires the exact original envelope. A stale mount that loses slot ownership cannot apply a late response, overwrite draft metadata, publish a response event, or initiate another lookup of the displaced operation; it must reload. A committed receipt must match the operation ID, page ID and draft token, advance the original generation, and include a usable editor snapshot. Unconfirmed success is not returned as a usable result.
+notice and starts a receipt lookup. A timed-out write starts that same read-only
+lookup after releasing the writer slot. If the lookup is cancelled, the exact
+envelope stays pending; the user can check again or explicitly retry it while
+the mount still owns that envelope. Lookups and retries of the same operation
+are mutually exclusive. A tab/page pending slot cannot be overwritten by a second mounted root, and clearing it requires the exact original envelope. A stale mount that loses slot ownership cannot apply a late response, overwrite draft metadata, publish a response event, or initiate another lookup of the displaced operation; it must reload. A committed receipt must match the operation ID, page ID and draft token, advance the original generation, and include a usable editor snapshot. Unconfirmed success is not returned as a usable result.
 Selection and hover cannot supersede recovery. The editable Pages server also commits
 draft generation for view-state intents, so strict transport serializes and receipts
 all such requests, not only document commands. A receipt lookup is the only pure

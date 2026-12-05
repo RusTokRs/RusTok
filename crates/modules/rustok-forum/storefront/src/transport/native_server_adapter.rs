@@ -4,6 +4,18 @@ use super::graphql_adapter::ApiError;
 use crate::model::StorefrontForumData;
 
 #[cfg(feature = "ssr")]
+const _: () = {
+    assert!(
+        crate::model::MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES
+            == rustok_forum::MAX_FORUM_CATEGORY_TREE_NODES as usize
+    );
+    assert!(
+        crate::model::MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH
+            == rustok_forum::MAX_FORUM_CATEGORY_TREE_DEPTH
+    );
+};
+
+#[cfg(feature = "ssr")]
 use crate::model::{
     ForumCategoryConnection, ForumCategoryListItem, ForumMemberCard, ForumMemberProfileSummary,
     ForumMemberStats, ForumReplyDetail, ForumReplyPage, ForumTopicDetail, ForumTopicListItem,
@@ -104,7 +116,7 @@ async fn storefront_forum_native(
         use rustok_core::SecurityContext;
         use rustok_forum::services::user_stats::ForumMemberCardService;
         use rustok_forum::{
-            ForumCategoryAudienceReadService, ForumCategoryReadOperation,
+            CategoryTreeQuery, ForumCategoryAudienceReadService, ForumCategoryReadOperation,
             ForumCategoryReadTransport, ForumReplyAudienceReadService, ForumReplyReadOperation,
             ForumReplyReadTransport, ForumSettingsProviders, ForumStorefrontReadStateService,
             ForumTopicAudienceListService, ForumTopicAudienceReadService, ForumTopicReadOperation,
@@ -209,12 +221,12 @@ async fn storefront_forum_native(
         .with_settings_providers(settings_providers.clone());
         let channel_slug = request.channel_slug.as_deref();
 
-        let category_page = if let Some(auth) = auth.as_ref() {
+        let category_tree = if let Some(auth) = auth.as_ref() {
             let security =
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
             let audience_context = category_read_audience_port_context(
                 ForumCategoryReadTransport::NativeServer,
-                ForumCategoryReadOperation::CategoryList,
+                ForumCategoryReadOperation::CategoryTree,
                 tenant.id,
                 auth,
                 Some(&request),
@@ -222,30 +234,35 @@ async fn storefront_forum_native(
             )
             .map_err(server_error)?;
             category_audience_service
-                .list_authenticated_storefront_visible_with_audience_context(
+                .tree_authenticated_owner_visible_with_audience_context(
                     tenant.id,
                     security,
                     audience_context,
-                    1,
-                    12,
-                    Some(tenant.default_locale.as_str()),
+                    CategoryTreeQuery {
+                        locale: Some(effective_locale.clone()),
+                        fallback_locale: Some(tenant.default_locale.clone()),
+                    },
                 )
                 .await
                 .map_err(server_error)?
         } else {
             category_audience_service
-                .list_public_storefront_visible_with_locale_fallback(
+                .tree_public_storefront_visible_with_locale_fallback(
                     tenant.id,
                     effective_locale.as_str(),
-                    1,
-                    12,
                     Some(tenant.default_locale.as_str()),
                 )
                 .await
                 .map_err(server_error)?
         };
-        let categories = category_page.items;
-        let categories_total = category_page.total;
+        let categories_total = u64::from(category_tree.total_nodes);
+        let mut categories = Vec::with_capacity(categories_total as usize);
+        flatten_category_tree(category_tree.roots, &mut categories);
+        if categories.len() != categories_total as usize {
+            return Err(ServerFnError::new(
+                "Forum category tree response is incomplete",
+            ));
+        }
 
         let requested_topic_id = parse_optional_uuid(selected_topic_id.as_deref(), "topic_id")?;
         let mut selected_topic = match requested_topic_id {
@@ -1985,5 +2002,42 @@ async fn storefront_report_reply_native(
         Err(ServerFnError::new(
             "forum/storefront-report-reply requires the `ssr` feature",
         ))
+    }
+}
+
+
+#[cfg(feature = "ssr")]
+fn flatten_category_tree(
+    nodes: Vec<rustok_forum::CategoryTreeNode>,
+    output: &mut Vec<ForumCategoryListItem>,
+) {
+    for node in nodes {
+        let rustok_forum::CategoryTreeNode {
+            id,
+            parent_id,
+            effective_locale,
+            name,
+            slug,
+            description,
+            icon,
+            color,
+            topic_count,
+            reply_count,
+            children,
+            ..
+        } = node;
+        output.push(ForumCategoryListItem {
+            id: id.to_string(),
+            effective_locale,
+            name,
+            slug,
+            description,
+            icon,
+            color: color.and_then(|value| rustok_ui_core::normalize_css_hex_color(value.as_str())),
+            parent_id: parent_id.map(|value| value.to_string()),
+            topic_count,
+            reply_count,
+        });
+        flatten_category_tree(children, output);
     }
 }

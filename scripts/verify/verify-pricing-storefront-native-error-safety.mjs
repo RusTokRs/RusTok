@@ -46,7 +46,7 @@ for (const marker of [
 for (const marker of [
   'record_optional_request_context_error', 'PricingService::new(', '.resolve_variant_price(',
   '.list_published_product_pricing_with_locale_fallback(',
-  '.get_published_product_pricing_by_handle_with_locale_fallback(',
+  '.get_published_product_pricing(',
   '.map_err(ServerFnError::new)?',
   'Uuid::parse_str(&variant.id).map_err(ServerFnError::new)?',
 ]) forbidText(source, marker, 'no bypass, context downgrade or raw public error');

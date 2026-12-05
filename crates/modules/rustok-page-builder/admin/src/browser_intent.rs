@@ -6,7 +6,7 @@ use crate::{AdminCanvasController, AdminCanvasEffect, AdminCanvasError};
 use fly::{
     ComponentPatch, DesignToken, EditorCommand, GrapesJsCodec, PageCommand, PageLocator,
     PageMetadata, PagePatch, ProjectHash, StyleRuleCommand, StyleRuleScope, ThemeCommand,
-    blank_page, normalize_slug,
+    blank_page,
 };
 use fly_browser::{BrowserIntentEnvelope, BrowserIntentError};
 use fly_ui::{
@@ -290,13 +290,9 @@ fn dispatch_named_intent(
                 .filter(|name| !name.is_empty())
                 .unwrap_or("Untitled page")
                 .to_string();
-            let existing = controller
-                .page_summaries()
-                .into_iter()
-                .filter_map(|page| page.id)
-                .collect::<std::collections::BTreeSet<_>>();
-            let id = unique_page_id_for(&existing, &name);
-            let index = controller.page_summaries().len();
+            let document = controller.editor().document();
+            let id = document.suggest_page_id(&name);
+            let index = document.project().pages.len();
             let effects = controller.dispatch(UiIntent::execute(EditorCommand::Page {
                 command: PageCommand::Add {
                     index,
@@ -839,25 +835,6 @@ pub enum BrowserIntentDispatchError {
     CommandSequenceConflict { expected: u64, actual: u64 },
     #[error("browser page scope conflict: expected `{expected}`, received `{actual}`")]
     PageScopeConflict { expected: String, actual: String },
-}
-
-fn unique_page_id_for(existing: &std::collections::BTreeSet<String>, name: &str) -> String {
-    let normalized = normalize_slug(name.to_string());
-    let base = if normalized.is_empty() {
-        "page".to_string()
-    } else {
-        normalized
-    };
-    if !existing.contains(&base) {
-        return base;
-    }
-    for suffix in 2..=10_000 {
-        let candidate = format!("{base}-{suffix}");
-        if !existing.contains(&candidate) {
-            return candidate;
-        }
-    }
-    format!("{base}-{}", existing.len().saturating_add(1))
 }
 
 fn style_rule_scope_from_payload(

@@ -1,10 +1,9 @@
 import type { ForumCategoryListItem } from './forum';
 
-// The Forum owner bounds the category tree at 512 nodes; GraphQL PaginationInput
-// clamps each request to 100. The rail, overview and topic composer need the
-// whole audience-visible tree, not an arbitrary first page of it.
+// Keep the headless list projection aligned with the Forum owner's bounded
+// category-tree contract. GraphQL PaginationInput clamps each page to 100.
 const CATEGORY_PAGE_SIZE = 100;
-const MAX_FORUM_CATEGORIES = 512;
+const MAX_FORUM_CATEGORIES = 2048;
 
 interface ForumCategoryPage {
   items: ForumCategoryListItem[];

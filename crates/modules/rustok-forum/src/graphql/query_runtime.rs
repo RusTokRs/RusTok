@@ -17,15 +17,18 @@ use std::time::Instant;
 use uuid::Uuid;
 
 use crate::{
-    CategoryListItem, CategoryResponse, ForumCategoryReadOperation, ForumCategoryReadTransport,
-    ForumError, ForumReplyReadOperation, ForumReplyReadTransport, ForumTopicReadOperation,
-    ForumTopicReadTransport, ForumWidgetCatalogResponse, ForumWidgetContractService, ReplyResponse,
-    ReplyStatus, TopicListItem, TopicResponse, UserStatsService,
-    category_read_audience_port_context, reply_read_audience_port_context,
+    CategoryListItem, CategoryResponse, CategoryTreeQuery, ForumCategoryReadOperation,
+    ForumCategoryReadTransport, ForumError, ForumReplyReadOperation, ForumReplyReadTransport,
+    ForumTopicReadOperation, ForumTopicReadTransport, ForumWidgetCatalogResponse,
+    ForumWidgetContractService, MAX_FORUM_CATEGORY_TREE_NODES, ReplyResponse, ReplyStatus,
+    TopicListItem, TopicResponse, UserStatsService, category_read_audience_port_context,
+    reply_read_audience_port_context,
     topic_read_audience_port_context,
 };
 
-use super::{ForumGraphqlRuntimeData, ForumReplyPage, ForumTopicPage, types::*};
+use super::{
+    ForumGraphqlRuntimeData, ForumReplyPage, ForumTopicPage, GqlForumCategoryTree, types::*,
+};
 
 const MODULE_SLUG: &str = "forum";
 const PUBLIC_REPLY_STATUSES: [ReplyStatus; 1] = [ReplyStatus::Approved];
@@ -532,6 +535,72 @@ impl ForumContentQuery {
             offset,
             limit,
         ))
+    }
+
+    async fn forum_storefront_category_tree(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Option<Uuid>,
+        locale: Option<String>,
+    ) -> Result<GqlForumCategoryTree> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        super::require_public_forum_channel_enabled(ctx).await?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let service = forum_runtime(ctx).category_audience_read_service(db.clone());
+
+        let started_at = Instant::now();
+        let tree = if let Some(auth) = ctx.data_opt::<AuthContext>() {
+            let audience_context = category_read_audience_port_context(
+                ForumCategoryReadTransport::Graphql,
+                ForumCategoryReadOperation::CategoryTree,
+                tenant_id,
+                auth,
+                ctx.data_opt::<RequestContext>(),
+                locale.as_str(),
+            )?;
+            service
+                .tree_authenticated_owner_visible_with_audience_context(
+                    tenant_id,
+                    SecurityContext::from_permission_snapshot(
+                        Some(auth.user_id),
+                        &auth.permissions,
+                    ),
+                    audience_context,
+                    CategoryTreeQuery {
+                        locale: Some(locale.clone()),
+                        fallback_locale: Some(tenant.default_locale.clone()),
+                    },
+                )
+                .await?
+        } else {
+            service
+                .tree_public_storefront_visible_with_locale_fallback(
+                    tenant_id,
+                    locale.as_str(),
+                    Some(tenant.default_locale.as_str()),
+                )
+                .await?
+        };
+
+        metrics::record_read_path_query(
+            "graphql",
+            "forum.storefront_category_tree",
+            "exact_category_audience_owner",
+            started_at.elapsed().as_secs_f64(),
+            tree.total_nodes as u64,
+        );
+        metrics::record_read_path_budget(
+            "graphql",
+            "forum.storefront_category_tree",
+            None,
+            MAX_FORUM_CATEGORY_TREE_NODES,
+            tree.total_nodes as usize,
+        );
+
+        Ok(tree.into())
     }
 
     async fn forum_storefront_replies(

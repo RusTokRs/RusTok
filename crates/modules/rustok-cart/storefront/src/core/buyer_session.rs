@@ -162,6 +162,7 @@ impl BuyerCartSession {
     }
     pub fn plan_add(
         &self,
+        product_id: String,
         variant_id: String,
         context: PricingResolutionContext,
         locale: Option<String>,
@@ -175,12 +176,13 @@ impl BuyerCartSession {
             {
                 return Err(BuyerCartError::Context);
             }
-            add_variant_request(cart.id.clone(), variant_id, context, locale)
+            add_variant_request(cart.id.clone(), product_id, variant_id, context, locale)
                 .map(BuyerCartPlan::Add)
                 .map_err(|_| BuyerCartError::Invalid)
         } else if self.cart_id.is_none() {
             // Validate the SKU and quantity before even creating an empty cart.
             super::buyer::validate_buyer_selection(
+                &product_id,
                 &variant_id,
                 context.quantity,
                 &context,
@@ -354,9 +356,10 @@ mod tests {
             channel_slug: None,
         };
         let sku = uuid::Uuid::new_v4().to_string();
+        let product = uuid::Uuid::new_v4().to_string();
         let mut session = BuyerCartSession::empty();
         assert!(matches!(
-            session.plan_add(sku.clone(), context.clone(), Some("en".into())),
+            session.plan_add(product.clone(), sku.clone(), context.clone(), Some("en".into())),
             Ok(BuyerCartPlan::Create(_))
         ));
         session.fail(BuyerCartError::Unconfirmed);
@@ -364,11 +367,11 @@ mod tests {
         assert!(!session.can_inspect());
         assert!(
             session
-                .plan_add(sku.clone(), context.clone(), Some("en".into()))
+                .plan_add(product.clone(), sku.clone(), context.clone(), Some("en".into()))
                 .is_err()
         );
         let session = BuyerCartSession::restoring(Some(uuid::Uuid::new_v4().to_string()));
-        assert!(session.plan_add(sku, context, Some("en".into())).is_err());
+        assert!(session.plan_add(product, sku, context, Some("en".into())).is_err());
         assert!(
             BuyerCartSession::restoring(Some(String::new()))
                 .restore_id()

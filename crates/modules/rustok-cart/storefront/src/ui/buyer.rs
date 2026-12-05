@@ -238,6 +238,11 @@ impl Drop for CartOperationGuard {
     }
 }
 
+struct BuyerSku {
+    product_id: String,
+    variant_id: String,
+}
+
 #[derive(Clone, Copy)]
 pub struct BuyerCartController {
     pub session: Signal<BuyerCartSession>,
@@ -638,6 +643,7 @@ impl BuyerCartController {
     }
     pub async fn add_variant(
         &self,
+        product_id: String,
         variant_id: String,
         context: PricingResolutionContext,
         locale: Option<String>,
@@ -646,7 +652,13 @@ impl BuyerCartController {
             return false;
         };
         let result = self
-            .start_add(&scope, generation, variant_id, context, locale)
+            .start_add(
+                &scope,
+                generation,
+                BuyerSku { product_id, variant_id },
+                context,
+                locale,
+            )
             .await;
         if !self.current_generation(&scope, generation) {
             // The original pending marker remains. A completed old operation can release only
@@ -668,7 +680,7 @@ impl BuyerCartController {
         &self,
         scope: &ClientScope,
         generation: u64,
-        variant_id: String,
+        sku: BuyerSku,
         context: PricingResolutionContext,
         locale: Option<String>,
     ) -> Result<(), BuyerCartError> {
@@ -679,7 +691,12 @@ impl BuyerCartController {
             .state
             .try_get_untracked()
             .ok_or(BuyerCartError::Restore)?;
-        let plan = session.plan_add(variant_id.clone(), context.clone(), locale.clone())?;
+        let plan = session.plan_add(
+            sku.product_id.clone(),
+            sku.variant_id.clone(),
+            context.clone(),
+            locale.clone(),
+        )?;
         if !self.current_generation(scope, generation) {
             return Err(BuyerCartError::Restore);
         }
@@ -695,7 +712,7 @@ impl BuyerCartController {
         if !self.current_generation(scope, generation) {
             return Err(BuyerCartError::Unconfirmed);
         }
-        self.run_add(scope, generation, plan, variant_id, context, locale)
+        self.run_add(scope, generation, plan, sku, context, locale)
             .await
     }
     /// Decrement/remove share the same pending checkpoint and scope fence as Product adds.
@@ -805,7 +822,7 @@ impl BuyerCartController {
         scope: &ClientScope,
         generation: u64,
         mut plan: BuyerCartPlan,
-        variant_id: String,
+        sku: BuyerSku,
         context: PricingResolutionContext,
         locale: Option<String>,
     ) -> Result<(), BuyerCartError> {
@@ -843,7 +860,7 @@ impl BuyerCartController {
             {
                 return Err(BuyerCartError::Unconfirmed);
             }
-            plan = created.plan_add(variant_id, context, locale)?;
+            plan = created.plan_add(sku.product_id, sku.variant_id, context, locale)?;
         }
         let BuyerCartPlan::Add(request) = plan else {
             return Err(BuyerCartError::Invalid);

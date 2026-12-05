@@ -17,9 +17,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::entities::blog_tag_usage;
 use async_trait::async_trait;
 use rustok_core::SecurityContext;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+};
 use uuid::Uuid;
 
 use crate::error::BlogError;
@@ -151,7 +154,7 @@ pub trait BlogCategoryDeleteCleanupPort: Send + Sync {
     ) -> Result<(), BlogError>;
 }
 
-/// Default no-op cleanup port implementation.
+/// Fallback cleanup port that rejects destructive deletion without a real host provider.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopBlogCategoryDeleteCleanupPort;
 
@@ -163,13 +166,19 @@ impl BlogCategoryDeleteCleanupPort for NoopBlogCategoryDeleteCleanupPort {
         _tenant_id: Uuid,
         _category_id: Uuid,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::CategoryCleanupUnavailable)
     }
 }
 
 /// Transactional and projection port for Blog taxonomy operations (categories and tags).
 #[async_trait]
 pub trait BlogTaxonomyPort: Send + Sync {
+    /// Whether a real Taxonomy owner provider is attached. The default keeps
+    /// existing providers source-compatible; the fallback explicitly returns false.
+    fn is_available(&self) -> bool {
+        true
+    }
+
     // --- Category methods ---
 
     /// Locks category hierarchy writer within the transaction to serialize structural modifications.
@@ -328,8 +337,9 @@ pub trait BlogTaxonomyPort: Send + Sync {
     ) -> Result<(), BlogError>;
 }
 
-/// Default no-op taxonomy implementation used when running Blog in standalone microservice mode
-/// or in tests without an attached taxonomy provider.
+/// Fallback for hosts without an attached Taxonomy provider. Reads use Blog-owned
+/// projections only; Category and Tag writes fail closed because Blog cannot attest
+/// canonical Taxonomy ownership.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopBlogTaxonomyPort;
 
@@ -344,12 +354,16 @@ pub fn blog_taxonomy_from_runtime(
 
 #[async_trait]
 impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
+    fn is_available(&self) -> bool {
+        false
+    }
+
     async fn lock_category_hierarchy_writer_in_tx(
         &self,
         _txn: &DatabaseTransaction,
         _tenant_id: Uuid,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn load_scoped_categories(
@@ -379,22 +393,18 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _tenant_id: Uuid,
         _input: BlogTaxonomySyncCategoryInput,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn move_category_in_tx(
         &self,
         _txn: &DatabaseTransaction,
         _tenant_id: Uuid,
-        category_id: Uuid,
-        new_parent_id: Option<Uuid>,
-        position: Option<i32>,
+        _category_id: Uuid,
+        _new_parent_id: Option<Uuid>,
+        _position: Option<i32>,
     ) -> Result<Vec<BlogTaxonomyPlacement>, BlogError> {
-        Ok(vec![BlogTaxonomyPlacement {
-            category_id,
-            parent_id: new_parent_id,
-            position: position.unwrap_or(0),
-        }])
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn reorder_category_siblings_in_tx(
@@ -404,7 +414,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _parent_id: Option<Uuid>,
         _ordered_category_ids: &[Uuid],
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn delete_category_placement_and_compact_in_tx(
@@ -413,7 +423,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _tenant_id: Uuid,
         _category_id: Uuid,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn delete_module_category_with_cleanup(
@@ -424,7 +434,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _security: &SecurityContext,
         _cleanup: Arc<dyn BlogCategoryDeleteCleanupPort>,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn load_tags_by_ids(
@@ -438,52 +448,50 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         if tag_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let backend = match conn {
-            BlogTaxonomyConnection::Connection(c) => c.get_database_backend(),
-            BlogTaxonomyConnection::Transaction(tx) => tx.get_database_backend(),
+
+        // The fallback may only read Blog-owned projection state. It must never
+        // probe Taxonomy tables: a missing table aborts a PostgreSQL transaction
+        // even when the SQL error is swallowed by the caller.
+        let usage_rows = match conn {
+            BlogTaxonomyConnection::Connection(connection) => {
+                blog_tag_usage::Entity::find()
+                    .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+                    .filter(blog_tag_usage::Column::TagId.is_in(tag_ids.to_vec()))
+                    .all(connection)
+                    .await?
+            }
+            BlogTaxonomyConnection::Transaction(transaction) => {
+                blog_tag_usage::Entity::find()
+                    .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+                    .filter(blog_tag_usage::Column::TagId.is_in(tag_ids.to_vec()))
+                    .all(transaction)
+                    .await?
+            }
         };
-        let mut map = HashMap::new();
-        for &id in tag_ids {
-            let find_stmt = match backend {
-                DbBackend::Sqlite => Statement::from_sql_and_values(
-                    backend,
-                    "SELECT canonical_key FROM taxonomy_terms WHERE tenant_id = ?1 AND id = ?2",
-                    [tenant_id.into(), id.into()],
-                ),
-                _ => Statement::from_sql_and_values(
-                    backend,
-                    "SELECT canonical_key FROM taxonomy_terms WHERE tenant_id = $1 AND id = $2",
-                    [tenant_id.into(), id.into()],
-                ),
-            };
-            let row_opt = match conn {
-                BlogTaxonomyConnection::Connection(c) => {
-                    c.query_one_raw(find_stmt).await.ok().flatten()
-                }
-                BlogTaxonomyConnection::Transaction(tx) => {
-                    tx.query_one_raw(find_stmt).await.ok().flatten()
-                }
-            };
-            let canonical_key = row_opt
-                .and_then(|r| r.try_get_by_index::<String>(0).ok())
-                .unwrap_or_else(|| id.to_string());
-            map.insert(
-                id,
-                BlogTaxonomyTagSnapshot {
-                    id,
-                    tenant_id,
-                    canonical_key: canonical_key.clone(),
-                    name: canonical_key.clone(),
-                    slug: canonical_key,
-                    scope_type: "module".to_string(),
-                    scope_value: Some("blog".to_string()),
-                    locale: locale.to_string(),
-                    effective_locale: locale.to_string(),
-                    created_at: chrono::Utc::now(),
-                },
-            );
-        }
-        Ok(map)
+
+        Ok(usage_rows
+            .into_iter()
+            .map(|usage| {
+                let canonical_key = usage.canonical_key;
+                (
+                    usage.tag_id,
+                    BlogTaxonomyTagSnapshot {
+                        id: usage.tag_id,
+                        tenant_id,
+                        canonical_key: canonical_key.clone(),
+                        name: canonical_key.clone(),
+                        slug: canonical_key,
+                        // The fallback can display locally projected tags, but
+                        // it cannot attest Taxonomy ownership or authorize writes.
+                        scope_type: "unavailable".to_string(),
+                        scope_value: None,
+                        locale: locale.to_string(),
+                        effective_locale: locale.to_string(),
+                        created_at: usage.created_at.with_timezone(&chrono::Utc),
+                    },
+                )
+            })
+            .collect())
     }
 
     async fn load_scoped_tags(
@@ -510,27 +518,25 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         if key.is_empty() {
             return Ok(None);
         }
-        let backend = match conn {
-            BlogTaxonomyConnection::Connection(c) => c.get_database_backend(),
-            BlogTaxonomyConnection::Transaction(tx) => tx.get_database_backend(),
+
+        let usage = match conn {
+            BlogTaxonomyConnection::Connection(connection) => {
+                blog_tag_usage::Entity::find()
+                    .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+                    .filter(blog_tag_usage::Column::CanonicalKey.eq(key))
+                    .one(connection)
+                    .await?
+            }
+            BlogTaxonomyConnection::Transaction(transaction) => {
+                blog_tag_usage::Entity::find()
+                    .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+                    .filter(blog_tag_usage::Column::CanonicalKey.eq(key))
+                    .one(transaction)
+                    .await?
+            }
         };
-        let stmt = match backend {
-            DbBackend::Sqlite => Statement::from_sql_and_values(
-                backend,
-                "SELECT id FROM taxonomy_terms WHERE tenant_id = ?1 AND canonical_key = ?2",
-                [tenant_id.into(), key.into()],
-            ),
-            _ => Statement::from_sql_and_values(
-                backend,
-                "SELECT id FROM taxonomy_terms WHERE tenant_id = $1 AND canonical_key = $2",
-                [tenant_id.into(), key.into()],
-            ),
-        };
-        let row_opt = match conn {
-            BlogTaxonomyConnection::Connection(c) => c.query_one_raw(stmt).await?,
-            BlogTaxonomyConnection::Transaction(tx) => tx.query_one_raw(stmt).await?,
-        };
-        Ok(row_opt.and_then(|r| r.try_get_by_index::<Uuid>(0).ok()))
+
+        Ok(usage.map(|row| row.tag_id))
     }
 
     async fn find_all_valid_tag_ids(
@@ -538,160 +544,56 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         conn: BlogTaxonomyConnection<'_>,
         tenant_id: Uuid,
     ) -> Result<HashSet<Uuid>, BlogError> {
-        let backend = match conn {
-            BlogTaxonomyConnection::Connection(c) => c.get_database_backend(),
-            BlogTaxonomyConnection::Transaction(tx) => tx.get_database_backend(),
+        let usage_rows = match conn {
+            BlogTaxonomyConnection::Connection(connection) => {
+                blog_tag_usage::Entity::find()
+                    .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+                    .all(connection)
+                    .await?
+            }
+            BlogTaxonomyConnection::Transaction(transaction) => {
+                blog_tag_usage::Entity::find()
+                    .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+                    .all(transaction)
+                    .await?
+            }
         };
-        let usage_query = Statement::from_sql_and_values(
-            backend,
-            r#"SELECT tag_id FROM blog_tag_usage WHERE tenant_id = $1"#,
-            vec![tenant_id.into()],
-        );
-        let rows = match conn {
-            BlogTaxonomyConnection::Connection(c) => c.query_all_raw(usage_query).await,
-            BlogTaxonomyConnection::Transaction(tx) => tx.query_all_raw(usage_query).await,
-        }?;
-        let mut tag_ids = HashSet::with_capacity(rows.len());
-        for row in rows {
-            tag_ids.insert(row.try_get::<Uuid>("", "tag_id")?);
-        }
-        Ok(tag_ids)
+
+        Ok(usage_rows.into_iter().map(|row| row.tag_id).collect())
     }
 
     async fn ensure_module_tags_in_tx(
         &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
         _locale: &str,
         tag_names: &[String],
         _allow_create: bool,
     ) -> Result<Vec<Uuid>, BlogError> {
-        let backend = txn.get_database_backend();
-        let mut ids = Vec::with_capacity(tag_names.len());
-        for name in tag_names {
-            let key = crate::domain::normalization::normalize_term_route_key(name)
-                .unwrap_or_else(|| name.to_lowercase());
-            let find_stmt = match backend {
-                DbBackend::Sqlite => Statement::from_sql_and_values(
-                    backend,
-                    "SELECT id FROM taxonomy_terms WHERE tenant_id = ?1 AND canonical_key = ?2",
-                    [tenant_id.into(), key.clone().into()],
-                ),
-                _ => Statement::from_sql_and_values(
-                    backend,
-                    "SELECT id FROM taxonomy_terms WHERE tenant_id = $1 AND canonical_key = $2",
-                    [tenant_id.into(), key.clone().into()],
-                ),
-            };
-            if let Ok(Some(row)) = txn.query_one_raw(find_stmt).await {
-                if let Ok(existing_id) = row.try_get_by_index::<Uuid>(0) {
-                    ids.push(existing_id);
-                    continue;
-                }
-            }
-            let id = Uuid::new_v4();
-            let insert_stmt = match backend {
-                DbBackend::Sqlite => Statement::from_sql_and_values(
-                    backend,
-                    "INSERT OR IGNORE INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key, created_at, updated_at) VALUES (?1, ?2, 'tag', 'module', 'blog', ?3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-                    [id.into(), tenant_id.into(), key.into()],
-                ),
-                _ => Statement::from_sql_and_values(
-                    backend,
-                    "INSERT INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key, created_at, updated_at) VALUES ($1, $2, 'tag', 'module', 'blog', $3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING",
-                    [id.into(), tenant_id.into(), key.into()],
-                ),
-            };
-            txn.execute_raw(insert_stmt).await?;
-            ids.push(id);
+        if tag_names.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(ids)
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn create_tag_in_tx(
         &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        input: BlogTaxonomyCreateTagInput,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _input: BlogTaxonomyCreateTagInput,
     ) -> Result<BlogTaxonomyCreatedTag, BlogError> {
-        let id = Uuid::new_v4();
-        let canonical_key = input.slug.clone().unwrap_or_else(|| {
-            crate::domain::normalization::normalize_term_route_key(&input.name)
-                .unwrap_or_else(|| id.to_string())
-        });
-        let backend = txn.get_database_backend();
-        let insert_stmt = match backend {
-            DbBackend::Sqlite => Statement::from_sql_and_values(
-                backend,
-                "INSERT OR IGNORE INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key, created_at, updated_at) VALUES (?1, ?2, 'tag', 'module', 'blog', ?3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-                [id.into(), tenant_id.into(), canonical_key.clone().into()],
-            ),
-            _ => Statement::from_sql_and_values(
-                backend,
-                "INSERT INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key, created_at, updated_at) VALUES ($1, $2, 'tag', 'module', 'blog', $3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING",
-                [id.into(), tenant_id.into(), canonical_key.clone().into()],
-            ),
-        };
-        txn.execute_raw(insert_stmt).await?;
-        Ok(BlogTaxonomyCreatedTag { id, canonical_key })
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn update_tag_in_tx(
         &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        tag_id: Uuid,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _tag_id: Uuid,
         _security: &SecurityContext,
-        input: BlogTaxonomyUpdateTagInput,
+        _input: BlogTaxonomyUpdateTagInput,
     ) -> Result<BlogTaxonomyTagSnapshot, BlogError> {
-        let backend = txn.get_database_backend();
-        let canonical_key = if let Some(slug) = input.slug {
-            let update_stmt = match backend {
-                DbBackend::Sqlite => Statement::from_sql_and_values(
-                    backend,
-                    "UPDATE taxonomy_terms SET canonical_key = ?1, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = ?2 AND id = ?3",
-                    [slug.clone().into(), tenant_id.into(), tag_id.into()],
-                ),
-                _ => Statement::from_sql_and_values(
-                    backend,
-                    "UPDATE taxonomy_terms SET canonical_key = $1, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = $2 AND id = $3",
-                    [slug.clone().into(), tenant_id.into(), tag_id.into()],
-                ),
-            };
-            txn.execute_raw(update_stmt).await?;
-            slug
-        } else {
-            let find_stmt = match backend {
-                DbBackend::Sqlite => Statement::from_sql_and_values(
-                    backend,
-                    "SELECT canonical_key FROM taxonomy_terms WHERE tenant_id = ?1 AND id = ?2",
-                    [tenant_id.into(), tag_id.into()],
-                ),
-                _ => Statement::from_sql_and_values(
-                    backend,
-                    "SELECT canonical_key FROM taxonomy_terms WHERE tenant_id = $1 AND id = $2",
-                    [tenant_id.into(), tag_id.into()],
-                ),
-            };
-            txn.query_one_raw(find_stmt)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|r| r.try_get_by_index::<String>(0).ok())
-                .unwrap_or_else(|| tag_id.to_string())
-        };
-        Ok(BlogTaxonomyTagSnapshot {
-            id: tag_id,
-            tenant_id,
-            canonical_key: canonical_key.clone(),
-            name: input.name.unwrap_or_else(|| canonical_key.clone()),
-            slug: canonical_key,
-            scope_type: "module".to_string(),
-            scope_value: Some("blog".to_string()),
-            locale: input.locale.clone(),
-            effective_locale: input.locale,
-            created_at: chrono::Utc::now(),
-        })
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn delete_tag_in_tx(
@@ -701,7 +603,7 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _tag_id: Uuid,
         _security: &SecurityContext,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
     }
 
     async fn lock_tag_in_tx(
@@ -710,6 +612,120 @@ impl BlogTaxonomyPort for NoopBlogTaxonomyPort {
         _tenant_id: Uuid,
         _tag_id: Uuid,
     ) -> Result<(), BlogError> {
-        Ok(())
+        Err(BlogError::TaxonomyUnavailable)
+    }
+}
+
+#[cfg(test)]
+mod noop_taxonomy_tests {
+    use super::*;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, TransactionTrait};
+
+    #[tokio::test]
+    async fn noop_tag_fallback_reads_only_blog_projection_and_rejects_writes() {
+        // Deliberately create no taxonomy_terms table. The fallback must work
+        // using Blog-owned state alone and must never poison a PostgreSQL-style
+        // transaction by probing an absent owner table.
+        let db = rustok_test_utils::setup_test_db().await;
+        db.execute_unprepared(
+            "CREATE TABLE blog_tag_usage (
+                tenant_id TEXT NOT NULL,
+                tag_id TEXT NOT NULL,
+                canonical_key TEXT NOT NULL,
+                use_count INTEGER NOT NULL,
+                created_at DATETIME NOT NULL,
+                PRIMARY KEY (tenant_id, tag_id)
+            )",
+        )
+        .await
+        .expect("Blog usage projection table should be created");
+
+        let tenant_id = Uuid::new_v4();
+        let tag_id = Uuid::new_v4();
+        let created_at = chrono::Utc::now().fixed_offset();
+        blog_tag_usage::ActiveModel {
+            tenant_id: Set(tenant_id),
+            tag_id: Set(tag_id),
+            canonical_key: Set("visible-tag".to_string()),
+            use_count: Set(2),
+            created_at: Set(created_at),
+        }
+        .insert(&db)
+        .await
+        .expect("Blog usage projection row should be inserted");
+
+        let port = NoopBlogTaxonomyPort;
+        let tags = port
+            .load_tags_by_ids((&db).into(), tenant_id, &[tag_id], "en", None)
+            .await
+            .expect("fallback reads should not depend on Taxonomy tables");
+        let snapshot = tags
+            .get(&tag_id)
+            .expect("the local tag projection is visible");
+        assert_eq!(snapshot.canonical_key, "visible-tag");
+        assert_eq!(snapshot.name, "visible-tag");
+        assert_eq!(snapshot.created_at, created_at.with_timezone(&chrono::Utc));
+        assert_eq!(snapshot.scope_type, "unavailable");
+        assert!(snapshot.scope_value.is_none());
+
+        assert_eq!(
+            port.resolve_tag_id_for_module((&db).into(), tenant_id, "Visible Tag", "en", None)
+                .await
+                .expect("local canonical key should resolve"),
+            Some(tag_id)
+        );
+        assert!(
+            port.find_all_valid_tag_ids((&db).into(), tenant_id)
+                .await
+                .expect("local tag ids should be enumerable")
+                .contains(&tag_id)
+        );
+
+        let txn = db.begin().await.expect("transaction should open");
+        assert!(!port.is_available());
+        let category_error = port
+            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .await
+            .expect_err("Category writes must require the Taxonomy owner");
+        assert!(matches!(category_error, BlogError::TaxonomyUnavailable));
+        let cleanup_error = NoopBlogCategoryDeleteCleanupPort
+            .cleanup_in_tx(&txn, tenant_id, tag_id)
+            .await
+            .expect_err("Noop cleanup must not acknowledge destructive Category deletion");
+        assert!(matches!(
+            cleanup_error,
+            BlogError::CategoryCleanupUnavailable
+        ));
+        assert!(
+            port.ensure_module_tags_in_tx(&txn, tenant_id, "en", &[], true)
+                .await
+                .expect("an empty tag list needs no Taxonomy capability")
+                .is_empty()
+        );
+        let error = port
+            .ensure_module_tags_in_tx(&txn, tenant_id, "en", &["new-tag".to_string()], true)
+            .await
+            .expect_err("tag writes must fail closed without the owner provider");
+        assert!(matches!(error, BlogError::TaxonomyUnavailable));
+
+        let error = port
+            .create_tag_in_tx(
+                &txn,
+                tenant_id,
+                BlogTaxonomyCreateTagInput {
+                    name: "New tag".to_string(),
+                    slug: None,
+                    locale: "en".to_string(),
+                },
+            )
+            .await
+            .expect_err("tag creation must require the owner provider");
+        let public = crate::error::BlogPublicError::from(error);
+        assert_eq!(public.status, 503);
+        assert_eq!(public.code, "TAXONOMY_PROVIDER_UNAVAILABLE");
+
+        txn.rollback()
+            .await
+            .expect("read-only transaction should roll back");
     }
 }

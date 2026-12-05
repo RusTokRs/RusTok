@@ -71,10 +71,11 @@ pub async fn render_server_preview(
     // A draft token is not an authorization grant. Re-read the page on every
     // preview, even when a session is supplied, so permission revocation,
     // ownership changes, or page deletion take effect immediately.
-    let page = crate::transport::fetch_page(
+    let page = crate::transport::fetch_page_for_document(
         snapshot.token.clone(),
         snapshot.tenant_slug.clone(),
         page_id.clone(),
+        snapshot.document_locale.as_deref(),
     )
     .await?
     .ok_or(PagesBrowserIntentError::PageNotFound)?;
@@ -90,7 +91,13 @@ pub async fn render_server_preview(
     };
 
     let (controller, runtime_context) = match loaded_session {
-        Some(session) => (session.controller, session.runtime_context),
+        Some(session) => {
+            crate::browser_intent::ensure_draft_locale(
+                &session,
+                snapshot.document_locale.as_deref(),
+            )?;
+            (session.controller, session.runtime_context)
+        }
         None => {
             let revision_id = builder::page_revision(&page);
             (
@@ -103,6 +110,78 @@ pub async fn render_server_preview(
             )
         }
     };
+    render_preview_document(snapshot, controller, runtime_context, runtime_scenario_id).await
+}
+
+/// Render the persisted working document for an explicit locale. No editor
+/// session is consulted, and a GraphQL translation fallback is never displayed.
+#[cfg(feature = "ssr")]
+pub async fn render_saved_locale_preview(
+    mut snapshot: PagesBuilderSaveSnapshot,
+    locale: &str,
+) -> Result<PagesServerPreview, PagesBrowserIntentError> {
+    if snapshot.owner.is_none() {
+        return Err(rustok_page_builder_admin::SsrDraftSessionError::OwnerMismatch.into());
+    }
+    let locale = rustok_api::TenantLocale::new(locale)
+        .map_err(|_| PagesBrowserIntentError::Preview("Invalid document locale".to_string()))?
+        .into_inner();
+    let page = crate::transport::fetch_page_at_locale(
+        snapshot.token.clone(),
+        snapshot.tenant_slug.clone(),
+        snapshot.page_id.clone(),
+        locale.clone(),
+    )
+    .await?
+    .ok_or(PagesBrowserIntentError::PageNotFound)?;
+    ensure_preview_page_access(&page, &snapshot.page_id)?;
+    let body = exact_preview_body(&page, &locale)?;
+    // Even the default layout must use owner composition: this resolves shared
+    // symbols and sanitizes the projection before it reaches the read-only preview.
+    let document = crate::transport::preview_page_template_document(
+        snapshot.token.clone(),
+        snapshot.tenant_slug.clone(),
+        page.template.clone(),
+        locale.clone(),
+        body.content.clone(),
+    )
+    .await?;
+    let controller =
+        builder::controller_from_project(&page.id, &builder::page_revision(&page), &document)?;
+    let mut runtime_context = crate::browser_intent::generated_runtime_context(&page, &locale);
+    if let Some(context) = runtime_context.as_object_mut() {
+        context.insert(
+            fly::RUNTIME_LOCALE_FIELD.to_string(),
+            Value::String(locale.clone()),
+        );
+    }
+    snapshot.default_locale = locale.clone();
+    snapshot.document_locale = Some(locale);
+    render_preview_document(snapshot, controller, runtime_context, None).await
+}
+
+#[cfg(feature = "ssr")]
+pub(crate) fn exact_preview_body<'a>(
+    page: &'a PageDetail,
+    locale: &str,
+) -> Result<&'a crate::model::PageBody, PagesBrowserIntentError> {
+    page.body
+        .as_ref()
+        .filter(|body| {
+            body.locale == locale
+                && body.format == rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT
+        })
+        .ok_or(PagesBrowserIntentError::LocalizedDocumentNotFound)
+}
+
+#[cfg(feature = "ssr")]
+async fn render_preview_document(
+    snapshot: PagesBuilderSaveSnapshot,
+    controller: rustok_page_builder_admin::AdminCanvasController,
+    runtime_context: Value,
+    runtime_scenario_id: Option<String>,
+) -> Result<PagesServerPreview, PagesBrowserIntentError> {
+    let page_id = snapshot.page_id.clone();
     let project_hash = controller.editor().revision().project_hash.hex();
 
     let response = crate::builder::execute_preview_capability(
@@ -232,6 +311,7 @@ mod tests {
             template: "default".to_string(),
             updated_at: "2026-11-26T00:00:00Z".to_string(),
             available_locales: vec!["en".to_string()],
+            saved_draft_locales: None,
             channel_slugs: Vec::new(),
             translation: None,
             body: None,
@@ -253,6 +333,28 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn saved_preview_never_substitutes_another_locale_or_a_starter() {
+        let mut localized = page(true);
+        assert!(matches!(
+            super::exact_preview_body(&localized, "fr"),
+            Err(crate::browser_intent::PagesBrowserIntentError::LocalizedDocumentNotFound)
+        ));
+        localized.body = Some(crate::model::PageBody {
+            locale: "en".to_string(),
+            content: "{}".to_string(),
+            format: rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string(),
+            content_json: None,
+            updated_at: localized.updated_at.clone(),
+            state: "draft".to_string(),
+        });
+        assert!(super::exact_preview_body(&localized, "en").is_ok());
+        assert!(super::exact_preview_body(&localized, "en-GB").is_err());
+        assert!(super::exact_preview_body(&localized, "fr").is_err());
+        localized.body.as_mut().unwrap().format = "html".to_string();
+        assert!(super::exact_preview_body(&localized, "en").is_err());
+    }
+
     #[tokio::test]
     async fn preview_requires_a_verified_owner_before_reading_a_draft_token() {
         use rustok_page_builder_admin::InMemorySsrDraftSessionStore;
@@ -260,6 +362,7 @@ mod tests {
             token: None,
             tenant_slug: None,
             page_id: "home".to_string(),
+            document_locale: None,
             default_locale: "en".to_string(),
             owner: None,
         };
@@ -286,6 +389,7 @@ mod tests {
             token: None,
             tenant_slug: None,
             page_id: "home".to_string(),
+            document_locale: None,
             default_locale: "en".to_string(),
             owner: Some(rustok_page_builder_admin::DraftSessionOwner {
                 tenant_id: "tenant".to_string(),

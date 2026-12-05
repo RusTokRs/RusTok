@@ -4,6 +4,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, SimpleObject)]
+pub struct GqlSiteSymbolUsagePage {
+    pub id: Uuid,
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
 #[graphql(complex)]
 pub struct GqlPage {
     pub id: Uuid,
@@ -26,6 +32,8 @@ pub struct GqlPage {
     /// `true` means the page has no document in the effective locale and `false` means the
     /// document is withheld from this caller.
     pub document_readable: bool,
+    /// Locales with saved, unpublished document edits. Null if the draft projection was not read.
+    pub saved_draft_locales: Option<Vec<String>>,
     pub channel_slugs: Vec<String>,
     pub metadata: String,
 }
@@ -123,6 +131,7 @@ pub struct GqlPageListItem {
     pub template: String,
     pub title: Option<String>,
     pub slug: Option<String>,
+    pub effective_locale: Option<String>,
     pub channel_slugs: Vec<String>,
     pub updated_at: String,
 }
@@ -239,6 +248,8 @@ pub struct GqlPageBodyInput {
 
 #[derive(InputObject)]
 pub struct ListGqlPagesFilter {
+    /// Filter by reviewable saved drafts before pagination. No matches for public readers.
+    pub has_unpublished_edits: Option<bool>,
     pub locale: Option<String>,
     pub template: Option<String>,
     pub page: Option<u64>,
@@ -262,6 +273,7 @@ impl From<crate::PageResponse> for GqlPage {
             translations: r.translations.into_iter().map(Into::into).collect(),
             body: r.body.map(Into::into),
             document_readable: r.document_readable,
+            saved_draft_locales: r.saved_draft_locales,
             channel_slugs: r.channel_slugs,
             metadata: r.metadata.to_string(),
         }
@@ -365,6 +377,7 @@ impl From<crate::PageListItem> for GqlPageListItem {
             template: r.template,
             title: r.title,
             slug: r.slug,
+            effective_locale: r.effective_locale,
             channel_slugs: r.channel_slugs,
             updated_at: r.updated_at,
         }

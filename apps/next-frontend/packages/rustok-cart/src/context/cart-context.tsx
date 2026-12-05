@@ -64,6 +64,9 @@ export interface CartContextValue {
     variantId: string,
     quantity: number,
     context: CartPricingExpectation,
+    expectedProductId?: string,
+    /** Rechecked immediately before transmission, including after an awaited Cart creation. */
+    isSelectionCurrent?: () => boolean,
   ) => Promise<boolean>;
   updateQuantity: (lineItemId: string, quantity: number) => Promise<boolean>;
   removeItem: (lineItemId: string) => Promise<boolean>;
@@ -401,6 +404,8 @@ export function CartProvider({
       variantId: string,
       quantity: number,
       expectation: CartPricingExpectation,
+      expectedProductId?: string,
+      isSelectionCurrent?: () => boolean,
     ): Promise<boolean> => {
       if (
         !enabled ||
@@ -408,10 +413,11 @@ export function CartProvider({
         inFlight.current ||
         blockedScope.current === scope ||
         !current ||
-        current.loading
+        current.loading ||
+        isSelectionCurrent?.() === false
       )
         return false;
-      if (!validCartBuyerSelection(variantId, expectation, quantity)) {
+      if (!validCartBuyerSelection(variantId, expectation, quantity, expectedProductId)) {
         setError({ scope, code: "invalid" });
         return false;
       }
@@ -477,13 +483,13 @@ export function CartProvider({
             if (scopeCurrent()) setError({ scope, code: "unconfirmed" });
             return false;
           }
-          if (!scopeCurrent()) {
-            // Creation returned a validated reference and no add was transmitted. This operation
-            // is settled; leave a marker only when that fact or the reference is uncertain.
-            if (window.localStorage.getItem(marker.key) === marker.id)
-              window.localStorage.removeItem(marker.key);
-            return false;
-          }
+        }
+        if (!scopeCurrent() || isSelectionCurrent?.() === false) {
+          // No line request was sent. A completed create remains available under its
+          // original actor's key, but navigation must not carry the purchase forward.
+          if (window.localStorage.getItem(marker.key) === marker.id)
+            window.localStorage.removeItem(marker.key);
+          return false;
         }
         if (!cartMatchesPricingExpectation(active, expectation)) {
           if (window.localStorage.getItem(marker.key) === marker.id)
@@ -500,6 +506,7 @@ export function CartProvider({
           scope.tenant,
           expectation,
           scope.token,
+          expectedProductId,
         );
         if (!updated) {
           if (scopeCurrent()) setError({ scope, code: "unconfirmed" });

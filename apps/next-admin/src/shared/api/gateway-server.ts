@@ -19,15 +19,14 @@ type GatewayFailure = {
   code: string;
   message: string;
   status: number;
-  outcome: 'rejected';
   retryable: boolean;
 };
 
 function rejectGatewaySession(
   code: string, message: string, status: number,
-  outcome: 'rejected' = 'rejected', retryable = false
+  retryable = false
 ): { error: GatewayFailure } {
-  return { error: { code, message, status, outcome, retryable } };
+  return { error: { code, message, status, retryable } };
 }
 
 export async function gatewaySessionHeaders(
@@ -134,8 +133,7 @@ export async function gatewaySessionHeaders(
           return rejectGatewaySession(
             'SESSION_REFRESH_CONFLICT',
             'Session refresh conflicted. Recheck the signed-in session.',
-            409,
-            'rejected'
+            409
           );
         }
         if (
@@ -154,7 +152,6 @@ export async function gatewaySessionHeaders(
             error.status === 429 ? 'RATE_LIMITED' : 'SESSION_REFRESH_REJECTED',
             'Session refresh was rejected; the operation was not forwarded.',
             error.status,
-            'rejected',
             error.status === 429
           );
         }
@@ -162,7 +159,6 @@ export async function gatewaySessionHeaders(
           'SERVICE_UNAVAILABLE',
           'Session could not be refreshed; the operation was not forwarded.',
           503,
-          'rejected',
           true
         );
       }

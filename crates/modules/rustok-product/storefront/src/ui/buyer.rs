@@ -31,7 +31,7 @@ fn change_input(input: RwSignal<BuyerInput>, generation: RwSignal<u64>, next: Bu
 
 #[component]
 pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl IntoView {
-    let initial = match buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input, &snapshot.handle) {
+    let initial = match buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input) {
         Ok(input) => input,
         Err(error) => return view! { <Alert>{buyer::error_message(error, snapshot.route.locale.as_deref())}</Alert> }.into_any(),
     };
@@ -215,7 +215,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                 return;
             }
             if cart
-                .add_variant(request.variant_id, context, request.locale)
+                .add_variant(request.product_id, request.variant_id, context, request.locale)
                 .await
             {
                 let _disposed = added_cycle.try_set(Some(submitted_cycle));

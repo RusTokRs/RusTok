@@ -65,9 +65,14 @@ and whose instances re-issue on publish.**
    stored body's definition snapshot with the current site catalog and fails
    closed on drift (including when a scheduled publish executes after a symbol
    edit); this prevents unreviewed global content from slipping into artifacts.
-   A `siteSymbolUsage` report lists pages whose current bodies reference a
-   symbol so operators know what to re-issue. Bulk automatic re-publish is a
-   non-goal for this iteration.
+   The exact-locale `siteSymbolUsage` report lists pages whose saved Fly bodies,
+   drafts or assigned layouts reference a symbol, including nested references.
+   `siteSymbolUsagePages` adds localized titles for the review UI. The standalone
+   admin opens the saved working copy in the reported locale using current layout
+   and symbol definitions. The preview is read-only, honors document and layout
+   permissions, and does not use another locale or an editor session. The report
+   is not an inventory of historical immutable artifacts. Bulk automatic
+   re-publish is a non-goal for this iteration.
 6. **Editor commands.** `EditorCommand::Symbol { command: SymbolCommand }`
    with `SymbolCommand::Upsert { symbol: Value }` and
    `SymbolCommand::Remove { symbol_id }`, applied like `AssetCommand`.

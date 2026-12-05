@@ -6,7 +6,7 @@ import {
   fetchAdminCategoryTree,
   flattenCategoryTree,
   moveAdminCategory,
-  deleteAdminCategory
+  archiveAdminCategorySubtree
 } from '../api/forum';
 import { CategoryEditorDialog } from './category-editor-dialog';
 
@@ -24,6 +24,7 @@ export function CategoryTreeAdmin({
   const [categories, setCategories] =
     useState<AdminCategoryTreeNode[]>(initialCategories);
   const [loading, setLoading] = useState(false);
+  const [movingCategoryId, setMovingCategoryId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -60,18 +61,26 @@ export function CategoryTreeAdmin({
     [categories]
   );
 
+  const availableParents = useMemo(
+    () => flatCategories.filter((category) => !category.isArchived),
+    [flatCategories]
+  );
+  const hasActiveFilter = searchQuery.trim().length > 0;
+
   // Handle Move Position Up / Down among siblings
   const handleMoveSibling = async (
     category: AdminCategoryTreeNode,
     siblings: AdminCategoryTreeNode[],
     direction: 'up' | 'down'
   ) => {
+    if (movingCategoryId !== null) return;
     const currentIndex = siblings.findIndex((s) => s.id === category.id);
     if (currentIndex === -1) return;
 
     const targetIndex =
       direction === 'up' ? currentIndex - 1 : currentIndex + 1;
     if (targetIndex < 0 || targetIndex >= siblings.length) return;
+    setMovingCategoryId(category.id);
 
     try {
       await moveAdminCategory(
@@ -82,27 +91,29 @@ export function CategoryTreeAdmin({
         },
         gqlOpts
       );
-      loadTree();
+      await loadTree();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to move category');
+    } finally {
+      setMovingCategoryId(null);
     }
   };
 
-  // Handle Delete
-  const handleDelete = async (category: AdminCategoryTreeNode) => {
-    const hasChildren = category.children && category.children.length > 0;
+  // Handle Archive
+  const handleArchive = async (category: AdminCategoryTreeNode) => {
+    const hasChildren = flatCategories.some((item) => item.parentId === category.id);
     const confirmMsg = hasChildren
-      ? `Delete category "${category.name}" and all its subcategories?`
-      : `Delete category "${category.name}"?`;
+      ? `Archive category "${category.name}" and all its subcategories?`
+      : `Archive category "${category.name}"?`;
 
     if (!window.confirm(confirmMsg)) return;
 
     try {
-      await deleteAdminCategory(category.id, gqlOpts);
-      loadTree();
+      await archiveAdminCategorySubtree(category.id, gqlOpts);
+      await loadTree();
     } catch (err: unknown) {
       setError(
-        err instanceof Error ? err.message : 'Failed to delete category'
+        err instanceof Error ? err.message : 'Failed to archive category'
       );
     }
   };
@@ -281,8 +292,8 @@ export function CategoryTreeAdmin({
               <div className='border-border bg-background flex items-center rounded-lg border p-0.5'>
                 <button
                   type='button'
-                  title='Move Up'
-                  disabled={isFirst}
+                  title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Up'}
+                  disabled={loading || movingCategoryId !== null || hasActiveFilter || isFirst}
                   onClick={() => handleMoveSibling(node, siblings, 'up')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >
@@ -290,8 +301,8 @@ export function CategoryTreeAdmin({
                 </button>
                 <button
                   type='button'
-                  title='Move Down'
-                  disabled={isLast}
+                  title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Down'}
+                  disabled={loading || movingCategoryId !== null || hasActiveFilter || isLast}
                   onClick={() => handleMoveSibling(node, siblings, 'down')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >
@@ -300,19 +311,23 @@ export function CategoryTreeAdmin({
               </div>
 
               {/* Action Buttons */}
+              {!node.isArchived && (
+                <button
+                  type='button'
+                  disabled={loading || movingCategoryId !== null}
+                  onClick={() => {
+                    setSelectedCategory(null);
+                    setTargetParent(node);
+                    setIsDialogOpen(true);
+                  }}
+                  className='border-border bg-background text-foreground hover:border-primary hover:bg-muted rounded-lg border px-2.5 py-1 text-xs font-medium transition'
+                >
+                  + Subcategory
+                </button>
+              )}
               <button
                 type='button'
-                onClick={() => {
-                  setSelectedCategory(null);
-                  setTargetParent(node);
-                  setIsDialogOpen(true);
-                }}
-                className='border-border bg-background text-foreground hover:border-primary hover:bg-muted rounded-lg border px-2.5 py-1 text-xs font-medium transition'
-              >
-                + Subcategory
-              </button>
-              <button
-                type='button'
+                disabled={loading || movingCategoryId !== null}
                 onClick={() => {
                   setSelectedCategory(node);
                   setTargetParent(null);
@@ -322,13 +337,16 @@ export function CategoryTreeAdmin({
               >
                 Edit
               </button>
-              <button
-                type='button'
-                onClick={() => handleDelete(node)}
-                className='border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/15 rounded-lg border px-2.5 py-1 text-xs font-medium transition'
-              >
-                Delete
-              </button>
+              {!node.isArchived && (
+                <button
+                  type='button'
+                  onClick={() => handleArchive(node)}
+                  disabled={loading || movingCategoryId !== null}
+                  className='border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/15 rounded-lg border px-2.5 py-1 text-xs font-medium transition'
+                >
+                  Archive
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -357,6 +375,7 @@ export function CategoryTreeAdmin({
               setTargetParent(null);
               setIsDialogOpen(true);
             }}
+            disabled={loading || movingCategoryId !== null}
             className='bg-primary text-primary-foreground rounded-full px-4 py-2 text-xs font-medium shadow-xs transition hover:opacity-95'
           >
             + New Category
@@ -364,7 +383,7 @@ export function CategoryTreeAdmin({
           <button
             type='button'
             onClick={loadTree}
-            disabled={loading}
+            disabled={loading || movingCategoryId !== null}
             className='border-border text-foreground hover:bg-muted rounded-full border px-3.5 py-2 text-xs font-medium transition disabled:opacity-50'
           >
             {loading ? 'Refreshing…' : '↻ Refresh'}
@@ -421,7 +440,7 @@ export function CategoryTreeAdmin({
         onSaved={loadTree}
         initialCategory={selectedCategory}
         parentCategory={targetParent}
-        availableParents={flatCategories}
+        availableParents={availableParents}
         currentLocale={currentLocale}
         gqlOpts={gqlOpts}
       />

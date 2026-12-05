@@ -72,6 +72,10 @@ fn media_error(error: MediaError) -> HttpError {
         MediaError::Storage(error) => HttpError::internal(error.to_string()),
         MediaError::StorageKey(error) => HttpError::internal(error.to_string()),
         MediaError::Db(error) => HttpError::internal(error.to_string()),
+        MediaError::InvalidFilenameSearch => HttpError::bad_request(
+            "invalid_media_filename_search",
+            MediaError::InvalidFilenameSearch.to_string(),
+        ),
         MediaError::InvalidLocale(locale) => {
             HttpError::bad_request("invalid_media_locale", format!("Invalid locale: {locale}"))
         }

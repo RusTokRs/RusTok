@@ -18,14 +18,17 @@ import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { ExternalLink, Search, Trash2 } from 'lucide-react';
+import { BrandLogoDialog, type BrandLogoPickerRenderer } from './brand-create-dialog';
 import type { BrandSummary } from '../../api/types';
 
 interface BrandsTableProps {
   brands: BrandSummary[];
+  renderLogoPicker?: BrandLogoPickerRenderer;
+  onUpdateLogo?: (id: string, logoMediaId: string | null) => Promise<void>;
   onDeleteBrand?: (id: string) => Promise<void>;
 }
 
-export function BrandsTable({ brands, onDeleteBrand }: BrandsTableProps) {
+export function BrandsTable({ brands, onDeleteBrand, onUpdateLogo, renderLogoPicker }: BrandsTableProps) {
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [search, setSearch] = React.useState('');
 
@@ -61,18 +64,9 @@ export function BrandsTable({ brands, onDeleteBrand }: BrandsTableProps) {
       header: 'Brand',
       cell: (brand) => (
         <div className='flex items-center gap-2'>
-          {brand.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={brand.logoUrl}
-              alt={brand.name}
-              className='bg-muted h-7 w-7 rounded object-contain p-0.5'
-            />
-          ) : (
-            <div className='bg-primary/10 text-primary flex h-7 w-7 items-center justify-center rounded text-xs font-bold'>
-              {brand.name.charAt(0).toUpperCase()}
-            </div>
-          )}
+          <div className='bg-primary/10 text-primary flex h-7 w-7 items-center justify-center rounded text-xs font-bold'>
+            {brand.name.charAt(0).toUpperCase()}
+          </div>
           <div>
             <div className='font-medium'>{brand.name}</div>
             {brand.description && (
@@ -119,32 +113,37 @@ export function BrandsTable({ brands, onDeleteBrand }: BrandsTableProps) {
         </Badge>
       )
     },
-    {
-      id: 'products',
-      header: 'Products',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right font-mono text-xs',
-      cell: (brand) => brand.productsCount ?? 0
-    }
   ];
 
-  if (onDeleteBrand) {
+  if (onDeleteBrand || onUpdateLogo) {
     columns.push({
       id: 'actions',
       header: 'Actions',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       cell: (brand) => (
-        <Button
-          variant='ghost'
-          size='sm'
-          className='text-destructive hover:bg-destructive/10 h-8 w-8 p-0'
-          disabled={deletingId === brand.id}
-          onClick={() => handleDelete(brand.id)}
-        >
-          <Trash2 className='h-4 w-4' />
-          <span className='sr-only'>Delete</span>
-        </Button>
+        <div className='inline-flex items-center gap-1'>
+          {onUpdateLogo && (
+            <BrandLogoDialog
+              brandName={brand.name}
+              logoMediaId={brand.logoMediaId}
+              renderLogoPicker={renderLogoPicker}
+              onSave={(logo) => onUpdateLogo(brand.id, logo)}
+            />
+          )}
+          {onDeleteBrand && (
+            <Button
+              variant='ghost'
+              size='sm'
+              className='text-destructive hover:bg-destructive/10 h-8 w-8 p-0'
+              disabled={deletingId === brand.id}
+              onClick={() => handleDelete(brand.id)}
+            >
+              <Trash2 className='h-4 w-4' />
+              <span className='sr-only'>Delete</span>
+            </Button>
+          )}
+        </div>
       )
     });
   }

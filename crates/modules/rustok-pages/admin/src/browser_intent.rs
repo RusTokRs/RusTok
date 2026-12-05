@@ -108,6 +108,7 @@ fn persisted_revision_key(snapshot: &PagesBuilderSaveSnapshot) -> u64 {
     snapshot.token.hash(&mut hasher);
     snapshot.tenant_slug.hash(&mut hasher);
     snapshot.page_id.hash(&mut hasher);
+    snapshot.document_locale.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -242,7 +243,7 @@ pub async fn dispatch_pages_browser_intent(
 }
 
 pub async fn dispatch_pages_browser_intent_with_store(
-    snapshot: PagesBuilderSaveSnapshot,
+    mut snapshot: PagesBuilderSaveSnapshot,
     envelope: BrowserIntentEnvelope,
     draft_store: &dyn SsrDraftSessionStore,
     capabilities: CapabilityState,
@@ -251,6 +252,10 @@ pub async fn dispatch_pages_browser_intent_with_store(
         .normalized()
         .map_err(BrowserIntentDispatchError::from)?;
     validate_browser_page_binding(envelope.page_id.as_deref(), &snapshot.page_id)?;
+    if let Some(locale) = snapshot.document_locale.as_ref() {
+        snapshot.document_locale =
+            Some(normalize_locale_tag(locale).ok_or(PagesBrowserIntentError::DraftLocaleMismatch)?);
+    }
     // A draft token is never sufficient identity for a Pages session. The
     // authenticated host must supply the verified tenant/user owner even for
     // read-only receipt resolution.
@@ -277,6 +282,7 @@ pub async fn dispatch_pages_browser_intent_with_store(
         let session = draft_store
             .load(token, &snapshot.page_id, snapshot.owner.as_ref())?
             .ok_or(PagesBrowserIntentError::DraftUnavailable)?;
+        ensure_draft_locale(&session, snapshot.document_locale.as_deref())?;
         let receipt = draft_store.lookup_operation_receipt(
             token,
             &snapshot.page_id,
@@ -320,6 +326,9 @@ pub async fn dispatch_pages_browser_intent_with_store(
         ),
         None => None,
     };
+    if let Some(session) = loaded_session.as_ref() {
+        ensure_draft_locale(session, snapshot.document_locale.as_deref())?;
+    }
     if let (Some(operation_id), Some(request_hash), Some(session)) = (
         envelope.operation_id.as_deref(),
         operation_hash.as_deref(),
@@ -381,6 +390,9 @@ pub async fn dispatch_pages_browser_intent_with_store(
         ));
     }
 
+    if capabilities.edit && snapshot.document_locale.is_none() {
+        return Err(PagesBrowserIntentError::DraftLocaleMismatch);
+    }
     let revision_key = persisted_revision_key(&snapshot);
     let now = Instant::now();
     let session_in_sync = loaded_session.as_ref().is_some_and(|session| {
@@ -399,10 +411,11 @@ pub async fn dispatch_pages_browser_intent_with_store(
                 Some(session.generation),
             ),
             loaded => {
-                let page = transport::fetch_page(
+                let page = transport::fetch_page_for_document(
                     snapshot.token.clone(),
                     snapshot.tenant_slug.clone(),
                     snapshot.page_id.clone(),
+                    snapshot.document_locale.as_deref(),
                 )
                 .await?
                 .ok_or(PagesBrowserIntentError::PageNotFound)?;
@@ -436,7 +449,13 @@ pub async fn dispatch_pages_browser_intent_with_store(
                     }
                     None => (
                         controller_from_page(&page, &persisted_revision, &snapshot.default_locale)?,
-                        generated_runtime_context(&page, &snapshot.default_locale),
+                        generated_runtime_context(
+                            &page,
+                            snapshot
+                                .document_locale
+                                .as_deref()
+                                .unwrap_or(&snapshot.default_locale),
+                        ),
                         None,
                         None,
                     ),
@@ -736,11 +755,29 @@ pub(crate) fn controller_from_page(
     default_locale: &str,
 ) -> Result<AdminCanvasController, PagesBrowserIntentError> {
     let seed = core::edit_form_seed_from_page(page, default_locale);
-    builder::controller_from_project(&page.id, revision_id, &seed.project_data_text)
-        .map_err(PagesBrowserIntentError::from)
+    let controller =
+        builder::controller_from_project(&page.id, revision_id, &seed.project_data_text)?;
+    Ok(match core::document_locale(page) {
+        Some(locale) => controller.with_document_locale(locale.to_string()),
+        None => controller,
+    })
 }
 
-fn generated_runtime_context(page: &crate::model::PageDetail, default_locale: &str) -> Value {
+pub(crate) fn ensure_draft_locale(
+    session: &SsrDraftSessionSnapshot,
+    locale: Option<&str>,
+) -> Result<(), PagesBrowserIntentError> {
+    if locale.is_some() && session.controller.document_locale() == locale {
+        Ok(())
+    } else {
+        Err(PagesBrowserIntentError::DraftLocaleMismatch)
+    }
+}
+
+pub(crate) fn generated_runtime_context(
+    page: &crate::model::PageDetail,
+    default_locale: &str,
+) -> Value {
     let seed = core::edit_form_seed_from_page(page, default_locale);
     let project_data = serde_json::from_str::<Value>(&seed.project_data_text)
         .unwrap_or_else(|_| Value::Object(Map::new()));
@@ -941,6 +978,7 @@ async fn finish_prepared_save(
     request_hash: &str,
     capabilities: CapabilityState,
 ) -> Result<PagesBrowserIntentResponse, PagesBrowserIntentError> {
+    ensure_draft_locale(&prepared, snapshot.document_locale.as_deref())?;
     let receipt = draft_store
         .lookup_operation_receipt(
             &prepared.token,
@@ -1270,10 +1308,14 @@ fn request_effects(result: &BrowserIntentDispatchResult) -> Vec<ConsumerRequest>
 pub enum PagesBrowserIntentError {
     #[error("Pages document was not found")]
     PageNotFound,
+    #[error("No saved Page Builder document exists in the requested locale")]
+    LocalizedDocumentNotFound,
     #[error(
         "Draft session is unavailable or expired; open the saved page in a private window using an address without fly_draft"
     )]
     DraftUnavailable,
+    #[error("The draft does not belong to the requested page translation")]
+    DraftLocaleMismatch,
     #[error("{}", crate::core::DOCUMENT_UNAVAILABLE_MESSAGE)]
     DocumentUnavailable,
     #[error("Page Builder browser request targets `{actual}`, but endpoint owns `{expected}`")]
@@ -1571,6 +1613,7 @@ mod tests {
             token: None,
             tenant_slug: None,
             page_id: "home".to_string(),
+            document_locale: None,
             default_locale: "en".to_string(),
             owner: None,
         };
@@ -1599,6 +1642,7 @@ mod tests {
             token: None,
             tenant_slug: None,
             page_id: "home".to_string(),
+            document_locale: None,
             default_locale: "en".to_string(),
             owner: Some(DraftSessionOwner {
                 tenant_id: "tenant".to_string(),
@@ -2098,12 +2142,28 @@ mod tests {
     }
 
     #[test]
+    fn persisted_revision_key_separates_document_locales() {
+        let mut snapshot = PagesBuilderSaveSnapshot {
+            token: Some("token".into()),
+            tenant_slug: Some("tenant".into()),
+            page_id: "home".into(),
+            document_locale: Some("fr".into()),
+            default_locale: "en".into(),
+            owner: None,
+        };
+        let fr = persisted_revision_key(&snapshot);
+        snapshot.document_locale = Some("en".into());
+        assert_ne!(fr, persisted_revision_key(&snapshot));
+    }
+
+    #[test]
     fn persisted_revision_key_separates_auth_contexts() {
         let snapshot =
             |token: Option<&str>, tenant: Option<&str>, page: &str| PagesBuilderSaveSnapshot {
                 token: token.map(ToString::to_string),
                 tenant_slug: tenant.map(ToString::to_string),
                 page_id: page.to_string(),
+                document_locale: None,
                 default_locale: "en".to_string(),
                 owner: None,
             };

@@ -474,8 +474,9 @@ expected ID through CSR/hydrate and Next Admin pins Auth.js to the direct
 session, compares tenant/subject/lineage before dispatch, and avoids clearing
 cookies on rejected refresh. Next Admin explicit logout is now source-wired:
 the closed credentials-only Auth.js route admits same-origin POST with a
-frozen expected lineage, revokes through Auth before any cookie cleanup,
-then invokes the private Auth.js sign-out helper and clears Rustok cookies.
+frozen expected lineage and revokes through Auth before any cookie cleanup.
+It stages Auth.js and Rustok expirations and publishes both sets only in the
+confirmed response, preserving retry state on local preparation failure.
 UI header/sidebar and credential-change flows share the transport; failures
 are localized and do not repeat a committed credential change. Failed login
 does not clear unrelated cookies. Generic Auth.js signout bypass is removed.
@@ -502,7 +503,12 @@ Next Storefront (currently observation-only, without its own refresh flow),
 mobile/native consumers, generated API header reference updates, and
 header secrecy in proxies/telemetry. Next Admin browser/runtime and
 cross-replica evidence, late cookie delivery and post-revocation cookie
-cleanup recovery remain pending. OAuth refresh-family recovery is separate.
+cleanup recovery remain pending. A [Next Admin browser regression](../../../../apps/next-admin/docs/README.md#two-tab-session-regression)
+now defines a local single-owner, two-tab check: lose one already-successful
+refresh response, recover both authenticated reads, then confirm logout.
+A second check loses the owner's logout acknowledgment and verifies that only
+an explicit, confirmed retry clears the browser session. The suite is authored
+and unrun. OAuth refresh-family recovery is separate.
 Run scoped Auth and server compilation, retry-proof and lifecycle tests,
 mounted REST/GraphQL/CORS contracts, PostgreSQL contention and cross-replica
 lost-response injection, plus the remediation gate. None has been executed.
@@ -544,7 +550,11 @@ gate are pending maintainer verification.
 - `npm run verify:auth:ui-boundary` and `npm run test:verify:auth:ui-boundary`
 - `cargo test --locked -p rustok-auth-ui --lib` and `--features ssr`
 - `npm run verify:auth:admin-boundary`
-  (`scripts/verify/verify-auth-admin-boundary.mjs`)
+  (`scripts/verify/verify-auth-admin-boundary.mjs`). The two boundary
+  commands check source and Cargo metadata only. The admin guard follows
+  current transaction owners for OAuth, credential-bound reset, and user
+  writes; the shared UI guard checks explicit FFA imports and CSR Auth provider
+  composition with props. Neither command is runtime evidence.
 - `npm run verify:ai:fba-baseline`
 - `cargo xtask module validate auth`
 - `cargo xtask module test auth`

@@ -37,7 +37,7 @@ This package manages page lifecycle operations (listing, creating initial drafts
 - `createPage(input, opts)`: Creates a draft page; validates non-empty title/locale and enforces `publish: false`.
 - `unpublishPage(id, expectedVersion, opts)`: Unpublishes an active page.
 - `deletePage(id, opts)`: Deletes a page by UUID.
-- `builderUrlForPage(builderBaseUrl, pageId)`: Generates deep link to the Rust FFA visual page builder.
+- `builderUrlForPage(builderBaseUrl, pageId, documentLocale?)`: Generates a deep link to the Rust FFA visual page builder using `page_id` and, when known, the exact `pages_document_locale`.
 - `storefrontUrlForPage(storefrontBaseUrl, slug, locale, status)`: Canonical storefront URL of a published page; `null` for a page that is not published, because the storefront renders the published landing only.
 
 ## 3. Dependencies & Architecture Boundaries

@@ -12,8 +12,8 @@
 use fly::{
     AssetCatalog, AssetCommand, DesignToken, EditorCommand, FlyEditor, PageCommand, PageLocator,
     PageMetadata, PagePatch, PageSelection, PageSummary, ProjectDocument, RegistrySet,
-    RenderPolicy, ThemeCommand, blank_page, escape_css_attribute, normalize_slug, render_page,
-    validate_token_name, validate_token_value,
+    RenderPolicy, ThemeCommand, blank_page, escape_css_attribute, render_page, validate_token_name,
+    validate_token_value,
 };
 use fly_browser::BrowserIntentEnvelope;
 use fly_ui::{
@@ -720,27 +720,6 @@ fn current_media_scope(breakpoint_id: String) -> fly::StyleRuleScope {
             query: breakpoint.media_query,
         })
         .unwrap_or(fly::StyleRuleScope::Base)
-}
-
-fn unique_workspace_page_id(pages: &[PageSummary], name: &str) -> String {
-    let existing: std::collections::BTreeSet<&str> =
-        pages.iter().filter_map(|page| page.id.as_deref()).collect();
-    let normalized = normalize_slug(name.to_string());
-    let base = if normalized.is_empty() {
-        "page".to_string()
-    } else {
-        normalized
-    };
-    if !existing.contains(base.as_str()) {
-        return base;
-    }
-    for suffix in 2..=10_000 {
-        let candidate = format!("{base}-{suffix}");
-        if !existing.contains(candidate.as_str()) {
-            return candidate;
-        }
-    }
-    format!("{base}-{}", existing.len().saturating_add(1))
 }
 
 /// Page switcher: one tab per document page, in document order. Activation is a
@@ -2118,8 +2097,11 @@ pub fn FlyEditorWorkspace(
             return;
         }
         let (page_id, page_index) = add_editor.with(|editor| {
-            let summaries = editor.document().page_summaries();
-            (unique_workspace_page_id(&summaries, &name), summaries.len())
+            let document = editor.document();
+            (
+                document.suggest_page_id(&name),
+                document.project().pages.len(),
+            )
         });
         let apply_result = add_editor.try_update(|editor| {
             editor.apply(EditorCommand::Page {
