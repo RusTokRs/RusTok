@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
 use rustok_api::normalize_locale_tag;
@@ -11,113 +11,181 @@ fn forum_storefront_content_lang(locale: &str) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoryHierarchyChild {
+    pub category: ForumCategoryListItem,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CategoryHierarchyNode {
     pub category: ForumCategoryListItem,
-    pub subcategories: Vec<ForumCategoryListItem>,
-    pub total_topic_count: i32,
-    pub total_reply_count: i32,
+    pub subcategories: Vec<CategoryHierarchyChild>,
+    pub total_topic_count: i64,
+    pub total_reply_count: i64,
+}
+
+/// Build one card per root while retaining every visible descendant as a
+/// breadcrumb-labelled child. Owner trees are bounded and acyclic; the visited
+/// set also makes the UI robust if a stale or malformed flat projection arrives.
+pub fn build_category_hierarchy(items: &[ForumCategoryListItem]) -> Vec<CategoryHierarchyNode> {
+    let category_ids = items
+        .iter()
+        .map(|item| item.id.clone())
+        .collect::<HashSet<_>>();
+    let mut children_by_parent = HashMap::<String, Vec<ForumCategoryListItem>>::new();
+    for item in items {
+        if let Some(parent_id) = item.parent_id.as_ref() {
+            if category_ids.contains(parent_id) {
+                children_by_parent
+                    .entry(parent_id.clone())
+                    .or_default()
+                    .push(item.clone());
+            }
+        }
+    }
+
+    let mut visited = HashSet::with_capacity(items.len());
+    let mut hierarchy = Vec::new();
+    for root in items.iter().filter(|item| match item.parent_id.as_deref() {
+        Some(parent_id) => !category_ids.contains(parent_id),
+        None => true,
+    }) {
+        if visited.insert(root.id.clone()) {
+            hierarchy.push(build_category_group(root.clone(), &children_by_parent, &mut visited));
+        }
+    }
+
+    // A malformed cycle has no root. Promote the first remaining node to a
+    // display root so a bad projection never silently hides an otherwise
+    // audience-visible category.
+    for item in items {
+        if visited.insert(item.id.clone()) {
+            hierarchy.push(build_category_group(item.clone(), &children_by_parent, &mut visited));
+        }
+    }
+    hierarchy
+}
+
+fn build_category_group(
+    root: ForumCategoryListItem,
+    children_by_parent: &HashMap<String, Vec<ForumCategoryListItem>>,
+    visited: &mut HashSet<String>,
+) -> CategoryHierarchyNode {
+    let mut subcategories = Vec::new();
+    let mut total_topic_count = i64::from(root.topic_count);
+    let mut total_reply_count = i64::from(root.reply_count);
+    collect_category_descendants(
+        &root.id,
+        root.name.as_str(),
+        children_by_parent,
+        visited,
+        &mut subcategories,
+        &mut total_topic_count,
+        &mut total_reply_count,
+    );
+    CategoryHierarchyNode {
+        category: root,
+        subcategories,
+        total_topic_count,
+        total_reply_count,
+    }
+}
+
+fn collect_category_descendants(
+    parent_id: &str,
+    parent_path: &str,
+    children_by_parent: &HashMap<String, Vec<ForumCategoryListItem>>,
+    visited: &mut HashSet<String>,
+    output: &mut Vec<CategoryHierarchyChild>,
+    total_topic_count: &mut i64,
+    total_reply_count: &mut i64,
+) {
+    for child in children_by_parent.get(parent_id).into_iter().flatten() {
+        if !visited.insert(child.id.clone()) {
+            continue;
+        }
+        let display_name = format!("{parent_path} / {}", child.name);
+        *total_topic_count = (*total_topic_count).saturating_add(i64::from(child.topic_count));
+        *total_reply_count = (*total_reply_count).saturating_add(i64::from(child.reply_count));
+        output.push(CategoryHierarchyChild {
+            category: child.clone(),
+            display_name: display_name.clone(),
+        });
+        collect_category_descendants(
+            child.id.as_str(),
+            display_name.as_str(),
+            children_by_parent,
+            visited,
+            output,
+            total_topic_count,
+            total_reply_count,
+        );
+    }
+}
+
+/// A root match keeps the full branch; a descendant match keeps its root as
+/// navigation context and only the matching descendants.
+pub fn filter_category_hierarchy(
+    hierarchy: &[CategoryHierarchyNode],
+    search_query: &str,
+) -> Vec<CategoryHierarchyNode> {
+    let query = search_query.trim().to_lowercase();
+    if query.is_empty() {
+        return hierarchy.to_vec();
+    }
+
+    hierarchy
+        .iter()
+        .filter_map(|node| {
+            let root = &node.category;
+            let matches_root = root.name.to_lowercase().contains(&query)
+                || root.slug.to_lowercase().contains(&query)
+                || root
+                    .description
+                    .as_deref()
+                    .is_some_and(|description| description.to_lowercase().contains(&query));
+            if matches_root {
+                return Some(node.clone());
+            }
+
+            let subcategories = node
+                .subcategories
+                .iter()
+                .filter(|child| {
+                    child.display_name.to_lowercase().contains(&query)
+                        || child.category.slug.to_lowercase().contains(&query)
+                        || child
+                            .category
+                            .description
+                            .as_deref()
+                            .is_some_and(|description| description.to_lowercase().contains(&query))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            (!subcategories.is_empty()).then(|| CategoryHierarchyNode {
+                category: node.category.clone(),
+                subcategories,
+                total_topic_count: node.total_topic_count,
+                total_reply_count: node.total_reply_count,
+            })
+        })
+        .collect()
 }
 
 #[component]
 pub fn CategoryOverview(
     items: Vec<ForumCategoryListItem>,
-    #[allow(unused_variables)] total: u64,
+    total: u64,
     on_select_category: Callback<String>,
 ) -> impl IntoView {
     let (search_query, set_search_query) = signal(String::new());
-
-    // Build hierarchy
-    let mut by_id = HashMap::with_capacity(items.len());
-    for item in &items {
-        by_id.insert(item.id.clone(), item.clone());
-    }
-
-    let mut roots = Vec::new();
-    let mut children_map: HashMap<String, Vec<ForumCategoryListItem>> = HashMap::new();
-
-    for item in &items {
-        if let Some(parent_id) = item.parent_id.as_ref().filter(|id| by_id.contains_key(*id)) {
-            children_map
-                .entry(parent_id.clone())
-                .or_default()
-                .push(item.clone());
-            continue;
-        }
-        roots.push(item.clone());
-    }
-
-    let hierarchy: Vec<CategoryHierarchyNode> = roots
-        .into_iter()
-        .map(|root| {
-            let subcategories = children_map.remove(&root.id).unwrap_or_default();
-            let total_topic_count =
-                root.topic_count + subcategories.iter().map(|sub| sub.topic_count).sum::<i32>();
-            let total_reply_count =
-                root.reply_count + subcategories.iter().map(|sub| sub.reply_count).sum::<i32>();
-
-            CategoryHierarchyNode {
-                category: root,
-                subcategories,
-                total_topic_count,
-                total_reply_count,
-            }
-        })
-        .collect();
-
-    let total_subcategories: usize = hierarchy.iter().map(|h| h.subcategories.len()).sum();
-    let aggregate_topics: i32 = hierarchy.iter().map(|h| h.total_topic_count).sum();
+    let hierarchy = build_category_hierarchy(&items);
+    let total_categories = total;
+    let total_subcategories: usize = hierarchy.iter().map(|node| node.subcategories.len()).sum();
+    let aggregate_topics: i64 = hierarchy.iter().map(|node| node.total_topic_count).sum();
     let root_count = hierarchy.len();
 
-    let filtered_hierarchy = move || {
-        let q = search_query.get().trim().to_lowercase();
-        if q.is_empty() {
-            return hierarchy.clone();
-        }
-
-        hierarchy
-            .iter()
-            .filter_map(|node| {
-                let matches_root = node.category.name.to_lowercase().contains(&q)
-                    || node.category.slug.to_lowercase().contains(&q)
-                    || node
-                        .category
-                        .description
-                        .as_deref()
-                        .map(|d| d.to_lowercase().contains(&q))
-                        .unwrap_or(false);
-
-                let matching_subs: Vec<_> = node
-                    .subcategories
-                    .iter()
-                    .filter(|sub| {
-                        sub.name.to_lowercase().contains(&q)
-                            || sub.slug.to_lowercase().contains(&q)
-                            || sub
-                                .description
-                                .as_deref()
-                                .map(|d| d.to_lowercase().contains(&q))
-                                .unwrap_or(false)
-                    })
-                    .cloned()
-                    .collect();
-
-                if matches_root || !matching_subs.is_empty() {
-                    Some(CategoryHierarchyNode {
-                        category: node.category.clone(),
-                        subcategories: if !matching_subs.is_empty() {
-                            matching_subs
-                        } else {
-                            node.subcategories.clone()
-                        },
-                        total_topic_count: node.total_topic_count,
-                        total_reply_count: node.total_reply_count,
-                    })
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>()
-    };
+    let filtered_hierarchy = move || filter_category_hierarchy(&hierarchy, &search_query.get());
 
     view! {
         <div class="space-y-6">
@@ -127,6 +195,9 @@ pub fn CategoryOverview(
                     <span class="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 font-semibold text-primary">
                         <span class="h-2 w-2 rounded-full bg-primary"></span>
                         {format!("{root_count} Root Categories")}
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
+                        {format!("{total_categories} Total Categories")}
                     </span>
                     {if total_subcategories > 0 {
                         Some(view! {
@@ -241,8 +312,10 @@ pub fn CategoryOverview(
                                                         </p>
                                                         <div class="flex flex-wrap gap-2">
                                                             {subcategories.into_iter().map(|sub| {
-                                                                let sub_id = sub.id.clone();
-                                                                let sub_accent = css_hex_accent_class(sub.color.as_deref());
+                                                                let category = sub.category;
+                                                                let display_name = sub.display_name;
+                                                                let sub_id = category.id.clone();
+                                                                let sub_accent = css_hex_accent_class(category.color.as_deref());
                                                                 let on_select_sub = on_select_category;
 
                                                                 view! {
@@ -255,9 +328,9 @@ pub fn CategoryOverview(
                                                                         class="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                                                                     >
                                                                         <span class=format!("h-2 w-2 rounded-full transition-transform group-hover/sub:scale-125 {sub_accent}")></span>
-                                                                        <span>{sub.name}</span>
+                                                                        <span>{display_name}</span>
                                                                         <span class="text-[10px] text-muted-foreground">
-                                                                            {sub.topic_count}
+                                                                            {category.topic_count}
                                                                         </span>
                                                                     </button>
                                                                 }
@@ -293,5 +366,107 @@ pub fn CategoryOverview(
                 }
             }}
         </div>
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::{build_category_hierarchy, filter_category_hierarchy};
+    use crate::model::ForumCategoryListItem;
+
+    fn category(
+        id: &str,
+        name: &str,
+        parent_id: Option<&str>,
+        topic_count: i32,
+        reply_count: i32,
+    ) -> ForumCategoryListItem {
+        ForumCategoryListItem {
+            id: id.into(),
+            effective_locale: "en".into(),
+            name: name.into(),
+            slug: id.into(),
+            description: None,
+            icon: None,
+            color: None,
+            parent_id: parent_id.map(ToOwned::to_owned),
+            topic_count,
+            reply_count,
+        }
+    }
+
+    #[test]
+    fn overview_includes_all_descendants_and_aggregates_every_level() {
+        let items = vec![
+            category("root", "Community", None, 1, 2),
+            category("child", "Guides", Some("root"), 2, 3),
+            category("leaf", "Setup", Some("child"), 3, 4),
+            category("deep", "Install", Some("leaf"), 4, 5),
+            category("other", "Announcements", None, 5, 6),
+        ];
+        let hierarchy = build_category_hierarchy(&items);
+        assert_eq!(
+            hierarchy.iter().map(|node| node.category.id.as_str()).collect::<Vec<_>>(),
+            ["root", "other"]
+        );
+        assert_eq!(
+            hierarchy[0]
+                .subcategories
+                .iter()
+                .map(|child| child.display_name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Community / Guides",
+                "Community / Guides / Setup",
+                "Community / Guides / Setup / Install",
+            ]
+        );
+        assert_eq!(hierarchy[0].total_topic_count, 10);
+        assert_eq!(hierarchy[0].total_reply_count, 14);
+        assert_eq!(hierarchy[1].total_topic_count, 5);
+    }
+
+    #[test]
+    fn missing_parents_and_cycles_do_not_drop_visible_categories() {
+        let items = vec![
+            category("orphan", "Orphan", Some("missing"), 1, 1),
+            category("cycle-a", "A", Some("cycle-b"), 1, 1),
+            category("cycle-b", "B", Some("cycle-a"), 1, 1),
+        ];
+        let hierarchy = build_category_hierarchy(&items);
+        let mut ids = hierarchy
+            .iter()
+            .flat_map(|node| {
+                std::iter::once(node.category.id.clone())
+                    .chain(node.subcategories.iter().map(|child| child.category.id.clone()))
+            })
+            .collect::<Vec<_>>();
+        ids.sort();
+        assert_eq!(
+            ids,
+            vec!["cycle-a".to_string(), "cycle-b".to_string(), "orphan".to_string()]
+        );
+    }
+
+    #[test]
+    fn search_preserves_full_branch_for_root_matches_and_breadcrumbs_for_children() {
+        let items = vec![
+            category("root", "Community", None, 1, 2),
+            category("child", "Guides", Some("root"), 2, 3),
+            category("leaf", "API", Some("child"), 3, 4),
+            category("other", "Announcements", Some("root"), 4, 5),
+            category("unrelated", "Elsewhere", None, 5, 6),
+        ];
+        let hierarchy = build_category_hierarchy(&items);
+        let root_match = filter_category_hierarchy(&hierarchy, "  ROOT ");
+        assert_eq!(root_match.len(), 1);
+        assert_eq!(root_match[0].subcategories.len(), 3);
+
+        let leaf_match = filter_category_hierarchy(&hierarchy, "community / guides / api");
+        assert_eq!(leaf_match.len(), 1);
+        assert_eq!(leaf_match[0].subcategories.len(), 1);
+        assert_eq!(leaf_match[0].subcategories[0].category.id, "leaf");
+        assert!(filter_category_hierarchy(&hierarchy, "not-found").is_empty());
     }
 }

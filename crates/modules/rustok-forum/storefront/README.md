@@ -96,9 +96,13 @@ fixtures exercise the category mapping. See the
   transport resolves them through the shared module-settings readers), appended pages are
   identity-deduplicated in `Forum{Topic,Reply}Page::append_page`, a failed page is shown inline with a
   retry instead of looking like the end of the thread, and the header count stays server-authored.
-  The category overview remains limited to its initial page of 12 (the owner has no
-  category page-size setting); it has no category continuation control. Selecting
-  any loaded category requests an owner-filtered, cursor-paged topic feed.
+  The category overview, rail and composer load the complete audience-visible category
+  tree through one bounded owner read (maximum 2048 nodes and depth 16) on both native
+  and GraphQL transports. The storefront adapters flatten that tree for the shared
+  category list model and reject incomplete/duplicate projections instead of silently
+  hiding categories. The overview recursively exposes every descendant with its
+  breadcrumb path and aggregates counts across the full branch. Selecting any loaded
+  category requests an owner-filtered, cursor-paged topic feed.
 - Vote and subscribe mutations stay unreachable in this surface, so `is_subscribed` and
   `current_user_vote` are not part of the read model this package renders.
 

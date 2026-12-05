@@ -8,6 +8,8 @@ fn storefront_categories_expose_total_count_in_page_info() {
     let schema = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription).finish();
     let sdl = schema.sdl();
     assert!(sdl.contains("forumStorefrontCategories("));
+    assert!(sdl.contains("forumStorefrontCategoryTree("));
+    assert!(sdl.contains("type GqlForumCategoryTree"));
     let fields = sdl
         .split("type ForumCategoryConnection {")
         .nth(1)

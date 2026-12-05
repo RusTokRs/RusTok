@@ -20,7 +20,7 @@ test('category query reads the GraphQL connection pageInfo, not a nonexistent to
 });
 
 test('navigation and composer receive every visible category, beyond the first server page', async () => {
-  for (const total of [0, 1, 50, 100, 101, 512]) {
+  for (const total of [0, 1, 50, 100, 101, 512, 513, 1024, 2048]) {
     const all = Array.from({ length: total }, (_, n) => ({ id: `category-${n}` }));
     const offsets = [];
     const page = await collectForumCategoryPages(async (offset, limit) => {
@@ -46,5 +46,5 @@ test('partial, duplicate or changing category pages fail instead of silently hid
     items: Array.from({ length: offset ? 1 : 100 }, (_, n) => ({ id: String(offset + n) })),
     total: offset ? 102 : 101,
   })), /total changed/);
-  await assert.rejects(collectForumCategoryPages(async () => ({ items: [], total: 513 })), /total changed/);
+  await assert.rejects(collectForumCategoryPages(async () => ({ items: [], total: 2049 })), /total changed/);
 });
