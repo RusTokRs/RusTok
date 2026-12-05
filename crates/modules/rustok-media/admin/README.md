@@ -33,3 +33,7 @@ Leptos admin UI package for the `rustok-media` module.
 
 - [CRATE_API.md](CRATE_API.md)
 - See [platform docs](../../../../docs/index.md).
+
+The Leptos image picker reuses the Media library read and can be embedded in other admin
+modules. It lists selectable image candidates without skipping pages with no images and returns
+only a Media UUID; the consuming owner must validate that reference before writing it.

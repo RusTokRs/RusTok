@@ -36,10 +36,14 @@ impl MediaQuery {
     async fn media(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
+        tenant_id: Option<Uuid>,
         #[graphql(default)] pagination: PaginationInput,
     ) -> Result<GqlMediaList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
+        let tenant_id = match tenant_id {
+            Some(tenant_id) => tenant_id,
+            None => ctx.data::<TenantContext>()?.id,
+        };
         require_media_permission(ctx, tenant_id, Action::List)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let storage = ctx.data::<StorageRuntime>()?;

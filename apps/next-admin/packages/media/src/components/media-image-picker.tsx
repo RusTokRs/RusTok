@@ -1,0 +1,109 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ */
+
+'use client';
+
+import { useCallback, useState } from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { Button } from '@/shared/ui/shadcn/button';
+import { listMedia, type GqlOpts } from '../api/media';
+import { mediaImageCandidates } from './media-image-candidates';
+
+const PAGE_SIZE = 12;
+
+interface MediaImagePickerProps {
+  onPick: (id: string) => void;
+  disabled?: boolean;
+}
+
+/** Lists Media under the authenticated dashboard scope and returns only a selected asset ID. */
+export function MediaImagePicker({ onPick, disabled }: MediaImagePickerProps) {
+  const t = useTranslations('media');
+  const { scope, graphqlScope, loading } = useDashboardSessionScope();
+  const [opened, setOpened] = useState(false);
+
+  return (
+    <div className='space-y-2'>
+      <Button
+        type='button'
+        size='sm'
+        variant='outline'
+        aria-expanded={opened}
+        disabled={disabled || loading || !graphqlScope?.tenantId}
+        onClick={() => setOpened((value) => !value)}
+      >
+        {opened ? t('picker.close') : t('picker.open')}
+      </Button>
+      {opened && !loading && graphqlScope?.tenantId && (
+        <MediaImagePickerPage
+          key={JSON.stringify([scope?.key, graphqlScope.tenantId])}
+          session={graphqlScope}
+          tenantId={graphqlScope.tenantId}
+          disabled={disabled}
+          onPick={(id) => {
+            if (disabled) return;
+            onPick(id);
+            setOpened(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function MediaImagePickerPage({
+  session, tenantId, onPick, disabled,
+}: MediaImagePickerProps & { session: GqlOpts; tenantId: string }) {
+  const t = useTranslations('media');
+  const [page, setPage] = useState(1);
+  const load = useCallback(async () => {
+    const library = await listMedia(session, { page, perPage: PAGE_SIZE });
+    if (!Array.isArray(library?.items) || !Number.isSafeInteger(library.total) || library.total < 0)
+      throw new Error('Invalid Media library response');
+    return library;
+  }, [session, page]);
+  const { result, reload } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>{t('picker.loading')}</p>;
+  if (result.status === 'error') {
+    return (
+      <div>
+        <p role='alert'>{t('picker.unavailable')}</p>
+        <Button type='button' variant='link' disabled={disabled} onClick={reload}>
+          {t('picker.retry')}
+        </Button>
+      </div>
+    );
+  }
+
+  const images = mediaImageCandidates(result.data.items, tenantId);
+  return (
+    <div className='space-y-2 rounded-md border p-2'>
+      {images.length === 0 && <p role='status'>{t('picker.empty')}</p>}
+      <ul className='grid max-h-56 grid-cols-2 gap-2 overflow-auto sm:grid-cols-3'>
+        {images.map((image) => (
+          <li key={image.id} className='min-w-0'>
+            <button type='button' disabled={disabled} onClick={() => onPick(image.id)}
+              className='hover:bg-accent w-full rounded-md border p-2 text-left text-xs'>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={image.publicUrl} alt='' loading='lazy' referrerPolicy='no-referrer'
+                className='h-14 w-full object-contain' />
+              <span className='block break-words'>{image.originalName || image.filename}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className='flex items-center gap-2'>
+        <Button type='button' size='sm' variant='outline' disabled={disabled || page === 1}
+          onClick={() => setPage((value) => Math.max(1, value - 1))}>{t('picker.previous')}</Button>
+        <span className='text-sm'>{page}</span>
+        <Button type='button' size='sm' variant='outline' disabled={disabled || page * PAGE_SIZE >= result.data.total}
+          onClick={() => setPage((value) => value + 1)}>{t('picker.next')}</Button>
+      </div>
+    </div>
+  );
+}

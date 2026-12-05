@@ -62,7 +62,16 @@ pub(super) async fn media_library_native(
             return Err(ServerFnError::new("tenant ID or user ID cannot be nil"));
         }
 
+        if auth.tenant_id != tenant.id {
+            return Err(ServerFnError::new("Media tenant does not match the authenticated tenant"));
+        }
         require_permission(&auth, Permission::new(Resource::Media, Action::List))?;
+        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
+        match rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "media").await {
+            Ok(true) => {}
+            Ok(false) => return Err(ServerFnError::new("Media is disabled for this tenant")),
+            Err(_) => return Err(ServerFnError::new("Media availability could not be checked")),
+        }
         let service = media_service()?;
         let limit = per_page.clamp(1, 100) as u64;
         let offset = u64::from((page.max(1) - 1) as u32).saturating_mul(limit);

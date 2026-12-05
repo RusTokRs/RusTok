@@ -467,3 +467,56 @@ mod tests {
         assert_eq!(message.message, "Failed to load media library: timeout");
     }
 }
+
+
+/// Picker entries are hints, not authority to attach a Media reference.
+pub(crate) fn pickable_image(item: &MediaListItem) -> bool {
+    let public = item.public_url.as_str();
+    if public.bytes().any(|byte| {
+        byte.is_ascii_whitespace() || byte.is_ascii_control() || byte == b'\\'
+    }) {
+        return false;
+    }
+    let public_address = if public.starts_with('/') {
+        !public.starts_with("//")
+    } else {
+        (public.starts_with("https://") || public.starts_with("http://"))
+            && url::Url::parse(public).is_ok_and(|url| {
+                url.has_host() && url.username().is_empty() && url.password().is_none()
+            })
+    };
+    public_address
+        && uuid::Uuid::parse_str(&item.id).is_ok_and(|id| !id.is_nil())
+        && item.mime_type.trim().to_ascii_lowercase().starts_with("image/")
+}
+
+#[cfg(test)]
+mod image_picker_tests {
+    use super::*;
+
+    #[test]
+    fn picker_requires_an_image_id_and_a_public_address() {
+        let mut item = MediaListItem {
+            id: "00000000-0000-4000-8000-000000000001".into(),
+            tenant_id: "tenant".into(),
+            uploaded_by: None,
+            filename: "pic.png".into(),
+            original_name: "pic.png".into(),
+            mime_type: "image/png".into(),
+            size: 1,
+            storage_driver: "local".into(),
+            public_url: "/api/media/public/images/example".into(),
+            width: None,
+            height: None,
+            created_at: String::new(),
+        };
+        assert!(pickable_image(&item));
+        item.public_url = "//unexpected.example/image".into();
+        assert!(!pickable_image(&item));
+        item.public_url = "tenant/internal/file".into();
+        assert!(!pickable_image(&item));
+        item.public_url = "/api/media/public/images/example".into();
+        item.mime_type = "application/pdf".into();
+        assert!(!pickable_image(&item));
+    }
+}

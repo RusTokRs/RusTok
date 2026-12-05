@@ -7,7 +7,7 @@ use crate::model::{
     UpsertTranslationPayload,
 };
 
-const MEDIA_QUERY: &str = "query MediaLibrary($tenantId: UUID!, $pagination: PaginationInput!) { media(tenantId: $tenantId, pagination: $pagination) { items { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } total } }";
+const MEDIA_QUERY: &str = "query MediaLibrary($pagination: PaginationInput!) { media(pagination: $pagination) { items { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } total } }";
 const MEDIA_ITEM_QUERY: &str = "query MediaItem($tenantId: UUID!, $id: UUID!) { mediaItem(tenantId: $tenantId, id: $id) { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } }";
 const MEDIA_TRANSLATIONS_QUERY: &str = "query MediaTranslations($tenantId: UUID!, $mediaId: UUID!) { mediaTranslations(tenantId: $tenantId, mediaId: $mediaId) { id mediaId locale title altText caption } }";
 const MEDIA_USAGE_QUERY: &str = "query MediaUsage($tenantId: UUID!) { mediaUsage(tenantId: $tenantId) { tenantId fileCount totalBytes } }";
@@ -102,15 +102,13 @@ struct GraphqlMediaUsage {
 
 #[derive(Debug, Serialize)]
 struct MediaLibraryVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: String,
     pagination: PaginationInput,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 struct PaginationInput {
-    first: i32,
-    after: Option<String>,
+    limit: i32,
+    offset: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -235,15 +233,11 @@ fn map_translation(item: GraphqlMediaTranslation) -> MediaTranslationPayload {
     }
 }
 
-fn cursor_for_page(page: i32, limit: i32) -> Option<String> {
-    if page <= 1 {
-        None
-    } else {
-        let offset = (i64::from(page) - 1).saturating_mul(i64::from(limit.max(1)));
-        Some(base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            offset.to_string(),
-        ))
+fn library_pagination(page: i32, per_page: i32) -> PaginationInput {
+    let limit = per_page.clamp(1, 100);
+    PaginationInput {
+        limit,
+        offset: (i64::from(page.max(1)) - 1) * i64::from(limit),
     }
 }
 
@@ -253,16 +247,10 @@ pub(super) async fn fetch_media_library_graphql(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<MediaListPayload, ApiError> {
-    let tenant_id = required_tenant_id(&tenant_slug)?;
-    let clamped_per_page = per_page.clamp(1, 100);
     let response: MediaLibraryResponse = graphql_request(
         MEDIA_QUERY,
         Some(MediaLibraryVariables {
-            tenant_id,
-            pagination: PaginationInput {
-                first: clamped_per_page,
-                after: cursor_for_page(page.max(1), clamped_per_page),
-            },
+            pagination: library_pagination(page, per_page),
         }),
         token,
         tenant_slug,
@@ -385,36 +373,13 @@ pub(super) async fn delete_media_graphql(
 
 #[cfg(test)]
 mod tests {
-    use super::{cursor_for_page, required_media_id, required_tenant_id};
+    use super::{PaginationInput, library_pagination, required_media_id, required_tenant_id};
 
     #[test]
-    fn cursor_for_page_first_page_is_none() {
-        assert_eq!(cursor_for_page(1, 12), None);
-        assert_eq!(cursor_for_page(0, 12), None);
-        assert_eq!(cursor_for_page(-5, 12), None);
-    }
-
-    #[test]
-    fn cursor_for_page_calculates_correct_offset() {
-        let cursor = cursor_for_page(2, 12).expect("page 2 should have cursor");
-        let decoded = String::from_utf8(
-            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, cursor).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(decoded, "12");
-
-        let cursor_p3 = cursor_for_page(3, 10).expect("page 3 should have cursor");
-        let decoded_p3 = String::from_utf8(
-            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, cursor_p3).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(decoded_p3, "20");
-    }
-
-    #[test]
-    fn cursor_for_page_saturates_without_overflow_on_large_page() {
-        let cursor = cursor_for_page(i32::MAX, 100);
-        assert!(cursor.is_some());
+    fn library_pages_do_not_skip_the_first_item_of_later_pages() {
+        assert_eq!(library_pagination(2, 12), PaginationInput { limit: 12, offset: 12 });
+        assert_eq!(library_pagination(0, 0), PaginationInput { limit: 1, offset: 0 });
+        assert_eq!(library_pagination(i32::MAX, 101).offset, (i64::from(i32::MAX) - 1) * 100);
     }
 
     #[test]

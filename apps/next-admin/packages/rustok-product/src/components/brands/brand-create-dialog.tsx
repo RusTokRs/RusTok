@@ -26,11 +26,17 @@ import { Plus } from 'lucide-react';
 import { parseBrandLogoMediaId } from '../../api/brand-logo';
 import type { CreateBrandPayload } from '../../api/types';
 
+export type BrandLogoPickerRenderer = (
+  onPick: (id: string) => void,
+  disabled: boolean,
+) => React.ReactNode;
+
 interface BrandCreateDialogProps {
+  renderLogoPicker?: BrandLogoPickerRenderer;
   onCreateBrand: (payload: CreateBrandPayload) => Promise<void>;
 }
 
-export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
+export function BrandCreateDialog({ onCreateBrand, renderLogoPicker }: BrandCreateDialogProps) {
   const [open, setOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -164,6 +170,7 @@ export function BrandCreateDialog({ onCreateBrand }: BrandCreateDialogProps) {
                 value={logoMediaId}
                 onChange={(event) => setLogoMediaId(event.target.value)}
               />
+              {renderLogoPicker?.(setLogoMediaId, busy)}
               <p className='text-muted-foreground text-xs'>Optional public image from Media.</p>
             </div>
           </div>
@@ -192,10 +199,12 @@ export function BrandLogoDialog({
   brandName,
   logoMediaId,
   onSave,
+  renderLogoPicker,
 }: {
   brandName: string;
   logoMediaId?: string | null;
   onSave: (logo: string | null) => Promise<void>;
+  renderLogoPicker?: BrandLogoPickerRenderer;
 }) {
   const inputId = React.useId();
   const [open, setOpen] = React.useState(false);

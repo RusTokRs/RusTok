@@ -640,6 +640,10 @@ pub fn BrandAdmin() -> impl IntoView {
                                 <p class="text-xs text-muted-foreground">
                                     {t(Some(locale), "brand.logo-help", "Use a public image from Media. Leave blank to remove the logo.")}
                                 </p>
+                                <rustok_media_admin::MediaImagePicker
+                                    on_pick=Callback::new(move |id| draft_logo_id.set(id))
+                                    disabled=Signal::derive(move || busy.get())
+                                />
                             </div>
                             <div class="md:col-span-2">
                                 <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">

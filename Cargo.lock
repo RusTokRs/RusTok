@@ -14932,6 +14932,7 @@ dependencies = [
  "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
+ "rustok-media-admin",
  "rustok-media-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
@@ -16876,7 +16877,6 @@ dependencies = [
 name = "rustok-media-admin"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "js-sys",
  "leptos",
  "leptos-ui-routing",
@@ -16893,6 +16893,7 @@ dependencies = [
  "rustok-ui-transport",
  "sea-orm",
  "serde",
+ "url",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",

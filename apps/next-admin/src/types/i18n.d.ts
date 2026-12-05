@@ -914,6 +914,22 @@ export type AppMessageKey =
   | 'iggy.tls.domain'
   | 'iggy-username'
   | 'iggy.username'
+  | 'media-picker-close'
+  | 'media.picker.close'
+  | 'media-picker-empty'
+  | 'media.picker.empty'
+  | 'media-picker-loading'
+  | 'media.picker.loading'
+  | 'media-picker-next'
+  | 'media.picker.next'
+  | 'media-picker-open'
+  | 'media.picker.open'
+  | 'media-picker-previous'
+  | 'media.picker.previous'
+  | 'media-picker-retry'
+  | 'media.picker.retry'
+  | 'media-picker-unavailable'
+  | 'media.picker.unavailable'
   | 'modules-always_active'
   | 'modules.always_active'
   | 'modules-always_on'
@@ -3654,6 +3670,22 @@ export interface AppMessageArgs {
   'iggy.tls.domain'?: Record<string, never>;
   'iggy-username'?: Record<string, never>;
   'iggy.username'?: Record<string, never>;
+  'media-picker-close'?: Record<string, never>;
+  'media.picker.close'?: Record<string, never>;
+  'media-picker-empty'?: Record<string, never>;
+  'media.picker.empty'?: Record<string, never>;
+  'media-picker-loading'?: Record<string, never>;
+  'media.picker.loading'?: Record<string, never>;
+  'media-picker-next'?: Record<string, never>;
+  'media.picker.next'?: Record<string, never>;
+  'media-picker-open'?: Record<string, never>;
+  'media.picker.open'?: Record<string, never>;
+  'media-picker-previous'?: Record<string, never>;
+  'media.picker.previous'?: Record<string, never>;
+  'media-picker-retry'?: Record<string, never>;
+  'media.picker.retry'?: Record<string, never>;
+  'media-picker-unavailable'?: Record<string, never>;
+  'media.picker.unavailable'?: Record<string, never>;
   'modules-always_active'?: Record<string, never>;
   'modules.always_active'?: Record<string, never>;
   'modules-always_on'?: Record<string, never>;
@@ -6395,6 +6427,22 @@ export interface AppMessages {
   'iggy.tls.domain': Record<string, never>;
   'iggy-username': Record<string, never>;
   'iggy.username': Record<string, never>;
+  'media-picker-close': Record<string, never>;
+  'media.picker.close': Record<string, never>;
+  'media-picker-empty': Record<string, never>;
+  'media.picker.empty': Record<string, never>;
+  'media-picker-loading': Record<string, never>;
+  'media.picker.loading': Record<string, never>;
+  'media-picker-next': Record<string, never>;
+  'media.picker.next': Record<string, never>;
+  'media-picker-open': Record<string, never>;
+  'media.picker.open': Record<string, never>;
+  'media-picker-previous': Record<string, never>;
+  'media.picker.previous': Record<string, never>;
+  'media-picker-retry': Record<string, never>;
+  'media.picker.retry': Record<string, never>;
+  'media-picker-unavailable': Record<string, never>;
+  'media.picker.unavailable': Record<string, never>;
   'modules-always_active': Record<string, never>;
   'modules.always_active': Record<string, never>;
   'modules-always_on': Record<string, never>;

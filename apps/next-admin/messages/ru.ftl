@@ -1510,3 +1510,12 @@ auth-verifyEmailLink = Подтвердить email
 reset-confirmPasswordLabel = Подтвердите новый пароль
 reset-confirmationUnconfirmed = Не удалось подтвердить смену пароля. Сначала попробуйте войти с новым паролем. Если не получится, запросите новое письмо для сброса.
 reset-passwordMismatch = Пароли не совпадают.
+
+media-picker-close = Закрыть медиатеку
+media-picker-empty = На этой странице нет подходящих изображений. Можно открыть другие страницы.
+media-picker-loading = Загрузка изображений…
+media-picker-next = Далее
+media-picker-open = Выбрать из медиатеки
+media-picker-previous = Назад
+media-picker-retry = Повторить
+media-picker-unavailable = Медиатека недоступна. Проверьте права доступа или повторите попытку.

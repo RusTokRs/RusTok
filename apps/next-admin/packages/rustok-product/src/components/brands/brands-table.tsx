@@ -18,16 +18,17 @@ import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { ExternalLink, Search, Trash2 } from 'lucide-react';
-import { BrandLogoDialog } from './brand-create-dialog';
+import { BrandLogoDialog, type BrandLogoPickerRenderer } from './brand-create-dialog';
 import type { BrandSummary } from '../../api/types';
 
 interface BrandsTableProps {
   brands: BrandSummary[];
+  renderLogoPicker?: BrandLogoPickerRenderer;
   onUpdateLogo?: (id: string, logoMediaId: string | null) => Promise<void>;
   onDeleteBrand?: (id: string) => Promise<void>;
 }
 
-export function BrandsTable({ brands, onDeleteBrand, onUpdateLogo }: BrandsTableProps) {
+export function BrandsTable({ brands, onDeleteBrand, onUpdateLogo, renderLogoPicker }: BrandsTableProps) {
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [search, setSearch] = React.useState('');
 
@@ -126,6 +127,7 @@ export function BrandsTable({ brands, onDeleteBrand, onUpdateLogo }: BrandsTable
             <BrandLogoDialog
               brandName={brand.name}
               logoMediaId={brand.logoMediaId}
+              renderLogoPicker={renderLogoPicker}
               onSave={(logo) => onUpdateLogo(brand.id, logo)}
             />
           )}

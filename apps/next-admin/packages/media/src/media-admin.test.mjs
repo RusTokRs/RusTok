@@ -197,3 +197,19 @@ test('deleteMedia dispatches deletion mutation with tenantId and asset ID', asyn
   const ok = await api.deleteMedia('asset-99', { tenantId: 't-1' });
   assert.equal(ok, true);
 });
+
+test('image picker excludes foreign, non-image, private and unsafe Media rows', async () => {
+  const { mediaImageCandidates } = await import('./components/media-image-candidates.ts');
+  const id = '00000000-0000-4000-8000-000000000001';
+  const base = { id, tenantId: 'owner', mimeType: 'image/png', publicUrl: '/api/media/public/images/example' };
+  const cdn = { ...base, publicUrl: 'https://cdn.example/image.png' };
+  assert.deepEqual(mediaImageCandidates([
+    base,
+    cdn,
+    { ...base, tenantId: 'different' },
+    { ...base, mimeType: 'application/pdf' },
+    { ...base, publicUrl: 'tenant/private/logo.png' },
+    { ...base, publicUrl: '//unexpected.example/logo.png' },
+    { ...base, publicUrl: 'https://demo:password@unexpected.example/logo.png' },
+  ], 'owner'), [base, cdn]);
+});

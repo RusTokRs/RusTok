@@ -44,3 +44,9 @@ media-upload-title = Загрузка
 media-usage-files = Файлы
 media-usage-tenant = Тенант
 media-usage-totalBytes = Всего байт
+
+media-picker-open = Выбрать из медиатеки
+media-picker-close = Закрыть медиатеку
+media-picker-loading = Загрузка изображений…
+media-picker-empty = На этой странице нет подходящих изображений. Можно открыть другие страницы.
+media-picker-retry = Повторить
