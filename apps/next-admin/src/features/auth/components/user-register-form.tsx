@@ -1,61 +1,50 @@
 'use client';
+import { submitAdminCredentials } from '@/shared/api/auth-credentials';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
-import { getSession, signIn } from 'next-auth/react';
-import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
 
 export default function UserRegisterForm() {
   const t = useTranslations('register');
-  const router = useRouter();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [tenantSlug, setTenantSlug] = useState('demo');
   const [isLoading, setIsLoading] = useState(false);
+  const submitting = useRef(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password || !tenantSlug) {
+    if (submitting.current) return;
+    if (!email.trim() || !password || !tenantSlug.trim()) {
       toast.error(t('errorRequired'));
       return;
     }
+    submitting.current = true;
     setIsLoading(true);
-    try {
-      const result = await signIn('credentials', {
-        action: 'register',
-        email: email.trim(),
-        password,
-        name: name.trim(),
-        tenantSlug: tenantSlug.trim(),
-        redirect: false
-      });
-      if (!result || result.error || !result.ok) {
-        toast.error(t('errorFailed'));
-        return;
-      }
+    const outcome = await submitAdminCredentials({
+      action: 'register',
+      email: email.trim(),
+      password,
+      tenantSlug: tenantSlug.trim(),
+      name: name.trim()
+    });
 
-      const session = await getSession().catch(() => null);
-      if (!session?.user?.id) {
-        toast.error(t('sessionUnavailable'));
-        router.push('/auth/sign-in');
-        router.refresh();
-        return;
-      }
-
+    if (outcome.kind === 'confirmed') {
       toast.success(t('success'));
-      router.push(
-        session.user.emailVerificationRequired ? '/verify-email' : '/dashboard'
+      window.location.replace(
+        outcome.emailVerificationRequired ? '/verify-email' : '/dashboard'
       );
-      router.refresh();
-    } catch {
-      toast.error(t('errorFailed'));
-    } finally {
-      setIsLoading(false);
+      return;
     }
+    submitting.current = false;
+    setIsLoading(false);
+    toast.error(
+      t(outcome.kind === 'rejected' ? 'errorFailed' : 'sessionUnavailable')
+    );
   };
 
   return (

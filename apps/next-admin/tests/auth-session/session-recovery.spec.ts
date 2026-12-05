@@ -399,3 +399,39 @@ test('an email verification receipt preserves sign-in and keeps the token out of
   await expectCleanupResponse(await signOut(page, email));
   await expectSignedOut(page, context);
 });
+
+test('two rapid submissions of the sign-in form create one credential attempt', async ({
+  page,
+  context,
+  faultProxy
+}) => {
+  const email = requiredEnvironment('RUSTOK_AUTH_E2E_EMAIL');
+  let callbacks = 0;
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/api/auth/callback/credentials'
+    ) {
+      callbacks += 1;
+    }
+  });
+  await page.goto('/auth/sign-in?locale=en');
+  await page
+    .locator('#tenant')
+    .fill(requiredEnvironment('RUSTOK_AUTH_E2E_TENANT'));
+  await page.locator('#email').fill(email);
+  await page
+    .locator('#password')
+    .fill(requiredEnvironment('RUSTOK_AUTH_E2E_PASSWORD'));
+
+  await page.locator('form').evaluate((form: HTMLFormElement) => {
+    form.requestSubmit();
+    form.requestSubmit();
+  });
+  await expect(page).toHaveURL(/\/dashboard(?:[/?]|$)/);
+  expect(faultProxy.snapshot().logoutStatuses).toEqual([]);
+  expect(callbacks).toBe(1);
+
+  await expectCleanupResponse(await signOut(page, email.trim().toLowerCase()));
+  await expectSignedOut(page, context);
+});

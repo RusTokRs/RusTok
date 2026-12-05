@@ -230,6 +230,8 @@ export type AppMessageKey =
   | 'auth.resumeDescription'
   | 'auth-resumeTitle'
   | 'auth.resumeTitle'
+  | 'auth-sessionUnavailable'
+  | 'auth.sessionUnavailable'
   | 'auth-submit'
   | 'auth.submit'
   | 'auth-subtitle'
@@ -2930,6 +2932,8 @@ export interface AppMessageArgs {
   'auth.resumeDescription'?: Record<string, never>;
   'auth-resumeTitle'?: Record<string, never>;
   'auth.resumeTitle'?: Record<string, never>;
+  'auth-sessionUnavailable'?: Record<string, never>;
+  'auth.sessionUnavailable'?: Record<string, never>;
   'auth-submit'?: Record<string, never>;
   'auth.submit'?: Record<string, never>;
   'auth-subtitle'?: Record<string, never>;
@@ -5631,6 +5635,8 @@ export interface AppMessages {
   'auth.resumeDescription': Record<string, never>;
   'auth-resumeTitle': Record<string, never>;
   'auth.resumeTitle': Record<string, never>;
+  'auth-sessionUnavailable': Record<string, never>;
+  'auth.sessionUnavailable': Record<string, never>;
   'auth-submit': Record<string, never>;
   'auth.submit': Record<string, never>;
   'auth-subtitle': Record<string, never>;

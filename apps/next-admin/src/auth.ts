@@ -1,7 +1,7 @@
 import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { fetchCurrentTenant } from '@/shared/api/tenant-api';
-import { handleConfirmedLogout } from '@/shared/api/auth-session';
+import { handleConfirmedLogout, isCanonicalSessionId } from '@/shared/api/auth-session';
 import { prepareAuthJsLogoutCookies } from '@/shared/api/auth-logout-cookies';
 import {
   createRustokSession,
@@ -20,6 +20,7 @@ const { handlers, signIn, auth } = NextAuth({
     Credentials({
       credentials: {
         action: { label: 'Action', type: 'text' },
+        credentialAttemptId: { label: 'Attempt', type: 'text' },
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
         name: { label: 'Name', type: 'text' },
@@ -42,6 +43,9 @@ const { handlers, signIn, auth } = NextAuth({
         const name = asString(credentials?.name)?.trim() || undefined;
 
         if (!email || !password || !tenantSlug) return null;
+        const attempt = credentials?.credentialAttemptId;
+        if (attempt !== undefined && !isCanonicalSessionId(attempt)) return null;
+        const credentialAttemptId = attempt ?? null;
 
         let issued: Awaited<
           ReturnType<typeof createRustokSession>
@@ -80,7 +84,8 @@ const { handlers, signIn, auth } = NextAuth({
             emailVerificationRequired: issued.user.emailVerificationRequired,
             tenantSlug,
             tenantId: issued.tenantId,
-            rustokSessionId: issued.sessionId
+            rustokSessionId: issued.sessionId,
+            credentialAttemptId
           };
         } catch {
           if (issued) {
@@ -104,6 +109,8 @@ const { handlers, signIn, auth } = NextAuth({
     jwt({ token, user, trigger, session }) {
       if (user) {
         token.id = user.id ?? '';
+        token.credentialAttemptId = isCanonicalSessionId(user.credentialAttemptId)
+          ? user.credentialAttemptId : null;
         token.role = String(user.role ?? '');
         token.status = String(user.status ?? '');
         token.emailVerificationRequired = user.emailVerificationRequired === true;
@@ -126,6 +133,8 @@ const { handlers, signIn, auth } = NextAuth({
     },
     session({ session, token }) {
       session.user.id = String(token.id ?? '');
+      session.user.credentialAttemptId = isCanonicalSessionId(token.credentialAttemptId)
+        ? token.credentialAttemptId : null;
       session.user.role = String(token.role ?? '');
       session.user.status = String(token.status ?? '');
       // A legacy JWT without an explicit verification claim must not be

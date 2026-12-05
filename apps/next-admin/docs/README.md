@@ -126,7 +126,14 @@ and surface read errors. Runtime and browser verification remain required.
   short-lived access token in an HttpOnly cookie scoped to `/api/rustok`.
   Both are Secure in production. The seed never enters JavaScript, Auth.js
   session claims or logs.
-- Auth.js contains identity and tenant scope only. Rustok access/refresh tokens
+- The credential forms block duplicate submissions from the same mounted form.
+  An Auth.js callback acknowledgement is not sufficient: the browser must read
+  a session with the exact non-secret form attempt ID and workspace it just
+  submitted. An earlier session, even for the same account, cannot confirm the
+  new attempt. The attempt ID never authorizes a request and is not sent to
+  Rustok. Unknown outcomes are not automatically replayed.
+- Auth.js contains an identity projection, tenant scope and the last credential
+  attempt ID. Rustok access/refresh tokens
   are not exposed by the Auth.js session endpoint or client components.
 - Browser GraphQL requests use the same-origin BFF. It ignores browser bearer
   headers, binds tenant scope to the authenticated identity, refreshes expiring
@@ -229,6 +236,9 @@ the gateway's explicit refusal and the same return path through the real UI.
 The verification scenario uses a synthetic owner receipt rather than sending to
 a mailbox. It exercises the real Next route and browser, checking origin-only
 referrers, unchanged sign-in and a token-free confirmation URL.
+
+The credential form scenario checks that two immediate submissions result in
+only one credentials callback.
 
 The scenarios are authored but no run is recorded here. They use one owner
 instance and do not cover cross-replica timing, a refresh response arriving
