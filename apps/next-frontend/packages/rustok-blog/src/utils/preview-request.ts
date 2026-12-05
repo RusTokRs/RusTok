@@ -4,13 +4,13 @@
  */
 export class PreviewRequestGuard {
   private generation = 0;
-  private activeToken: string | null = null;
+  private activeKey: string | null = null;
 
-  begin(token: string): number | null {
-    const normalized = token.trim();
-    if (!normalized || this.activeToken === normalized) return null;
+  begin(requestKey: string): number | null {
+    const normalized = requestKey.trim();
+    if (!normalized || this.activeKey === normalized) return null;
     this.generation += 1;
-    this.activeToken = normalized;
+    this.activeKey = normalized;
     return this.generation;
   }
 
@@ -19,12 +19,12 @@ export class PreviewRequestGuard {
   }
 
   complete(generation: number): void {
-    if (this.isCurrent(generation)) this.activeToken = null;
+    if (this.isCurrent(generation)) this.activeKey = null;
   }
 
   invalidate(): void {
     this.generation += 1;
-    this.activeToken = null;
+    this.activeKey = null;
   }
 }
 

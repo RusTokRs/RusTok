@@ -22,8 +22,13 @@ test('deduplicates an in-flight token and lets the newest token win', () => {
   assert.equal(guard.isCurrent(first), false);
   assert.equal(guard.isCurrent(second), true);
 
+  const sameTokenInAnotherLocale = guard.begin('tenant-a|ru|second-token');
+  assert.equal(typeof sameTokenInAnotherLocale, 'number');
+  assert.equal(guard.isCurrent(second), false);
+  assert.equal(guard.isCurrent(sameTokenInAnotherLocale), true);
+
   guard.complete(first);
-  assert.equal(guard.isCurrent(second), true);
+  assert.equal(guard.isCurrent(sameTokenInAnotherLocale), true);
   guard.complete(second);
   assert.equal(guard.begin('second-token') !== null, true);
 });

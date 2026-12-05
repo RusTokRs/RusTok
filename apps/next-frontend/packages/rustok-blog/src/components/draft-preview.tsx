@@ -57,7 +57,8 @@ export function BlogDraftPreview({ locale, tenantSlug }: BlogDraftPreviewProps) 
     async (token: string) => {
       const trimmed = token.trim();
       if (!trimmed) return;
-      const generation = requestGuard.current.begin(trimmed);
+      const requestKey = JSON.stringify([tenantSlug, locale, trimmed]);
+      const generation = requestGuard.current.begin(requestKey);
       if (generation === null) return;
 
       setLoading(true);
