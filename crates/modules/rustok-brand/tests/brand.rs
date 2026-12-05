@@ -86,6 +86,67 @@ async fn assert_migrated_owner_behavior(db: &DatabaseConnection) {
     assert_eq!(fallback.translations.len(), 1);
     assert_eq!(fallback.translations[0].locale, "en");
 
+    // A malformed patch wins over a missing Media capability, and no part of
+    // the patch is written. Both spellings address the same stored locale.
+    let duplicate_patch = UpdateBrandInput {
+        slug: Some("not-written".into()),
+        logo_media_id: Some(Some(Uuid::new_v4())),
+        translations: Some(vec![
+            translation("en", "First"),
+            translation(" EN ", "Second"),
+        ]),
+        ..UpdateBrandInput::default()
+    };
+    assert!(matches!(
+        service.update_brand(tenant, brand.id, duplicate_patch).await,
+        Err(BrandError::InvalidInput(message)) if message == "Translation locales must be unique"
+    ));
+
+    // U+0130 lowercases to two code points. A limit on the input spelling
+    // alone admits a value that PostgreSQL's VARCHAR(16) cannot store.
+    let expanding_locale = "İ".repeat(9);
+    assert!(matches!(
+        service.create_brand(
+            tenant,
+            CreateBrandInput {
+                slug: "too-long-locale".into(),
+                ..input(vec![translation(&expanding_locale, "Invalid")])
+            },
+        )
+        .await,
+        Err(BrandError::InvalidInput(message)) if message.contains("16 characters")
+    ));
+
+    let preserved = service.get_brand(tenant, brand.id, Some("en")).await.unwrap();
+    assert_eq!(preserved.slug, "acme");
+    assert_eq!(preserved.name, "Original");
+    assert_eq!(preserved.logo_media_id, None);
+
+    let unicode_name = "Б".repeat(255);
+    let unicode = service
+        .update_brand(
+            other_tenant,
+            other_brand.id,
+            UpdateBrandInput {
+                translations: Some(vec![translation("en", &unicode_name)]),
+                ..UpdateBrandInput::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(unicode.name, unicode_name);
+    service
+        .update_brand(
+            other_tenant,
+            other_brand.id,
+            UpdateBrandInput {
+                translations: Some(vec![translation("en", "Other tenant")]),
+                ..UpdateBrandInput::default()
+            },
+        )
+        .await
+        .unwrap();
+
     let updated = service
         .update_brand(
             tenant,

@@ -1,9 +1,11 @@
+use std::collections::BTreeSet;
+
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
-    dto::{BrandDto, CreateBrandInput, UpdateBrandInput},
+    dto::{BrandDto, BrandTranslationInput, CreateBrandInput, UpdateBrandInput},
     entities::{
         brand::{ActiveModel as BrandActiveModel, Column as BrandColumn, Entity as Brand},
         brand_category::{
@@ -39,58 +41,9 @@ impl BrandService {
                 "Tenant ID cannot be nil".to_string(),
             ));
         }
-        let slug = input.slug.trim().to_lowercase();
-        if slug.is_empty() {
-            return Err(BrandError::InvalidInput("Slug cannot be empty".to_string()));
-        }
-        if slug.len() > 100 {
-            return Err(BrandError::InvalidInput(
-                "Slug exceeds maximum length of 100 characters".to_string(),
-            ));
-        }
-        if input
-            .website_url
-            .as_ref()
-            .is_some_and(|url| url.len() > 512)
-        {
-            return Err(BrandError::InvalidInput(
-                "Website URL exceeds maximum length of 512 characters".to_string(),
-            ));
-        }
-        let mut seen_locales = std::collections::BTreeSet::new();
-        for t in &input.translations {
-            let locale = t.locale.trim().to_lowercase();
-            if locale.is_empty() {
-                return Err(BrandError::InvalidInput(
-                    "Translation locale cannot be empty".to_string(),
-                ));
-            }
-            // Locales are stored lowercased, so "ru" and "RU" are the same row.
-            // `uq_brand_translations_locale` would reject the duplicate only after
-            // the brand row was already inserted in this transaction, turning a
-            // caller mistake into a database error.
-            if !seen_locales.insert(locale) {
-                return Err(BrandError::InvalidInput(
-                    "Translation locales must be unique".to_string(),
-                ));
-            }
-            // Columns are counted in characters by the database, not bytes.
-            if t.locale.trim().chars().count() > 16 {
-                return Err(BrandError::InvalidInput(
-                    "Translation locale exceeds maximum length of 16 characters".to_string(),
-                ));
-            }
-            if t.name.trim().is_empty() {
-                return Err(BrandError::InvalidInput(
-                    "Translation name cannot be empty".to_string(),
-                ));
-            }
-            if t.name.trim().chars().count() > 255 {
-                return Err(BrandError::InvalidInput(
-                    "Translation name exceeds maximum length of 255 characters".to_string(),
-                ));
-            }
-        }
+        let slug = normalize_slug(&input.slug)?;
+        validate_website_url(input.website_url.as_deref())?;
+        let translations = normalize_translations(input.translations)?;
 
         // Verify uniqueness
         let existing = Brand::find()
@@ -126,12 +79,12 @@ impl BrandService {
         .await?;
 
         let mut trans_models = Vec::new();
-        for t in input.translations {
+        for t in translations {
             let trans_model = BrandTranslationActiveModel {
                 id: Set(Uuid::new_v4()),
                 brand_id: Set(brand_id),
-                locale: Set(t.locale.trim().to_lowercase()),
-                name: Set(t.name.trim().to_string()),
+                locale: Set(t.locale),
+                name: Set(t.name),
                 description: Set(t.description),
                 created_at: Set(now.into()),
                 updated_at: Set(now.into()),
@@ -174,7 +127,12 @@ impl BrandService {
             .await?
             .ok_or(BrandError::NotFound(id))?;
 
-        self.validate_logo(tenant_id, input.logo_media_id.flatten()).await?;
+        let slug = input.slug.as_deref().map(normalize_slug).transpose()?;
+        validate_website_url(input.website_url.as_ref().and_then(|url| url.as_deref()))?;
+        let translations = input.translations.map(normalize_translations).transpose()?;
+
+        self.validate_logo(tenant_id, input.logo_media_id.flatten())
+            .await?;
 
         let txn = self.db.begin().await?;
 
@@ -182,18 +140,7 @@ impl BrandService {
         let now = Utc::now();
         active.updated_at = Set(now.into());
 
-        if let Some(slug) = input.slug {
-            let clean_slug = slug.trim().to_lowercase();
-            if clean_slug.is_empty() {
-                txn.rollback().await?;
-                return Err(BrandError::InvalidInput("Slug cannot be empty".to_string()));
-            }
-            if clean_slug.len() > 100 {
-                txn.rollback().await?;
-                return Err(BrandError::InvalidInput(
-                    "Slug exceeds maximum length of 100 characters".to_string(),
-                ));
-            }
+        if let Some(clean_slug) = slug {
             let duplicate = Brand::find()
                 .filter(BrandColumn::TenantId.eq(tenant_id))
                 .filter(BrandColumn::Slug.eq(&clean_slug))
@@ -214,12 +161,6 @@ impl BrandService {
             active.banner_media_id = Set(banner);
         }
         if let Some(url) = input.website_url {
-            if url.as_ref().is_some_and(|u| u.len() > 512) {
-                txn.rollback().await?;
-                return Err(BrandError::InvalidInput(
-                    "Website URL exceeds maximum length of 512 characters".to_string(),
-                ));
-            }
             active.website_url = Set(url);
         }
         if let Some(is_active) = input.is_active {
@@ -231,44 +172,17 @@ impl BrandService {
 
         let updated_brand = active.update(&txn).await?;
 
-        if let Some(translations) = input.translations {
+        if let Some(translations) = translations {
             for t in translations {
-                let loc = t.locale.trim().to_lowercase();
-                if loc.is_empty() {
-                    txn.rollback().await?;
-                    return Err(BrandError::InvalidInput(
-                        "Translation locale cannot be empty".to_string(),
-                    ));
-                }
-                if loc.len() > 16 {
-                    txn.rollback().await?;
-                    return Err(BrandError::InvalidInput(
-                        "Translation locale exceeds maximum length of 16 characters".to_string(),
-                    ));
-                }
-                let name = t.name.trim().to_string();
-                if name.is_empty() {
-                    txn.rollback().await?;
-                    return Err(BrandError::InvalidInput(
-                        "Translation name cannot be empty".to_string(),
-                    ));
-                }
-                if name.len() > 255 {
-                    txn.rollback().await?;
-                    return Err(BrandError::InvalidInput(
-                        "Translation name exceeds maximum length of 255 characters".to_string(),
-                    ));
-                }
-
                 let existing_trans = BrandTranslation::find()
                     .filter(BrandTranslationColumn::BrandId.eq(id))
-                    .filter(BrandTranslationColumn::Locale.eq(&loc))
+                    .filter(BrandTranslationColumn::Locale.eq(&t.locale))
                     .one(&txn)
                     .await?;
 
                 if let Some(existing) = existing_trans {
                     let mut trans_active: BrandTranslationActiveModel = existing.into();
-                    trans_active.name = Set(name);
+                    trans_active.name = Set(t.name);
                     trans_active.description = Set(t.description);
                     trans_active.updated_at = Set(now.into());
                     trans_active.update(&txn).await?;
@@ -276,8 +190,8 @@ impl BrandService {
                     BrandTranslationActiveModel {
                         id: Set(Uuid::new_v4()),
                         brand_id: Set(id),
-                        locale: Set(loc),
-                        name: Set(name),
+                        locale: Set(t.locale),
+                        name: Set(t.name),
                         description: Set(t.description),
                         created_at: Set(now.into()),
                         updated_at: Set(now.into()),
@@ -430,4 +344,65 @@ impl BrandService {
 
         Ok(())
     }
+}
+
+fn normalize_slug(slug: &str) -> BrandResult<String> {
+    let slug = slug.trim().to_lowercase();
+    if slug.is_empty() {
+        return Err(BrandError::InvalidInput("Slug cannot be empty".to_string()));
+    }
+    if slug.len() > 100 {
+        return Err(BrandError::InvalidInput(
+            "Slug exceeds maximum length of 100 characters".to_string(),
+        ));
+    }
+    Ok(slug)
+}
+
+fn validate_website_url(url: Option<&str>) -> BrandResult<()> {
+    if url.is_some_and(|url| url.len() > 512) {
+        return Err(BrandError::InvalidInput(
+            "Website URL exceeds maximum length of 512 characters".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_translations(
+    mut translations: Vec<BrandTranslationInput>,
+) -> BrandResult<Vec<BrandTranslationInput>> {
+    let mut locales = BTreeSet::new();
+    for translation in &mut translations {
+        let locale = translation.locale.trim().to_lowercase();
+        let name = translation.name.trim();
+        if locale.is_empty() {
+            return Err(BrandError::InvalidInput(
+                "Translation locale cannot be empty".to_string(),
+            ));
+        }
+        // Check the string actually persisted, including lowercase expansion.
+        if locale.chars().count() > 16 {
+            return Err(BrandError::InvalidInput(
+                "Translation locale exceeds maximum length of 16 characters".to_string(),
+            ));
+        }
+        if name.is_empty() {
+            return Err(BrandError::InvalidInput(
+                "Translation name cannot be empty".to_string(),
+            ));
+        }
+        if name.chars().count() > 255 {
+            return Err(BrandError::InvalidInput(
+                "Translation name exceeds maximum length of 255 characters".to_string(),
+            ));
+        }
+        if !locales.insert(locale.clone()) {
+            return Err(BrandError::InvalidInput(
+                "Translation locales must be unique".to_string(),
+            ));
+        }
+        translation.locale = locale;
+        translation.name = name.to_owned();
+    }
+    Ok(translations)
 }

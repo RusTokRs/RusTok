@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-05](./2026-12-05-brand-logo-media-retention.md) | Durable Media retention for Brand logos | Proposed | Not started | Extends [Product image Media reference retention](./2026-10-17-product-image-media-reference-retention.md) and [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) |
 | [2026-12-04](./2026-12-04-forum-create-window-admission.md) | Forum create-window admission | Accepted | In progress | Partially supersedes [Posting-policy window enforcement](./2026-11-27-forum-posting-policy-window-enforcement.md) |
 | [2026-12-04](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) | Owner-Local Operations and Justified Derived Infrastructure | Accepted | Implemented | Extends [Durable Comment Revision Authority](./2026-12-04-comment-revision-authority.md) and [Separate Outbox and Iggy delivery profiles](./2026-12-03-separate-outbox-and-iggy-profiles.md) |
 | [2026-12-04](./2026-12-04-comment-revision-authority.md) | Durable Comment Revision Authority | Accepted | In progress | Supersedes [Comments-to-Blog Monotonic Snapshot Cursor](./2026-09-22-comments-blog-monotonic-snapshot-cursor.md) |

@@ -41,6 +41,9 @@ remains applicable.
 Commands load the updated localized snapshot before committing. If the
 snapshot cannot be read, the same transaction rolls back the write. Pass the
 active transaction to private persistence helpers when adding a related write.
+Create and update normalize translations before Media checks and reject
+duplicate locales after normalization. Length limits use the character count
+of the value that will be stored.
 
 ## Integration
 
@@ -52,8 +55,12 @@ active transaction to private persistence helpers when adding a related write.
 Brand does not currently write transactional outbox events. Cache, search and
 index consumers must not rely on a Brand event until the owner publishes a
 typed contract and verifies its commit, rollback, and delivery. Media fields
-currently carry IDs; their presence is not evidence of retention or ownership
-validation. The [platform integration guide](../../../../docs/backend/module-backend-implementation.md#connecting-platform-capabilities)
+currently carry IDs. Create and replacement validate the logo against the
+tenant's public Media descriptor after local input validation; omission and
+clearing do not require Media. This does not retain the asset, and banners do
+not use this logo admission path. The
+[Brand logo retention proposal](../../../../DECISIONS/2026-12-05-brand-logo-media-retention.md)
+covers the remaining deletion race. The [platform integration guide](../../../../docs/backend/module-backend-implementation.md#connecting-platform-capabilities)
 describes how to connect these capabilities when an owner workflow needs them.
 
 ## Verification
