@@ -977,12 +977,6 @@ export function updateNetworkIndicator(root, status, detail = null) {
   if (root.dataset) {
     root.dataset.flyNetworkStatus = status;
   }
-  root.dispatchEvent(
-    new CustomEvent("fly:network-status", {
-      bubbles: true,
-      detail: { status, detail },
-    }),
-  );
   const indicator = root.querySelector ? root.querySelector("[data-fly-network-indicator]") : null;
   if (indicator) {
     indicator.dataset.flyStatus = status;
@@ -994,6 +988,14 @@ export function updateNetworkIndicator(root, status, detail = null) {
       indicator.textContent = indicator.dataset.flyLabelError || "Save error";
     }
   }
+  // Commit the full DOM state before notifying listeners, which may stop this
+  // adapter or start another request synchronously.
+  root.dispatchEvent(
+    new CustomEvent("fly:network-status", {
+      bubbles: true,
+      detail: { status, detail },
+    }),
+  );
 }
 
 export class FlyBrowserAdapter {
@@ -2068,6 +2070,21 @@ export class FlyBrowserAdapter {
     return null;
   }
 
+  isCurrentIntentRequest(record) {
+    if (this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED || this.peerWriteConflict) {
+      return false;
+    }
+    if (record.resolvesOperation) {
+      return this.pendingOperation?.request?.operation_id === record.operationId;
+    }
+    if (record.authoritative) {
+      return record.requestGeneration === this.latestAuthoritativeRequestGeneration;
+    }
+    return !record.readStartedDuringWrite &&
+      record.requestGeneration === this.latestIntentRequestGeneration &&
+      record.requestGeneration > this.latestAuthoritativeRequestGeneration;
+  }
+
   reportIntentTimeout(record) {
     const message =
       nonEmptyString(this.options?.intentRequestTimeoutMessage) ||
@@ -2076,18 +2093,14 @@ export class FlyBrowserAdapter {
     record.abort.code = INTENT_REQUEST_TIMEOUT_CODE;
     record.abort.kind = INTENT_ABORT_KIND.TIMEOUT;
     record.abort.error = `${message} after ${record.timeoutMs} ms.`;
+    const current = this.isCurrentIntentRequest(record);
     const detail = {
       code: record.abort.code,
       error: record.abort.error,
       intent: record.intent,
       timeoutMs: record.timeoutMs,
       requestGeneration: record.requestGeneration,
-      current: !this.peerWriteConflict && (record.resolvesOperation ||
-        (record.authoritative
-          ? record.requestGeneration === this.latestAuthoritativeRequestGeneration
-          : !record.readStartedDuringWrite &&
-            record.requestGeneration === this.latestIntentRequestGeneration &&
-            record.requestGeneration > this.latestAuthoritativeRequestGeneration)),
+      current,
       instanceId: this.instanceId,
       pageId: this.pageId,
     };
@@ -2097,7 +2110,12 @@ export class FlyBrowserAdapter {
         detail,
       }),
     );
-    return detail;
+    // The deadline, not Fetch's rejection, owns this transition. A custom
+    // transport may ignore AbortSignal or finish reporting its abort later.
+    // Timeout listeners can stop this mount or supersede the request inline.
+    if (current && !record.controller.signal.aborted && this.isCurrentIntentRequest(record)) {
+      updateNetworkIndicator(this.root, "error", INTENT_REQUEST_TIMEOUT_CODE);
+    }
   }
 
   /**
@@ -2252,6 +2270,7 @@ export class FlyBrowserAdapter {
       resolvesOperation,
       readStartedDuringWrite,
       intent: request.intent,
+      operationId: request.operation_id,
       requestGeneration,
       timeoutId: null,
       timeoutMs: limitFor(
@@ -2538,16 +2557,11 @@ export class FlyBrowserAdapter {
         ? null
         : result;
     } catch (error) {
-      // Aborts are lifecycle outcomes, not network failures. Report them even after stop()
-      // fences the adapter; only suppress UI/state mutations for a disposed instance.
+      // A timeout already updated the live indicator at its deadline. A later
+      // abort still has a typed outcome, including after stop(), but a disposed
+      // instance must not repaint or emit a generic network error.
       const stopped = this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED;
-      const current = !stopped && !this.peerWriteConflict && (resolvesOperation
-        ? this.pendingOperation?.request?.operation_id === request.operation_id
-        : authoritative
-          ? requestGeneration === this.latestAuthoritativeRequestGeneration
-          : !readStartedDuringWrite &&
-            requestGeneration === this.latestIntentRequestGeneration &&
-            requestGeneration > this.latestAuthoritativeRequestGeneration);
+      const current = this.isCurrentIntentRequest(record);
       if (controller.signal.aborted) {
         if (!stopped && authoritative && this.requiresOperationReceipts && this.pendingOperation) {
           this.pendingOperationUnresolved = true;

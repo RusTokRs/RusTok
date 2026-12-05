@@ -103,7 +103,11 @@ unmount the adapter; the stopped continuation cannot rebase the root or initiate
 This is intentionally a safety gate, not automatic retry or reconciliation.
 
 Timeout notifications use the same authoritative/read-only request ordering rule as response
-and error notifications. A newer selection request cannot hide the timeout of a pending write.
+and error notifications. The current request's deadline sets the network indicator to an error
+without waiting for Fetch to settle; a selection made while a write is in flight cannot hide the
+write's timeout. A timeout does not prove that a write failed on the server. Stop and external
+cancellation remain typed aborts, not generic network errors. If a timeout listener stops the
+adapter, the stopped mount is not repainted.
 
 Expected iframe origins use the same explicit HTTP(S) origin grammar as Fly Web:
 canonical host and default port normalization are supported, while paths (including

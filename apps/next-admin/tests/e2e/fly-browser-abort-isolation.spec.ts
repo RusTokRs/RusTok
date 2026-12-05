@@ -537,19 +537,12 @@ test('a write timeout stays visible when a read intent was issued later', async 
   const result = await page.evaluate(async (source) => {
     const scope = globalThis as IsolationScope;
     scope.__FLY_BROWSER_CONFIG__ = { autoMount: false };
+    const pending = new Map<string, (response: Response) => void>();
     globalThis.fetch = async (_url, options = {}) => {
       const request = JSON.parse(String(options.body));
-      if (request.intent === 'select') {
-        return new Response(JSON.stringify({
-          result: { revision_id: 'rev-1', project_hash: 'hash-1', dirty: true }
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      return new Promise<Response>((_resolve, reject) => {
-        const signal = options.signal;
-        const fail = () => reject(new DOMException('Aborted', 'AbortError'));
-        if (signal?.aborted) fail();
-        else signal?.addEventListener('abort', fail, { once: true });
-      });
+      // The transport deliberately does not settle when its signal aborts.
+      // The deadline alone must make the broken save visible.
+      return new Promise<Response>((resolve) => pending.set(request.intent, resolve));
     };
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     try {
@@ -559,31 +552,59 @@ test('a write timeout stays visible when a read intent was issued later', async 
     }
     const root = document.querySelector('#fly-root');
     if (!(root instanceof HTMLElement)) throw new Error('Fly root missing');
+    root.dataset.flyIntentRequestTimeoutMs = '20';
     const adapter = scope.FlyBrowser?.mount?.(root, {
-      intentEndpoint: '/intent',
-      intentRequestTimeoutMs: 20
+      intentEndpoint: '/intent'
     });
     if (!adapter) throw new Error('Fly adapter missing');
-    const timeouts: Array<{ current: boolean; intent: string }> = [];
-    root.addEventListener('fly:browser-intent-timeout', (event) => {
-      const detail = (event as CustomEvent<{ current: boolean; intent: string }>).detail;
-      timeouts.push({ current: detail.current, intent: detail.intent });
+    const deadline = new Promise<{ current: boolean; intent: string; code: string }>((resolve) => {
+      root.addEventListener('fly:browser-intent-timeout', (event) => {
+        const { current, intent, code } = (event as CustomEvent<{
+          current: boolean;
+          intent: string;
+          code: string;
+        }>).detail;
+        resolve({ current, intent, code });
+      }, { once: true });
     });
     const write = adapter.emitIntent('save', {});
-    await adapter.emitIntent('select', {});
-    await write;
+    root.dataset.flyIntentRequestTimeoutMs = '5000';
+    const read = adapter.emitIntent('select', {});
+    const finishRead = pending.get('select');
+    const finishWrite = pending.get('save');
+    if (!finishRead || !finishWrite) throw new Error('Both requests must be in flight');
+
+    const timeout = await deadline;
+    const networkAtDeadline = root.dataset.flyNetworkStatus;
+    const response = (revision: string) => new Response(JSON.stringify({
+      result: { revision_id: revision, project_hash: 'hash-2', dirty: false }
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    finishRead(response('read-revision'));
+    await read;
+    const networkAfterRead = root.dataset.flyNetworkStatus;
+    finishWrite(response('late-save-revision'));
+    const writeResult = await write;
     const evidence = {
-      timeouts,
+      timeout,
+      networkAtDeadline,
+      networkAfterRead,
+      networkAfterLateSave: root.dataset.flyNetworkStatus,
       problem: root.dataset.flyBrowserProblem,
-      network: root.dataset.flyNetworkStatus
+      revision: root.dataset.flyRevision,
+      writeResult
     };
     adapter.stop();
     return evidence;
   }, adapterSource);
   expect(result).toEqual({
-    timeouts: [{ current: true, intent: 'save' }],
+    timeout: { current: true, intent: 'save', code: 'INTENT_REQUEST_TIMEOUT' },
+    networkAtDeadline: 'error',
+    networkAfterRead: 'error',
+    networkAfterLateSave: 'error',
     problem: 'INTENT_REQUEST_TIMEOUT',
-    network: 'error'
+    revision: 'rev-1',
+    writeResult: null
   });
 });
 
