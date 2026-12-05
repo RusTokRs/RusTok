@@ -755,6 +755,9 @@ function fencePeerWriteConflict(adapter, details = {}) {
         ? "because the server rejected a stale revision"
         : "because another editor saved this page"),
   );
+  if (adapter.lifecycleState !== ADAPTER_LIFECYCLE.STOPPED) {
+    updateNetworkIndicator(adapter.root, "error", PEER_WRITE_CONFLICT_CODE);
+  }
 }
 
 function reportSaveFailure(adapter, failure, request) {
@@ -998,22 +1001,41 @@ function dropOverlayRect(rect, position, axis = "vertical", reverse = false) {
   };
 }
 
+function renderNetworkIndicator(root, status) {
+  if (root.dataset) {
+    if (status === null) delete root.dataset.flyNetworkStatus;
+    else root.dataset.flyNetworkStatus = status;
+  }
+  const indicator = root.querySelector?.("[data-fly-network-indicator]");
+  if (!indicator) return;
+  let label = "";
+  switch (status) {
+    case "saving":
+      label = indicator.dataset.flyLabelSaving ?? "Saving...";
+      break;
+    case "checking":
+      label = indicator.dataset.flyLabelChecking ?? "Checking save status...";
+      break;
+    case "working":
+      label = indicator.dataset.flyLabelWorking ?? "Processing editor action...";
+      break;
+    case "saved":
+      label = indicator.dataset.flyLabelSaved ?? "Saved";
+      break;
+    case "error":
+      label = indicator.dataset.flyLabelError ?? "Could not confirm the editor action";
+      break;
+  }
+  if (status === null) delete indicator.dataset.flyStatus;
+  else indicator.dataset.flyStatus = status;
+  if (indicator.textContent !== label) indicator.textContent = label;
+  const documentStatus = indicator.parentElement?.querySelector("[data-fly-document-status]");
+  if (documentStatus) documentStatus.hidden = label !== "";
+}
+
 export function updateNetworkIndicator(root, status, detail = null) {
   if (!root || !root.dispatchEvent) return;
-  if (root.dataset) {
-    root.dataset.flyNetworkStatus = status;
-  }
-  const indicator = root.querySelector ? root.querySelector("[data-fly-network-indicator]") : null;
-  if (indicator) {
-    indicator.dataset.flyStatus = status;
-    if (status === "saving") {
-      indicator.textContent = indicator.dataset.flyLabelSaving || "Saving...";
-    } else if (status === "saved") {
-      indicator.textContent = indicator.dataset.flyLabelSaved || "Saved";
-    } else if (status === "error") {
-      indicator.textContent = indicator.dataset.flyLabelError || "Save error";
-    }
-  }
+  renderNetworkIndicator(root, status);
   // Commit the full DOM state before notifying listeners, which may stop this
   // adapter or start another request synchronously.
   root.dispatchEvent(
@@ -1304,6 +1326,7 @@ export class FlyBrowserAdapter {
     this.root.querySelector(RESOURCE_STATUS_SELECTOR)?.remove();
     clearBrowserProblem(this);
     clearPendingOperationNotice(this);
+    renderNetworkIndicator(this.root, null);
     this.lastSequence = null;
     this.geometry.clear();
     this.dropAxes.clear();
@@ -2307,7 +2330,14 @@ export class FlyBrowserAdapter {
       ),
     };
     this.pendingIntentRequests.set(requestKey, record);
-    updateNetworkIndicator(this.root, "saving");
+    // A view request started alongside a writer must not replace its visible
+    // progress. Receipt lookups never submit a new save.
+    if (this.isCurrentIntentRequest(record)) {
+      const status = resolvesOperation ? "checking"
+        : request.intent === "save" ? "saving"
+        : READ_ONLY_INTENTS.has(request.intent) ? "reading" : "working";
+      updateNetworkIndicator(this.root, status);
+    }
 
     const headers = {
       "content-type": "application/json",

@@ -102,6 +102,13 @@ for a nonexistent transport completion. Synchronous response or network-status l
 unmount the adapter; the stopped continuation cannot rebase the root or initiate navigation.
 This is intentionally a safety gate, not automatic retry or reconciliation.
 
+The browser indicator reports transport progress separately from the rendered
+document state: `saving` submits a save, `checking` looks up its existing receipt,
+`working` runs another editor command, and `reading` is silent in the SSR toolbar.
+A non-current request may not replace another request's progress. The toolbar
+localizes the transient labels and restores its document status after a confirmed
+response; a successful transport response is not a new document-state label.
+
 Timeout notifications use the same authoritative/read-only request ordering rule as response
 and error notifications. The current request's deadline sets the network indicator to an error
 without waiting for Fetch to settle; a selection made while a write is in flight cannot hide the

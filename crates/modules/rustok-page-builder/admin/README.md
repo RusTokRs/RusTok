@@ -87,6 +87,11 @@ The admin package's direct DOM bindings are owned by its `browser-js` feature;
 `csr` and `hydrate` enable that feature through `wasm-client`, while `ssr`
 keeps the native rendering path independent from browser APIs.
 
+The SSR toolbar localizes the browser bridge's transient transport status using
+the host UI locale. Submitting a save and checking its existing operation receipt
+are visibly distinct. The controller's rendered saved/dirty/failure status owns
+the toolbar again when there is no transient transport message.
+
 The same feature decides whether the server-rendered editor emits the `fly-browser` adapter.
 A consumer sets `default-features = false`, so a consumer feature that enables `ssr` must also
 enable `browser-js`; without it the editor renders `<span data-fly-browser-adapter="disabled">`

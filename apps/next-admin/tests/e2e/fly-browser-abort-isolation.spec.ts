@@ -570,6 +570,7 @@ test('a write timeout stays visible when a read intent was issued later', async 
     const write = adapter.emitIntent('save', {});
     root.dataset.flyIntentRequestTimeoutMs = '5000';
     const read = adapter.emitIntent('select', {});
+    const networkDuringWrite = root.dataset.flyNetworkStatus;
     const finishRead = pending.get('select');
     const finishWrite = pending.get('save');
     if (!finishRead || !finishWrite) throw new Error('Both requests must be in flight');
@@ -587,6 +588,7 @@ test('a write timeout stays visible when a read intent was issued later', async 
     const writeResult = await write;
     const evidence = {
       timeout,
+      networkDuringWrite,
       networkAtDeadline,
       networkAfterRead,
       networkAfterLateSave: root.dataset.flyNetworkStatus,
@@ -599,6 +601,7 @@ test('a write timeout stays visible when a read intent was issued later', async 
   }, adapterSource);
   expect(result).toEqual({
     timeout: { current: true, intent: 'save', code: 'INTENT_REQUEST_TIMEOUT' },
+    networkDuringWrite: 'saving',
     networkAtDeadline: 'error',
     networkAfterRead: 'error',
     networkAfterLateSave: 'error',

@@ -435,6 +435,19 @@ test('timed-out write and receipt body release their slots without replaying edi
     scope.__flyPeerAdapter?.stop();
     const root = document.querySelector<HTMLElement>('#fly-root');
     if (!root) throw new Error('missing editor root');
+    root.insertAdjacentHTML('afterbegin', `
+      <span role="status">
+        <span data-fly-document-status>Сохранено</span>
+        <span data-fly-network-indicator data-fly-label-saving="Сохранение"
+          data-fly-label-checking="Проверяем сохранение" data-fly-label-error="Не подтверждено"
+          data-fly-label-saved=""></span>
+      </span>`);
+    const status = root.querySelector<HTMLElement>('[data-fly-network-indicator]');
+    const documentStatus = root.querySelector<HTMLElement>('[data-fly-document-status]');
+    const network: Array<[string | undefined, string | null | undefined, boolean | undefined]> = [];
+    root.addEventListener('fly:network-status', () => {
+      network.push([status?.dataset.flyStatus, status?.textContent, documentStatus?.hidden]);
+    });
     root.dataset.flyDraftContract = 'rendered';
     root.dataset.flyDraftBinding = 'rendered';
     root.dataset.flyRenderedDraftToken = 'draft-1';
@@ -498,7 +511,7 @@ test('timed-out write and receipt body release their slots without replaying edi
     // Let the abandoned body and transport promises settle before observing state.
     await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
     return {
-      settled, afterTimeout, blocked, statuses, responses,
+      settled, afterTimeout, blocked, statuses, responses, network,
       retryCommitted: retry !== null,
       retriedExactEnvelope: JSON.stringify(requests[2]) === JSON.stringify(requests[0]),
       sentIntents: requests.map(({ intent }) => intent),
@@ -522,6 +535,14 @@ test('timed-out write and receipt body release their slots without replaying edi
       { intent: 'resolve_operation', kind: 'timeout' }
     ],
     responses: ['save'],
+    network: [
+      ['saving', 'Сохранение', true],
+      ['error', 'Не подтверждено', true],
+      ['checking', 'Проверяем сохранение', true],
+      ['error', 'Не подтверждено', true],
+      ['saving', 'Сохранение', true],
+      ['saved', '', false]
+    ],
     retryCommitted: true,
     retriedExactEnvelope: true,
     sentIntents: ['save', 'resolve_operation', 'save'],

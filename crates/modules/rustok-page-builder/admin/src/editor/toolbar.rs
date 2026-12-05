@@ -114,6 +114,21 @@ pub fn AuthoringToolbar(
         "page_builder.status.saveConflict",
         "Save conflict: changed in another session. Preserve your unsaved work before opening the latest version.",
     );
+    let checking_save = t(
+        locale.as_deref(),
+        "page_builder.status.checkingSave",
+        "Checking save status",
+    );
+    let processing_action = t(
+        locale.as_deref(),
+        "page_builder.status.processingAction",
+        "Processing editor action",
+    );
+    let action_unconfirmed = t(
+        locale.as_deref(),
+        "page_builder.status.actionUnconfirmed",
+        "Could not confirm the editor action",
+    );
     let device = t(locale.as_deref(), "page_builder.field.device", "Device");
 
     install_keyboard_bindings(runtime.clone());
@@ -129,6 +144,9 @@ pub fn AuthoringToolbar(
     let base_option_label = base_viewport_option_label(base_viewport);
     let base_option_selected = active_preset_id.is_none();
     let status_runtime = runtime.clone();
+    // A transport acknowledgment is not itself a document save. When the
+    // browser has no transport message, controller state still owns the label.
+    let saving_status = saving.clone();
 
     view! {
         <div class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3" role="toolbar" aria-label="Page builder actions">
@@ -289,20 +307,30 @@ pub fn AuthoringToolbar(
                 </select>
             </label>
 
-            <span class="text-sm text-muted-foreground" aria-live="polite">
-                {move || status_runtime.controller.with(|controller| {
-                    if controller.ui().state.dirty.save_in_progress {
-                        saving.clone()
-                    } else if controller.ui().state.dirty.save_conflict {
-                        conflict.clone()
-                    } else if controller.ui().state.dirty.save_failed {
-                        failed.clone()
-                    } else if controller.ui().state.dirty.dirty {
-                        dirty.clone()
-                    } else {
-                        saved.clone()
-                    }
-                })}
+            <span class="text-sm text-muted-foreground" role="status">
+                <span data-fly-document-status="true">
+                    {move || status_runtime.controller.with(|controller| {
+                        if controller.ui().state.dirty.save_in_progress {
+                            saving_status.clone()
+                        } else if controller.ui().state.dirty.save_conflict {
+                            conflict.clone()
+                        } else if controller.ui().state.dirty.save_failed {
+                            failed.clone()
+                        } else if controller.ui().state.dirty.dirty {
+                            dirty.clone()
+                        } else {
+                            saved.clone()
+                        }
+                    })}
+                </span>
+                <span
+                    data-fly-network-indicator="true"
+                    data-fly-label-saving=saving
+                    data-fly-label-checking=checking_save
+                    data-fly-label-working=processing_action
+                    data-fly-label-saved=""
+                    data-fly-label-error=action_unconfirmed
+                ></span>
             </span>
         </div>
     }

@@ -114,6 +114,24 @@ fn has_native_disabled_attribute(opening_tag: &str) -> bool {
 }
 
 #[test]
+fn editor_ssr_renders_localized_network_status_alongside_document_status() {
+    let owner = Owner::new();
+    let html = owner.with(|| {
+        provide_context(rustok_ui_core::UiRouteContext {
+            locale: Some("ru".into()),
+            ..Default::default()
+        });
+        provide_context(PageBuilderAdminHostContext::new(controller()));
+        view! { <PageBuilderAdmin /> }.to_html()
+    });
+    let indicator = opening_tag_containing(&html, "data-fly-network-indicator", "<span");
+    assert!(indicator.contains("data-fly-label-saving=\"Сохранение\""));
+    assert!(indicator.contains("data-fly-label-checking=\"Проверяем сохранение\""));
+    assert!(indicator.contains("data-fly-label-saved=\"\""));
+    assert!(html.contains("data-fly-document-status=\"true\""));
+}
+
+#[test]
 fn generic_editor_ssr_exposes_selected_page_and_programmatic_page_name() {
     let html = render_admin(CapabilityState::full());
 
