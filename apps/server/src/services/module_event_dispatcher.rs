@@ -464,7 +464,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
         ));
     extensions.insert(tenant_locale_policies);
-    // Finalize the selected Profiles port before any capability factory,
+    // Finalize the selected Media presentation port before any capability factory,
     // event listener, scheduler, or API captures this extension generation.
     crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
         &runtime_ctx,
@@ -1071,13 +1071,13 @@ mod tests {
         )
         .expect("host runtime extensions should initialize");
 
-        #[cfg(all(feature = "mod-profiles", feature = "mod-media"))]
+        #[cfg(feature = "mod-media")]
         {
             let from_extensions = extensions
-                .get::<rustok_profiles::ProfileMediaPublicImageProvider>()
-                .expect("Profiles provider must be registered before any host snapshot");
+                .get::<rustok_media::MediaPublicImageProvider>()
+                .expect("Media public-image provider must be registered before any host snapshot");
             let selected = runtime_ctx
-                .shared_get::<rustok_profiles::ProfileMediaPublicImageProvider>()
+                .shared_get::<rustok_media::MediaPublicImageProvider>()
                 .expect("the same provider must be published for host consumers");
             assert!(std::sync::Arc::ptr_eq(
                 &from_extensions.port(),

@@ -3309,6 +3309,7 @@ pub struct GqlBrandTranslation {
 }
 
 #[derive(SimpleObject, Clone)]
+#[graphql(complex)]
 pub struct GqlBrand {
     pub id: Uuid,
     pub tenant_id: Uuid,

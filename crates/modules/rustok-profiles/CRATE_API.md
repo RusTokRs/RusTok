@@ -22,7 +22,7 @@
 - **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs` with migration dependencies on `media`, `social_graph`, and `taxonomy`.
 
 ## Domain Collaborations
-- **Media**: Validates and attaches user profile avatars and header banners (`ProfileMediaPublicImageProvider`). Enforces tenant isolation on assets.
+- **Media**: Validates and attaches user profile avatars and header banners (`MediaPublicImageProvider`). Enforces tenant isolation on assets.
 - **Social Graph**: Queries follower/following counters and follower relationship statuses to enforce `FollowersOnly` profile visibility.
 - **Taxonomy**: Profile interest tags, categorization, and discoverability metadata.
 - **Events** publishes `ProfileUpdated` through the supplied transactional writer.

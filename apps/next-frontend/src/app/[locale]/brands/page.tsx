@@ -8,6 +8,7 @@
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { BrandLogo } from '@/features/brands/components/brand-logo';
 import { storefrontGraphql } from '@/shared/lib/graphql';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { Tag, ArrowRight } from 'lucide-react';
@@ -23,6 +24,7 @@ interface BrandItem {
   name: string;
   description?: string | null;
   websiteUrl?: string | null;
+  logoImage?: { url: string } | null;
 }
 
 const STOREFRONT_BRANDS_QUERY = `
@@ -34,6 +36,7 @@ query StorefrontBrands($locale: String, $categoryId: UUID) {
       name
       description
       websiteUrl
+      logoImage { url }
     }
   }
 }`;
@@ -131,9 +134,7 @@ export default async function BrandsPage({
             >
               <div>
                 <div className='flex items-center gap-4 mb-4'>
-                  <div className='flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10 text-primary font-bold text-lg border'>
-                    {brand.name.charAt(0).toUpperCase()}
-                  </div>
+                  <BrandLogo name={brand.name} url={brand.logoImage?.url} />
                   <div>
                     <h2 className='text-lg font-semibold text-foreground group-hover:text-primary transition-colors'>
                       {brand.name}

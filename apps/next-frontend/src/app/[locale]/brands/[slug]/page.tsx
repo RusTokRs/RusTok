@@ -8,6 +8,7 @@
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { BrandLogo } from '@/features/brands/components/brand-logo';
 import { notFound } from 'next/navigation';
 import { getTranslations } from '@rustok/next-fluent/server';
 import { storefrontGraphql } from '@/shared/lib/graphql';
@@ -31,6 +32,7 @@ interface BrandDetail {
   name: string;
   description?: string | null;
   websiteUrl?: string | null;
+  logoImage?: { url: string } | null;
   isActive: boolean;
 }
 
@@ -42,6 +44,7 @@ query StorefrontBrandBySlug($slug: String!, $locale: String) {
     name
     description
     websiteUrl
+    logoImage { url }
     isActive
   }
 }`;
@@ -114,9 +117,7 @@ export default async function BrandDetailPage({
       {/* Brand Hero Header */}
       <div className='mb-10 rounded-2xl border border-border bg-card p-6 md:p-8 shadow-xs'>
         <div className='flex flex-col sm:flex-row items-start sm:items-center gap-6'>
-          <div className='flex h-20 w-20 items-center justify-center rounded-xl bg-primary/10 text-primary font-bold text-2xl border'>
-            {brand.name.charAt(0).toUpperCase()}
-          </div>
+          <BrandLogo name={brand.name} url={brand.logoImage?.url} large />
 
           <div className='flex-1'>
             <div className='flex flex-wrap items-center gap-3 mb-2'>

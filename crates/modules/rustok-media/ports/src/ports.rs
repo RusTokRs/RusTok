@@ -221,6 +221,22 @@ pub trait MediaPublicImageReadPort: Send + Sync {
     ) -> Result<MediaPublicImageAsset, PortError>;
 }
 
+/// Deployment-selected public image owner shared by host presentation consumers.
+#[derive(Clone)]
+pub struct MediaPublicImageProvider {
+    port: Arc<dyn MediaPublicImageReadPort>,
+}
+
+impl MediaPublicImageProvider {
+    pub fn new(port: Arc<dyn MediaPublicImageReadPort>) -> Self {
+        Self { port }
+    }
+
+    pub fn port(&self) -> Arc<dyn MediaPublicImageReadPort> {
+        Arc::clone(&self.port)
+    }
+}
+
 pub fn require_media_read_policy(context: &PortContext) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::read())
 }

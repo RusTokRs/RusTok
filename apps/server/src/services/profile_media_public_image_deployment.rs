@@ -1,12 +1,12 @@
 #![cfg_attr(
-    not(all(feature = "mod-profiles", feature = "mod-media")),
+    not(any(feature = "mod-profiles", feature = "media-grpc")),
     allow(dead_code)
 )]
 
-#[cfg(all(feature = "mod-profiles", feature = "mod-media"))]
+#[cfg(any(feature = "mod-profiles", feature = "media-grpc"))]
 use std::time::Duration;
 
-#[cfg(all(feature = "mod-profiles", feature = "mod-media"))]
+#[cfg(any(feature = "mod-profiles", feature = "media-grpc"))]
 use crate::error::Error;
 use crate::error::Result;
 use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -37,13 +37,12 @@ struct ProfileMediaPublicImageGrpcDeployment {
 pub async fn configure_profile_media_public_image_deployment(
     ctx: &ServerRuntimeContext,
 ) -> Result<()> {
-    #[cfg(all(feature = "mod-profiles", feature = "mod-media"))]
+    #[cfg(any(feature = "mod-profiles", feature = "media-grpc"))]
     {
         use std::sync::Arc;
 
-        use rustok_media::MediaPublicImageReadPort;
+        use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort};
         use rustok_media_ports::grpc::GrpcMediaPublicImageConnectionConfig;
-        use rustok_profiles::ProfileMediaPublicImageProvider;
 
         let deployment = deployment_from_environment().map_err(Error::Message)?;
         let ProfileMediaPublicImageDeployment::Grpc(remote) = deployment else {
@@ -57,22 +56,22 @@ pub async fn configure_profile_media_public_image_deployment(
             .allow_insecure_loopback(remote.allow_insecure_loopback);
         let provider = connection.connect().await.map_err(|error| {
             Error::Message(format!(
-                "remote profile Media public-image provider initialization failed: {error}"
+                "remote Media public-image provider initialization failed: {error}"
             ))
         })?;
         let provider: Arc<dyn MediaPublicImageReadPort> = Arc::new(provider);
-        ctx.shared_insert(ProfileMediaPublicImageProvider::new(provider));
+        ctx.shared_insert(MediaPublicImageProvider::new(provider));
 
         tracing::info!(
             provider = "grpc",
             public_origin_configured = remote.public_origin.is_some(),
             insecure_loopback = remote.allow_insecure_loopback,
-            "profile Media public-image deployment provider initialized"
+            "Media public-image deployment provider initialized"
         );
         Ok(())
     }
 
-    #[cfg(not(all(feature = "mod-profiles", feature = "mod-media")))]
+    #[cfg(not(any(feature = "mod-profiles", feature = "media-grpc")))]
     {
         let _ = ctx;
         Ok(())

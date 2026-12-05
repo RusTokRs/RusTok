@@ -19,6 +19,7 @@
 - the bounded `MediaAssetReferenceLookupResult` exact lookup, which resolves up to 1,000 unique stable consumer reference IDs under the trusted tenant and normalized owner scope;
 - the durable `MediaAssetReference` retention control, which stores stable consumer-owned holds and blocks Media lifecycle deletion while retained;
 - `MediaPublicImageReadPort`, which returns one owner result containing the canonical `MediaItem` and the public descriptor selected by Media policy;
+- `MediaPublicImageProvider`, the host-selected instance of that port shared by Profiles and Commerce brand presentation; it contains no storage or transport configuration;
 - `MediaPublicImageService`, which turns only storage-relative image descriptors into `/api/media/public/images/{id}/{checksum_sha256}` capability URLs;
 - an unauthenticated Media-owned capability GET that derives tenant authority from `TenantContext`, verifies the active ready image blob and checksum, reads the object, and returns immutable bytes with ETag, content length/type, and `nosniff`;
 - `rustok-media-ports` tonic adapter and conformance sources for metadata/control and public-image descriptors. Binary bodies remain outside gRPC; current-revision execution and production deployment evidence are separate gates;

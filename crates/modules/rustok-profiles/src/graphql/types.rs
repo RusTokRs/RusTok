@@ -3,13 +3,13 @@ use std::{sync::Arc, time::Duration};
 use async_graphql::{ComplexObject, Context, Enum, InputObject, SimpleObject};
 use rustok_api::{ChannelContext, PortActor, PortContext, RequestContext};
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_media::{MediaPublicImageReadPort, MediaPublicImageService};
+use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService};
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{
-    ProfileImagePresentation, ProfileMediaPublicImageProvider, ProfileMediaSlot, ProfileRecord,
+    ProfileImagePresentation, ProfileMediaSlot, ProfileRecord,
     ProfileStatus, ProfileSummary, ProfileVisibility, UpsertProfileInput,
     profile_image_presentation, validate_profile_media_asset,
 };
@@ -140,12 +140,12 @@ impl From<ProfileRecord> for GqlProfile {
 }
 
 fn public_image_provider(ctx: &Context<'_>) -> Option<Arc<dyn MediaPublicImageReadPort>> {
-    if let Some(provider) = ctx.data_opt::<ProfileMediaPublicImageProvider>() {
+    if let Some(provider) = ctx.data_opt::<MediaPublicImageProvider>() {
         return Some(provider.port());
     }
     if let Some(provider) = ctx
         .data_opt::<Arc<ModuleRuntimeExtensions>>()
-        .and_then(|extensions| extensions.get::<ProfileMediaPublicImageProvider>())
+        .and_then(|extensions| extensions.get::<MediaPublicImageProvider>())
     {
         return Some(provider.port());
     }

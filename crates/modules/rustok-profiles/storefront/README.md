@@ -18,7 +18,7 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
 - optimistic revisions are retained after successful writes and revision-bearing reads;
 - after a failed write, the UI performs one read-only state refresh and never retries the mutation automatically;
 - avatar/banner presentation calls `MediaPublicImageReadPort`, then Profiles revalidates tenant, uploader, and image MIME before rendering;
-- server composition selects one `ProfileMediaPublicImageProvider` and publishes the same wrapper through `ModuleRuntimeExtensions` to GraphQL and native server-function `HostRuntimeContext`;
+- server composition selects one `MediaPublicImageProvider` and publishes the same wrapper through `ModuleRuntimeExtensions` to GraphQL and native server-function `HostRuntimeContext`;
 - an explicitly configured remote provider wins over an existing extension provider, which wins over the embedded Media owner-service fallback;
 - invalid remote configuration or an unavailable configured gRPC service fails server startup rather than silently falling back;
 - the package never imports `GrpcMediaProvider`, tonic, Media endpoints, object keys, or public route construction;
@@ -31,7 +31,7 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
 
 ## Extraction boundary
 
-`ProfileMediaPublicImageProvider` is transport-neutral. Embedded deployments use `MediaPublicImageService`. The server may select an extracted public-image provider through `RUSTOK_PROFILE_MEDIA_PROVIDER=grpc`, a validated HTTPS gRPC endpoint, bounded connection timeout, optional TLS domain, and optional Media public origin. Plaintext transport requires explicit loopback opt-in.
+`MediaPublicImageProvider` is transport-neutral. Embedded deployments use `MediaPublicImageService`. The server may select an extracted public-image provider through `RUSTOK_PROFILE_MEDIA_PROVIDER=grpc`, a validated HTTPS gRPC endpoint, bounded connection timeout, optional TLS domain, and optional Media public origin. Plaintext transport requires explicit loopback opt-in.
 
 The returned descriptor may point to a Media-owned HTTP capability route, but image bytes and cache behavior never cross the Profiles or gRPC control plane. Source composition carries one selected wrapper to both presentation paths. Production mutual TLS/client identity, reachable Media HTTP ingress, Local/S3 capability delivery, and retained runtime evidence remain operational gates.
 

@@ -22,7 +22,7 @@
 - `ProfilePrivacyReadPort` and the owner-local `ProfilePrivacyService` base-row adapter;
 - bounded follower-policy composition through `SocialGraphPrivacyReadPort`;
 - profile media owner/tenant/image validation over Media owner results;
-- `ProfileMediaPublicImageProvider`, a transport-neutral `Arc<dyn MediaPublicImageReadPort>` wrapper supplied through schema/runtime extensions;
+- `MediaPublicImageProvider`, a transport-neutral `Arc<dyn MediaPublicImageReadPort>` wrapper supplied through schema/runtime extensions;
 - `ProfileImagePresentation`, which accepts Media-selected absolute or root-relative image descriptors and rejects storage-relative/opaque/non-image descriptors that have not been made public by Media;
 - public handle, display name, bio, avatar/banner references, locale, and visibility policy;
 - GraphQL read/write surfaces for public profile lookup and self-service edit paths;
@@ -38,7 +38,7 @@
 - notification recipient policy consumes the privacy owner port without reading profile translations, tags, or foreign tables;
 - `rustok-social-graph` owns follow persistence, actor binding, tenant scope, batch caps, directional reads, and follow mutations;
 - `rustok-media` owns media lookup, public-addressability classification, capability URL construction, active-blob validation, and public byte delivery;
-- GraphQL selects `ProfileMediaPublicImageProvider` from schema data or `ModuleRuntimeExtensions`; native storefront selects it from `HostRuntimeContext`; both use an embedded Media owner-service fallback when no provider is supplied;
+- GraphQL selects `MediaPublicImageProvider` from schema data or `ModuleRuntimeExtensions`; native storefront selects it from `HostRuntimeContext`; both use an embedded Media owner-service fallback when no provider is supplied;
 - Profiles never imports `GrpcMediaProvider`, tonic, Media endpoint configuration, object storage, or public route strings;
 - `rustok-taxonomy` provides a shared dictionary for `profile_tags`, while ownership of bindings remains with Profiles;
 - `apps/storefront` mounts the manifest-declared `ProfilesView`; it does not own profile policy, Media provider selection, or follow state;

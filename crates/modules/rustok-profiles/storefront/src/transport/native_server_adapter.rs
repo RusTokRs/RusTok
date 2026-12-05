@@ -53,9 +53,9 @@ async fn profiles_storefront_profile_native(
             HostRuntimeContext, OptionalAuthContext, PortActor, PortContext, TenantContext,
             request::RequestContext,
         };
-        use rustok_media::{MediaPublicImageReadPort, MediaPublicImageService};
+        use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService};
         use rustok_profiles::{
-            ProfileAccessAudience, ProfileError, ProfileMediaPublicImageProvider, ProfileMediaSlot,
+            ProfileAccessAudience, ProfileError, ProfileMediaSlot,
             ProfilePresentationService,
         };
         use rustok_social_graph::{
@@ -119,7 +119,7 @@ async fn profiles_storefront_profile_native(
         };
 
         let media_public_images = runtime
-            .shared_get::<ProfileMediaPublicImageProvider>()
+            .shared_get::<MediaPublicImageProvider>()
             .map(|provider| provider.port())
             .or_else(|| {
                 runtime.shared_get::<StorageRuntime>().map(|storage| {
