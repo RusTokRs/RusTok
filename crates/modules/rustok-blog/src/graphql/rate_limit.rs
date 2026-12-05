@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -229,13 +229,34 @@ impl BlogGraphqlSurface {
 }
 
 #[derive(Clone, Debug)]
-struct BlogGraphqlDocumentPolicy(Vec<BlogGraphqlSurface>);
+struct BlogGraphqlDocumentPolicy {
+    operation_count: usize,
+    operations: BTreeMap<Option<String>, Vec<BlogGraphqlSurface>>,
+}
+
+impl BlogGraphqlDocumentPolicy {
+    fn surfaces_for(&self, operation_name: Option<&str>) -> Option<&[BlogGraphqlSurface]> {
+        if let Some(operation_name) = operation_name {
+            return self
+                .operations
+                .get(&Some(operation_name.to_string()))
+                .map(|surfaces| surfaces.as_slice());
+        }
+
+        if self.operation_count != 1 {
+            return None;
+        }
+
+        self.operations.values().next().map(|surfaces| surfaces.as_slice())
+    }
+}
 
 fn collect_blog_fields_from_selection_set(
     operation_type: OperationType,
     selection_set: &SelectionSet,
     document: &ExecutableDocument,
     fields: &mut BTreeSet<BlogGraphqlSurface>,
+    visited_fragments: &mut BTreeSet<String>,
 ) {
     for selection in &selection_set.items {
         match &selection.node {
@@ -248,13 +269,17 @@ fn collect_blog_fields_from_selection_set(
                 }
             }
             Selection::FragmentSpread(fragment) => {
-                if let Some(definition) = document.fragments.get(&fragment.node.fragment_name.node)
+                let fragment_name = fragment.node.fragment_name.node.as_str().to_string();
+                if visited_fragments.insert(fragment_name)
+                    && let Some(definition) =
+                        document.fragments.get(&fragment.node.fragment_name.node)
                 {
                     collect_blog_fields_from_selection_set(
                         operation_type,
                         &definition.node.selection_set.node,
                         document,
                         fields,
+                        visited_fragments,
                     );
                 }
             }
@@ -263,22 +288,36 @@ fn collect_blog_fields_from_selection_set(
                 &fragment.node.selection_set.node,
                 document,
                 fields,
+                visited_fragments,
             ),
         }
     }
 }
 
-fn blog_graphql_fields(document: &ExecutableDocument) -> Vec<BlogGraphqlSurface> {
-    let mut fields = BTreeSet::new();
-    for (_, operation) in document.operations.iter() {
+fn blog_graphql_fields(document: &ExecutableDocument) -> BlogGraphqlDocumentPolicy {
+    let operation_count = document.operations.iter().count();
+    let mut operations = BTreeMap::new();
+    for (name, operation) in document.operations.iter() {
+        let mut fields = BTreeSet::new();
+        let mut visited_fragments = BTreeSet::new();
         collect_blog_fields_from_selection_set(
             operation.node.ty,
             &operation.node.selection_set.node,
             document,
             &mut fields,
+            &mut visited_fragments,
         );
+        if !fields.is_empty() {
+            operations.insert(
+                name.as_ref().map(|name| name.as_str().to_string()),
+                fields.into_iter().collect(),
+            );
+        }
     }
-    fields.into_iter().collect()
+    BlogGraphqlDocumentPolicy {
+        operation_count,
+        operations,
+    }
 }
 
 fn classify_blog_graphql_document(request: &mut Request) -> ServerResult<()> {
@@ -287,9 +326,9 @@ fn classify_blog_graphql_document(request: &mut Request) -> ServerResult<()> {
     }
 
     let document = request.parsed_query()?;
-    let fields = blog_graphql_fields(document);
-    if !fields.is_empty() {
-        request.data.insert(BlogGraphqlDocumentPolicy(fields));
+    let policy = blog_graphql_fields(document);
+    if !policy.operations.is_empty() {
+        request.data.insert(policy);
     }
     Ok(())
 }
@@ -390,6 +429,9 @@ impl Extension for BlogGraphqlRateLimitPolicyExtension {
         let Some(policy) = ctx.data_opt::<BlogGraphqlDocumentPolicy>() else {
             return next.run(ctx, operation_name).await;
         };
+        let Some(surfaces) = policy.surfaces_for(operation_name) else {
+            return next.run(ctx, operation_name).await;
+        };
         let Some(tenant) = ctx.data_opt::<TenantContext>() else {
             return error_response(
                 FieldError::new("Blog rate limit tenant context is unavailable")
@@ -399,7 +441,7 @@ impl Extension for BlogGraphqlRateLimitPolicyExtension {
         let auth = ctx.data_opt::<AuthContext>();
         let headers = ctx.data_opt::<HeaderMap>();
 
-        for surface in &policy.0 {
+        for surface in surfaces {
             // Authentication and RBAC stay authoritative. Unauthorized writes reach
             // their resolver and preserve the existing unauthenticated/forbidden error.
             if surface.is_write() && auth.is_none_or(|auth| !surface.actor_is_authorized(auth)) {
@@ -548,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_blog_fields_in_fragments_and_all_operations() {
+    fn classifies_blog_fields_per_operation_and_fragment() {
         let document = parse_query(
             r#"
                 query PublicBlog { ...BlogReads }
@@ -564,14 +606,50 @@ mod tests {
         )
         .expect("document should parse");
 
+        let policy = blog_graphql_fields(&document);
+        assert_eq!(policy.operation_count, 2);
         assert_eq!(
-            blog_graphql_fields(&document),
-            vec![
-                BlogGraphqlSurface::PostBySlug,
-                BlogGraphqlSurface::Posts,
-                BlogGraphqlSurface::PublishPost,
-                BlogGraphqlSurface::ModerateComment,
-            ]
+            policy.surfaces_for(Some("PublicBlog")),
+            Some(
+                &[
+                    BlogGraphqlSurface::PostBySlug,
+                    BlogGraphqlSurface::Posts,
+                ][..]
+            )
+        );
+        assert_eq!(
+            policy.surfaces_for(Some("ManageBlog")),
+            Some(
+                &[
+                    BlogGraphqlSurface::PublishPost,
+                    BlogGraphqlSurface::ModerateComment,
+                ][..]
+            )
+        );
+        assert!(
+            policy.surfaces_for(None).is_none(),
+            "a multi-operation document must not guess which operation is selected"
+        );
+    }
+
+    #[test]
+    fn cyclic_fragments_are_bounded_during_rate_limit_classification() {
+        let document = parse_query(
+            r#"
+                query CyclicBlog { ...First }
+                fragment First on Query {
+                    postBySlug(slug: "hello") { id }
+                    ...Second
+                }
+                fragment Second on Query { ...First }
+            "#,
+        )
+        .expect("the parser should preserve fragment definitions for validation");
+
+        let policy = blog_graphql_fields(&document);
+        assert_eq!(
+            policy.surfaces_for(Some("CyclicBlog")),
+            Some(&[BlogGraphqlSurface::PostBySlug][..])
         );
     }
 
