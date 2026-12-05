@@ -24,6 +24,7 @@ export function CategoryTreeAdmin({
   const [categories, setCategories] =
     useState<AdminCategoryTreeNode[]>(initialCategories);
   const [loading, setLoading] = useState(false);
+  const [movingCategoryId, setMovingCategoryId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -72,12 +73,14 @@ export function CategoryTreeAdmin({
     siblings: AdminCategoryTreeNode[],
     direction: 'up' | 'down'
   ) => {
+    if (movingCategoryId !== null) return;
     const currentIndex = siblings.findIndex((s) => s.id === category.id);
     if (currentIndex === -1) return;
 
     const targetIndex =
       direction === 'up' ? currentIndex - 1 : currentIndex + 1;
     if (targetIndex < 0 || targetIndex >= siblings.length) return;
+    setMovingCategoryId(category.id);
 
     try {
       await moveAdminCategory(
@@ -88,9 +91,11 @@ export function CategoryTreeAdmin({
         },
         gqlOpts
       );
-      loadTree();
+      await loadTree();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to move category');
+    } finally {
+      setMovingCategoryId(null);
     }
   };
 
@@ -288,7 +293,7 @@ export function CategoryTreeAdmin({
                 <button
                   type='button'
                   title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Up'}
-                  disabled={hasActiveFilter || isFirst}
+                  disabled={loading || movingCategoryId !== null || hasActiveFilter || isFirst}
                   onClick={() => handleMoveSibling(node, siblings, 'up')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >
@@ -297,7 +302,7 @@ export function CategoryTreeAdmin({
                 <button
                   type='button'
                   title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Down'}
-                  disabled={hasActiveFilter || isLast}
+                  disabled={loading || movingCategoryId !== null || hasActiveFilter || isLast}
                   onClick={() => handleMoveSibling(node, siblings, 'down')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >
@@ -309,6 +314,7 @@ export function CategoryTreeAdmin({
               {!node.isArchived && (
                 <button
                   type='button'
+                  disabled={loading || movingCategoryId !== null}
                   onClick={() => {
                     setSelectedCategory(null);
                     setTargetParent(node);
@@ -321,6 +327,7 @@ export function CategoryTreeAdmin({
               )}
               <button
                 type='button'
+                disabled={loading || movingCategoryId !== null}
                 onClick={() => {
                   setSelectedCategory(node);
                   setTargetParent(null);
@@ -334,6 +341,7 @@ export function CategoryTreeAdmin({
                 <button
                   type='button'
                   onClick={() => handleArchive(node)}
+                  disabled={loading || movingCategoryId !== null}
                   className='border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/15 rounded-lg border px-2.5 py-1 text-xs font-medium transition'
                 >
                   Archive
@@ -367,6 +375,7 @@ export function CategoryTreeAdmin({
               setTargetParent(null);
               setIsDialogOpen(true);
             }}
+            disabled={loading || movingCategoryId !== null}
             className='bg-primary text-primary-foreground rounded-full px-4 py-2 text-xs font-medium shadow-xs transition hover:opacity-95'
           >
             + New Category
@@ -374,7 +383,7 @@ export function CategoryTreeAdmin({
           <button
             type='button'
             onClick={loadTree}
-            disabled={loading}
+            disabled={loading || movingCategoryId !== null}
             className='border-border text-foreground hover:bg-muted rounded-full border px-3.5 py-2 text-xs font-medium transition disabled:opacity-50'
           >
             {loading ? 'Refreshing…' : '↻ Refresh'}

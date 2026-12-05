@@ -81,6 +81,8 @@ test('category administration archives with manage permission and excludes archi
   assert.ok(categoryTreeAdminSource.includes('flatCategories.some((item) => item.parentId === category.id)'));
   assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isFirst'));
   assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isLast'));
+  assert.ok(categoryTreeAdminSource.includes('movingCategoryId !== null'));
+  assert.ok(categoryTreeAdminSource.includes('finally {\n      setMovingCategoryId(null);'));
   assert.ok(categoryEditorDialogSource.includes('disabled={isSubmitting || isArchiving}'));
 });
 
