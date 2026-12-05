@@ -25,6 +25,7 @@ ssr = [
   "dep:leptos_axum",
   "dep:rustok-core",
   "dep:rustok-brand",
+  "dep:rustok-media-ports",
 ]
 
 [dependencies]
@@ -35,6 +36,7 @@ rustok-api = { workspace = true, default-features = false }
 rustok-core = { workspace = true, optional = true }
 rustok-graphql.workspace = true
 rustok-brand = { workspace = true, optional = true }
+rustok-media-ports = { workspace = true, optional = true }
 rustok-ui-core.workspace = true
 rustok-ui-transport.workspace = true
 serde.workspace = true

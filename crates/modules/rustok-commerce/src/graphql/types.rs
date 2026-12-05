@@ -3386,7 +3386,7 @@ pub struct UpdateBrandInputGql {
     pub slug: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
-    pub logo_media_id: Option<Uuid>,
+    pub logo_media_id: MaybeUndefined<Uuid>,
     pub banner_media_id: Option<Uuid>,
     pub website_url: Option<String>,
     pub is_active: Option<bool>,

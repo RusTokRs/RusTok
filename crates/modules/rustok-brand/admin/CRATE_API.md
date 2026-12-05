@@ -18,7 +18,7 @@
 - `BrandAdminRecord`: Detailed brand model including metadata and translations.
 - `BrandAdminCreateDraft`: Draft for brand creation.
 - `BrandAdminUpdateDraft`: Draft for updating existing brand fields.
-- `BrandAdminCommand`: Admin command enum (`Create`, `Update`, `Delete`, `SetTranslation`).
+- `BrandAdminCommand`: Admin command enum (`Create`, `Update`, `Delete`), with typed logo set/clear/unchanged on update.
 - `BrandAdminCommandResult`: Result of executing an admin command.
 - `BrandAdminShell`: Shell metadata for admin UI header.
 

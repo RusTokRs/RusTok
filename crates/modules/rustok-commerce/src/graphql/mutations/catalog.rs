@@ -428,6 +428,30 @@ fn bundle_command_graphql_error(
     }
 }
 
+fn brand_logo_write_service(
+    ctx: &Context<'_>,
+    db: sea_orm::DatabaseConnection,
+) -> rustok_brand::BrandService {
+    let provider = ctx
+        .data_opt::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+        .and_then(|extensions| extensions.get::<rustok_media_ports::MediaPublicImageProvider>())
+        .cloned();
+    rustok_brand::BrandService::new(db).with_logo_provider(provider)
+}
+
+fn brand_write_error(error: rustok_brand::BrandError) -> async_graphql::Error {
+    use rustok_brand::BrandError;
+    let code = match &error {
+        BrandError::InvalidLogo => "BRAND_LOGO_INVALID",
+        BrandError::LogoUnavailable => "BRAND_LOGO_UNAVAILABLE",
+        _ => return async_graphql::Error::new(error.to_string()),
+    };
+    async_graphql::Error::new(error.to_string()).extend_with(|_, extensions| {
+        extensions.set("code", code);
+        extensions.set("field", "logoMediaId");
+    })
+}
+
 #[Object]
 impl CommerceCatalogMutation {
     async fn create_product(
@@ -1049,7 +1073,7 @@ impl CommerceCatalogMutation {
         )?;
         let (tenant_id, _) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
+        let service = brand_logo_write_service(ctx, db.clone());
         use rustok_brand::BrandPort;
         let created = service
             .create_brand(
@@ -1069,7 +1093,7 @@ impl CommerceCatalogMutation {
                 },
             )
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(brand_write_error)?;
         Ok(created.into())
     }
 
@@ -1087,7 +1111,7 @@ impl CommerceCatalogMutation {
         )?;
         let (tenant_id, _) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
+        let service = brand_logo_write_service(ctx, db.clone());
         use rustok_brand::BrandPort;
         let translations = input.name.map(|name| {
             vec![rustok_brand::dto::BrandTranslationInput {
@@ -1102,7 +1126,11 @@ impl CommerceCatalogMutation {
                 id,
                 rustok_brand::dto::UpdateBrandInput {
                     slug: input.slug,
-                    logo_media_id: input.logo_media_id.map(Some),
+                    logo_media_id: match input.logo_media_id {
+                        MaybeUndefined::Undefined => None,
+                        MaybeUndefined::Null => Some(None),
+                        MaybeUndefined::Value(id) => Some(Some(id)),
+                    },
                     banner_media_id: input.banner_media_id.map(Some),
                     website_url: input.website_url.map(Some),
                     is_active: input.is_active,
@@ -1111,7 +1139,7 @@ impl CommerceCatalogMutation {
                 },
             )
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(brand_write_error)?;
         Ok(updated.into())
     }
 

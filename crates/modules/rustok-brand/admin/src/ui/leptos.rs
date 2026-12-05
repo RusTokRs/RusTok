@@ -10,7 +10,7 @@ use crate::core::{
 };
 use crate::i18n::{normalize_admin_locale, t};
 use crate::model::{
-    BrandAdminCommand, BrandAdminCreateDraft, BrandAdminFilters, BrandAdminListItem,
+    BrandAdminCommand, BrandAdminCreateDraft, BrandAdminFilters, BrandAdminListItem, BrandAdminLogoUpdate,
     BrandAdminUpdateDraft,
 };
 use crate::transport::{BrandAdminTransportContext, execute_brand_command, load_brand_directory};
@@ -54,9 +54,9 @@ pub fn BrandAdmin() -> impl IntoView {
     let draft_name = RwSignal::new(String::new());
     let draft_description = RwSignal::new(String::new());
     let draft_website_url = RwSignal::new(String::new());
-    let draft_logo_url = RwSignal::new(String::new());
+    let draft_logo_id = RwSignal::new(String::new());
+    let original_logo_id = RwSignal::new(None::<uuid::Uuid>);
     let draft_is_active = RwSignal::new(true);
-    let draft_sort_order = RwSignal::new(0_i32);
 
     let directory_transport = transport.clone();
     let directory = loaded_resource(
@@ -88,9 +88,9 @@ pub fn BrandAdmin() -> impl IntoView {
         draft_name.set(String::new());
         draft_description.set(String::new());
         draft_website_url.set(String::new());
-        draft_logo_url.set(String::new());
+        draft_logo_id.set(String::new());
+        original_logo_id.set(None);
         draft_is_active.set(true);
-        draft_sort_order.set(0);
         show_create_modal.set(false);
         edit_brand_id.set(None);
     };
@@ -110,6 +110,11 @@ pub fn BrandAdmin() -> impl IntoView {
                 return;
             }
 
+            let Ok(logo) = crate::core::parse_logo_media_id(&draft_logo_id.get()) else {
+                error.set(Some(t(Some(locale), "brand.logo-invalid", "Enter a valid Media image UUID")));
+                return;
+            };
+
             busy.set(true);
             error.set(None);
             let transport = transport.clone();
@@ -118,9 +123,8 @@ pub fn BrandAdmin() -> impl IntoView {
                 name: name.trim().to_string(),
                 description: optional_text(draft_description.get()),
                 website_url: optional_text(draft_website_url.get()),
-                logo_url: optional_text(draft_logo_url.get()),
+                logo_media_id: logo,
                 is_active: draft_is_active.get(),
-                sort_order: draft_sort_order.get(),
             };
 
             spawn_local(async move {
@@ -166,6 +170,11 @@ pub fn BrandAdmin() -> impl IntoView {
                 return;
             }
 
+            let Ok(logo) = crate::core::parse_logo_media_id(&draft_logo_id.get()) else {
+                error.set(Some(t(Some(locale), "brand.logo-invalid", "Enter a valid Media image UUID")));
+                return;
+            };
+
             busy.set(true);
             error.set(None);
             let transport = transport.clone();
@@ -174,9 +183,12 @@ pub fn BrandAdmin() -> impl IntoView {
                 name: Some(name.trim().to_string()),
                 description: optional_text(draft_description.get()),
                 website_url: optional_text(draft_website_url.get()),
-                logo_url: optional_text(draft_logo_url.get()),
+                logo: match (original_logo_id.get(), logo) {
+                    (original, replacement) if original == replacement => BrandAdminLogoUpdate::Unchanged,
+                    (_, Some(id)) => BrandAdminLogoUpdate::Set(id),
+                    (_, None) => BrandAdminLogoUpdate::Clear,
+                },
                 is_active: Some(draft_is_active.get()),
-                sort_order: Some(draft_sort_order.get()),
             };
 
             spawn_local(async move {
@@ -245,9 +257,9 @@ pub fn BrandAdmin() -> impl IntoView {
         draft_name.set(b.name.clone());
         draft_description.set(b.description.clone().unwrap_or_default());
         draft_website_url.set(b.website_url.clone().unwrap_or_default());
-        draft_logo_url.set(b.logo_url.clone().unwrap_or_default());
+        original_logo_id.set(b.logo_media_id);
+        draft_logo_id.set(b.logo_media_id.map(|id| id.to_string()).unwrap_or_default());
         draft_is_active.set(b.is_active);
-        draft_sort_order.set(b.sort_order);
         edit_brand_id.set(Some(b.id.clone()));
     });
 
@@ -295,23 +307,14 @@ pub fn BrandAdmin() -> impl IntoView {
     let cell_renderer = Callback::new(move |(item, col_id): (BrandAdminListItem, String)| {
         match col_id.as_str() {
             "name" => {
-                let logo = item.logo_url.clone();
                 let name = item.name.clone();
                 let desc = item.description.clone();
                 let initial = name.chars().next().unwrap_or('B').to_string();
                 view! {
                     <div class="flex items-center gap-3 py-1 min-w-0">
-                        {if let Some(logo) = logo {
-                            view! {
-                                <img src=logo alt=name.clone() class="w-8 h-8 rounded object-contain bg-gray-100 dark:bg-gray-700 p-0.5 shrink-0" />
-                            }.into_any()
-                        } else {
-                            view! {
-                                <div class="w-8 h-8 rounded bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-xs uppercase shrink-0">
-                                    {initial}
-                                </div>
-                            }.into_any()
-                        }}
+                        <div class="w-8 h-8 rounded bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-xs uppercase shrink-0">
+                            {initial}
+                        </div>
                         <div class="flex flex-col min-w-0">
                             <span class="font-medium text-foreground truncate">{name}</span>
                             {desc.map(|d| view! {
@@ -349,15 +352,6 @@ pub fn BrandAdmin() -> impl IntoView {
                 } else {
                     view! { <span class="text-muted-foreground">-</span> }.into_any()
                 }
-            }
-            "products_count" => {
-                let count = item.products_count;
-                view! {
-                    <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-muted text-foreground">
-                        {count.to_string()}
-                    </span>
-                }
-                .into_any()
             }
             "status" => {
                 let is_active = item.is_active;
@@ -635,15 +629,17 @@ pub fn BrandAdmin() -> impl IntoView {
                             </div>
                             <div>
                                 <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                                    {t(Some(locale), "brand.logo", "Logo URL")}
+                                    {t(Some(locale), "brand.logo", "Logo Media UUID")}
                                 </label>
                                 <input
-                                    type="url"
+                                    type="text"
                                     class="w-full px-3 py-2 border rounded-md text-sm bg-white dark:bg-gray-800 dark:border-gray-700"
-                                    placeholder="https://.../logo.png"
-                                    prop:value=move || draft_logo_url.get()
-                                    on:input=move |ev| draft_logo_url.set(event_target_value(&ev))
+                                    prop:value=move || draft_logo_id.get()
+                                    on:input=move |ev| draft_logo_id.set(event_target_value(&ev))
                                 />
+                                <p class="text-xs text-muted-foreground">
+                                    {t(Some(locale), "brand.logo-help", "Use a public image from Media. Leave blank to remove the logo.")}
+                                </p>
                             </div>
                             <div class="md:col-span-2">
                                 <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -666,21 +662,7 @@ pub fn BrandAdmin() -> impl IntoView {
                                     />
                                     {t(Some(locale), "brand.form-activeInCatalog", "Active in catalog")}
                                 </label>
-                                <div class="flex items-center gap-2 text-sm">
-                                    <span class="text-xs text-gray-600 dark:text-gray-400">
-                                        {t(Some(locale), "brand.form-sortOrder", "Sort order:")}
-                                    </span>
-                                    <input
-                                        type="number"
-                                        class="w-20 px-2 py-1 border rounded text-sm bg-white dark:bg-gray-800"
-                                        prop:value=move || draft_sort_order.get().to_string()
-                                        on:input=move |ev| {
-                                            if let Ok(num) = event_target_value(&ev).parse::<i32>() {
-                                                draft_sort_order.set(num);
-                                            }
-                                        }
-                                    />
-                                </div>
+
                             </div>
                         </div>
                         <div class="flex justify-end gap-3 pt-3 border-t">

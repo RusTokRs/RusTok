@@ -6,6 +6,7 @@
 pub mod dto;
 mod entities;
 pub mod error;
+mod logo;
 pub mod migrations;
 pub mod module;
 pub mod ports;
@@ -16,6 +17,7 @@ pub use dto::{
     BrandTranslationInput, CreateBrandInput, UpdateBrandInput,
 };
 pub use error::{BrandError, BrandResult};
+pub use logo::brand_logo_public_url;
 pub use module::BrandModule;
 pub use ports::{BrandPort, BrandReadPort};
 pub use services::BrandService;

@@ -70,41 +70,8 @@ fn public_brand_logo(
     media_id: Uuid,
     image: MediaPublicImageAsset,
 ) -> Option<GqlBrandLogoImage> {
-    if image.asset.id != media_id
-        || image.asset.tenant_id != tenant_id
-        || !is_image(&image.asset.mime_type)
-    {
-        return None;
-    }
-    let descriptor = image.descriptor?;
-    if !descriptor.mime_type.as_deref().is_some_and(is_image) {
-        return None;
-    }
-    let url = descriptor.normalized_public_url()?;
-    if url.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace() || byte == b'\\') {
-        return None;
-    }
-    if url.starts_with('/') {
-        if url.starts_with("//") {
-            return None;
-        }
-    } else {
-        let absolute = url::Url::parse(url).ok()?;
-        if !matches!(absolute.scheme(), "http" | "https")
-            || !absolute.has_host()
-            || !absolute.username().is_empty()
-            || absolute.password().is_some()
-        {
-            return None;
-        }
-    }
+    let url = rustok_brand::brand_logo_public_url(tenant_id, media_id, &image)?;
     Some(GqlBrandLogoImage { url: url.to_owned() })
-}
-
-fn is_image(mime: &str) -> bool {
-    mime.split(';')
-        .next()
-        .is_some_and(|mime| mime.trim().to_ascii_lowercase().starts_with("image/"))
 }
 
 #[cfg(test)]

@@ -72,7 +72,6 @@ futures-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"] }
-url.workspace = true
 uuid.workspace = true
 validator.workspace = true
 

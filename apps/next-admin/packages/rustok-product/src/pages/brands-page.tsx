@@ -28,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/shared/ui/shadcn/select';
-import { listBrands, createBrand, deleteBrand } from '../api/brands';
+import { listBrands, createBrand, updateBrand, deleteBrand } from '../api/brands';
 import type {
   GqlOpts,
   BrandSummary,
@@ -181,7 +181,14 @@ function BrandDirectory({ scope, locale, categories }: {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <BrandsTable brands={brands} onDeleteBrand={handleDeleteBrand} />
+            <BrandsTable
+              brands={brands}
+              onDeleteBrand={handleDeleteBrand}
+              onUpdateLogo={async (id, logoMediaId) => {
+                await updateBrand(opts, id, { logoMediaId });
+                reload();
+              }}
+            />
           </CardContent>
         </Card>
       )}

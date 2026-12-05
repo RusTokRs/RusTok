@@ -103,6 +103,8 @@ impl BrandService {
             return Err(BrandError::SlugAlreadyExists(slug));
         }
 
+        self.validate_logo(tenant_id, input.logo_media_id).await?;
+
         let brand_id = Uuid::new_v4();
         let now = Utc::now();
 
@@ -171,6 +173,8 @@ impl BrandService {
             .one(&self.db)
             .await?
             .ok_or(BrandError::NotFound(id))?;
+
+        self.validate_logo(tenant_id, input.logo_media_id.flatten()).await?;
 
         let txn = self.db.begin().await?;
 

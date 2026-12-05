@@ -78,6 +78,18 @@ pub fn validate_brand_name(name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+pub(crate) fn parse_logo_media_id(value: &str) -> Result<Option<uuid::Uuid>, ()> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let id = uuid::Uuid::parse_str(value).map_err(|_| ())?;
+    if id.is_nil() || !id.to_string().eq_ignore_ascii_case(value) {
+        return Err(());
+    }
+    Ok(Some(id))
+}
+
 use crate::model::BrandAdminListItem;
 use rustok_grid::{
     ColumnAlign, ColumnFilters, FilterOption, FilterValue, GridColumnDef, GridFilterType,
@@ -111,9 +123,6 @@ pub fn brand_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
             .width(180)
             .align(ColumnAlign::Left)
             .not_sortable(),
-        GridColumnDef::new("products_count", if is_ru { "Товары" } else { "Products" })
-            .width(110)
-            .align(ColumnAlign::Right),
         GridColumnDef::new("status", if is_ru { "Статус" } else { "Status" })
             .width(120)
             .align(ColumnAlign::Center)
@@ -270,7 +279,6 @@ mod tests {
             slug: "sony".to_string(),
             name: "Sony Electronics".to_string(),
             is_active: true,
-            products_count: 42,
             ..Default::default()
         };
         let b2 = BrandAdminListItem {
@@ -278,7 +286,6 @@ mod tests {
             slug: "panasonic".to_string(),
             name: "Panasonic".to_string(),
             is_active: false,
-            products_count: 5,
             ..Default::default()
         };
         let list = vec![b1, b2];

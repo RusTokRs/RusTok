@@ -1145,3 +1145,108 @@ CREATE UNIQUE INDEX uq_product_brands_primary ON product_brands (tenant_id, prod
         vec![(brand_a.id, 1, "manufacturer".to_string())]
     );
 }
+
+#[tokio::test]
+async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() {
+    use rustok_api::{PortContext, PortError};
+    use rustok_media_ports::{
+        MediaImageDescriptor, MediaItem, MediaPublicImageAsset, MediaPublicImageProvider,
+        MediaPublicImageReadPort,
+    };
+    use std::sync::Arc;
+
+    struct PublicImages {
+        tenant: Uuid,
+        public: Uuid,
+        wrong_scope: Uuid,
+    }
+
+    #[async_trait::async_trait]
+    impl MediaPublicImageReadPort for PublicImages {
+        async fn get_public_image_asset(
+            &self,
+            context: PortContext,
+            media_id: Uuid,
+            _: Option<String>,
+        ) -> Result<MediaPublicImageAsset, PortError> {
+            assert_eq!(context.tenant_id, self.tenant.to_string());
+            if media_id != self.public && media_id != self.wrong_scope {
+                return Err(PortError::not_found("media.missing", "Media asset not found"));
+            }
+            let url = "/api/media/public/images/test-logo";
+            Ok(MediaPublicImageAsset {
+                asset: MediaItem {
+                    id: media_id,
+                    tenant_id: if media_id == self.wrong_scope { Uuid::nil() } else { self.tenant },
+                    owner_module: "brand".into(),
+                    uploaded_by: None,
+                    filename: "logo.png".into(),
+                    original_name: "logo.png".into(),
+                    mime_type: "image/png".into(),
+                    size: 1,
+                    storage_path: "internal/logo.png".into(),
+                    storage_driver: "local".into(),
+                    public_url: url.into(),
+                    width: None,
+                    height: None,
+                    metadata: serde_json::json!({}),
+                    created_at: chrono::Utc::now(),
+                },
+                descriptor: MediaImageDescriptor::from_parts(url, None, None, None, Some("image/png".into())),
+            })
+        }
+    }
+
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let valid = Uuid::new_v4();
+    let wrong_scope = Uuid::new_v4();
+    let service = BrandService::new(db.clone()).with_logo_provider(Some(
+        MediaPublicImageProvider::new(Arc::new(PublicImages { tenant, public: valid, wrong_scope })),
+    ));
+    let input = |logo_media_id| CreateBrandInput {
+        slug: "tested-brand".into(),
+        logo_media_id,
+        banner_media_id: None,
+        website_url: None,
+        is_active: None,
+        metadata: None,
+        translations: vec![BrandTranslationInput {
+            locale: "en".into(),
+            name: "Tested Brand".into(),
+            description: None,
+        }],
+    };
+    assert!(matches!(
+        service.create_brand(tenant, input(Some(wrong_scope))).await,
+        Err(BrandError::InvalidLogo),
+    ));
+    let brand = service.create_brand(tenant, input(Some(valid))).await.unwrap();
+    assert_eq!(brand.logo_media_id, Some(valid));
+
+    let bad_patch = UpdateBrandInput {
+        slug: Some("must-not-be-written".into()),
+        logo_media_id: Some(Some(Uuid::new_v4())),
+        ..Default::default()
+    };
+    assert!(matches!(service.update_brand(tenant, brand.id, bad_patch).await, Err(BrandError::InvalidLogo)));
+    let current = service.get_brand(tenant, brand.id, None).await.unwrap();
+    assert_eq!(current.slug, "tested-brand");
+    assert_eq!(current.logo_media_id, Some(valid));
+
+    let without_media = BrandService::new(db);
+    assert!(matches!(
+        without_media.update_brand(tenant, brand.id, UpdateBrandInput {
+            logo_media_id: Some(Some(valid)),
+            ..Default::default()
+        }).await,
+        Err(BrandError::LogoUnavailable),
+    ));
+    let kept = without_media.update_brand(tenant, brand.id, UpdateBrandInput::default()).await.unwrap();
+    assert_eq!(kept.logo_media_id, Some(valid));
+    let cleared = without_media.update_brand(tenant, brand.id, UpdateBrandInput {
+        logo_media_id: Some(None),
+        ..Default::default()
+    }).await.unwrap();
+    assert_eq!(cleared.logo_media_id, None);
+}

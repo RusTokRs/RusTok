@@ -3,7 +3,10 @@ mod queries;
 mod repository;
 
 use async_trait::async_trait;
+use rustok_api::{PortActor, PortContext, PortErrorKind};
+use rustok_media_ports::MediaPublicImageProvider;
 use sea_orm::DatabaseConnection;
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::{
@@ -11,18 +14,52 @@ use crate::{
         BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, CreateBrandInput,
         UpdateBrandInput,
     },
-    error::BrandResult,
+    error::{BrandError, BrandResult},
     ports::{BrandPort, BrandReadPort},
 };
 
 #[derive(Clone)]
 pub struct BrandService {
     db: DatabaseConnection,
+    logo_provider: Option<MediaPublicImageProvider>,
 }
 
 impl BrandService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self { db, logo_provider: None }
+    }
+
+    pub fn with_logo_provider(mut self, provider: Option<MediaPublicImageProvider>) -> Self {
+        self.logo_provider = provider;
+        self
+    }
+
+    async fn validate_logo(&self, tenant_id: Uuid, logo: Option<Uuid>) -> BrandResult<()> {
+        let Some(media_id) = logo else { return Ok(()) };
+        if media_id.is_nil() {
+            return Err(BrandError::InvalidLogo);
+        }
+        let provider = self.logo_provider.as_ref().ok_or(BrandError::LogoUnavailable)?.port();
+        let timeout = Duration::from_secs(2);
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            PortActor::service("brand-logo-validation"),
+            "und",
+            Uuid::new_v4().to_string(),
+        ).with_deadline(timeout);
+        let asset = tokio::time::timeout(timeout, provider.get_public_image_asset(context, media_id, None))
+            .await
+            .map_err(|_| BrandError::LogoUnavailable)?
+            .map_err(|error| match error.kind {
+                PortErrorKind::NotFound | PortErrorKind::Validation | PortErrorKind::Forbidden => {
+                    BrandError::InvalidLogo
+                }
+                _ => BrandError::LogoUnavailable,
+            })?;
+        if crate::brand_logo_public_url(tenant_id, media_id, &asset).is_none() {
+            return Err(BrandError::InvalidLogo);
+        }
+        Ok(())
     }
 }
 

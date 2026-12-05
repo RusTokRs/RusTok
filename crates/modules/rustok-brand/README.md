@@ -46,3 +46,10 @@ count. The storefront asks for `logoImage { url }`: Commerce reads the deploymen
 Media public image descriptor under the current tenant and verifies the returned asset identity.
 An absent or failed logo falls back to initials without hiding either the brand or its products.
 Logo URLs are not fabricated from Media IDs or storage paths.
+
+On create or replacement, Brand validates the logo through the same public Media
+descriptor contract as the storefront before starting its write transaction. Missing,
+foreign-tenant, non-image, or non-public assets cannot become new logo assignments.
+A temporarily unavailable Media provider rejects that assignment without changing the
+brand. Omission preserves an existing logo and explicit clearing needs no Media call.
+This is admission-time validation, not a retention guarantee after the save.

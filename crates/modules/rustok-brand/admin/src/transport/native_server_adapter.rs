@@ -99,10 +99,8 @@ async fn brand_directory_native(
                     name: b.name,
                     description: b.description,
                     website_url: b.website_url,
-                    logo_url: b.logo_media_id.map(|id| id.to_string()),
+                    logo_media_id: b.logo_media_id,
                     is_active: b.is_active,
-                    sort_order: 0,
-                    products_count: 0,
                     created_at: b.created_at.to_rfc3339(),
                     updated_at: b.updated_at.to_rfc3339(),
                 })
@@ -154,10 +152,9 @@ async fn brand_detail_native(brand_id: String) -> Result<BrandAdminRecord, Serve
             name: brand.name,
             description: brand.description,
             website_url: brand.website_url,
-            logo_url: brand.logo_media_id.map(|id| id.to_string()),
+            logo_media_id: brand.logo_media_id,
             metadata: brand.metadata,
             is_active: brand.is_active,
-            sort_order: 0,
             created_at: brand.created_at.to_rfc3339(),
             updated_at: brand.updated_at.to_rfc3339(),
             translations: brand
@@ -202,7 +199,20 @@ async fn brand_command_native(
 
         ensure_tenant(&auth, &tenant)?;
 
-        let service = BrandService::new(runtime.db_clone());
+        if !rustok_api::has_any_effective_permission(
+            &auth.permissions,
+            &[rustok_api::Permission::PRODUCTS_MANAGE],
+        ) {
+            return Err(ServerFnError::new("Permission denied: products:manage required"));
+        }
+        match rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "brand").await {
+            Ok(true) => {}
+            Ok(false) => return Err(ServerFnError::new("Brand is disabled for this tenant")),
+            Err(_) => return Err(ServerFnError::new("Brand availability could not be checked")),
+        }
+        let service = BrandService::new(runtime.db_clone()).with_logo_provider(
+            runtime.shared_get::<rustok_media_ports::MediaPublicImageProvider>(),
+        );
 
         match command {
             BrandAdminCommand::Create { draft } => {
@@ -211,7 +221,7 @@ async fn brand_command_native(
                         tenant.id,
                         CreateBrandInput {
                             slug: draft.slug,
-                            logo_media_id: None,
+                            logo_media_id: draft.logo_media_id,
                             banner_media_id: None,
                             website_url: if draft
                                 .website_url
@@ -243,10 +253,9 @@ async fn brand_command_native(
                         name: created.name,
                         description: created.description,
                         website_url: created.website_url,
-                        logo_url: created.logo_media_id.map(|id| id.to_string()),
+                        logo_media_id: created.logo_media_id,
                         metadata: created.metadata,
                         is_active: created.is_active,
-                        sort_order: 0,
                         created_at: created.created_at.to_rfc3339(),
                         updated_at: created.updated_at.to_rfc3339(),
                         translations: Vec::new(),
@@ -269,7 +278,7 @@ async fn brand_command_native(
                         brand_id,
                         UpdateBrandInput {
                             slug: draft.slug,
-                            logo_media_id: None,
+                            logo_media_id: draft.logo.into_patch(),
                             banner_media_id: None,
                             website_url: draft.website_url.map(Some),
                             is_active: draft.is_active,
@@ -288,10 +297,9 @@ async fn brand_command_native(
                         name: updated.name,
                         description: updated.description,
                         website_url: updated.website_url,
-                        logo_url: updated.logo_media_id.map(|id| id.to_string()),
+                        logo_media_id: updated.logo_media_id,
                         metadata: updated.metadata,
                         is_active: updated.is_active,
-                        sort_order: 0,
                         created_at: updated.created_at.to_rfc3339(),
                         updated_at: updated.updated_at.to_rfc3339(),
                         translations: Vec::new(),
@@ -311,55 +319,9 @@ async fn brand_command_native(
                     success: true,
                 })
             }
-            BrandAdminCommand::SetTranslation {
-                id,
-                locale,
-                name,
-                description,
-            } => {
-                let brand_id = parse_uuid(id.as_str(), "brand_id")?;
-                let updated = service
-                    .update_brand(
-                        tenant.id,
-                        brand_id,
-                        UpdateBrandInput {
-                            slug: None,
-                            logo_media_id: None,
-                            banner_media_id: None,
-                            website_url: None,
-                            is_active: None,
-                            metadata: None,
-                            translations: Some(vec![rustok_brand::dto::BrandTranslationInput {
-                                locale,
-                                name,
-                                description,
-                            }]),
-                        },
-                    )
-                    .await
-                    .map_err(|e| ServerFnError::new(e.to_string()))?;
-
-                Ok(BrandAdminCommandResult {
-                    brand: Some(BrandAdminRecord {
-                        id: updated.id.to_string(),
-                        tenant_id: updated.tenant_id.to_string(),
-                        slug: updated.slug,
-                        name: updated.name,
-                        description: updated.description,
-                        website_url: updated.website_url,
-                        logo_url: updated.logo_media_id.map(|id| id.to_string()),
-                        metadata: updated.metadata,
-                        is_active: updated.is_active,
-                        sort_order: 0,
-                        created_at: updated.created_at.to_rfc3339(),
-                        updated_at: updated.updated_at.to_rfc3339(),
-                        translations: Vec::new(),
-                    }),
-                    success: true,
-                })
-            }
         }
     }
+
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (idempotency_key, command);

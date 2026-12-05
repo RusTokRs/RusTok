@@ -16,6 +16,12 @@ pub enum BrandError {
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
+    #[error("Choose an available public image from Media in this store for the brand logo")]
+    InvalidLogo,
+
+    #[error("The brand logo could not be checked. Try again when Media is available")]
+    LogoUnavailable,
+
     #[error("Database error: {0}")]
     Database(#[from] DbErr),
 

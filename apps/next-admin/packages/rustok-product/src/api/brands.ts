@@ -7,6 +7,7 @@
  */
 
 import { graphqlRequest, type GqlOpts } from '@/lib/graphql';
+import { brandLogoInput } from './brand-logo';
 import {
   requireOwnerResult,
   requireOwnerWriteConfirmation
@@ -48,10 +49,8 @@ query ProductAdminBrands(
       name
       description
       websiteUrl
-      logoUrl
+      logoMediaId
       isActive
-      sortOrder
-      productsCount
       createdAt
       updatedAt
     }
@@ -67,10 +66,8 @@ query ProductAdminCategoryBrands($categoryId: UUID!, $locale: String) {
     name
     description
     websiteUrl
-    logoUrl
+    logoMediaId
     isActive
-    sortOrder
-    productsCount
     createdAt
     updatedAt
   }
@@ -85,9 +82,8 @@ mutation ProductAdminCreateBrand($input: CreateBrandInputGql!) {
     name
     description
     websiteUrl
-    logoUrl
+    logoMediaId
     isActive
-    sortOrder
     createdAt
     updatedAt
   }
@@ -102,9 +98,8 @@ mutation ProductAdminUpdateBrand($id: UUID!, $input: UpdateBrandInputGql!) {
     name
     description
     websiteUrl
-    logoUrl
+    logoMediaId
     isActive
-    sortOrder
     createdAt
     updatedAt
   }
@@ -181,6 +176,7 @@ export async function createBrand(
         name: input.name,
         description: input.description || null,
         websiteUrl: input.websiteUrl || null,
+        ...brandLogoInput(input.logoMediaId),
         isActive: input.isActive ?? true
       }
     },
@@ -210,6 +206,7 @@ export async function updateBrand(
         name: input.name || null,
         description: input.description || null,
         websiteUrl: input.websiteUrl || null,
+        ...brandLogoInput(input.logoMediaId),
         isActive: input.isActive ?? null
       }
     },

@@ -8,10 +8,8 @@ pub struct BrandAdminListItem {
     pub name: String,
     pub description: Option<String>,
     pub website_url: Option<String>,
-    pub logo_url: Option<String>,
+    pub logo_media_id: Option<uuid::Uuid>,
     pub is_active: bool,
-    pub sort_order: i32,
-    pub products_count: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -48,10 +46,9 @@ pub struct BrandAdminRecord {
     pub name: String,
     pub description: Option<String>,
     pub website_url: Option<String>,
-    pub logo_url: Option<String>,
+    pub logo_media_id: Option<uuid::Uuid>,
     pub metadata: serde_json::Value,
     pub is_active: bool,
-    pub sort_order: i32,
     pub created_at: String,
     pub updated_at: String,
     pub translations: Vec<BrandAdminTranslation>,
@@ -63,9 +60,8 @@ pub struct BrandAdminCreateDraft {
     pub name: String,
     pub description: Option<String>,
     pub website_url: Option<String>,
-    pub logo_url: Option<String>,
+    pub logo_media_id: Option<uuid::Uuid>,
     pub is_active: bool,
-    pub sort_order: i32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -74,9 +70,28 @@ pub struct BrandAdminUpdateDraft {
     pub name: Option<String>,
     pub description: Option<String>,
     pub website_url: Option<String>,
-    pub logo_url: Option<String>,
+    #[serde(default)]
+    pub logo: BrandAdminLogoUpdate,
     pub is_active: Option<bool>,
-    pub sort_order: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BrandAdminLogoUpdate {
+    #[default]
+    Unchanged,
+    Clear,
+    Set(uuid::Uuid),
+}
+
+impl BrandAdminLogoUpdate {
+    pub fn into_patch(self) -> Option<Option<uuid::Uuid>> {
+        match self {
+            Self::Unchanged => None,
+            Self::Clear => Some(None),
+            Self::Set(id) => Some(Some(id)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -91,12 +106,6 @@ pub enum BrandAdminCommand {
     },
     Delete {
         id: String,
-    },
-    SetTranslation {
-        id: String,
-        locale: String,
-        name: String,
-        description: Option<String>,
     },
 }
 
