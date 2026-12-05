@@ -183,10 +183,15 @@ and surface read errors. Runtime and browser verification remain required.
   session before GraphQL execution. None of these states is a domain-owner
   write receipt or settles a previous attempt. A sign-in request does not
   clear cookies or a pending write journal.
-  The dashboard policy check prompts for sign-in only on the gateway's
-  explicit signal: a local session-admission 401 or the owner's marked
-  direct-session 401 for a request sent with server-held credentials.
-  Unmarked 401 responses and permission failures remain ordinary errors.
+  From a gateway response, the dashboard prompts for sign-in only on an explicit signal:
+  a local session-admission 401 or the owner's marked direct-session 401 for
+  a request sent with server-held credentials. This also applies when an
+  already-open workspace receives the refusal. Only requests scoped to the
+  displayed session can replace that dashboard with the sign-in prompt;
+  responses from a previous login cannot affect the replacement. The
+  notification stays in the current document and neither clears cookies nor
+  resends any operation. Unmarked 401 responses and permission failures
+  remain ordinary errors.
   The gateway generates its own markers and never relays the owner's marker
   or retries the operation. An older Rust API without the marker still
   denies access; the dashboard cannot identify the denial as terminal.

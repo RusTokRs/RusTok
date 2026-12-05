@@ -2,7 +2,10 @@
 
 import * as React from 'react';
 import { DashboardProfileProvider } from '@/entities/user/dashboard-profile';
-import { AdminSignInRequiredError } from '@/shared/api/graphql';
+import {
+  AdminSignInRequiredError,
+  subscribeAdminSignInRequired
+} from '@/shared/api/graphql';
 import { fetchEnabledModules } from '@/shared/api/modules';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { EnabledModulesClientProvider } from '@/shared/lib/enabled-modules-context';
@@ -18,6 +21,20 @@ export function EnabledModulesLoader({
   children: React.ReactNode;
 }) {
   const { scope, loading } = useDashboardSessionScope();
+  const sessionId = scope?.sessionId;
+  const [rejectedSessionId, setRejectedSessionId] = React.useState<
+    string | null
+  >(null);
+  const requiresSignIn =
+    sessionId !== undefined && sessionId === rejectedSessionId;
+
+  React.useLayoutEffect(() => {
+    if (!sessionId) return;
+    return subscribeAdminSignInRequired(sessionId, () => {
+      setRejectedSessionId(sessionId);
+    });
+  }, [sessionId]);
+
   const [attempt, setAttempt] = React.useState(0);
   const retry = () => setAttempt((n) => n + 1);
   const request = React.useMemo(
@@ -32,7 +49,7 @@ export function EnabledModulesLoader({
   } | null>(null);
 
   React.useEffect(() => {
-    if (!request) return;
+    if (!request || requiresSignIn) return;
     let active = true;
     fetchEnabledModules({
       tenantSlug: request.scope.tenantSlug,
@@ -58,10 +75,10 @@ export function EnabledModulesLoader({
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, requiresSignIn]);
 
   if (loading) return <DataTableSkeleton columnCount={3} rowCount={4} />;
-  if (!request) return <DashboardSignInRequired />;
+  if (!request || requiresSignIn) return <DashboardSignInRequired />;
   if (observation?.request !== request)
     return <DataTableSkeleton columnCount={3} rowCount={4} />;
   if (observation.result.kind === 'sign-in-required')

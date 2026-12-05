@@ -14,7 +14,8 @@ import {
 import {
   AdminGraphqlGatewayError,
   AdminSignInRequiredError,
-  graphqlRequest
+  graphqlRequest,
+  subscribeAdminSignInRequired
 } from './graphql.ts';
 
 const query =
@@ -97,6 +98,15 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
   let observed;
   let response;
   let sends = 0;
+  const currentId = '11111111-1111-4111-8111-111111111111';
+  const otherId = '22222222-2222-4222-8222-222222222222';
+  const notices = [];
+  const unsubscribe = subscribeAdminSignInRequired(currentId, () =>
+    notices.push(currentId)
+  );
+  const unsubscribeOther = subscribeAdminSignInRequired(otherId, () =>
+    notices.push(otherId)
+  );
   globalThis.window = {};
   globalThis.fetch = async (url, options) => {
     sends += 1;
@@ -125,10 +135,10 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
     return reply;
   }
 
-  const request = () =>
+  const request = (expectedSessionId = currentId) =>
     graphqlRequest(query, { slug: 'x' }, 'unused-token', 'tenant-a', {
       graphqlUrl: 'https://not-the-browser-bff.invalid/graphql',
-      expectedSessionId: '11111111-1111-4111-8111-111111111111'
+      expectedSessionId
     });
 
   try {
@@ -153,6 +163,17 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
         error.retryable === false
     );
 
+    assert.deepEqual(
+      notices,
+      [currentId],
+      'only the rejected lineage is notified'
+    );
+
+    // Keep an unscoped error local to its caller, even with a valid marker.
+    response = errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    await assert.rejects(() => request(null), AdminSignInRequiredError);
+    assert.deepEqual(notices, [currentId]);
+
     const otherFailures = [
       [401, null],
       [401, ADMIN_SESSION_SIGN_IN_REQUIRED, false, null],
@@ -173,9 +194,14 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
           error instanceof Error && !(error instanceof AdminSignInRequiredError)
       );
     }
+    assert.deepEqual(
+      notices,
+      [currentId],
+      'ordinary errors must not prompt sign-in'
+    );
     assert.equal(
       sends,
-      2 + otherFailures.length,
+      3 + otherFailures.length,
       'no rejected or unknown operation is automatically replayed'
     );
 
@@ -369,8 +395,39 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
         error.outcome === 'rejected'
     );
     assert.equal(forwards, 5);
-    assert.equal(sends, 10 + otherFailures.length);
+    assert.equal(sends, 11 + otherFailures.length);
+    assert.deepEqual(notices, [currentId]);
+
+    // The identity comes from the actual outbound request, not the current
+    // mutable options object when an older response arrives.
+    const options = { expectedSessionId: currentId };
+    response = errorResponse(
+      401,
+      ADMIN_SESSION_SIGN_IN_REQUIRED,
+      false,
+      'not-executed'
+    );
+    const pending = graphqlRequest(
+      query,
+      { slug: 'x' },
+      undefined,
+      'tenant-a',
+      options
+    );
+    options.expectedSessionId = otherId;
+    await assert.rejects(pending, AdminSignInRequiredError);
+    assert.equal(
+      observed.headers.get('x-rustok-expected-session-id'),
+      currentId
+    );
+    assert.deepEqual(notices, [currentId, currentId]);
+    unsubscribe();
+    response = errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    await assert.rejects(() => request(currentId), AdminSignInRequiredError);
+    assert.deepEqual(notices, [currentId, currentId]);
   } finally {
+    unsubscribe();
+    unsubscribeOther();
     globalThis.fetch = originalFetch;
     if (originalWindow)
       Object.defineProperty(globalThis, 'window', originalWindow);

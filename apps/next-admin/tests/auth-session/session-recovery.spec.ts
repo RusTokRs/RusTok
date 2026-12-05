@@ -344,18 +344,20 @@ for (const lostCredential of ['Auth.js identity', 'Rustok cookies'] as const) {
   });
 }
 
-test('a server-revoked session prompts sign-in while the other session survives', async ({
+test('an open profile prompts sign-in after its session is revoked elsewhere', async ({
   baseURL,
   browser,
   page,
   faultProxy
 }) => {
   await signIn(page);
-  const target = '/dashboard?locale=en&view=overview#overview';
+  const target = '/dashboard/profile?locale=en&view=sessions#sessions';
   await page.goto(target);
   await expect(
     page.locator('header').getByRole('button', { name: 'User', exact: true })
   ).toBeVisible();
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+  await expect(refresh).toBeEnabled();
   const revoked = await currentIdentity(page);
   if (!revoked) throw new Error('No first direct session established');
   expect(await readAuthenticatedUser(page, revoked.lineage)).toMatchObject({
@@ -403,9 +405,12 @@ test('a server-revoked session prompts sign-in while the other session survives'
       page.waitForResponse(
         (reply) =>
           new URL(reply.url()).pathname === '/api/rustok/graphql' &&
-          reply.status() === 401
+          reply.status() === 401 &&
+          /^\s*query Sessions\b/.test(
+            reply.request().postDataJSON()?.query ?? ''
+          )
       ),
-      page.reload()
+      refresh.click()
     ]);
     expect(await response.headerValue(ADMIN_GRAPHQL_DISPATCH_HEADER)).toBe(
       'not-executed'
@@ -415,6 +420,11 @@ test('a server-revoked session prompts sign-in while the other session survives'
     );
     expect(await response.headerValues('set-cookie')).toEqual([]);
     expect(await currentIdentity(page)).toEqual(revoked);
+
+    await expect(page).toHaveURL(
+      (url) => url.pathname + url.search + url.hash === target
+    );
+    await expect(refresh).toHaveCount(0);
 
     await page
       .getByRole('button', { name: 'Sign in again', exact: true })
