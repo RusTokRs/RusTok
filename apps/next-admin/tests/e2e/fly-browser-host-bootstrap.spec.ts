@@ -41,6 +41,7 @@ type FlyGlobal = typeof globalThis & {
     mount?: (root: Element) => {
       selectedId?: string | null;
       emitIntent: (intent: string, payload: Record<string, unknown>) => Promise<unknown>;
+      postIntent: (request: { intent: string; payload: Record<string, unknown> }) => Promise<unknown>;
     } | null;
   };
   __flyRequests?: RecordedRequest[];
@@ -48,7 +49,7 @@ type FlyGlobal = typeof globalThis & {
 };
 
 /** The module source a server-rendered Page Builder page carries. */
-async function hostModuleSource(): Promise<string> {
+async function hostModuleSource(intentEndpoint: string): Promise<string> {
   const [adapterSource, hostSource] = await Promise.all([
     readFile(adapterPath, 'utf8'),
     readFile(hostBootstrapPath, 'utf8')
@@ -64,7 +65,7 @@ async function hostModuleSource(): Promise<string> {
   }
   const config = JSON.stringify({
     expectedOrigin: 'null',
-    intentEndpoint: '/fly-intent'
+    intentEndpoint
   });
   return [
     `globalThis.__FLY_BROWSER_CONFIG__ = Object.freeze(${config});`,
@@ -73,8 +74,8 @@ async function hostModuleSource(): Promise<string> {
   ].join('\n');
 }
 
-async function importHostModule(page: Page) {
-  const source = await hostModuleSource();
+async function importHostModule(page: Page, intentEndpoint = '/fly-intent') {
+  const source = await hostModuleSource(intentEndpoint);
   await page.evaluate(async (moduleSource) => {
     const url = URL.createObjectURL(
       new Blob([moduleSource], { type: 'text/javascript' })
@@ -93,6 +94,7 @@ async function mountHost(
     reload?: boolean;
     answer?: Record<string, unknown>;
     strictDraft?: boolean;
+    documentLocale?: string;
     renderedDraft?: { token: string; generation: string };
     cachedDraft?: { token: string; generation: number };
     expectRecovery?: boolean;
@@ -108,6 +110,12 @@ async function mountHost(
       data-fly-project-hash="hash-1"
       style="position:relative"
     >
+      <label>Viewport
+        <select id="fly-viewport" data-fly-action="set-viewport" data-fly-route-query="fly_viewport">
+          <option value="">Default</option>
+          <option value="tablet">Tablet</option>
+        </select>
+      </label>
       <ol class="fly-layers" aria-label="Layers">
         <li>
           <button
@@ -213,10 +221,14 @@ async function mountHost(
     </div>
   `);
 
-  await page.evaluate(({ reload, answer, strictDraft, renderedDraft, cachedDraft, failHistory }) => {
+  await page.evaluate(({ reload, answer, strictDraft, renderedDraft, cachedDraft, failHistory, documentLocale }) => {
     const root = document.querySelector('#fly-root');
     if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
     if (strictDraft) root.setAttribute('data-fly-draft-contract', 'rendered');
+    if (documentLocale) {
+      root.setAttribute('data-fly-document-locale', documentLocale);
+      root.setAttribute('data-fly-document-locale-query-key', 'pages_document_locale');
+    }
     root.setAttribute('data-fly-draft-recovery-message', 'Recover the rendered session');
     root.setAttribute('data-fly-draft-recovery-link', 'Open recovery');
     if (renderedDraft) {
@@ -277,10 +289,14 @@ async function mountHost(
     strictDraft: options.strictDraft === true,
     renderedDraft: options.renderedDraft ?? null,
     cachedDraft: options.cachedDraft ?? null,
-    failHistory: options.failHistory === true
+    failHistory: options.failHistory === true,
+    documentLocale: options.documentLocale ?? null
   });
 
-  await importHostModule(page);
+  const endpoint = options.documentLocale
+    ? `/fly-intent?${new URLSearchParams({ pages_document_locale: options.documentLocale })}`
+    : '/fly-intent';
+  await importHostModule(page, endpoint);
   await expect(page.locator('#fly-root')).toHaveAttribute(
     'data-fly-browser-mounted',
     options.expectRecovery ? 'false' : 'true'
@@ -619,6 +635,59 @@ test('an answer that asks for a reload reloads the route that carries the draft 
   await expect(page.locator('#fly-root')).toHaveCount(0);
 });
 
+
+test('the document locale stays bound to draft writes and viewport navigation', async ({ page }) => {
+  await openEditorRoute(page, '?locale=en&tab=builder', {
+    strictDraft: true,
+    documentLocale: 'fr',
+    renderedDraft: { token: 'fr-draft', generation: '3' }
+  });
+  const boundUrl = new URL(page.url());
+  expect(boundUrl.searchParams.get('pages_document_locale')).toBe('fr');
+  expect(boundUrl.searchParams.get('fly_draft')).toBe('fr-draft');
+  expect(boundUrl.searchParams.get('locale')).toBe('en');
+
+  await page.locator('#create-page-id').fill('about');
+  await page.locator('#create-page-submit').click();
+  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-rendered-draft-generation', '4');
+  const sent = await requests(page);
+  expect(sent).toHaveLength(1);
+  expect(new URL(sent[0].input, editorOrigin).searchParams.get('pages_document_locale')).toBe('fr');
+  expect(sent[0].body).toMatchObject({ draft_token: 'fr-draft', draft_generation: 3 });
+
+  await Promise.all([
+    page.waitForURL((url) => url.searchParams.get('fly_viewport') === 'tablet'),
+    page.locator('#fly-viewport').selectOption('tablet')
+  ]);
+  const previewUrl = new URL(page.url());
+  expect(previewUrl.searchParams.get('pages_document_locale')).toBe('fr');
+  expect(previewUrl.searchParams.get('fly_draft')).toBe('fr-draft');
+  expect(previewUrl.searchParams.get('locale')).toBe('en');
+});
+
+test('direct transport from an old locale cannot post after a document locale switch', async ({ page }) => {
+  await openEditorRoute(page, '?page_id=home&locale=en&tab=builder', {
+    strictDraft: true,
+    documentLocale: 'fr',
+    renderedDraft: { token: 'fr-draft', generation: '1' }
+  });
+  const submitted = await page.evaluate(async () => {
+    const root = document.querySelector('#fly-root');
+    const adapter = root && (globalThis as FlyGlobal).FlyBrowser?.mount?.(root);
+    if (!adapter) throw new Error('Fly adapter unavailable');
+    const url = new URL(location.href);
+    url.searchParams.set('pages_document_locale', 'en');
+    history.pushState(null, '', url);
+    // Direct POST is used by the iframe keyboard bridge, queued writes and receipt recovery.
+    return adapter.postIntent({ intent: 'save', payload: {} });
+  });
+
+  expect(submitted).toBeNull();
+  expect(await requests(page)).toHaveLength(0);
+  await expect(page.locator('#fly-root')).toHaveAttribute('inert', '');
+  await expect(page.locator('[data-fly-draft-recovery]')).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get('pages_document_locale')).toBe('en');
+});
 
 test('the rendered draft generation, not sessionStorage, guards the first intent', async ({ page }) => {
   await openEditorRoute(page, '?fly_draft=draft-1', {

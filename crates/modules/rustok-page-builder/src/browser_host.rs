@@ -260,16 +260,19 @@ const __flyBindSsrAdapter = (adapter) => {
     return { samePage, connected, valid: samePage && connected && __flyDraftFromRoute() === boundDraft };
   };
   if (strictDraft) {
-    const emitIntent = adapter.emitIntent;
-    adapter.emitIntent = function (...args) {
+    const __flyGuardRoute = (dispatch) => function (...args) {
       const ownership = __flyRouteOwnership();
       if (!ownership.valid) {
         __flyStopForDraftRecovery(adapter, adapter.draftSession?.token,
           ownership.samePage && ownership.connected);
         return Promise.resolve(null);
       }
-      return emitIntent.apply(adapter, args);
+      return dispatch.apply(adapter, args);
     };
+    // Guard before the DOM event and again at transport admission. Keyboard
+    // messages, queued writes and receipt recovery can call postIntent directly.
+    adapter.emitIntent = __flyGuardRoute(adapter.emitIntent);
+    adapter.postIntent = __flyGuardRoute(adapter.postIntent);
   }
   // The server renders every `[data-fly-selected-component-input]` with the component its form
   // was rendered for, and the picker with the option that names it. That is the target until

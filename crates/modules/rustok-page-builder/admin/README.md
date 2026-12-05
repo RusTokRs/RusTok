@@ -129,13 +129,15 @@ not a potentially newer sessionStorage value. If a saved-page render finds a cac
 route and render disagree, editing stops and a same-origin recovery link preserves the token.
 Out-of-order responses cannot rewrite the route, and a history-write failure stops editing and
 offers recovery instead of reloading the wrong document. For this binding, the host checks the
-pathname, `page_id`, draft token and connected root before sending an intent or applying its route
-response; an old canvas cannot navigate the newly selected page. This does not make navigation
-transactional: stopping can abort a request already committed by the server before its token is
-received, and concurrent adapters for the same page can still overwrite the single per-page
-sessionStorage pointer. Durable discovery of all in-flight draft sessions remains open. Hosts
-without this binding retain their existing browser contract. The Node DOM-boundary test and Chromium host-bootstrap fixture pass;
-they use stubbed endpoints and do not replace a running Pages-server integration test.
+pathname, `page_id`, document locale, draft token and connected root before dispatching an intent,
+admitting its POST or applying its route response. An old canvas cannot send or apply an operation
+after a page or document-locale switch. The viewport route keeps the bound document locale, draft
+token and independent UI locale. This does not make navigation transactional: stopping can abort
+a request already committed by the server before its token is received. The tab keeps one
+sessionStorage pointer per document and locale; durable discovery of every in-flight draft
+session remains open. Hosts without this binding retain their existing browser contract.
+The Node DOM-boundary check and Chromium host-bootstrap fixture use stubbed endpoints; they do
+not replace a running Pages-server integration test.
 
 The current canvas supports rendering, geometry, hover, selection, overlays and persistence. It
 also provides the block palette, drag-and-drop insertion, resize handles, keyboard editing,

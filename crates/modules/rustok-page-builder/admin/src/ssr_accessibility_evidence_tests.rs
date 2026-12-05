@@ -44,15 +44,19 @@ fn render_admin(capabilities: CapabilityState) -> String {
 }
 
 #[test]
-fn browser_canvas_binds_the_rendered_draft_generation() {
+fn browser_canvas_binds_rendered_draft_generation_and_document_locale() {
     let owner = Owner::new();
     let html = owner.with(|| {
+        provide_context(rustok_ui_core::UiRouteContext {
+            locale: Some("en".into()),
+            ..Default::default()
+        });
         provide_context(crate::SsrDraftRenderBinding {
             session: Some(("draft-1".to_string(), 42)),
-            document_locale_query_key: None,
+            document_locale_query_key: Some("pages_document_locale"),
         });
         provide_context(
-            PageBuilderAdminHostContext::new(controller())
+            PageBuilderAdminHostContext::new(controller().with_document_locale("fr".into()))
                 .with_editor_capabilities(CapabilityState::full()),
         );
         view! { <PageBuilderAdmin /> }.to_html()
@@ -60,6 +64,12 @@ fn browser_canvas_binds_the_rendered_draft_generation() {
     assert!(
         html.contains("data-fly-draft-contract=\"rendered\""),
         "{html}"
+    );
+    let root = opening_tag_containing(&html, "data-fly-browser-root", "<div");
+    assert!(root.contains("data-fly-document-locale=\"fr\""), "{root}");
+    assert!(
+        root.contains("data-fly-document-locale-query-key=\"pages_document_locale\""),
+        "{root}"
     );
     assert!(html.contains("data-fly-draft-recovery-link="), "{html}");
     assert!(html.contains("data-fly-draft-recovery-message="), "{html}");
