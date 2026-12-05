@@ -118,6 +118,7 @@ async fn storefront_catalog_list_native(
                     public_channel_slug.clone(),
                 ),
                 rustok_product::FilteredPublishedProductsRequest {
+                    brand_id: None,
                     locale: Some(requested_locale),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),
                     public_channel_slug,

@@ -26,8 +26,8 @@
 
 ### Operations & Queries
 
-- `fetchStorefrontProducts(graphql, locale, filter?, tenantSlug?): Promise<StorefrontProductListResponse>`:
-  - Fetches paginated storefront catalog products matching search text, category, attributes, and currency. Propagates GraphQL errors.
+- `fetchStorefrontProducts(graphql, locale, filter?, tenantSlug?, brandId?): Promise<StorefrontProductListResponse>`:
+  - Fetches paginated storefront catalog products matching search text, category, attributes, and currency. An optional Product-owned brand UUID selects exact membership before counting and paging. Propagates GraphQL errors.
 - `fetchStorefrontProduct(graphql, subject, locale?, tenantSlug?): Promise<StorefrontProductDetail | null>`:
   - Fetches public detail by Product UUID or by a direct handle. A UUID response must match the request; GraphQL errors propagate.
 - `fetchStorefrontProductPricing(graphql, productId, locale?, options?, tenantSlug?, token?): Promise<StorefrontProductPricingDetail | null>`:

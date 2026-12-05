@@ -37,3 +37,9 @@ The module boundary strictly owns:
 - [`docs/README.md`](docs/README.md): Detailed module runtime contract.
 - [`docs/implementation-plan.md`](docs/implementation-plan.md): FFA/FBA status, invariants, and roadmap.
 - [Product Catalog Documentation](../rustok-product/docs/README.md).
+
+
+The Next.js brand detail route reads the active brand by slug, then requests published
+catalog pages by its UUID via Commerce GraphQL. Product owns membership and counts;
+primary and collaborating assignments both match. Provider failure is not a zero
+count, and brand logos are not fabricated from Media IDs or unsupported URL fields.

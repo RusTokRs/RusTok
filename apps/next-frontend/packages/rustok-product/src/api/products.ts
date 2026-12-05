@@ -46,8 +46,8 @@ export function storefrontProductHref(locale: string, handle: string, id: string
 }
 
 const STOREFRONT_PRODUCTS_QUERY = `
-  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) {
-    storefrontProductCatalog(locale: $locale, filter: $filter) {
+  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID) {
+    storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) {
       total
       page
       perPage
@@ -318,6 +318,7 @@ export async function fetchStorefrontProducts(
   locale: string,
   filter?: StorefrontCatalogFilter,
   tenantSlug?: string | null,
+  brandId?: string,
 ): Promise<StorefrontProductListResponse> {
   const response = await graphql<
     {
@@ -326,12 +327,14 @@ export async function fetchStorefrontProducts(
     {
       locale?: string;
       filter?: CatalogFilterVariables;
+      brandId?: string;
     }
   >({
     query: STOREFRONT_PRODUCTS_QUERY,
     variables: {
       locale: locale.trim() || undefined,
       filter: toCatalogFilterVariables(filter, true),
+      ...(brandId === undefined ? {} : { brandId: parsePricingUuid(brandId) }),
     },
     tenant: tenantSlug ?? undefined,
   });

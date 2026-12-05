@@ -155,6 +155,7 @@ impl ProductStorefrontIndexShadowExecutor {
             .list_filtered_published_products(
                 context.clone(),
                 FilteredPublishedProductsRequest {
+                    brand_id: None,
                     locale: Some(context.locale.clone()),
                     fallback_locale: Some(fallback_locale.clone()),
                     public_channel_slug: public_channel_slug.clone(),
@@ -311,6 +312,7 @@ mod tests {
     #[test]
     fn comparison_requires_identity_order_count_and_page_boundary() {
         let authoritative = StorefrontProductList {
+            applied_brand_id: None,
             items: Vec::new(),
             total: 0,
             page: 1,
@@ -365,6 +367,7 @@ mod tests {
     #[test]
     fn shadow_execution_retains_public_projection_and_tag_hydration_layers() {
         let authoritative = StorefrontProductList {
+            applied_brand_id: None,
             items: Vec::new(),
             total: 0,
             page: 1,

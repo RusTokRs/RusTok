@@ -117,13 +117,14 @@ impl ProductCatalogReadPort for crate::CatalogService {
         context.require_policy(PortCallPolicy::read())?;
         let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
         let locale = request.locale.as_deref().unwrap_or(context.locale.as_str());
-        crate::CatalogService::list_published_products_with_query(
+        crate::CatalogService::list_published_products_in_brand_scope(
             self,
             tenant_id,
             locale,
             request.fallback_locale.as_deref(),
             request.public_channel_slug.as_deref(),
             request.query,
+            request.brand_id,
         )
         .await
         .map_err(|error| product_error_to_port_error(&context, owner_operation, error))

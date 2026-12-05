@@ -765,7 +765,7 @@ async fn verify_standalone_storefront_lists(
     tenant: Uuid,
     term_id: Uuid,
 ) -> Result<TaggedStorefrontLists, Box<dyn std::error::Error>> {
-    use rustok_product::entities::{product, product_tag, product_translation};
+    use rustok_product::entities::{product, product_brand, product_tag, product_translation};
     use sea_orm::{ActiveModelTrait, Schema, Set};
 
     SchemaManager::new(db)
@@ -774,7 +774,18 @@ async fn verify_standalone_storefront_lists(
         )
         .await?;
 
+    SchemaManager::new(db)
+        .create_table(
+            Schema::new(db.get_database_backend())
+                .create_table_from_entity(product_brand::Entity)
+                .if_not_exists()
+                .to_owned(),
+        )
+        .await?;
+
     let now = chrono::Utc::now();
+    let brand_id = Uuid::new_v4();
+    let mut brand_product = None;
     let mut visible = Vec::new();
     for (owner, channel, minutes_ago) in [
         (tenant, "web", 2),
@@ -813,6 +824,25 @@ async fn verify_standalone_storefront_lists(
         }
         .insert(db)
         .await?;
+        // Only the first public web product belongs to this brand. The retail-only and
+        // foreign-tenant products also carry the same brand ID but must not be counted.
+        if minutes_ago != 1 {
+            product_brand::ActiveModel {
+                id: Set(Uuid::new_v4()),
+                tenant_id: Set(owner),
+                product_id: Set(id),
+                brand_id: Set(brand_id),
+                is_primary: Set(false),
+                role: Set("collaboration".into()),
+                position: Set(0),
+                created_at: Set(now.into()),
+            }
+            .insert(db)
+            .await?;
+        }
+        if owner == tenant && channel == "web" && minutes_ago == 2 {
+            brand_product = Some(id);
+        }
         if owner == tenant && channel == "web" {
             visible.push(id);
         }
@@ -847,6 +877,7 @@ async fn verify_standalone_storefront_lists(
             .list_filtered_published_products(
                 context.clone(),
                 FilteredPublishedProductsRequest {
+                    brand_id: None,
                     locale: Some("en".into()),
                     fallback_locale: Some("en".into()),
                     public_channel_slug: Some("web".into()),
@@ -864,6 +895,31 @@ async fn verify_standalone_storefront_lists(
                 .iter()
                 .all(|product| visible.contains(&product.id))
         );
+    }
+    for page in [1, 2] {
+        let result = remote
+            .list_filtered_published_products(
+                context.clone(),
+                FilteredPublishedProductsRequest {
+                    brand_id: Some(brand_id),
+                    locale: Some("en".into()),
+                    fallback_locale: Some("en".into()),
+                    public_channel_slug: Some("web".into()),
+                    query: StorefrontProductListQuery::default().with_pagination(page, 1),
+                },
+            )
+            .await?;
+        assert_eq!(result.applied_brand_id, Some(brand_id));
+        assert_eq!(result.total, 1);
+        assert_eq!(result.page, page);
+        assert!(!result.has_next);
+        let ids: Vec<_> = result.items.iter().map(|product| product.id).collect();
+        if page == 1 {
+            assert_eq!(ids, brand_product.into_iter().collect::<Vec<_>>());
+            assert_eq!(ids.len(), 1);
+        } else {
+            assert!(ids.is_empty());
+        }
     }
     let http = remote
         .list_legacy_storefront_http_products(context.clone(), http_request.clone())

@@ -138,6 +138,7 @@ fn raw_page(product_id: Uuid) -> IndexQueryPage {
 
 fn authoritative_page(product_id: Uuid) -> StorefrontProductList {
     StorefrontProductList {
+        applied_brand_id: None,
         items: vec![StorefrontProductListItem {
             id: product_id,
             status: ProductStatus::Active,

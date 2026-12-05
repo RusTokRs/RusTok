@@ -212,3 +212,25 @@ test("catalog links and the pricing read keep the Product UUID when locale slugs
     return { data: { storefrontPricingProduct: { id: local } } };
   }, fallback, "ru", { currencyCode: "USD" }), /does not match/);
 });
+
+
+test("brand catalog uses an exact UUID and forwards pagination without a title search", async () => {
+  const brandId = "00000000-0000-0000-0000-0000000000ab";
+  const page = { items: [], total: 24, page: 2, perPage: 24, hasNext: false };
+  const graphql = async ({ query, variables, tenant }) => {
+    assert.match(query, /brandId: \$brandId/);
+    assert.equal(variables.brandId, brandId);
+    assert.equal(variables.filter.page, 2);
+    assert.equal(variables.filter.perPage, 24);
+    assert.equal(variables.filter.search, undefined);
+    assert.equal(tenant, "fixture");
+    return { data: { storefrontProductCatalog: page } };
+  };
+  assert.deepEqual(
+    await fetchStorefrontProducts(graphql, "ru", { page: 2, perPage: 24 }, "fixture", brandId),
+    page,
+  );
+  await assert.rejects(
+    fetchStorefrontProducts(graphql, "ru", { page: 2 }, "fixture", "brand-name"),
+  );
+});

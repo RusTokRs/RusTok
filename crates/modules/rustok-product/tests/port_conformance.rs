@@ -154,6 +154,7 @@ impl ProductCatalogReadPort for MockProductCatalogReadPort {
         assert_eq!(request.public_channel_slug.as_deref(), Some("web"));
         let product = self.product();
         Ok(StorefrontProductList {
+            applied_brand_id: None,
             items: vec![StorefrontProductListItem {
                 id: product.id,
                 status: product.status,

@@ -120,6 +120,27 @@ impl CatalogService {
         public_channel_slug: Option<&str>,
         list_query: StorefrontProductListQuery,
     ) -> CommerceResult<StorefrontProductList> {
+        self.list_published_products_in_brand_scope(
+            tenant_id,
+            locale,
+            fallback_locale,
+            public_channel_slug,
+            list_query,
+            None,
+        )
+        .await
+    }
+
+    #[instrument(skip(self))]
+    pub(crate) async fn list_published_products_in_brand_scope(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        public_channel_slug: Option<&str>,
+        list_query: StorefrontProductListQuery,
+        brand_id: Option<Uuid>,
+    ) -> CommerceResult<StorefrontProductList> {
         let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
         let page = list_query.page;
         let per_page = list_query.per_page;
@@ -139,6 +160,23 @@ impl CatalogService {
                 self.db.get_database_backend(),
                 public_channel_slug,
             ));
+        if let Some(brand_id) = brand_id {
+            use entities::product_brand::{Column, Entity};
+            use sea_orm::sea_query::Query;
+
+            if brand_id.is_nil() {
+                return Err(CommerceError::Validation(
+                    "brand ID cannot be nil".to_owned(),
+                ));
+            }
+            let members = Query::select()
+                .column(Column::ProductId)
+                .from(Entity)
+                .and_where(Column::TenantId.eq(tenant_id))
+                .and_where(Column::BrandId.eq(brand_id))
+                .to_owned();
+            query = query.filter(entities::product::Column::Id.in_subquery(members));
+        }
         if let Some(category_id) = list_query.category_id {
             // A storefront category filter selects the category and its live
             // descendant subtree, mirroring the storefront navigation tree.
@@ -292,6 +330,7 @@ impl CatalogService {
             .is_some_and(|through| through < total);
 
         Ok(StorefrontProductList {
+            applied_brand_id: brand_id,
             items,
             total,
             page,
