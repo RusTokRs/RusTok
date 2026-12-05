@@ -7,14 +7,18 @@ import {
 } from '@apollo/client/core';
 import type { OperationVariables } from '@apollo/client/core';
 import {
+  ADMIN_GRAPHQL_DISPATCH_HEADER,
   ADMIN_SESSION_SIGN_IN_REQUIRED,
-  ADMIN_SESSION_STATE_HEADER
+  ADMIN_SESSION_STATE_HEADER,
+  type AdminGraphqlDispatch
 } from './auth-session.ts';
 
 const API_BASE_URL =
   typeof window === 'undefined'
-    ? process.env.RUSTOK_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:5150'
-    : process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5150';
+    ? (process.env.RUSTOK_API_URL ??
+      process.env.NEXT_PUBLIC_API_URL ??
+      'http://127.0.0.1:5150')
+    : (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5150');
 const SERVER_GRAPHQL_URL = `${API_BASE_URL}/api/graphql`;
 const CLIENT_GRAPHQL_URL = '/api/rustok/graphql';
 
@@ -85,10 +89,94 @@ export class GraphqlError extends Error {
   }
 }
 
-export class AdminSignInRequiredError extends GraphqlError {
+export class AdminGraphqlGatewayError extends GraphqlError {
+  public readonly status: number;
+  public readonly dispatch: AdminGraphqlDispatch;
+
+  constructor(
+    message: string,
+    code: string,
+    status: number,
+    dispatch: AdminGraphqlDispatch,
+    retryable: boolean
+  ) {
+    // This describes only the current gateway dispatch. It cannot settle a
+    // previously sent attempt or supply a domain owner's outcome.
+    super(message, code, retryable);
+    this.name = 'AdminGraphqlGatewayError';
+    this.status = status;
+    this.dispatch = dispatch;
+  }
+}
+
+export class AdminSignInRequiredError extends AdminGraphqlGatewayError {
   constructor() {
-    super('Sign in again to continue.', 'UNAUTHORIZED', false, 'rejected');
+    super(
+      'Sign in again to continue.',
+      'UNAUTHORIZED',
+      401,
+      'not-forwarded',
+      false
+    );
     this.name = 'AdminSignInRequiredError';
+  }
+}
+
+function readGatewayError(error: ServerError): AdminGraphqlGatewayError | null {
+  if (error.response.redirected) return null;
+
+  const headers = error.response.headers;
+  const dispatch = headers.get(ADMIN_GRAPHQL_DISPATCH_HEADER);
+  if (dispatch !== 'not-forwarded' && dispatch !== 'unknown') return null;
+
+  if (
+    dispatch === 'not-forwarded' &&
+    error.statusCode === 401 &&
+    headers.get(ADMIN_SESSION_STATE_HEADER) === ADMIN_SESSION_SIGN_IN_REQUIRED
+  ) {
+    return new AdminSignInRequiredError();
+  }
+
+  // Only the gateway's explicit marker makes a non-2xx body eligible.
+  // Its errors are small, single-error receipts, never GraphQL partial data.
+  if (error.bodyText.length > 4096) return null;
+  const contentType = headers
+    .get('content-type')
+    ?.split(';', 1)[0]
+    .trim()
+    .toLowerCase();
+  if (contentType !== 'application/json') return null;
+  try {
+    const body = JSON.parse(error.bodyText) as GraphqlResponse<unknown> | null;
+    if (
+      !body ||
+      'data' in body ||
+      !Array.isArray(body.errors) ||
+      body.errors.length !== 1
+    ) {
+      return null;
+    }
+    const detail = body.errors[0];
+    const extensions = detail?.extensions;
+    if (
+      typeof detail?.message !== 'string' ||
+      !detail.message ||
+      typeof extensions?.code !== 'string' ||
+      !extensions.code ||
+      typeof extensions.retryable !== 'boolean' ||
+      (dispatch === 'unknown' && extensions.retryable)
+    ) {
+      return null;
+    }
+    return new AdminGraphqlGatewayError(
+      detail.message,
+      extensions.code,
+      error.statusCode,
+      dispatch,
+      extensions.retryable
+    );
+  } catch {
+    return null;
   }
 }
 
@@ -235,17 +323,10 @@ export async function graphqlRequest<V, T>(
         })
   ) as ApolloExecutionResult<T>;
 
-  // Apollo treats the BFF's non-2xx JSON as an HTTP error. Only its
-  // explicit admission signal calls for sign-in, not arbitrary 401s or text.
-  if (
-    !isServerRequest &&
-    ServerError.is(result.error) &&
-    result.error.statusCode === 401 &&
-    !result.error.response.redirected &&
-    result.error.response.headers.get(ADMIN_SESSION_STATE_HEADER) ===
-      ADMIN_SESSION_SIGN_IN_REQUIRED
-  ) {
-    throw new AdminSignInRequiredError();
+  // Keep proven gateway dispatch distinct from any owner outcome.
+  if (!isServerRequest && ServerError.is(result.error)) {
+    const gatewayError = readGatewayError(result.error);
+    if (gatewayError) throw gatewayError;
   }
 
   const json: GraphqlResponse<T> = {

@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
+import { compileFunction } from 'node:vm';
 import {
+  ADMIN_GRAPHQL_DISPATCH_HEADER,
   ADMIN_SESSION_SIGN_IN_REQUIRED,
-  ADMIN_SESSION_STATE_HEADER
+  ADMIN_SESSION_STATE_HEADER,
+  isSameOriginRequest
 } from './auth-session.ts';
-import { AdminSignInRequiredError, graphqlRequest } from './graphql.ts';
+import {
+  AdminGraphqlGatewayError,
+  AdminSignInRequiredError,
+  graphqlRequest
+} from './graphql.ts';
 
 const query =
   'query AdminScopeProbe($slug: String!) { scopeProbe(slug: $slug) }';
@@ -80,7 +89,7 @@ test('partial GraphQL errors do not become successful policy results', async () 
   }
 });
 
-test('browser GraphQL uses the cookie BFF and recognizes only its explicit sign-in signal', async () => {
+test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', async () => {
   const originalFetch = globalThis.fetch;
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   let observed;
@@ -93,9 +102,15 @@ test('browser GraphQL uses the cookie BFF and recognizes only its explicit sign-
     return response;
   };
 
-  function errorResponse(status, marker, redirected = false) {
+  function errorResponse(
+    status,
+    marker,
+    redirected = false,
+    dispatch = 'not-forwarded'
+  ) {
     const headers = new Headers({ 'Content-Type': 'application/json' });
     if (marker) headers.set(ADMIN_SESSION_STATE_HEADER, marker);
+    if (dispatch) headers.set(ADMIN_GRAPHQL_DISPATCH_HEADER, dispatch);
     const reply = new Response(
       JSON.stringify({
         errors: [
@@ -131,22 +146,25 @@ test('browser GraphQL uses the cookie BFF and recognizes only its explicit sign-
       request,
       (error) =>
         error instanceof AdminSignInRequiredError &&
-        error.outcome === 'rejected' &&
+        error.dispatch === 'not-forwarded' &&
+        error.outcome === undefined &&
         error.retryable === false
     );
 
     const otherFailures = [
       [401, null],
+      [401, ADMIN_SESSION_SIGN_IN_REQUIRED, false, null],
       [401, 'other-state'],
       [401, ADMIN_SESSION_SIGN_IN_REQUIRED, true],
+      [401, ADMIN_SESSION_SIGN_IN_REQUIRED, false, 'unknown'],
       [403, null],
       [409, null],
       [429, null],
       [503, ADMIN_SESSION_SIGN_IN_REQUIRED],
       [200, ADMIN_SESSION_SIGN_IN_REQUIRED]
     ];
-    for (const [status, marker, redirected] of otherFailures) {
-      response = errorResponse(status, marker, redirected);
+    for (const [status, marker, redirected, dispatch] of otherFailures) {
+      response = errorResponse(status, marker, redirected, dispatch);
       await assert.rejects(
         request,
         (error) =>
@@ -158,6 +176,158 @@ test('browser GraphQL uses the cookie BFF and recognizes only its explicit sign-
       2 + otherFailures.length,
       'no rejected or unknown operation is automatically replayed'
     );
+
+    // Exercise the actual route's receipt over the pinned Apollo HTTP adapter.
+    // A plain, disposable mutation document is never sent to a real owner.
+    const routeSource = stripTypeScriptTypes(
+      readFileSync(
+        new URL('../../app/api/rustok/graphql/route.ts', import.meta.url),
+        'utf8'
+      )
+        .replace(/^import[\s\S]+?;\n/gm, '')
+        .replace('export async function POST', 'async function POST')
+    );
+    let admission;
+    let ownerReply;
+    let forwards = 0;
+    const post = compileFunction(routeSource + '\nreturn POST;', [
+      'ADMIN_GRAPHQL_DISPATCH_HEADER',
+      'ADMIN_SESSION_SIGN_IN_REQUIRED',
+      'ADMIN_SESSION_STATE_HEADER',
+      'isSameOriginRequest',
+      'gatewaySessionHeaders',
+      'MAX_BODY_BYTES',
+      'readBoundedBody',
+      'RUSTOK_API_BASE_URL',
+      'fetch'
+    ])(
+      ADMIN_GRAPHQL_DISPATCH_HEADER,
+      ADMIN_SESSION_SIGN_IN_REQUIRED,
+      ADMIN_SESSION_STATE_HEADER,
+      isSameOriginRequest,
+      () => admission(),
+      1024,
+      (request) => request.text(),
+      'https://rustok.example.test',
+      () => {
+        forwards += 1;
+        return ownerReply();
+      }
+    );
+    const browserMutation = () =>
+      graphqlRequest('mutation SaveDraft { saveDraft { id } }');
+    async function gatewayResponse() {
+      return post(
+        new Request('https://admin.example.test/api/rustok/graphql', {
+          method: 'POST',
+          headers: {
+            origin: 'https://admin.example.test',
+            'content-type': 'application/json'
+          },
+          body: '{"query":"mutation SaveDraft { saveDraft { id } }"}'
+        })
+      );
+    }
+
+    admission = () => ({
+      error: {
+        status: 409,
+        code: 'SESSION_REFRESH_CONFLICT',
+        message: 'Recheck the signed-in session.',
+        retryable: false
+      }
+    });
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminGraphqlGatewayError &&
+        !(error instanceof AdminSignInRequiredError) &&
+        error.code === 'SESSION_REFRESH_CONFLICT' &&
+        error.status === 409 &&
+        error.dispatch === 'not-forwarded' &&
+        error.outcome === undefined &&
+        !error.retryable
+    );
+
+    admission = () => {
+      throw new Error('Session service unavailable');
+    };
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminGraphqlGatewayError &&
+        error.code === 'SERVICE_UNAVAILABLE' &&
+        error.status === 503 &&
+        error.dispatch === 'not-forwarded' &&
+        error.outcome === undefined &&
+        error.retryable
+    );
+    assert.equal(forwards, 0);
+
+    admission = () => ({ headers: new Headers() });
+    ownerReply = () => {
+      throw new Error('Connection closed');
+    };
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof AdminGraphqlGatewayError &&
+        error.status === 503 &&
+        error.dispatch === 'unknown' &&
+        error.outcome === undefined &&
+        !error.retryable
+    );
+    assert.equal(forwards, 1);
+
+    ownerReply = () => errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
+    response = await gatewayResponse();
+    assert.equal(response.headers.get(ADMIN_GRAPHQL_DISPATCH_HEADER), null);
+    assert.equal(response.headers.get(ADMIN_SESSION_STATE_HEADER), null);
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof Error && !(error instanceof AdminGraphqlGatewayError)
+    );
+    assert.equal(forwards, 2);
+    response = new Response('incomplete receipt', {
+      status: 503,
+      headers: {
+        'content-type': 'application/json',
+        [ADMIN_GRAPHQL_DISPATCH_HEADER]: 'unknown'
+      }
+    });
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        error instanceof Error && !(error instanceof AdminGraphqlGatewayError)
+    );
+
+    ownerReply = () =>
+      Response.json({
+        errors: [
+          {
+            message: 'Owner refused the draft',
+            extensions: {
+              code: 'INVALID_DRAFT',
+              retryable: false,
+              outcome: 'rejected'
+            }
+          }
+        ]
+      });
+    response = await gatewayResponse();
+    await assert.rejects(
+      browserMutation,
+      (error) =>
+        !(error instanceof AdminGraphqlGatewayError) &&
+        error.code === 'INVALID_DRAFT' &&
+        error.outcome === 'rejected'
+    );
+    assert.equal(forwards, 3);
+    assert.equal(sends, 8 + otherFailures.length);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalWindow)

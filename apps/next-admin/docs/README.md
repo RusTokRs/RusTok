@@ -164,7 +164,14 @@ and surface read errors. Runtime and browser verification remain required.
   grace. If the successor cookie was already applied, the next refresh uses
   a fresh generation-specific proof. Only refresh is retried automatically,
   never the GraphQL operation. An unrecoverable conflict preserves cookies;
-  failures before upstream GraphQL dispatch report the operation as unforwarded.
+  The GraphQL gateway preserves the difference between a request it did not
+  forward (for example a session refresh conflict) and a request whose upstream
+  response it did not receive. Its browser client retains the status, code, and
+  dispatch state; neither state is a domain-owner write receipt or settles a
+  previous attempt. In particular, a sign-in request from the gateway does not
+  clear a pending write journal. Only a local session-admission 401 with the
+  explicit sign-in signal prompts dashboard sign-in. Upstream responses cannot
+  carry the gateway's dispatch or sign-in markers.
   Rejected refreshes never emit a clearing cookie; a later response could otherwise erase a new session. Refresh responses
   must match the Auth.js subject before being persisted. Backend redirects are
   refused to avoid forwarding credentials to another destination.

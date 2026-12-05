@@ -6,6 +6,7 @@ import {
   type Response
 } from '@playwright/test';
 import {
+  ADMIN_GRAPHQL_DISPATCH_HEADER,
   ADMIN_SESSION_SIGN_IN_REQUIRED,
   ADMIN_SESSION_STATE_HEADER,
   RUSTOK_ACCESS_COOKIE_NAME,
@@ -301,6 +302,9 @@ for (const lostCredential of ['Auth.js identity', 'Rustok cookies'] as const) {
       const response = await rejection;
       expect(await response.headerValue(ADMIN_SESSION_STATE_HEADER)).toBe(
         ADMIN_SESSION_SIGN_IN_REQUIRED
+      );
+      expect(await response.headerValue(ADMIN_GRAPHQL_DISPATCH_HEADER)).toBe(
+        'not-forwarded'
       );
       expect(await response.headerValues('set-cookie')).toEqual([]);
       expect(await currentIdentity(page)).toEqual(first);
