@@ -173,6 +173,14 @@ and surface read errors. Runtime and browser verification remain required.
 - HMAC-SHA256/HKDF-SHA256 and Argon2id are not JWT signing alternatives; the
   backend JWT runtime is RS256-only.
 
+### Public email verification
+
+Confirming an email only verifies the account named by the token. Next Admin
+does not sign out or promote the browser's existing session. The completed screen
+removes the token from the URL and offers fresh sign-in. Lifecycle requests send
+no cookies and use an origin-only referrer so the same-origin admission check
+can work without receiving the token-bearing page URL.
+
 ### Password reset acknowledgement
 
 The public reset response confirms only that Auth changed the recovery
@@ -217,6 +225,10 @@ instead of a policy retry, leave Rustok cookies in place, and return to the
 original path, query and fragment after a fresh credential sign-in. The fourth
 scenario keeps the Auth.js identity, expires only the Rustok cookies, and checks
 the gateway's explicit refusal and the same return path through the real UI.
+
+The verification scenario uses a synthetic owner receipt rather than sending to
+a mailbox. It exercises the real Next route and browser, checking origin-only
+referrers, unchanged sign-in and a token-free confirmation URL.
 
 The scenarios are authored but no run is recorded here. They use one owner
 instance and do not cover cross-replica timing, a refresh response arriving

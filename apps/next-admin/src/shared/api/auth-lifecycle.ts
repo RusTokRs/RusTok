@@ -23,8 +23,11 @@ async function postLifecycle(payload: LifecyclePayload): Promise<void> {
   try {
     response = await fetch('/api/rustok/auth-lifecycle', {
       method: 'POST',
-      credentials: 'same-origin',
+      // Recovery and verification are public token/email operations, never
+      // browser-session operations. Keep the origin without the token-bearing URL.
+      credentials: 'omit',
       mode: 'same-origin',
+      referrerPolicy: 'origin',
       cache: 'no-store',
       redirect: 'error',
       headers: { 'content-type': 'application/json' },
@@ -123,45 +126,4 @@ export function confirmPasswordReset(
     token,
     password
   });
-}
-
-export async function signOutAfterEmailVerification(
-  expectedSessionId: string
-): Promise<void> {
-  if (
-    expectedSessionId.length !== 36 ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
-      expectedSessionId
-    ) ||
-    expectedSessionId === '00000000-0000-0000-0000-000000000000'
-  ) {
-    throw new Error('The current session identity is unavailable.');
-  }
-
-  const response = await fetch('/api/auth/signout', {
-    method: 'POST',
-    credentials: 'same-origin',
-    mode: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    headers: { 'x-rustok-expected-session-id': expectedSessionId },
-    signal: AbortSignal.timeout(15_000)
-  });
-
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    throw new Error('Sign-out could not be confirmed.');
-  }
-
-  if (
-    response.status !== 200 ||
-    !body ||
-    typeof body !== 'object' ||
-    !('status' in body) ||
-    body.status !== 'ok'
-  ) {
-    throw new Error('Sign-out could not be confirmed.');
-  }
 }

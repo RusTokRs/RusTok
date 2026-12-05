@@ -10,6 +10,7 @@ export const AUTH_E2E_ADMIN_PORT = 3517;
 
 const REFRESH_PATH = '/api/auth/session/refresh';
 const LOGOUT_PATH = '/api/auth/session/logout';
+const VERIFY_PATH = '/api/auth/verify/confirm';
 const HOP_HEADERS = [
   'connection',
   'keep-alive',
@@ -62,7 +63,8 @@ export async function startSessionFaultProxy(backendOrigin: string) {
     );
   }
 
-  let fault: 'refresh' | 'logout' | undefined;
+  let fault: 'refresh' | 'logout' | 'verification-receipt' | undefined;
+  let verificationReplies = 0;
   let firstArrival: (() => void) | undefined;
   let paired = false;
   let refreshRequests = 0;
@@ -75,6 +77,19 @@ export async function startSessionFaultProxy(backendOrigin: string) {
     const target = new URL(incoming.url ?? '/', backend);
     if (target.origin !== backend.origin) {
       outgoing.writeHead(400).end();
+      return;
+    }
+    if (
+      fault === 'verification-receipt' &&
+      incoming.method === 'POST' &&
+      target.pathname === VERIFY_PATH
+    ) {
+      // Synthetic receipt only: exercise the browser and BFF without
+      // sending a test token to the real owner or needing a mailbox.
+      incoming.resume();
+      verificationReplies += 1;
+      outgoing.writeHead(200, { 'content-type': 'application/json' });
+      outgoing.end('{"status":"ok"}');
       return;
     }
     const refresh =
@@ -165,6 +180,7 @@ export async function startSessionFaultProxy(backendOrigin: string) {
       return {
         paired,
         dropped,
+        verificationReplies,
         refreshStatuses: [...refreshStatuses],
         logoutStatuses: [...logoutStatuses]
       };

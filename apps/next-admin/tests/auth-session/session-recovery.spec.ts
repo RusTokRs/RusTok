@@ -339,3 +339,63 @@ for (const lostCredential of ['Auth.js identity', 'Rustok cookies'] as const) {
     await expectSignedOut(page, context);
   });
 }
+
+test('an email verification receipt preserves sign-in and keeps the token out of referrers', async ({
+  page,
+  context,
+  faultProxy
+}) => {
+  const email = await signIn(page);
+  const identity = await currentIdentity(page);
+  if (!identity?.subject || !isCanonicalSessionId(identity.lineage)) {
+    throw new Error('Sign-in did not establish a direct session');
+  }
+
+  const before = await browserAuthCookies(context);
+  faultProxy.arm('verification-receipt');
+  await page.goto('/verify-email?locale=en&token=synthetic-verification-token');
+  const [receipt] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/rustok/auth-lifecycle' &&
+        response.request().method() === 'POST'
+    ),
+    page
+      .getByRole('button', { name: 'Confirm verification', exact: true })
+      .click()
+  ]);
+  expect(receipt.status()).toBe(200);
+  const request = receipt.request();
+  const origin = new URL(receipt.url()).origin;
+  expect(await request.headerValue('origin')).toBe(origin);
+  expect(await request.headerValue('referer')).toBe(origin + '/');
+  expect((await request.headerValue('cookie')) === null).toBe(true);
+  expect(await receipt.headerValues('set-cookie')).toEqual([]);
+
+  await expect(page.getByRole('status')).toHaveText(
+    'Email confirmed. Sign in with the verified account to continue.'
+  );
+  await expect(
+    page.getByRole('link', { name: 'Back to sign in' })
+  ).toHaveAttribute('href', '/auth/sign-in');
+  await expect(
+    page.getByRole('button', { name: 'Confirm verification' })
+  ).toHaveCount(0);
+  await expect(page).toHaveURL(
+    (url) => url.pathname === '/verify-email' && !url.searchParams.has('token')
+  );
+  expect(await currentIdentity(page)).toEqual(identity);
+  expect(faultProxy.snapshot()).toMatchObject({
+    verificationReplies: 1,
+    logoutStatuses: []
+  });
+  const after = await browserAuthCookies(context);
+  expect(
+    after.length === before.length &&
+      after.every((cookie, index) => cookie.value === before[index]?.value)
+  ).toBe(true);
+
+  await page.goto('/dashboard?locale=en');
+  await expectCleanupResponse(await signOut(page, email));
+  await expectSignedOut(page, context);
+});
