@@ -143,6 +143,7 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged
         onClose={() => setPreviewOpen(false)}
         postId={data.id}
         postTitle={data.title}
+        previewLocale={data.effectiveLocale}
         opts={gqlOpts}
       />
       <DropdownMenu modal={false}>

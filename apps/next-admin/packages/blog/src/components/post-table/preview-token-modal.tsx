@@ -18,6 +18,7 @@ import {
   type BlogPreviewToken,
   type GqlOpts
 } from '../../api/posts';
+import { buildBlogPreviewPath } from '../../model/preview-link';
 
 /**
  * Draft preview link mint dialog.
@@ -45,6 +46,7 @@ interface PreviewTokenModalProps {
   onClose: () => void;
   postId: string;
   postTitle?: string;
+  previewLocale: string;
   opts: GqlOpts;
 }
 
@@ -87,6 +89,7 @@ export function PreviewTokenModal({
   onClose,
   postId,
   postTitle,
+  previewLocale,
   opts
 }: PreviewTokenModalProps) {
   const t = useTranslations('blog');
@@ -155,7 +158,9 @@ export function PreviewTokenModal({
     }
   };
 
-  const previewPath = token ? `/blog/preview#token=${token.token}` : null;
+  const previewPath = token
+    ? buildBlogPreviewPath(previewLocale || hostLocale, token.token)
+    : null;
   const baseUrl = storefrontBaseUrl();
   const absoluteUrl =
     previewPath && baseUrl ? `${baseUrl}${previewPath}` : null;
