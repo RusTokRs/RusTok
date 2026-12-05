@@ -139,15 +139,13 @@ test('expected aborts stay separate from network failures', async ({
         if (!(signal instanceof AbortSignal)) {
           throw new Error(`Missing abort signal for ${endpoint}`);
         }
+        // Prove stop and external cancellation settle even when the
+        // underlying transport never settles. Keep native-like abort for timeout.
+        if (endpoint !== '/timeout') return new Promise<Response>(() => {});
         return new Promise<Response>((_resolve, reject) => {
-          const rejectAborted = () => {
+          signal.addEventListener('abort', () => {
             reject(new DOMException('Aborted', 'AbortError'));
-          };
-          if (signal.aborted) {
-            rejectAborted();
-            return;
-          }
-          signal.addEventListener('abort', rejectAborted, { once: true });
+          }, { once: true });
         });
       };
 
@@ -219,7 +217,7 @@ test('expected aborts stay separate from network failures', async ({
       networkAdapter.stop();
       externalAdapter.stop();
 
-      return events;
+      return { ...events, externalStatus: roots.external.dataset.flyNetworkStatus };
     },
     { adapterSource }
   );
@@ -269,4 +267,5 @@ test('expected aborts stay separate from network failures', async ({
   });
   expect(state.external.problems).toEqual([]);
   expect(state.external.errors).toEqual([]);
+  expect(state.externalStatus).toBe('error');
 });

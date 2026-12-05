@@ -428,6 +428,32 @@ function forwardAbortSignal(signal, controller, abort) {
   return () => signal.removeEventListener("abort", forward);
 }
 
+// Bound both the response headers and the body read to the caller's signal.
+// Fetch normally cooperates with abort, but the adapter must release its
+// writer/receipt slot even if a host transport ignores the signal.
+async function fetchIntentResult(endpoint, options) {
+  const { signal } = options;
+  if (signal.aborted) throw signal.reason;
+  let onAbort;
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    const receive = async () => {
+      const response = await fetch(endpoint, options);
+      if (signal.aborted) throw signal.reason;
+      const result = response.headers.get("content-type")?.includes("application/json")
+        ? await response.json()
+        : await response.text();
+      return { response, result };
+    };
+    return await Promise.race([cancelled, receive()]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 /**
  * Normalize a configured expected origin, or return `null` when there is none.
  *
@@ -2303,9 +2329,7 @@ export class FlyBrowserAdapter {
     }
 
     try {
-      // Network-status listeners run synchronously and may unmount the editor.
-      if (this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED) return null;
-      const response = await fetch(this.intentEndpoint, {
+      const { response, result } = await fetchIntentResult(this.intentEndpoint, {
         method: "POST",
         credentials: "same-origin",
         // The initially validated same-origin URL may respond with a redirect.
@@ -2315,21 +2339,9 @@ export class FlyBrowserAdapter {
         body: JSON.stringify(request),
         signal: controller.signal,
       });
-      const result = response.headers
-        .get("content-type")
-        ?.includes("application/json")
-        ? await response.json()
-        : await response.text();
-      // Uncooperative/custom fetches can resolve successfully after a timeout,
-      // external cancellation or stop(). No such late response is an
-      // acknowledgement, even if its HTTP status was 200.
-      if (this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED) return null;
-      if (controller.signal.aborted) {
-        throw lifecycleError(
-          INTENT_REQUEST_ABORTED_CODE,
-          "Editor request completed after cancellation.",
-        );
-      }
+      // Cancellation may win after the transport settled but before this
+      // continuation resumes. It must still prevent response side effects.
+      if (controller.signal.aborted) throw controller.signal.reason;
       // A different root may have resolved this operation and reserved a
       // successor while the HTTP response was in flight. Ownership of the
       // shared slot fences *all* response side effects, not just removal.
@@ -2557,9 +2569,9 @@ export class FlyBrowserAdapter {
         ? null
         : result;
     } catch (error) {
-      // A timeout already updated the live indicator at its deadline. A later
-      // abort still has a typed outcome, including after stop(), but a disposed
-      // instance must not repaint or emit a generic network error.
+      // A timeout already updated the live indicator at its deadline.
+      // All cancellations, including disposal, settle through this path
+      // without depending on the underlying transport to reject.
       const stopped = this.lifecycleState === ADAPTER_LIFECYCLE.STOPPED;
       const current = this.isCurrentIntentRequest(record);
       if (controller.signal.aborted) {
@@ -2571,7 +2583,16 @@ export class FlyBrowserAdapter {
         if (!stopped && resolvesOperation &&
             this.pendingOperation?.request?.operation_id === request.operation_id) {
           this.pendingOperationUnresolved = true;
-          showPendingOperationNotice(this, "unavailable");
+          // A cancelled lookup supplies no evidence about the write or its
+          // session. Offer an explicit retry only while we own the exact slot.
+          const ownsSlot = samePendingRequest(
+            readPendingOperation(this.documentScope)?.request,
+            this.pendingOperation.request,
+          );
+          showPendingOperationNotice(this, ownsSlot ? "unknown" : "unavailable");
+        }
+        if (current && abort.kind === INTENT_ABORT_KIND.EXTERNAL) {
+          updateNetworkIndicator(this.root, "error", INTENT_REQUEST_ABORTED_CODE);
         }
         this.root.dispatchEvent(
           new CustomEvent("fly:browser-intent-aborted", {
@@ -2582,7 +2603,7 @@ export class FlyBrowserAdapter {
               controller.signal,
               request,
               requestGeneration,
-              current,
+              current && this.isCurrentIntentRequest(record),
               error,
             ),
           }),
