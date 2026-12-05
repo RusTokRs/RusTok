@@ -29,7 +29,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 - Catalog rows and optional search options load independently. Missing or incomplete GraphQL
   responses are not empty results. When optional filters or counts fail, the catalog warns
   without hiding published rows. The detail read treats explicit null as a missing product,
-  not an omitted response field.
+  not an omitted response field. Catalog pagination changes only the URL page, falls back to
+  page one for malformed values, and provides a way back from empty later pages. A grid used
+  as an embedded preview does not produce links to another route's pagination.
 
 ## Verification
 

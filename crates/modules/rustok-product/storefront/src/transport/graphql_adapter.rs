@@ -189,6 +189,7 @@ pub async fn fetch_catalog_facets(
 pub(super) async fn fetch_products(
     locale: Option<String>,
     controls: CatalogListInput,
+    page: u64,
 ) -> Result<ProductList, ApiError> {
     let products_response: StorefrontProductsResponse = request(
         STOREFRONT_PRODUCTS_QUERY,
@@ -201,8 +202,8 @@ pub(super) async fn fetch_products(
                 sort_direction: controls.sort_direction,
                 attribute_filters: controls.attribute_filters,
                 currency_code: controls.currency_code,
-                page: Some(1),
-                per_page: Some(12),
+                page: Some(page),
+                per_page: Some(crate::core::CATALOG_PER_PAGE),
             },
         },
     )

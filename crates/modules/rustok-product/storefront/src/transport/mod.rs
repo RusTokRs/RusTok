@@ -35,6 +35,7 @@ fn storefront_identity_error(message: &'static str) -> ProductTransportError {
 pub async fn fetch_products(
     request: FetchRequest,
     controls: CatalogListInput,
+    page: u64,
 ) -> TransportResult<StorefrontProductsData> {
     crate::core::validate_fetch_request(&request).map_err(|_| match selected_transport_path() {
         UiTransportPath::NativeServer => {
@@ -54,9 +55,9 @@ pub async fn fetch_products(
     let products = execute_selected_transport(
         "product",
         selected_transport_path(),
-        move || catalog_list_native::fetch_products(native_locale, native_controls),
+        move || catalog_list_native::fetch_products(native_locale, native_controls, page),
         move || async move {
-            graphql_adapter::fetch_products(graphql_locale, controls)
+            graphql_adapter::fetch_products(graphql_locale, controls, page)
                 .await
                 .map_err(|error| list_context.map_error(error))
         },

@@ -19,6 +19,7 @@ import {
   fetchStorefrontCatalogFacets,
   loadStorefrontCatalog,
   parseAttributeFilters,
+  parseCatalogPage,
   ProductGrid,
 } from "@rustok/product-frontend";
 import type { ProductCatalogFacet } from "@rustok/product-frontend";
@@ -68,8 +69,7 @@ export default async function ProductsCatalogPage({
     typeof query.sort_by === "string" ? query.sort_by : "published_at";
   const sortDirection =
     typeof query.sort_direction === "string" ? query.sort_direction : "desc";
-  const page =
-    typeof query.page === "string" ? Math.max(1, parseInt(query.page, 10) || 1) : 1;
+  const page = parseCatalogPage(query.page);
   const perPage = 12;
   const currencyCode =
     typeof query.currency === "string"
@@ -142,6 +142,7 @@ export default async function ProductsCatalogPage({
               perPage={products.value.perPage}
               hasNext={products.value.hasNext}
               locale={locale}
+              pagination={{ path: `/${encodeURIComponent(locale)}/products`, query }}
               categoryOptions={options?.categoryOptions}
               currentSearch={search}
               currentCategory={categoryId}

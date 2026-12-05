@@ -20,11 +20,30 @@ import {
   storefrontProductHref,
   storefrontProductSubject,
 } from "./api/products.ts";
+import { catalogPageHref, catalogPageTargets, parseCatalogPage } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
   formatSpecificationValue,
 } from "./catalog/specifications.ts";
+
+test("catalog page routes use whole GraphQL Int values and recover after pages disappear", () => {
+  for (const invalid of [undefined, [], ["1", "3"], "", "0", "-2", "+2", " 2", "2\n", "2x", "2.0", "2147483648"])
+    assert.equal(parseCatalogPage(invalid), 1);
+  assert.equal(parseCatalogPage("002"), 2);
+  assert.equal(parseCatalogPage("2147483647"), 2147483647);
+  assert.deepEqual(catalogPageTargets(1, 12, 25, true, false), { previous: null, next: 2 });
+  assert.deepEqual(catalogPageTargets(2, 12, 25, false, false), { previous: 1, next: null });
+  assert.deepEqual(catalogPageTargets(5, 12, 25, false, true), { previous: 1, next: null });
+  assert.deepEqual(catalogPageTargets(1, 12, 0, false, true), { previous: null, next: null });
+});
+
+test("pagination replaces only page, including recovery to the canonical first-page URL", () => {
+  const base = "/en/products";
+  const query = { page: ["2", "3"], attribute_filters: "color=blue", cart_id: "cart", campaign: ["a", "b"], quantity: "" };
+  assert.equal(catalogPageHref(base, query, 2), "/en/products?attribute_filters=color%3Dblue&cart_id=cart&campaign=a&campaign=b&quantity=&page=2");
+  assert.equal(catalogPageHref(base, query, 1), "/en/products?attribute_filters=color%3Dblue&cart_id=cart&campaign=a&campaign=b&quantity=");
+});
 
 test("published rows survive unavailable catalog search options", async () => {
   const page = { items: [{ id: "remote-product" }], total: 1, page: 1, perPage: 12, hasNext: false };

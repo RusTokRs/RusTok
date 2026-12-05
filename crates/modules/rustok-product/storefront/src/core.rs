@@ -5,7 +5,7 @@ use rustok_pricing_storefront::{
     StorefrontPricingQueryError, parse_optional_currency_code, parse_optional_uuid_string,
     parse_pricing_route_quantity, parse_resolution_quantity, pricing_context_matches_request,
 };
-use rustok_ui_core::apply_ui_query_pairs;
+use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
 #[cfg(feature = "ssr")]
 use rustok_ui_core::normalize_optional_ui_text;
 use rustok_ui_core::normalize_ui_text;
@@ -664,6 +664,52 @@ fn catalog_facet_to_grid(facet: &ProductCatalogFacet) -> GridFacet {
     mapped
 }
 
+// Keep page numbers representable by the storefront GraphQL Int input on both transports.
+const MAX_CATALOG_PAGE: u64 = i32::MAX as u64;
+pub const CATALOG_PER_PAGE: u64 = 12;
+
+pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
+    raw.filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|page| (1..=MAX_CATALOG_PAGE).contains(page))
+        .unwrap_or(1)
+}
+
+pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> String {
+    let mut params = route.query.clone();
+    if page <= 1 {
+        params.remove("page");
+    } else {
+        params.insert("page".to_owned(), page.to_string());
+    }
+    if params.is_empty() {
+        return base.to_owned();
+    }
+    let pairs: Vec<_> = params
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    format!("{base}?{}", encode_ui_query_pairs(&pairs))
+}
+
+/// Owner counts and has_next bound links; an emptied page has a single recovery link.
+pub fn catalog_page_targets(
+    page: u64,
+    per_page: u64,
+    total: u64,
+    has_next: bool,
+    empty: bool,
+) -> (Option<u64>, Option<u64>) {
+    if empty {
+        return ((page > 1).then_some(1), None);
+    }
+    let last = total.div_ceil(per_page.max(1)).clamp(1, MAX_CATALOG_PAGE);
+    (
+        page.checked_sub(1).filter(|previous| *previous >= 1),
+        (has_next && page < last).then(|| page + 1),
+    )
+}
+
 /// Query of the current catalog page with one facet selection flipped.
 pub fn build_catalog_facet_toggle_query(
     module_route_base: &str,
@@ -928,6 +974,42 @@ mod tests {
         other.currency_code = "JPY".into();
         other.quantity = 3;
         assert!(!pricing_quote_matches_request(&product, Some(&other)));
+    }
+
+    #[test]
+    fn catalog_pagination_parses_whole_bounded_numbers_and_recovers_empty_pages() {
+        for invalid in ["", "0", "-2", "+2", " 2", "2\n", "2x", "2.0", "2147483648"] {
+            assert_eq!(parse_catalog_page(Some(invalid)), 1, "{invalid:?}");
+        }
+        assert_eq!(parse_catalog_page(None), 1);
+        assert_eq!(parse_catalog_page(Some("002")), 2);
+        assert_eq!(parse_catalog_page(Some("2147483647")), MAX_CATALOG_PAGE);
+        assert_eq!(catalog_page_targets(1, 12, 25, true, false), (None, Some(2)));
+        assert_eq!(catalog_page_targets(2, 12, 25, false, false), (Some(1), None));
+        assert_eq!(catalog_page_targets(5, 12, 25, false, true), (Some(1), None));
+        assert_eq!(catalog_page_targets(1, 12, 0, false, true), (None, None));
+    }
+
+    #[test]
+    fn catalog_page_links_change_only_page_and_keep_cart_and_filters() {
+        let route = UiRouteContext {
+            query: [
+                ("page".into(), "3".into()),
+                ("cart_id".into(), "cart".into()),
+                ("attribute_filters".into(), "color=blue".into()),
+                ("quantity".into(), "".into()),
+            ].into_iter().collect(),
+            ..UiRouteContext::default()
+        };
+        let base = "/en/modules/products";
+        assert_eq!(
+            catalog_page_href(&route, base, 2),
+            "/en/modules/products?attribute_filters=color%3Dblue&cart_id=cart&page=2&quantity="
+        );
+        assert_eq!(
+            catalog_page_href(&route, base, 1),
+            "/en/modules/products?attribute_filters=color%3Dblue&cart_id=cart&quantity="
+        );
     }
 
     fn catalog_controls_with_attribute_filters(filters: &[&str]) -> CatalogListInput {
