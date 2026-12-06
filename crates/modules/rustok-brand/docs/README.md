@@ -45,6 +45,13 @@ Create and update normalize translations before Media checks and reject
 duplicate locales after normalization. Length limits use the character count
 of the value that will be stored.
 
+Existing-brand writers take the tenant-scoped parent write fence before touching
+translations or category links. PostgreSQL locks the row; SQLite reserves the
+writer before reading the row. A logo replacement checks tenant scope and
+calls Media before starting that transaction, then rechecks the brand under
+the fence. If the brand was deleted during Media lookup, the update returns
+`NotFound`. Category unassignment remains idempotent when the link is absent.
+
 ## Integration
 
 - **`rustok-product`**: Owns canonical product-to-brand bindings in `product_brands` and resolves/validates brands via `BrandReadPort`.

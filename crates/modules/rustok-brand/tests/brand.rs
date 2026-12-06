@@ -1208,6 +1208,59 @@ CREATE UNIQUE INDEX uq_product_brands_primary ON product_brands (tenant_id, prod
 }
 
 #[tokio::test]
+async fn suppressed_brand_delete_rolls_back_child_removals() {
+    let db = setup_test_db().await;
+    let service = BrandService::new(db.clone());
+    let tenant = Uuid::new_v4();
+    let category = Uuid::new_v4();
+    let brand = service
+        .create_brand(
+            tenant,
+            CreateBrandInput {
+                slug: "rollback-brand".into(),
+                logo_media_id: None,
+                banner_media_id: None,
+                website_url: None,
+                is_active: None,
+                metadata: None,
+                translations: vec![BrandTranslationInput {
+                    locale: "en".into(),
+                    name: "Rollback Brand".into(),
+                    description: None,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .assign_brand_category(tenant, brand.id, category, true)
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_brand_delete BEFORE DELETE ON brands
+         BEGIN SELECT RAISE(IGNORE); END",
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        service.delete_brand(tenant, brand.id).await,
+        Err(BrandError::Database(_))
+    ));
+    let current = service
+        .get_brand(tenant, brand.id, Some("en"))
+        .await
+        .unwrap();
+    assert_eq!(current.name, "Rollback Brand");
+    let categories = service
+        .list_categories_for_brand(tenant, brand.id)
+        .await
+        .unwrap();
+    assert_eq!(categories.len(), 1);
+    assert_eq!(categories[0].category_id, category);
+}
+
+#[tokio::test]
 async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() {
     use rustok_api::{PortContext, PortError};
     use rustok_media_ports::{
@@ -1220,6 +1273,7 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         tenant: Uuid,
         public: Uuid,
         wrong_scope: Uuid,
+        delete_during_lookup: Option<(DatabaseConnection, Uuid)>,
     }
 
     #[async_trait::async_trait]
@@ -1231,6 +1285,12 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
             _: Option<String>,
         ) -> Result<MediaPublicImageAsset, PortError> {
             assert_eq!(context.tenant_id, self.tenant.to_string());
+            if let Some((db, brand_id)) = &self.delete_during_lookup {
+                BrandService::new(db.clone())
+                    .delete_brand(self.tenant, *brand_id)
+                    .await
+                    .expect("delete the brand after preflight, before its update transaction");
+            }
             if media_id != self.public && media_id != self.wrong_scope {
                 return Err(PortError::not_found("media.missing", "Media asset not found"));
             }
@@ -1263,7 +1323,12 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
     let valid = Uuid::new_v4();
     let wrong_scope = Uuid::new_v4();
     let service = BrandService::new(db.clone()).with_logo_provider(Some(
-        MediaPublicImageProvider::new(Arc::new(PublicImages { tenant, public: valid, wrong_scope })),
+        MediaPublicImageProvider::new(Arc::new(PublicImages {
+            tenant,
+            public: valid,
+            wrong_scope,
+            delete_during_lookup: None,
+        })),
     ));
     let input = |logo_media_id| CreateBrandInput {
         slug: "tested-brand".into(),
@@ -1295,7 +1360,7 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
     assert_eq!(current.slug, "tested-brand");
     assert_eq!(current.logo_media_id, Some(valid));
 
-    let without_media = BrandService::new(db);
+    let without_media = BrandService::new(db.clone());
     assert!(matches!(
         without_media.update_brand(tenant, brand.id, UpdateBrandInput {
             logo_media_id: Some(Some(valid)),
@@ -1310,4 +1375,30 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         ..Default::default()
     }).await.unwrap();
     assert_eq!(cleared.logo_media_id, None);
+
+    let racing_media = BrandService::new(db.clone()).with_logo_provider(Some(
+        MediaPublicImageProvider::new(Arc::new(PublicImages {
+            tenant,
+            public: valid,
+            wrong_scope,
+            delete_during_lookup: Some((db, brand.id)),
+        })),
+    ));
+    assert!(matches!(
+        racing_media
+            .update_brand(
+                tenant,
+                brand.id,
+                UpdateBrandInput {
+                    logo_media_id: Some(Some(valid)),
+                    ..UpdateBrandInput::default()
+                },
+            )
+            .await,
+        Err(BrandError::NotFound(id)) if id == brand.id
+    ));
+    assert!(matches!(
+        without_media.delete_brand(tenant, brand.id).await,
+        Err(BrandError::NotFound(id)) if id == brand.id
+    ));
 }
