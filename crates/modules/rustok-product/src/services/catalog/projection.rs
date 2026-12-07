@@ -396,7 +396,7 @@ pub(crate) fn resolve_image_alt_text(
                 rustok_api::locale_tags_match(&translation.locale, fallback_locale)
             })
         })
-        .or_else(|| translations.first());
+        .or_else(|| translations.iter().min_by(|a, b| a.locale.cmp(&b.locale)));
 
     selected.and_then(|translation| translation.alt_text.clone())
 }
@@ -1266,6 +1266,19 @@ mod tests {
             resolve_image_alt_text(&translations, "de", None).as_deref(),
             Some("English alt")
         );
+    }
+
+    #[test]
+    fn image_alt_text_uses_lexical_locale_when_both_preferences_are_missing() {
+        let image_id = Uuid::new_v4();
+        let later = image_translation(image_id, "sv", Some("Later"));
+        let first = image_translation(image_id, "de", Some("First"));
+        for translations in [[later.clone(), first.clone()], [first, later]] {
+            assert_eq!(
+                resolve_image_alt_text(&translations, "fi", Some("en")).as_deref(),
+                Some("First")
+            );
+        }
     }
 
     #[test]

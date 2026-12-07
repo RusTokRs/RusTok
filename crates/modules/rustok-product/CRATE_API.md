@@ -84,6 +84,10 @@ moves them into `rustok-product-ports` with a runtime-independent build.
 
 - `ProductCatalogCommandPort`: Core mutating command execution (create, update, publish, archive, delete products and variants) and selected-owner axis planning.
 - `ProductCatalogReadPort`: Read projections for admin and storefront consumers (`read_product_projection`, `read_variant_product_projection`, `list_published_products`).
+- `ProductCatalogReadPort::load_storefront_product_card_details`: embedded, bounded post-page read for
+  at most 48 unique product IDs in one public channel. It preserves input order, rejects the whole batch
+  if tenant/publication/channel visibility changed, reuses the owner media and Pricing projections, and
+  checks visibility and details in one Product-side read snapshot. No gRPC operation is provided.
 - `ProductCatalogSchemaReadPort` & `ProductCatalogSchemaWritePort`: Custom attribute schemas, faceted search metadata, and dynamic forms.
 - `ProductMediaReferencePort`: Media lifecycle tracking, release workflows, and reference audit.
 - `ProductShippingProfilePort`: Fulfillment requirements and shipping classification.

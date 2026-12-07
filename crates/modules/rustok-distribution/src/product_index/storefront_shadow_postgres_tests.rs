@@ -174,6 +174,149 @@ async fn product_storefront_localized_postgres_retains_literal_search_and_equal_
     cleanup
 }
 
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+#[tokio::test]
+async fn product_storefront_card_details_match_pricing_owner_for_channel_and_currency()
+-> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let outcome = run_storefront_pricing_card_evidence(&database).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestResult<()> {
+    use rust_decimal::Decimal;
+    use rustok_product::{InitialPrice, StorefrontProductCardDetailsRequest};
+    use sea_orm::TransactionTrait;
+
+    let manager = SchemaManager::new(&database.owner);
+    for migration in rustok_region::migrations::migrations()
+        .into_iter()
+        .chain(rustok_pricing::migrations::migrations())
+        .chain(rustok_outbox::OutboxModule.migrations())
+    {
+        migration.up(&manager).await?;
+    }
+    let variant = Uuid::from_u128(0x5911);
+    database.owner.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES ($1, $2, $3, 'card-price-sku')",
+        vec![variant.into(), PRODUCT_A.into(), TENANT_ID.into()],
+    )).await?;
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
+    let pricing =
+        rustok_pricing::in_process_product_pricing_port(database.owner.clone(), events.clone());
+    let mut prices = Vec::new();
+    for (currency, amount, scoped, compare_at) in [
+        ("USD", 9, false, None),
+        ("USD", 12, true, Some(15)),
+        ("EUR", 7, false, None),
+    ] {
+        prices.push(InitialPrice {
+            variant_id: variant,
+            channel_id: scoped.then_some(CHANNEL_ID),
+            channel_slug: scoped.then(|| "online".to_owned()),
+            currency_code: currency.to_owned(),
+            amount: Decimal::from(amount),
+            compare_at_amount: compare_at.map(Decimal::from),
+        });
+    }
+    let tx = database.owner.begin().await?;
+    pricing
+        .create_initial_prices_in_tx(&tx, TENANT_ID, Uuid::from_u128(0x5912), prices)
+        .await?;
+    tx.commit().await?;
+    embedded_relation_resolver(database.owner.clone())
+        .reconcile_product(TENANT_ID, PRODUCT_A)
+        .await?;
+    let runtime = index_runtime(database).await?;
+    materialize_products(&runtime).await?;
+    let owner = ProductCatalogReadRuntime::in_process_with_collaborators(
+        database.owner.clone(),
+        events,
+        Some(pricing),
+        None,
+        None,
+    );
+    let executor = ProductStorefrontIndexShadowExecutor::new(owner.clone(), runtime.query.clone());
+
+    for (currency, expected, sale) in [("USD", 12, true), ("EUR", 7, false)] {
+        let query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 1)?
+            .with_currency_code(Some(currency.to_owned()))?;
+        let execution = executor
+            .execute(
+                port_context(),
+                "en".to_owned(),
+                Some("online".to_owned()),
+                Some(CHANNEL_ID),
+                query,
+            )
+            .await?;
+        assert!(
+            execution
+                .comparison
+                .is_some_and(|comparison| comparison.is_match())
+        );
+        let details = execution
+            .card_details
+            .as_ref()
+            .ok_or("missing priced card details")?
+            .as_ref()
+            .map_err(|error| error.to_string())?;
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0].product_id, PRODUCT_A);
+        let price = details[0].price_from.as_ref().ok_or("missing price")?;
+        assert_eq!(price.currency_code, currency);
+        assert_eq!(price.amount, Decimal::from(expected));
+        assert_eq!(price.on_sale, sale);
+        assert_eq!(
+            details[0].price_from,
+            execution.authoritative.items[0].price_from
+        );
+    }
+
+    let read = owner.read_port();
+    let request = StorefrontProductCardDetailsRequest {
+        product_ids: vec![PRODUCT_A, PRODUCT_A],
+        fallback_locale: Some("en".to_owned()),
+        public_channel_slug: "online".to_owned(),
+        currency_code: None,
+    };
+    let duplicate = read
+        .load_storefront_product_card_details(port_context(), request.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        duplicate.code,
+        "product.storefront_card_details_request_invalid"
+    );
+    let foreign = read
+        .load_storefront_product_card_details(
+            PortContext::new(
+                Uuid::from_u128(0x5920).to_string(),
+                PortActor::system(),
+                "fi",
+                "foreign-card",
+            )
+            .with_deadline(Duration::from_secs(5)),
+            StorefrontProductCardDetailsRequest {
+                product_ids: vec![PRODUCT_A],
+                ..request
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        foreign.code,
+        "product.storefront_card_details_scope_changed"
+    );
+    Ok(())
+}
+
 const CATEGORY_ROOT: Uuid = Uuid::from_u128(0x5501);
 const CATEGORY_CHILD: Uuid = Uuid::from_u128(0x5502);
 const CATEGORY_SIBLING: Uuid = Uuid::from_u128(0x5503);
@@ -358,6 +501,25 @@ UPDATE products SET primary_category_id = '{CATEGORY_DELETED}' WHERE id = '{PROD
 }
 
 async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResult<()> {
+    let image_id = Uuid::from_u128(0x5903);
+    let media_id = Uuid::from_u128(0x5904);
+    let later_image_id = Uuid::from_u128(0x5905);
+    let later_media_id = Uuid::from_u128(0x5906);
+    let alt_id = Uuid::from_u128(0x5907);
+    let later_alt_id = Uuid::from_u128(0x5908);
+    database
+        .owner
+        .execute_unprepared(&format!(
+            r#"
+INSERT INTO product_images (id, product_id, media_id, position) VALUES
+    ('{later_image_id}', '{PRODUCT_A}', '{later_media_id}', 5),
+    ('{image_id}', '{PRODUCT_A}', '{media_id}', 1);
+INSERT INTO product_image_translations (id, image_id, locale, alt_text)
+VALUES ('{later_alt_id}', '{image_id}', 'sv', 'Later translation'),
+       ('{alt_id}', '{image_id}', 'en', 'Primary image');
+"#
+        ))
+        .await?;
     let tag = Uuid::from_u128(0x5901);
     let tag_translation = Uuid::from_u128(0x5902);
     database.owner.execute_unprepared(&format!(r#"
@@ -372,18 +534,17 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
         .await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
-    let executor = ProductStorefrontIndexShadowExecutor::new(
-        ProductCatalogReadRuntime::in_process_with_collaborators(
+    let product_owner = ProductCatalogReadRuntime::in_process_with_collaborators(
+        database.owner.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone()))),
+        None,
+        None,
+        Some(crate::in_process_product_taxonomy_port(
             database.owner.clone(),
-            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone()))),
-            None,
-            None,
-            Some(crate::in_process_product_taxonomy_port(
-                database.owner.clone(),
-            )),
-        ),
-        runtime.query.clone(),
+        )),
     );
+    let executor =
+        ProductStorefrontIndexShadowExecutor::new(product_owner.clone(), runtime.query.clone());
 
     let query = storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?;
     let execution = executor
@@ -520,6 +681,46 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
         assert_eq!(hydrated.tags, owner.tags, "tags for {}", owner.id);
     }
 
+    let details = execution
+        .card_details
+        .as_ref()
+        .ok_or("missing card details")?
+        .as_ref()
+        .map_err(|error| error.to_string())?;
+    assert_eq!(details.len(), execution.authoritative.items.len());
+    for (card, owner) in details.iter().zip(&execution.authoritative.items) {
+        assert_eq!(card.product_id, owner.id);
+        assert_eq!(card.primary_image, owner.primary_image);
+        assert_eq!(card.price_from, owner.price_from);
+    }
+    let image = owner_a
+        .primary_image
+        .as_ref()
+        .ok_or("missing primary image")?;
+    assert_eq!(image.media_id, media_id);
+    assert_eq!(image.position, 1);
+    assert_eq!(image.alt_text.as_deref(), Some("Primary image"));
+
+    let lexical_alt = product_owner
+        .read_port()
+        .load_storefront_product_card_details(
+            port_context(),
+            rustok_product::StorefrontProductCardDetailsRequest {
+                product_ids: vec![PRODUCT_A],
+                fallback_locale: Some("ja".to_owned()),
+                public_channel_slug: "online".to_owned(),
+                currency_code: None,
+            },
+        )
+        .await?;
+    assert_eq!(
+        lexical_alt[0]
+            .primary_image
+            .as_ref()
+            .and_then(|image| image.alt_text.as_deref()),
+        Some("Primary image"),
+    );
+
     // The neutral default still does not expose the canonical anchor for localized fields.
     let neutral = super::build_product_storefront_index_shadow_query(
         TENANT_ID,
@@ -575,6 +776,37 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
         Some(expected.handle.as_str())
     );
 
+    // A candidate selected earlier must not receive details after losing this channel.
+    database
+        .owner
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE products SET metadata = $3 WHERE tenant_id = $1 AND id = $2",
+            vec![
+                TENANT_ID.into(),
+                PRODUCT_A.into(),
+                serde_json::json!({"channel_visibility":{"allowed_channel_slugs":["elsewhere"]}})
+                    .into(),
+            ],
+        ))
+        .await?;
+    let revoked = product_owner
+        .read_port()
+        .load_storefront_product_card_details(
+            port_context(),
+            rustok_product::StorefrontProductCardDetailsRequest {
+                product_ids: vec![PRODUCT_A, PRODUCT_B],
+                fallback_locale: Some("en".to_owned()),
+                public_channel_slug: "online".to_owned(),
+                currency_code: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        revoked.code,
+        "product.storefront_card_details_scope_changed"
+    );
     Ok(())
 }
 
@@ -620,6 +852,7 @@ async fn run_literal_search_and_paging_evidence(database: &TestDatabase) -> Test
                 storefront_query(Some(search), StorefrontProductSortDirection::Asc, 1, 12)?,
             )
             .await?;
+        assert!(execution.card_details.is_none());
         assert_eq!(
             execution
                 .authoritative

@@ -8,7 +8,8 @@ use rustok_index::{
 use rustok_product::{
     FilteredPublishedProductsRequest, ProductCatalogReadRuntime,
     ProductStorefrontAttributeFilterResolutionRequest, ProductStorefrontTagHydration,
-    ProductStorefrontTagHydrationRequest, StorefrontProductList, StorefrontProductListQuery,
+    ProductStorefrontTagHydrationRequest, StorefrontProductCardDetails,
+    StorefrontProductCardDetailsRequest, StorefrontProductList, StorefrontProductListQuery,
 };
 
 use super::{
@@ -31,6 +32,8 @@ pub(crate) struct ProductStorefrontIndexShadowExecution {
         Option<Result<IndexQueryPage, ProductStorefrontIndexPublicProjectionError>>,
     pub(crate) tag_hydration:
         Option<Result<ProductStorefrontTagHydration, ProductStorefrontIndexTagHydrationError>>,
+    /// Owner media and prices, measured separately from the budgeted tag phase.
+    pub(crate) card_details: Option<Result<Vec<StorefrontProductCardDetails>, PortError>>,
     pub(crate) comparison: Option<ProductStorefrontIndexShadowComparison>,
 }
 
@@ -166,6 +169,15 @@ impl ProductStorefrontIndexShadowExecutor {
             )
             .await?;
 
+        let details_request =
+            public_channel_slug
+                .as_ref()
+                .map(|slug| StorefrontProductCardDetailsRequest {
+                    product_ids: Vec::new(),
+                    fallback_locale: Some(fallback_locale.clone()),
+                    public_channel_slug: slug.clone(),
+                    currency_code: query.currency_code.clone(),
+                });
         let projected = self
             .execute_projected(
                 context.clone(),
@@ -180,6 +192,29 @@ impl ProductStorefrontIndexShadowExecutor {
             .ok()
             .cloned()
             .map(project_product_storefront_index_page);
+        let card_details = match (public_projected.as_ref(), details_request) {
+            (Some(Ok(page)), Some(mut request)) => {
+                request.product_ids = page.items.iter().map(|row| row.entity_id).collect();
+                let expected = request.product_ids.clone();
+                let result = self
+                    .product
+                    .read_port()
+                    .load_storefront_product_card_details(context.clone(), request)
+                    .await
+                    .and_then(|details| {
+                        if details.iter().map(|card| card.product_id).eq(expected) {
+                            Ok(details)
+                        } else {
+                            Err(PortError::invariant_violation(
+                                "product.storefront_card_details_identity_mismatch",
+                                "card details did not match the selected page",
+                            ))
+                        }
+                    });
+                Some(result)
+            }
+            _ => None,
+        };
         let tag_hydration = match projected.as_ref() {
             Ok(projected) => Some(
                 self.hydrate_projected_tags(context, fallback_locale, projected)
@@ -197,6 +232,7 @@ impl ProductStorefrontIndexShadowExecutor {
             projected,
             public_projected,
             tag_hydration,
+            card_details,
             comparison,
         })
     }
@@ -397,6 +433,7 @@ mod tests {
             authoritative,
             projected: Ok(projected.clone()),
             public_projected: Some(Ok(projected)),
+            card_details: None,
             tag_hydration: Some(Ok(ProductStorefrontTagHydration { items: Vec::new() })),
             comparison: Some(ProductStorefrontIndexShadowComparison {
                 identities_match: true,

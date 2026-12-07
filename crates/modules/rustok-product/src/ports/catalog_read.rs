@@ -1,10 +1,19 @@
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    AccessMode, ColumnTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter, TransactionTrait,
+};
 
 use crate::dto::ProductResponse;
 use crate::entities::product_variant;
-use crate::{AdminProductList, StorefrontCatalogFacet, StorefrontProductList};
+use crate::index_channel_visibility::canonical_channel_slug;
+use crate::{
+    AdminProductList, StorefrontCatalogFacet, StorefrontProductList, StorefrontProductListQueryExt,
+};
+use rustok_product_ports::{
+    MAX_PUBLISHED_PRODUCTS_PER_PAGE, StorefrontProductCardDetails,
+    StorefrontProductCardDetailsRequest, StorefrontProductListQuery,
+};
 
 use super::diagnostics::{
     parse_port_tenant_id, product_error_to_port_error, product_storage_error,
@@ -128,6 +137,114 @@ impl ProductCatalogReadPort for crate::CatalogService {
         )
         .await
         .map_err(|error| product_error_to_port_error(&context, owner_operation, error))
+    }
+
+    async fn load_storefront_product_card_details(
+        &self,
+        context: PortContext,
+        request: StorefrontProductCardDetailsRequest,
+    ) -> Result<Vec<StorefrontProductCardDetails>, PortError> {
+        const OPERATION: &str = "load_storefront_product_card_details";
+        context.require_policy(PortCallPolicy::read())?;
+        let tenant_id = parse_port_tenant_id(&context, OPERATION)?;
+        let invalid_request = || {
+            PortError::validation(
+                "product.storefront_card_details_request_invalid",
+                "card details require the current public channel and a bounded page of unique Product IDs",
+            )
+        };
+        let normalized_channel =
+            canonical_channel_slug(&request.public_channel_slug).map_err(|_| invalid_request())?;
+        let context_channel = context
+            .channel
+            .as_deref()
+            .map(canonical_channel_slug)
+            .transpose()
+            .map_err(|_| invalid_request())?;
+        let mut ids = std::collections::HashSet::with_capacity(
+            request
+                .product_ids
+                .len()
+                .min(MAX_PUBLISHED_PRODUCTS_PER_PAGE as usize),
+        );
+        if request.product_ids.len() > MAX_PUBLISHED_PRODUCTS_PER_PAGE as usize
+            || request
+                .product_ids
+                .iter()
+                .any(|id| id.is_nil() || !ids.insert(*id))
+            || context_channel
+                .as_ref()
+                .is_some_and(|scope| scope != &normalized_channel)
+        {
+            return Err(invalid_request());
+        }
+        let currency = StorefrontProductListQuery::default()
+            .with_currency_code(request.currency_code)
+            .map_err(|error| product_error_to_port_error(&context, OPERATION, error))?;
+        if request.product_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Verify visibility and read details from one owner snapshot. This is not a
+        // shared snapshot with the earlier Index candidate page.
+        let db = self.database();
+        let tx = if db.get_database_backend() == DbBackend::Postgres {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+        } else {
+            db.begin().await
+        }
+        .map_err(|error| product_storage_error(&context, OPERATION, error))?;
+        let channel = Some(normalized_channel.as_str());
+        let scoped = self
+            .visible_published_product_ids_on(&tx, tenant_id, &request.product_ids, channel)
+            .await
+            .map_err(|error| product_error_to_port_error(&context, OPERATION, error))?;
+        if scoped.len() != request.product_ids.len() {
+            return Err(PortError::not_found(
+                "product.storefront_card_details_scope_changed",
+                "one or more cards are not visible in this storefront",
+            ));
+        }
+        let locale = context.locale.as_str();
+        let fallback = request
+            .fallback_locale
+            .as_deref()
+            .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
+        let mut media = self
+            .load_storefront_product_list_media(
+                &tx,
+                tenant_id,
+                &request.product_ids,
+                locale,
+                fallback,
+            )
+            .await
+            .map_err(|error| product_error_to_port_error(&context, OPERATION, error))?;
+        let mut prices = self
+            .load_storefront_product_list_prices(
+                &tx,
+                tenant_id,
+                &request.product_ids,
+                currency.currency_code.as_deref(),
+                channel,
+            )
+            .await
+            .map_err(|error| product_error_to_port_error(&context, OPERATION, error))?;
+        tx.commit()
+            .await
+            .map_err(|error| product_storage_error(&context, OPERATION, error))?;
+        Ok(request
+            .product_ids
+            .into_iter()
+            .map(|product_id| StorefrontProductCardDetails {
+                product_id,
+                primary_image: media.remove(&product_id),
+                price_from: prices.remove(&product_id),
+            })
+            .collect())
     }
 
     async fn load_storefront_catalog_facets(

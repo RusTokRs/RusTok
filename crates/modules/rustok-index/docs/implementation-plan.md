@@ -824,7 +824,9 @@ convergence, delete/recreate, linked target availability and checkpoint retry,
 locale absence and key4 promotion packets. These are not broker acknowledgement
 or release-load evidence. The unserved Storefront comparison opts into the first admitted lexical locale
 after the requested and fallback pair, while the generic default stays null.
-Comparison of media, price/currency, facets and concurrent owner reads remains open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
+Embedded non-serving card comparison includes primary media, localized alt text and
+Pricing-owned channel/currency handling. Facets, serving-budget integration and
+concurrent owner/Index reads remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
 [`m7-product-tombstone-source.md`](./m7-product-tombstone-source.md), and
 [`m7-sales-channel-source.md`](./m7-sales-channel-source.md).
 

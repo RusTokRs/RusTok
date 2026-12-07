@@ -13,7 +13,8 @@ const fail = (message) => {
 const requireMarkers = (relative, markers) => {
   const source = read(relative);
   for (const marker of markers) {
-    if (!source.includes(marker)) fail(`${relative} is missing ${marker}`);
+    const present = marker instanceof RegExp ? marker.test(source) : source.includes(marker);
+    if (!present) fail(`${relative} is missing ${marker}`);
   }
   return source;
 };
@@ -48,6 +49,12 @@ const packet = requireMarkers(packetPath, [
   'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
   'product_storefront_localized_postgres_retains_owner_shadow_identity_and_projection_evidence',
   'product_storefront_localized_postgres_retains_literal_search_and_equal_timestamp_paging_evidence',
+  'product_storefront_card_details_match_pricing_owner_for_channel_and_currency',
+  'rustok_pricing::in_process_product_pricing_port',
+  'assert_eq!(card.primary_image, owner.primary_image);',
+  'assert_eq!(card.price_from, owner.price_from);',
+  'product.storefront_card_details_scope_changed',
+
 ]);
 
 if (packet.includes('SchemaVersion::new(3)')) {
@@ -61,6 +68,21 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
   '#[cfg(test)]',
   'mod storefront_shadow_postgres_tests;',
   'PRODUCT_SCHEMA_ROUTING_KEY: u32 = 4',
+]);
+
+requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow_executor.rs', [
+  'match (public_projected.as_ref(), details_request)',
+  'request.product_ids = page.items.iter().map(|row| row.entity_id).collect();',
+  '.load_storefront_product_card_details(context.clone(), request)',
+  'product.storefront_card_details_identity_mismatch',
+]);
+requireMarkers('crates/modules/rustok-product/src/ports/catalog_read.rs', [
+  'MAX_PUBLISHED_PRODUCTS_PER_PAGE',
+  'Some(IsolationLevel::RepeatableRead)',
+  'Some(AccessMode::ReadOnly)',
+  '.visible_published_product_ids_on(&tx,',
+  /\.load_storefront_product_list_media\(\s*&tx,/,
+  /\.load_storefront_product_list_prices\(\s*&tx,/,
 ]);
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-parity-gate.md', [

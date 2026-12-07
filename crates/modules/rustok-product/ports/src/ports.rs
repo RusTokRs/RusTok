@@ -12,9 +12,9 @@ use crate::types::{
     LegacyAdminProductsRequest, LegacyStorefrontHttpProductsRequest, LegacyStorefrontProductList,
     LegacyStorefrontProductsRequest, ProductProjectionRequest, ProductVariantIdentitiesRequest,
     ProductVariantIdentityListRequest, ProductVariantIdentitySnapshot, PublishedProductsRequest,
-    StorefrontCatalogFacet, StorefrontCatalogFacetsRequest, StorefrontProductList,
-    StorefrontProductProjectionRequest, StorefrontVariantProductProjectionRequest,
-    VariantProductProjectionRequest,
+    StorefrontCatalogFacet, StorefrontCatalogFacetsRequest, StorefrontProductCardDetails,
+    StorefrontProductCardDetailsRequest, StorefrontProductList, StorefrontProductProjectionRequest,
+    StorefrontVariantProductProjectionRequest, VariantProductProjectionRequest,
 };
 
 /// Transport-neutral owner boundary for product catalog read projections.
@@ -46,6 +46,19 @@ pub trait ProductCatalogReadPort: Send + Sync {
         Err(PortError::unavailable(
             "product.filtered_published_list_unavailable",
             "filtered product listing is unavailable",
+        ))
+    }
+
+    /// Hydrate one bounded page of already-selected public products, in request order.
+    /// This does not select, filter or order a catalog page. Unsupported transports fail closed.
+    async fn load_storefront_product_card_details(
+        &self,
+        _context: PortContext,
+        _request: StorefrontProductCardDetailsRequest,
+    ) -> Result<Vec<StorefrontProductCardDetails>, PortError> {
+        Err(PortError::unavailable(
+            "product.storefront_card_details_unavailable",
+            "storefront card details are unavailable",
         ))
     }
 

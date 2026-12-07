@@ -202,6 +202,22 @@ pub struct StorefrontProductListPrice {
     pub on_sale: bool,
 }
 
+/// Details that the Product and Pricing owners supply after public page selection.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorefrontProductCardDetailsRequest {
+    pub product_ids: Vec<Uuid>,
+    pub fallback_locale: Option<String>,
+    pub public_channel_slug: String,
+    pub currency_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StorefrontProductCardDetails {
+    pub product_id: Uuid,
+    pub primary_image: Option<StorefrontProductListImage>,
+    pub price_from: Option<StorefrontProductListPrice>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LegacyStorefrontProductList {
     pub items: Vec<LegacyStorefrontProductListItem>,

@@ -42,7 +42,7 @@ pub enum ProductChannelVisibilityError {
     SlugTooLong,
 }
 
-fn canonical_channel_slug(raw: &str) -> Result<String, ProductChannelVisibilityError> {
+pub(crate) fn canonical_channel_slug(raw: &str) -> Result<String, ProductChannelVisibilityError> {
     let normalized = raw.trim().to_ascii_lowercase();
     if normalized.is_empty() || normalized.contains('\0') {
         return Err(ProductChannelVisibilityError::Invalid);

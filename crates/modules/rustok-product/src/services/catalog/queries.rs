@@ -1,4 +1,5 @@
 use super::*;
+use crate::ports::pricing::AsPricingConnection;
 
 const MAX_PUBLISHED_PRODUCT_SCAN_LIMIT: u64 = 500;
 
@@ -30,6 +31,17 @@ impl CatalogService {
         product_ids: &[Uuid],
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<HashSet<Uuid>> {
+        self.visible_published_product_ids_on(&self.db, tenant_id, product_ids, public_channel_slug)
+            .await
+    }
+
+    pub(crate) async fn visible_published_product_ids_on(
+        &self,
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        product_ids: &[Uuid],
+        public_channel_slug: Option<&str>,
+    ) -> CommerceResult<HashSet<Uuid>> {
         if product_ids.is_empty() {
             return Ok(HashSet::new());
         }
@@ -39,7 +51,7 @@ impl CatalogService {
             .filter(entities::product::Column::Id.is_in(product_ids.to_vec()))
             .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
             .filter(entities::product::Column::PublishedAt.is_not_null())
-            .all(&self.db)
+            .all(conn)
             .await?;
 
         Ok(products
@@ -260,43 +272,22 @@ impl CatalogService {
             .await?;
         let media_summaries = self
             .load_storefront_product_list_media(
+                &self.db,
                 tenant_id,
                 product_ids.as_slice(),
                 locale,
                 fallback_locale,
             )
             .await?;
-        let variants = if product_ids.is_empty() {
-            Vec::new()
-        } else {
-            entities::product_variant::Entity::find()
-                .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
-                .filter(entities::product_variant::Column::ProductId.is_in(product_ids.clone()))
-                .all(&self.db)
-                .await?
-        };
-        let variant_ids = variants
-            .iter()
-            .map(|variant| variant.id)
-            .collect::<Vec<_>>();
-        let mut variant_to_product = HashMap::<Uuid, Uuid>::new();
-        for variant in &variants {
-            variant_to_product.insert(variant.id, variant.product_id);
-        }
-        let price_from_by_product = if variant_ids.is_empty() {
-            HashMap::new()
-        } else if let Some(port) = &self.pricing_port {
-            port.load_storefront_list_prices(
-                (&self.db).into(),
-                &variant_to_product,
-                &variant_ids,
+        let price_from_by_product = self
+            .load_storefront_product_list_prices(
+                &self.db,
+                tenant_id,
+                &product_ids,
                 list_query.currency_code.as_deref(),
                 public_channel_slug,
             )
-            .await?
-        } else {
-            HashMap::new()
-        };
+            .await?;
 
         let items = products
             .into_iter()
@@ -642,14 +633,55 @@ fn storefront_primary_images_query(
 }
 
 impl CatalogService {
+    pub(crate) async fn load_storefront_product_list_prices(
+        &self,
+        conn: &(impl ConnectionTrait + AsPricingConnection),
+        tenant_id: Uuid,
+        product_ids: &[Uuid],
+        currency_code: Option<&str>,
+        public_channel_slug: Option<&str>,
+    ) -> CommerceResult<HashMap<Uuid, StorefrontProductListPrice>> {
+        let Some(port) = &self.pricing_port else {
+            return Ok(HashMap::new());
+        };
+        if product_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let variants = entities::product_variant::Entity::find()
+            .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
+            .filter(entities::product_variant::Column::ProductId.is_in(product_ids.iter().copied()))
+            .all(conn)
+            .await?;
+        if variants.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let variant_ids = variants
+            .iter()
+            .map(|variant| variant.id)
+            .collect::<Vec<_>>();
+        let variant_to_product = variants
+            .into_iter()
+            .map(|variant| (variant.id, variant.product_id))
+            .collect();
+        port.load_storefront_list_prices(
+            conn.as_pricing_connection(),
+            &variant_to_product,
+            &variant_ids,
+            currency_code,
+            public_channel_slug,
+        )
+        .await
+    }
+
     /// Loads the lowest-position image of every listed product together with
     /// its locale-resolved alt text.
     ///
     /// The storefront list contract owns this projection so catalog cards can
     /// render real media instead of placeholders. SQL returns at most one
     /// image per displayed Product; a second query loads only their translations.
-    async fn load_storefront_product_list_media(
+    pub(crate) async fn load_storefront_product_list_media(
         &self,
+        conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         product_ids: &[Uuid],
         locale: &str,
@@ -660,7 +692,7 @@ impl CatalogService {
         }
 
         let images = storefront_primary_images_query(tenant_id, product_ids)
-            .all(&self.db)
+            .all(conn)
             .await?;
         let image_ids = images.iter().map(|image| image.id).collect::<Vec<_>>();
         let translations = if image_ids.is_empty() {
@@ -670,7 +702,7 @@ impl CatalogService {
                 .filter(
                     entities::product_image_translation::Column::ImageId.is_in(image_ids.clone()),
                 )
-                .all(&self.db)
+                .all(conn)
                 .await?
         };
         let mut translations_by_image: HashMap<

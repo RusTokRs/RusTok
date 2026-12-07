@@ -14,7 +14,7 @@ capability or a set beyond the Index query budget leaves the owner result intact
 set is never truncated. The retained PostgreSQL category fixture exercises Product
 and Index on descendant, sibling, deleted and unknown categories and reparenting
 through a controlled Taxonomy provider. It passed on isolated PostgreSQL 16.13. Complete
-card and facet parity and concurrent-owner consistency are still open.
+facet parity, a shared owner/Index snapshot and production serving admission are still open.
 Matching identities, count and next-page presence alone cannot establish complete
 card parity. Track the [category regression and full comparison](implementation-plan.md#first-change-under-the-current-decision)
 before admitting a serving shape. Eligibility below refers to comparison.
@@ -56,8 +56,18 @@ hydration against the authoritative page. It exercises two non-preferred locales
 the unchanged generic default, and delayed removal of the previously selected locale.
 The updated Storefront core, EAV, collation and materialized-freshness packets passed
 on isolated PostgreSQL 16.13.
-This does not establish complete card parity for media and currency/price, facet parity,
-or a shared owner/Index snapshot. A live owner translation not yet materialized can
+The unbudgeted shadow also sends just the selected page IDs to the embedded Product
+card-details port. Product checks current tenant, publication and channel visibility
+and reads media and prices in one read-only PostgreSQL snapshot. It reuses the mounted
+owner's primary-image and Pricing projections, including the requested currency and
+channel price precedence. It returns no partial details if a selected Product is no
+longer visible. The comparison packet uses real Product media rows and, with
+`mod-pricing,mod-region`, the native Pricing adapter with seeded channel, base and
+EUR prices. Unsupported transports cannot supply this capability.
+
+This does not establish a shared owner/Index snapshot, facet parity, or latency
+admission for card details. The existing budgeted adapter still measures only Index
+and tags; it does not hydrate media or prices. A live owner translation not yet materialized can
 still prevent equivalence; this is not serving admission.
 
 ## Serving-budget policy and timeout enforcement — source complete
@@ -137,7 +147,7 @@ bind-free `Never`. Current Product Index remains one 15-field schema on routing 
 
 1. Verify latency/cancellation against the selected runtime profile.
 2. Review the local key4 evidence before approving any tenant promotion.
-3. Complete Product card/facet and owner snapshot parity and review the retained Storefront packets.
+3. Verify facet parity and concurrency across the full owner/Index comparison, and budget the card-details phase before serving.
 4. Verify literal matching, case folding and collation on each deployment. Exclude mismatched shapes.
 5. Stale locale/readiness/admission/restart evidence outside the focused promotion packet remains maintainer-run.
 6. Any serving router must preserve channel-less/deep-page owner-native branches and traffic switch remains last.
