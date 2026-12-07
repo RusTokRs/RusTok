@@ -5,6 +5,7 @@ use thiserror::Error;
 pub(crate) struct ProductStorefrontIndexServingBudget {
     index_execution_ms: u64,
     tag_hydration_ms: u64,
+    card_details_ms: u64,
     safety_margin_ms: u64,
     required_ms: u64,
 }
@@ -13,6 +14,7 @@ impl ProductStorefrontIndexServingBudget {
     pub(crate) fn new(
         index_execution_ms: u64,
         tag_hydration_ms: u64,
+        card_details_ms: u64,
         safety_margin_ms: u64,
     ) -> Result<Self, ProductStorefrontIndexServingBudgetError> {
         if index_execution_ms == 0 {
@@ -21,13 +23,18 @@ impl ProductStorefrontIndexServingBudget {
         if tag_hydration_ms == 0 {
             return Err(ProductStorefrontIndexServingBudgetError::ZeroTagHydrationBudget);
         }
+        if card_details_ms == 0 {
+            return Err(ProductStorefrontIndexServingBudgetError::ZeroCardDetailsBudget);
+        }
         let required_ms = index_execution_ms
             .checked_add(tag_hydration_ms)
+            .and_then(|value| value.checked_add(card_details_ms))
             .and_then(|value| value.checked_add(safety_margin_ms))
             .ok_or(ProductStorefrontIndexServingBudgetError::BudgetOverflow)?;
         Ok(Self {
             index_execution_ms,
             tag_hydration_ms,
+            card_details_ms,
             safety_margin_ms,
             required_ms,
         })
@@ -39,6 +46,10 @@ impl ProductStorefrontIndexServingBudget {
 
     pub(crate) const fn tag_hydration_ms(self) -> u64 {
         self.tag_hydration_ms
+    }
+
+    pub(crate) const fn card_details_ms(self) -> u64 {
+        self.card_details_ms
     }
 
     pub(crate) const fn safety_margin_ms(self) -> u64 {
@@ -58,6 +69,7 @@ pub(crate) struct ProductStorefrontIndexServingBudgetObservation {
     /// duration budget and does not automatically decrease while the authoritative owner call executes.
     pub(crate) remaining_ms: Option<u64>,
     pub(crate) tag_hydration_available: bool,
+    pub(crate) card_details_available: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +77,7 @@ pub(crate) enum ProductStorefrontIndexServingBudgetDecision {
     Eligible {
         index_execution_ms: u64,
         tag_hydration_ms: u64,
+        card_details_ms: u64,
         safety_margin_ms: u64,
     },
     OwnerNativeMissingDeadline,
@@ -75,6 +88,7 @@ pub(crate) enum ProductStorefrontIndexServingBudgetDecision {
         remaining_ms: u64,
     },
     OwnerNativeTagHydrationUnavailable,
+    OwnerNativeCardDetailsUnavailable,
     OwnerNativeInsufficientBudget {
         required_ms: u64,
         remaining_ms: u64,
@@ -95,6 +109,8 @@ pub(crate) enum ProductStorefrontIndexServingBudgetError {
         "Product Storefront Index serving budget requires a positive Product tag hydration phase"
     )]
     ZeroTagHydrationBudget,
+    #[error("Product Storefront Index serving budget requires a positive card details phase")]
+    ZeroCardDetailsBudget,
     #[error("Product Storefront Index serving budget exceeds the supported millisecond range")]
     BudgetOverflow,
 }
@@ -104,7 +120,7 @@ pub(crate) enum ProductStorefrontIndexServingBudgetError {
 ///
 /// The caller must supply a host-measured `remaining_ms` observation at that exact handoff point. The policy
 /// deliberately does not treat `PortContext.deadline_ms` as remaining time because it is only the original
-/// duration budget. Missing/inconsistent timing information, missing tag capability, or insufficient budget
+/// duration budget. Missing/inconsistent timing information, missing owner capabilities, or insufficient budget
 /// keeps the request owner-native rather than allowing an unbounded shadow/serving tail.
 pub(crate) fn classify_product_storefront_index_serving_budget(
     context: &PortContext,
@@ -129,6 +145,9 @@ pub(crate) fn classify_product_storefront_index_serving_budget(
     if !observation.tag_hydration_available {
         return ProductStorefrontIndexServingBudgetDecision::OwnerNativeTagHydrationUnavailable;
     }
+    if !observation.card_details_available {
+        return ProductStorefrontIndexServingBudgetDecision::OwnerNativeCardDetailsUnavailable;
+    }
     if remaining_ms < budget.required_ms() {
         return ProductStorefrontIndexServingBudgetDecision::OwnerNativeInsufficientBudget {
             required_ms: budget.required_ms(),
@@ -138,6 +157,7 @@ pub(crate) fn classify_product_storefront_index_serving_budget(
     ProductStorefrontIndexServingBudgetDecision::Eligible {
         index_execution_ms: budget.index_execution_ms(),
         tag_hydration_ms: budget.tag_hydration_ms(),
+        card_details_ms: budget.card_details_ms(),
         safety_margin_ms: budget.safety_margin_ms(),
     }
 }
@@ -159,7 +179,7 @@ mod tests {
     }
 
     fn budget() -> ProductStorefrontIndexServingBudget {
-        ProductStorefrontIndexServingBudget::new(80, 40, 20).unwrap()
+        ProductStorefrontIndexServingBudget::new(80, 40, 30, 20).unwrap()
     }
 
     #[test]
@@ -171,6 +191,7 @@ mod tests {
                 ProductStorefrontIndexServingBudgetObservation {
                     remaining_ms: Some(200),
                     tag_hydration_available: true,
+                    card_details_available: true,
                 },
             ),
             ProductStorefrontIndexServingBudgetDecision::OwnerNativeMissingDeadline
@@ -182,6 +203,7 @@ mod tests {
                 ProductStorefrontIndexServingBudgetObservation {
                     remaining_ms: Some(200),
                     tag_hydration_available: true,
+                    card_details_available: true,
                 },
             ),
             ProductStorefrontIndexServingBudgetDecision::OwnerNativeBudgetPolicyUnavailable
@@ -193,6 +215,7 @@ mod tests {
                 ProductStorefrontIndexServingBudgetObservation {
                     remaining_ms: None,
                     tag_hydration_available: true,
+                    card_details_available: true,
                 },
             ),
             ProductStorefrontIndexServingBudgetDecision::OwnerNativeRemainingBudgetUnavailable
@@ -204,6 +227,7 @@ mod tests {
                 ProductStorefrontIndexServingBudgetObservation {
                     remaining_ms: Some(301),
                     tag_hydration_available: true,
+                    card_details_available: true,
                 },
             ),
             ProductStorefrontIndexServingBudgetDecision::OwnerNativeInvalidRemainingBudget {
@@ -218,6 +242,7 @@ mod tests {
                 ProductStorefrontIndexServingBudgetObservation {
                     remaining_ms: Some(200),
                     tag_hydration_available: false,
+                    card_details_available: true,
                 },
             ),
             ProductStorefrontIndexServingBudgetDecision::OwnerNativeTagHydrationUnavailable
@@ -225,20 +250,38 @@ mod tests {
     }
 
     #[test]
+    fn missing_card_details_stays_on_owner() {
+        let decision = classify_product_storefront_index_serving_budget(
+            &context(Some(300)),
+            Some(budget()),
+            ProductStorefrontIndexServingBudgetObservation {
+                remaining_ms: Some(200),
+                tag_hydration_available: true,
+                card_details_available: false,
+            },
+        );
+        assert_eq!(
+            decision,
+            ProductStorefrontIndexServingBudgetDecision::OwnerNativeCardDetailsUnavailable
+        );
+    }
+
+    #[test]
     fn admits_only_when_remaining_budget_covers_all_bounded_phases() {
-        assert_eq!(budget().required_ms(), 140);
+        assert_eq!(budget().required_ms(), 170);
         assert_eq!(
             classify_product_storefront_index_serving_budget(
                 &context(Some(300)),
                 Some(budget()),
                 ProductStorefrontIndexServingBudgetObservation {
-                    remaining_ms: Some(139),
+                    remaining_ms: Some(169),
                     tag_hydration_available: true,
+                    card_details_available: true,
                 },
             ),
             ProductStorefrontIndexServingBudgetDecision::OwnerNativeInsufficientBudget {
-                required_ms: 140,
-                remaining_ms: 139,
+                required_ms: 170,
+                remaining_ms: 169,
             }
         );
         assert_eq!(
@@ -246,13 +289,15 @@ mod tests {
                 &context(Some(300)),
                 Some(budget()),
                 ProductStorefrontIndexServingBudgetObservation {
-                    remaining_ms: Some(140),
+                    remaining_ms: Some(170),
                     tag_hydration_available: true,
+                    card_details_available: true,
                 },
             ),
             ProductStorefrontIndexServingBudgetDecision::Eligible {
                 index_execution_ms: 80,
                 tag_hydration_ms: 40,
+                card_details_ms: 30,
                 safety_margin_ms: 20,
             }
         );
@@ -261,15 +306,19 @@ mod tests {
     #[test]
     fn rejects_zero_phase_budgets_and_overflow() {
         assert_eq!(
-            ProductStorefrontIndexServingBudget::new(0, 1, 0),
+            ProductStorefrontIndexServingBudget::new(0, 1, 1, 0),
             Err(ProductStorefrontIndexServingBudgetError::ZeroIndexExecutionBudget)
         );
         assert_eq!(
-            ProductStorefrontIndexServingBudget::new(1, 0, 0),
+            ProductStorefrontIndexServingBudget::new(1, 0, 1, 0),
             Err(ProductStorefrontIndexServingBudgetError::ZeroTagHydrationBudget)
         );
         assert_eq!(
-            ProductStorefrontIndexServingBudget::new(u64::MAX, 1, 0),
+            ProductStorefrontIndexServingBudget::new(1, 1, 0, 0),
+            Err(ProductStorefrontIndexServingBudgetError::ZeroCardDetailsBudget)
+        );
+        assert_eq!(
+            ProductStorefrontIndexServingBudget::new(u64::MAX - 1, 1, 1, 0),
             Err(ProductStorefrontIndexServingBudgetError::BudgetOverflow)
         );
     }
@@ -279,6 +328,7 @@ mod tests {
         let eligible = ProductStorefrontIndexServingBudgetDecision::Eligible {
             index_execution_ms: 10,
             tag_hydration_ms: 10,
+            card_details_ms: 10,
             safety_margin_ms: 5,
         };
         assert!(eligible.is_eligible());

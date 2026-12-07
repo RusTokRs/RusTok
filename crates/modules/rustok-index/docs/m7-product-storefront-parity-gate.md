@@ -66,8 +66,8 @@ longer visible. The comparison packet uses real Product media rows and, with
 EUR prices. Unsupported transports cannot supply this capability.
 
 This does not establish a shared owner/Index snapshot, facet parity, or latency
-admission for card details. The existing budgeted adapter still measures only Index
-and tags; it does not hydrate media or prices. A live owner translation not yet materialized can
+admission for card details. The budgeted adapter bounds the card lookup separately.
+A live owner translation not yet materialized can
 still prevent equivalence; this is not serving admission.
 
 ## Facet evidence and ownership
@@ -106,8 +106,8 @@ Index comparison. The legacy list/read transports are not covered by this change
 ## Serving-budget policy and timeout enforcement — source complete
 
 `PortContext.deadline_ms` is the original duration budget, not remaining time. The eligibility classifier
-therefore requires a host-measured post-owner `remaining_ms`, a configured positive Index/tag phase budget,
-safety margin and selected tag capability. Missing/inconsistent/insufficient budget remains owner-native.
+therefore requires a host-measured post-owner `remaining_ms`, positive Index, tag, and card-details phase budgets,
+safety margin and selected tag and card-details capabilities. Missing/inconsistent/insufficient budget remains owner-native.
 
 `ProductStorefrontIndexBudgetedProjectionExecutor` is a separate **post-owner, non-serving** adapter. It accepts
 the already-successful `StorefrontProductList` and only an `Eligible` decision; it does not repeat the owner
@@ -120,7 +120,8 @@ For an eligible handoff it:
 3. validates Product public field coverage only after a successful raw page;
 4. sets Product tag phase `PortContext.deadline_ms` to the admitted tag budget;
 5. applies an outer `tokio::time::timeout` to Product-owned tag hydration;
-6. keeps timeout/error outcomes separate while preserving the authoritative owner page.
+6. applies a separate budget and outer timeout to Product card details only after public field validation;
+7. keeps timeout/error outcomes separate while preserving the authoritative owner page.
 
 The ordinary `ProductStorefrontIndexShadowExecutor::execute` remains the unbudgeted owner-first evidence path.
 It implements the crate-private `ProductStorefrontIndexProjectionPhases` seam consumed by the budgeted adapter.
@@ -135,12 +136,13 @@ post-owner phase seam. It covers:
 - projected timeout preserving the authoritative owner result and skipping enrichment;
 - projected error skipping public/tag enrichment;
 - tag timeout preserving successful raw/public pages and comparison;
+- card-details timeout cancelling its future while preserving raw/public pages, tags and the owner page;
 - admitted phase `deadline_ms` values reaching both phase boundaries;
 - a fast eligible path preserving Product identity/exact-count/page semantics, covered public fields and Product
   tag projection.
 
 Never-completing phases use `std::future::pending`; timeout cancellation is still performed by the production
-`tokio::time::timeout` wrapper. Seven targeted Rust tests passed locally. This is not deployment latency or provider cancellation evidence.
+`tokio::time::timeout` wrapper. The local regression covers phase enforcement. This is not deployment latency or provider cancellation evidence.
 
 ## Current Product key-4 promotion — isolated PostgreSQL packet passed
 
@@ -180,7 +182,7 @@ bind-free `Never`. Current Product Index remains one 15-field schema on routing 
 
 1. Verify latency/cancellation against the selected runtime profile.
 2. Review the local key4 evidence before approving any tenant promotion.
-3. Verify concurrency across the owner/Index comparison and budget the card-details phase before serving. Keep facet serving owner-native.
+3. Verify concurrency across the owner/Index comparison and qualify the enforced phase budgets on the selected runtime profile. Keep facet serving owner-native.
 4. Verify literal matching, case folding and collation on each deployment. Exclude mismatched shapes.
 5. Stale locale/readiness/admission/restart evidence outside the focused promotion packet remains maintainer-run.
 6. Any serving router must preserve channel-less/deep-page owner-native branches and traffic switch remains last.

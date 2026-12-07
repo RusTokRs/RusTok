@@ -33,6 +33,7 @@ requireMarkers(budgetPath, [
   'ProductStorefrontIndexServingBudgetDecision::Eligible',
   'index_execution_ms: u64',
   'tag_hydration_ms: u64',
+  'card_details_ms: u64',
   'safety_margin_ms: u64',
 ]);
 
@@ -47,6 +48,7 @@ const execution = requireMarkers(executionPath, [
   'pub(crate) projected: Result<IndexQueryPage, ProductStorefrontIndexBudgetedProjectionError>',
   'pub(crate) public_projected:',
   'pub(crate) tag_hydration:',
+  'pub(crate) card_details:',
   'pub(crate) comparison: Option<ProductStorefrontIndexShadowComparison>',
   'pub(crate) index_execution_budget_ms: u64',
   'pub(crate) tag_hydration_budget_ms: u64',
@@ -71,6 +73,10 @@ const execution = requireMarkers(executionPath, [
   'Duration::from_millis(tag_hydration_budget_ms)',
   '.hydrate_projected_tags(tag_context, fallback_locale, projected)',
   'ProductStorefrontIndexBudgetedTagHydrationError::TimedOut',
+  'details_context.deadline_ms = Some(card_details_budget_ms);',
+  'Duration::from_millis(card_details_budget_ms)',
+  '.hydrate_projected_card_details(details_context, request, page)',
+  'ProductStorefrontIndexBudgetedCardDetailsError::TimedOut',
   'compare_owner_and_projected(&authoritative, projected)',
 ]);
 
@@ -88,7 +94,7 @@ for (const forbidden of [
   }
 }
 
-const matchPosition = execution.indexOf('let (index_execution_budget_ms, tag_hydration_budget_ms, safety_margin_ms) = match decision');
+const matchPosition = execution.indexOf('= match decision');
 const firstTimeoutPosition = execution.indexOf('let projected = match timeout(');
 if (matchPosition < 0 || firstTimeoutPosition <= matchPosition) {
   fail('budget eligibility must be resolved before any timeout/execution starts');
@@ -101,11 +107,13 @@ if (!preTimeout.includes('BudgetNotEligible')) {
 const projectedPosition = execution.indexOf('let projected = match timeout(');
 const publicPosition = execution.indexOf('let public_projected = projected');
 const tagPosition = execution.indexOf('let tag_hydration = match projected.as_ref()');
+const detailsPosition = execution.indexOf('let card_details = match (public_projected.as_ref(), details_request)');
 const comparisonPosition = execution.indexOf('let comparison = projected');
 if (
   projectedPosition < 0 ||
   publicPosition <= projectedPosition ||
   tagPosition <= projectedPosition ||
+  detailsPosition <= publicPosition ||
   comparisonPosition <= projectedPosition
 ) {
   fail('public projection, tag hydration and comparison must follow the bounded raw Index phase');
@@ -145,4 +153,4 @@ for (const forbidden of [
   }
 }
 
-console.log('[verify-index-product-storefront-budgeted-execution] eligible post-owner projection applies bounded Index/tag timeouts through the production phase seam while preserving the authoritative owner result; mounted Storefront remains owner-native');
+console.log('[verify-index-product-storefront-budgeted-execution] eligible post-owner projection applies bounded Index/tag/card-details timeouts through the production phase seam while preserving the authoritative owner result; mounted Storefront remains owner-native');

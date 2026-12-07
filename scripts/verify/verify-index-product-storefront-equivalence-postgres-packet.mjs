@@ -75,7 +75,7 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
 requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow_executor.rs', [
   'match (public_projected.as_ref(), details_request)',
   'request.product_ids = page.items.iter().map(|row| row.entity_id).collect();',
-  '.load_storefront_product_card_details(context.clone(), request)',
+  '.load_storefront_product_card_details(context, request)',
   'product.storefront_card_details_identity_mismatch',
 ]);
 requireMarkers('crates/modules/rustok-product/src/ports/catalog_read.rs', [

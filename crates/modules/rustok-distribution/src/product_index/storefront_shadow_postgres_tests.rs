@@ -1461,14 +1461,63 @@ async fn product_storefront_budgeted_projection_executor_initializes_from_shadow
     };
     let runtime = index_runtime(&database).await?;
     let executor = shadow_executor(&database, runtime.query.clone());
-    let _budgeted = ProductStorefrontIndexBudgetedProjectionExecutor::new(executor);
-    let budget = ProductStorefrontIndexServingBudget::new(80, 40, 20)?;
+    materialize_products(&runtime).await?;
+    let budgeted = ProductStorefrontIndexBudgetedProjectionExecutor::new(executor);
+    let budget = ProductStorefrontIndexServingBudget::new(1_500, 1_000, 1_000, 100)?;
     let observation = ProductStorefrontIndexServingBudgetObservation {
-        remaining_ms: Some(200),
+        remaining_ms: Some(4_500),
         tag_hydration_available: true,
+        card_details_available: true,
     };
     let context = port_context();
-    let _decision =
+    let decision =
         classify_product_storefront_index_serving_budget(&context, Some(budget), observation);
+    let query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 2)?;
+    let transport = Arc::new(OutboxTransport::new(database.owner.clone()));
+    let owner = ProductCatalogReadRuntime::in_process(
+        database.owner.clone(),
+        TransactionalEventBus::new(transport),
+    );
+    let authoritative = owner
+        .read_port()
+        .list_filtered_published_products(
+            context.clone(),
+            rustok_product::FilteredPublishedProductsRequest {
+                brand_id: None,
+                locale: Some("fi".to_owned()),
+                fallback_locale: Some("en".to_owned()),
+                public_channel_slug: Some("online".to_owned()),
+                query: query.clone(),
+            },
+        )
+        .await?;
+    let result = budgeted
+        .execute_after_owner(
+            authoritative,
+            super::storefront_budgeted_execution::StorefrontBudgetedExecutionParams {
+                context,
+                fallback_locale: "en".to_owned(),
+                public_channel_slug: Some("online".to_owned()),
+                public_channel_id: Some(CHANNEL_ID),
+                query,
+                decision,
+            },
+        )
+        .await?;
+    assert!(
+        result
+            .comparison
+            .is_some_and(|comparison| comparison.is_match())
+    );
+    let details = result
+        .card_details
+        .ok_or("missing budgeted card details")??;
+    assert_eq!(
+        details
+            .into_iter()
+            .map(|item| item.product_id)
+            .collect::<Vec<_>>(),
+        vec![PRODUCT_A, PRODUCT_B]
+    );
     database.cleanup().await
 }

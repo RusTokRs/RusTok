@@ -1,10 +1,11 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustok_api::PortContext;
+use rustok_api::{PortContext, PortError};
 use rustok_index::IndexQueryPage;
 use rustok_product::{
-    ProductStorefrontTagHydration, StorefrontProductList, StorefrontProductListQuery,
+    ProductStorefrontTagHydration, StorefrontProductCardDetails,
+    StorefrontProductCardDetailsRequest, StorefrontProductList, StorefrontProductListQuery,
 };
 use thiserror::Error;
 use tokio::time::timeout;
@@ -17,6 +18,8 @@ use super::{
     project_product_storefront_index_page,
 };
 
+use super::storefront_shadow_executor::product_storefront_card_details_request;
+
 #[derive(Debug)]
 pub(crate) struct ProductStorefrontIndexBudgetedExecution {
     /// Already-successful authoritative owner result. Budgeted projection can never replace it.
@@ -27,9 +30,13 @@ pub(crate) struct ProductStorefrontIndexBudgetedExecution {
     pub(crate) tag_hydration: Option<
         Result<ProductStorefrontTagHydration, ProductStorefrontIndexBudgetedTagHydrationError>,
     >,
+    pub(crate) card_details: Option<
+        Result<Vec<StorefrontProductCardDetails>, ProductStorefrontIndexBudgetedCardDetailsError>,
+    >,
     pub(crate) comparison: Option<ProductStorefrontIndexShadowComparison>,
     pub(crate) index_execution_budget_ms: u64,
     pub(crate) tag_hydration_budget_ms: u64,
+    pub(crate) card_details_budget_ms: u64,
     pub(crate) safety_margin_ms: u64,
 }
 
@@ -57,6 +64,14 @@ pub(crate) enum ProductStorefrontIndexBudgetedTagHydrationError {
     Hydration(#[from] ProductStorefrontIndexTagHydrationError),
 }
 
+#[derive(Debug, Error)]
+pub(crate) enum ProductStorefrontIndexBudgetedCardDetailsError {
+    #[error("Product Storefront card details phase exceeded its {budget_ms} ms budget")]
+    TimedOut { budget_ms: u64 },
+    #[error(transparent)]
+    Owner(#[from] PortError),
+}
+
 /// Post-owner projected phases consumed by the budgeted adapter.
 ///
 /// Production uses `ProductStorefrontIndexShadowExecutor`. The trait exists so retained tests can exercise
@@ -71,6 +86,13 @@ pub(crate) trait ProductStorefrontIndexProjectionPhases: Send + Sync {
         public_channel_id: Option<Uuid>,
         query: StorefrontProductListQuery,
     ) -> Result<IndexQueryPage, ProductStorefrontIndexShadowProjectionError>;
+
+    async fn hydrate_projected_card_details(
+        &self,
+        context: PortContext,
+        request: StorefrontProductCardDetailsRequest,
+        page: &IndexQueryPage,
+    ) -> Result<Vec<StorefrontProductCardDetails>, PortError>;
 
     async fn hydrate_projected_tags(
         &self,
@@ -97,6 +119,18 @@ impl ProductStorefrontIndexProjectionPhases for ProductStorefrontIndexShadowExec
             public_channel_slug,
             public_channel_id,
             query,
+        )
+        .await
+    }
+
+    async fn hydrate_projected_card_details(
+        &self,
+        context: PortContext,
+        request: StorefrontProductCardDetailsRequest,
+        page: &IndexQueryPage,
+    ) -> Result<Vec<StorefrontProductCardDetails>, PortError> {
+        ProductStorefrontIndexShadowExecutor::hydrate_projected_card_details(
+            self, context, request, page,
         )
         .await
     }
@@ -159,13 +193,23 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
     ) -> Result<ProductStorefrontIndexBudgetedExecution, ProductStorefrontIndexBudgetedStartError>
     {
         let decision = params.decision;
-        let (index_execution_budget_ms, tag_hydration_budget_ms, safety_margin_ms) = match decision
-        {
+        let (
+            index_execution_budget_ms,
+            tag_hydration_budget_ms,
+            card_details_budget_ms,
+            safety_margin_ms,
+        ) = match decision {
             ProductStorefrontIndexServingBudgetDecision::Eligible {
                 index_execution_ms,
                 tag_hydration_ms,
+                card_details_ms,
                 safety_margin_ms,
-            } => (index_execution_ms, tag_hydration_ms, safety_margin_ms),
+            } => (
+                index_execution_ms,
+                tag_hydration_ms,
+                card_details_ms,
+                safety_margin_ms,
+            ),
             other => {
                 return Err(ProductStorefrontIndexBudgetedStartError::BudgetNotEligible(
                     other,
@@ -174,6 +218,11 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
         };
 
         let fallback_locale = params.fallback_locale.clone();
+        let details_request = product_storefront_card_details_request(
+            params.public_channel_slug.as_deref(),
+            &fallback_locale,
+            &params.query,
+        );
         let mut index_context = params.context.clone();
         index_context.deadline_ms = Some(index_execution_budget_ms);
         let projected = match timeout(
@@ -202,7 +251,7 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
 
         let tag_hydration = match projected.as_ref() {
             Ok(projected) => {
-                let mut tag_context = params.context;
+                let mut tag_context = params.context.clone();
                 tag_context.deadline_ms = Some(tag_hydration_budget_ms);
                 Some(
                     match timeout(
@@ -223,6 +272,30 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
             Err(_) => None,
         };
 
+        let card_details = match (public_projected.as_ref(), details_request) {
+            (Some(Ok(page)), Some(request)) => {
+                let mut details_context = params.context;
+                details_context.deadline_ms = Some(card_details_budget_ms);
+                Some(
+                    match timeout(
+                        Duration::from_millis(card_details_budget_ms),
+                        self.phases
+                            .hydrate_projected_card_details(details_context, request, page),
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            result.map_err(ProductStorefrontIndexBudgetedCardDetailsError::Owner)
+                        }
+                        Err(_) => Err(ProductStorefrontIndexBudgetedCardDetailsError::TimedOut {
+                            budget_ms: card_details_budget_ms,
+                        }),
+                    },
+                )
+            }
+            _ => None,
+        };
+
         let comparison = projected
             .as_ref()
             .ok()
@@ -233,9 +306,11 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
             projected,
             public_projected,
             tag_hydration,
+            card_details,
             comparison,
             index_execution_budget_ms,
             tag_hydration_budget_ms,
+            card_details_budget_ms,
             safety_margin_ms,
         })
     }

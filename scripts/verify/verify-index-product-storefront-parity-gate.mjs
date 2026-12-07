@@ -166,7 +166,7 @@ requireMarkers('scripts/verify/verify-index-product-storefront-budgeted-executio
   'production phase seam',
 ]);
 requireMarkers('scripts/verify/verify-index-product-storefront-budgeted-execution-evidence.mjs', [
-  'retained fake-phase packet covers noneligible, Index timeout/error, tag timeout, phase deadlines and fast-path identity/count',
+  'retained fake-phase packet covers noneligible, Index timeout/error, tag timeout, card details cancellation, phase deadlines and fast-path identity/count',
 ]);
 requireMarkers('scripts/verify/verify-index-product-storefront-shadow-executor.mjs', [
   'implements the crate-private post-owner phase seam',
@@ -185,7 +185,7 @@ requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-parity-ga
   'Deterministic timeout evidence — local execution passed',
   'Current Product key-4 promotion — isolated PostgreSQL packet passed',
   '`ProductStorefrontIndexBudgetedProjectionExecutor`',
-  'Seven targeted Rust tests passed locally',
+  'The local regression covers phase enforcement',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-serving-budget-policy.md', [
   'Status: `policy_and_timeout_enforcement_source_complete_runtime_evidence_pending`',
@@ -194,7 +194,7 @@ requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-serving-b
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-budgeted-execution.md', [
   'Status: `local_timeout_evidence_passed_serving_admission_pending`',
   'Retained deterministic timeout evidence — local execution passed',
-  'Seven targeted Rust tests passed locally',
+  'The retained timeout packet exercises the local adapter',
 ]);
 requireMarkers('scripts/verify/verify-index-query-contract.mjs', [
   "'verify-index-product-current-schema-promotion.mjs'",

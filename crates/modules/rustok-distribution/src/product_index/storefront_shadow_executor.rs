@@ -96,6 +96,19 @@ pub(crate) enum ProductStorefrontIndexTagHydrationError {
     Owner(PortError),
 }
 
+pub(crate) fn product_storefront_card_details_request(
+    public_channel_slug: Option<&str>,
+    fallback_locale: &str,
+    query: &StorefrontProductListQuery,
+) -> Option<StorefrontProductCardDetailsRequest> {
+    public_channel_slug.map(|slug| StorefrontProductCardDetailsRequest {
+        product_ids: Vec::new(),
+        fallback_locale: Some(fallback_locale.to_owned()),
+        public_channel_slug: slug.to_owned(),
+        currency_code: query.currency_code.clone(),
+    })
+}
+
 pub(crate) fn classify_product_storefront_index_channel_scope(
     public_channel_slug: Option<&str>,
     public_channel_id: Option<Uuid>,
@@ -169,15 +182,11 @@ impl ProductStorefrontIndexShadowExecutor {
             )
             .await?;
 
-        let details_request =
-            public_channel_slug
-                .as_ref()
-                .map(|slug| StorefrontProductCardDetailsRequest {
-                    product_ids: Vec::new(),
-                    fallback_locale: Some(fallback_locale.clone()),
-                    public_channel_slug: slug.clone(),
-                    currency_code: query.currency_code.clone(),
-                });
+        let details_request = product_storefront_card_details_request(
+            public_channel_slug.as_deref(),
+            &fallback_locale,
+            &query,
+        );
         let projected = self
             .execute_projected(
                 context.clone(),
@@ -193,26 +202,10 @@ impl ProductStorefrontIndexShadowExecutor {
             .cloned()
             .map(project_product_storefront_index_page);
         let card_details = match (public_projected.as_ref(), details_request) {
-            (Some(Ok(page)), Some(mut request)) => {
-                request.product_ids = page.items.iter().map(|row| row.entity_id).collect();
-                let expected = request.product_ids.clone();
-                let result = self
-                    .product
-                    .read_port()
-                    .load_storefront_product_card_details(context.clone(), request)
-                    .await
-                    .and_then(|details| {
-                        if details.iter().map(|card| card.product_id).eq(expected) {
-                            Ok(details)
-                        } else {
-                            Err(PortError::invariant_violation(
-                                "product.storefront_card_details_identity_mismatch",
-                                "card details did not match the selected page",
-                            ))
-                        }
-                    });
-                Some(result)
-            }
+            (Some(Ok(page)), Some(request)) => Some(
+                self.hydrate_projected_card_details(context.clone(), request, page)
+                    .await,
+            ),
             _ => None,
         };
         let tag_hydration = match projected.as_ref() {
@@ -235,6 +228,29 @@ impl ProductStorefrontIndexShadowExecutor {
             card_details,
             comparison,
         })
+    }
+
+    pub(crate) async fn hydrate_projected_card_details(
+        &self,
+        context: PortContext,
+        mut request: StorefrontProductCardDetailsRequest,
+        page: &IndexQueryPage,
+    ) -> Result<Vec<StorefrontProductCardDetails>, PortError> {
+        request.product_ids = page.items.iter().map(|row| row.entity_id).collect();
+        let expected = request.product_ids.clone();
+        let details = self
+            .product
+            .read_port()
+            .load_storefront_product_card_details(context, request)
+            .await?;
+        if details.iter().map(|card| card.product_id).eq(expected) {
+            Ok(details)
+        } else {
+            Err(PortError::invariant_violation(
+                "product.storefront_card_details_identity_mismatch",
+                "card details did not match the selected page",
+            ))
+        }
     }
 
     pub(crate) async fn hydrate_projected_tags(

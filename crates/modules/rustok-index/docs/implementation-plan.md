@@ -828,8 +828,9 @@ Embedded non-serving card comparison includes primary media, localized alt text 
 Pricing-owned channel/currency handling. The retained facet comparison exercises exact
 Index counts against a bounded Product fixture; live aggregate facets remain owner-native.
 Product facet totals, buckets and labels share one PostgreSQL read snapshot, as do the
-count, page and Product SQL card details of the typed catalog list. Cross-read
-Product/Index consistency and serving-budget integration remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
+count, page and Product SQL card details of the typed catalog list. The non-serving adapter has
+separate Index, tag and card-details timeouts. Cross-read Product/Index consistency and
+deployment latency/cancellation admission remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
 [`m7-product-tombstone-source.md`](./m7-product-tombstone-source.md), and
 [`m7-sales-channel-source.md`](./m7-sales-channel-source.md).
 
