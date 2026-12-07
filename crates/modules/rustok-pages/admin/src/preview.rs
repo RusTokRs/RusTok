@@ -22,6 +22,8 @@ use crate::model::PageDetail;
 use rustok_page_builder::dto::{
     PageBuilderCapabilityResponse, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
 };
+#[cfg(feature = "ssr")]
+use rustok_page_builder_admin::SsrDraftSessionSnapshot;
 use rustok_page_builder_admin::SsrDraftSessionStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,16 +81,7 @@ pub async fn render_server_preview(
     )
     .await?
     .ok_or(PagesBrowserIntentError::PageNotFound)?;
-    ensure_preview_page_access(&page, &page_id)?;
-
-    let loaded_session = match draft_token {
-        Some(token) => Some(
-            draft_store
-                .load(token, &page_id, snapshot.owner.as_ref())?
-                .ok_or(PagesBrowserIntentError::DraftUnavailable)?,
-        ),
-        None => None,
-    };
+    let loaded_session = load_preview_session(&snapshot, &page, draft_store, draft_token)?;
 
     let (controller, runtime_context) = match loaded_session {
         Some(session) => {
@@ -111,6 +104,24 @@ pub async fn render_server_preview(
         }
     };
     render_preview_document(snapshot, controller, runtime_context, runtime_scenario_id).await
+}
+
+#[cfg(feature = "ssr")]
+fn load_preview_session(
+    snapshot: &PagesBuilderSaveSnapshot,
+    page: &PageDetail,
+    draft_store: &dyn SsrDraftSessionStore,
+    draft_token: Option<&str>,
+) -> Result<Option<SsrDraftSessionSnapshot>, PagesBrowserIntentError> {
+    ensure_preview_page_access(page, &snapshot.page_id)?;
+    match draft_token {
+        Some(token) => Ok(Some(
+            draft_store
+                .load(token, &snapshot.page_id, snapshot.owner.as_ref())?
+                .ok_or(PagesBrowserIntentError::DraftUnavailable)?,
+        )),
+        None => Ok(None),
+    }
 }
 
 /// Render the persisted working document for an explicit locale. No editor
@@ -382,8 +393,8 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn preview_refuses_missing_draft_instead_of_showing_saved_document() {
+    #[test]
+    fn preview_refuses_missing_draft_instead_of_showing_saved_document() {
         use rustok_page_builder_admin::InMemorySsrDraftSessionStore;
         let snapshot = crate::builder::PagesBuilderSaveSnapshot {
             token: None,
@@ -396,18 +407,26 @@ mod tests {
                 user_id: "user".to_string(),
             }),
         };
-        let result = super::render_server_preview(
-            snapshot,
-            &InMemorySsrDraftSessionStore::editor_default(),
-            Some("gone-token"),
-            serde_json::json!({}),
-            None,
-        )
-        .await;
+        let draft_store = InMemorySsrDraftSessionStore::editor_default();
         assert!(matches!(
-            result,
+            super::load_preview_session(&snapshot, &page(false), &draft_store, Some("gone-token")),
+            Err(crate::browser_intent::PagesBrowserIntentError::DocumentUnavailable)
+        ));
+        let authorized_page = page(true);
+        assert!(matches!(
+            super::load_preview_session(
+                &snapshot,
+                &authorized_page,
+                &draft_store,
+                Some("gone-token")
+            ),
             Err(crate::browser_intent::PagesBrowserIntentError::DraftUnavailable)
         ));
+        assert!(
+            super::load_preview_session(&snapshot, &authorized_page, &draft_store, None)
+                .expect("an authorized preview without a token needs no draft")
+                .is_none()
+        );
     }
 
     use super::{PREVIEW_FRAME_ANCESTORS, pages_server_preview_policy};

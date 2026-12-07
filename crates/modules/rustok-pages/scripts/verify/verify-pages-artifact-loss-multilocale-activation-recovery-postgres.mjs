@@ -108,8 +108,6 @@ for (const marker of [
   "operation.expected_version != cursor",
   "operation.result_version != cursor + 1",
   "operation.request_hash != expected_request_hash",
-  "ensure_rebuild_matches_source(&prior_rebuild, &prior_source)?",
-  "prior_rebuild.source_publish_operation_id != publish.id",
   "recovery_artifact_if_present_in_tx",
   "a repeated locale still has its prior rebuilt immutable artifact",
   "target locale prior rebuilt immutable artifact still exists",
@@ -126,6 +124,12 @@ requireOrdered(sources.service, [
   "if anchor_version < expected_version",
   "ensure_sequential_missing_binding_recovery_version_chain_in_tx",
 ], "publish-or-rollback then sequential admission");
+requireOrdered(sources.service, [
+  "verify_rebuild_receipt(prior_rebuild)?",
+  "verify_rebuild_source(prior_source)?",
+  "ensure_rebuild_matches_source(prior_rebuild, prior_source)?",
+  "prior_rebuild.source_publish_operation_id != publish.id",
+], "prior activation provenance checks");
 for (const marker of [
   "sanitize_static_landing_project",
   "compile_materialized_static_landing",

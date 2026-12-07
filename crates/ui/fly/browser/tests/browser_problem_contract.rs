@@ -27,13 +27,19 @@ fn public_bundle_surfaces_save_failures_across_the_reload() {
     assert!(contains(
         "const SAVE_FAILURE_PREFIX = \"fly:ssr-save-failure:\""
     ));
+    // A rejected save belongs to the current page and document locale.
+    assert!(contains(
+        "this.documentScope = this.documentLocale ? JSON.stringify([this.pageId, this.documentLocale]) : this.pageId;"
+    ));
     // Settled by the response listener, which runs before the reload is requested...
     assert!(contains(
         "if (event.detail?.ok === true) { settleSaveFailure(this, event.detail.result, event.detail.request); }"
     ));
     // Copy before enrichment so revision-conflict details can be added without mutating the response.
     assert!(contains("const failure = { ...result.save_failure };"));
-    assert!(contains("writeSaveFailure(adapter.pageId, failure);"));
+    assert!(contains(
+        "writeSaveFailure(adapter.documentScope, failure);"
+    ));
     assert!(contains("reportSaveFailure(adapter, failure, request);"));
     assert!(contains(
         "fencePeerWriteConflict(adapter, {\n      source: \"server\",\n      reason: \"because the server rejected a stale revision\",\n    });\n    // reportPeerWriteConflict replaces the visible problem and clears this marker.\n    // Restore it so the host still knows the working copy contains a rejected save.\n    adapter.root.dataset.flySaveFailed = \"true\";\n    return;"
@@ -41,10 +47,10 @@ fn public_bundle_surfaces_save_failures_across_the_reload() {
     // ...kept while the response still describes an unsaved working copy: a host does not have
     // to repeat the save of an unchanged document, so such a response carries no `save_failure`...
     assert!(contains(
-        "const standing = state.dirty === false ? null : readSaveFailure(adapter.pageId);"
+        "const standing = state.dirty === false ? null : readSaveFailure(adapter.documentScope);"
     ));
     assert!(contains(
-        "if (!standing) { clearSaveFailure(adapter.pageId); clearBrowserProblem(adapter); return; }"
+        "if (!standing) { clearSaveFailure(adapter.documentScope); clearBrowserProblem(adapter); return; }"
     ));
     // ...not announced again while it is still on screen...
     assert!(contains(
@@ -52,7 +58,7 @@ fn public_bundle_surfaces_save_failures_across_the_reload() {
     ));
     // ...and reported again by the adapter that starts after the reload.
     assert!(contains(
-        "const pendingSaveFailure = readSaveFailure(this.pageId); if (pendingSaveFailure) reportSaveFailure(this, pendingSaveFailure, null);"
+        "const pendingSaveFailure = readSaveFailure(this.documentScope); if (pendingSaveFailure) reportSaveFailure(this, pendingSaveFailure, null);"
     ));
     // The parked copy is bounded in age and size.
     assert!(contains("age <= SAVE_FAILURE_MAX_AGE_MS"));
