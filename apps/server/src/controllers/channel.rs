@@ -123,7 +123,7 @@ async fn create_channel(
         ));
     }
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let channel = service
         .create_channel(create_channel_input(tenant.id, input))
         .await
@@ -154,7 +154,7 @@ async fn update_channel(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let channel = service
         .update_channel(tenant.id, channel_id, input.into())
         .await
@@ -186,7 +186,7 @@ async fn set_channel_active(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let channel = service
         .set_channel_active(tenant.id, channel_id, input.is_active)
         .await
@@ -217,7 +217,7 @@ async fn delete_channel(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let channel = service
         .delete_channel(tenant.id, channel_id)
         .await
@@ -279,9 +279,9 @@ async fn set_default_channel(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let channel = service
-        .set_default_channel(channel_id)
+        .set_default_channel_for_tenant(tenant.id, channel_id)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;

@@ -12,6 +12,9 @@ use rustok_product::{
     StorefrontProductCardDetailsRequest, StorefrontProductList, StorefrontProductListQuery,
 };
 
+use super::storefront_projection::{
+    ProductStorefrontIndexCardDifference, compare_storefront_card_payload,
+};
 use super::{
     ProductStorefrontIndexPublicProjectionError, ProductStorefrontIndexShadowError,
     build_product_storefront_index_shadow_query, project_product_storefront_index_page,
@@ -34,6 +37,7 @@ pub(crate) struct ProductStorefrontIndexShadowExecution {
         Option<Result<ProductStorefrontTagHydration, ProductStorefrontIndexTagHydrationError>>,
     /// Owner media and prices, measured separately from the budgeted tag phase.
     pub(crate) card_details: Option<Result<Vec<StorefrontProductCardDetails>, PortError>>,
+    pub(crate) card_parity: Option<Result<(), ProductStorefrontIndexCardDifference>>,
     pub(crate) comparison: Option<ProductStorefrontIndexShadowComparison>,
 }
 
@@ -45,6 +49,7 @@ pub(crate) struct ProductStorefrontIndexShadowComparison {
 }
 
 impl ProductStorefrontIndexShadowComparison {
+    /// Raw shape only: equal identities and counts do not prove card fidelity.
     pub(crate) fn is_match(self) -> bool {
         self.identities_match && self.exact_count_matches && self.has_more_matches
     }
@@ -220,12 +225,28 @@ impl ProductStorefrontIndexShadowExecutor {
             .ok()
             .map(|projected| compare_owner_and_index(&authoritative, projected));
 
+        let card_parity = comparison.map(|raw| {
+            compare_storefront_card_payload(
+                &authoritative,
+                raw,
+                public_projected
+                    .as_ref()
+                    .and_then(|page| page.as_ref().ok()),
+                tag_hydration.as_ref().and_then(|tags| tags.as_ref().ok()),
+                card_details
+                    .as_ref()
+                    .and_then(|details| details.as_ref().ok())
+                    .map(Vec::as_slice),
+            )
+        });
+
         Ok(ProductStorefrontIndexShadowExecution {
             authoritative,
             projected,
             public_projected,
             tag_hydration,
             card_details,
+            card_parity,
             comparison,
         })
     }
@@ -349,7 +370,7 @@ impl ProductStorefrontIndexShadowExecutor {
     }
 }
 
-fn compare_owner_and_index(
+pub(crate) fn compare_owner_and_index(
     authoritative: &StorefrontProductList,
     projected: &IndexQueryPage,
 ) -> ProductStorefrontIndexShadowComparison {
@@ -450,6 +471,7 @@ mod tests {
             projected: Ok(projected.clone()),
             public_projected: Some(Ok(projected)),
             card_details: None,
+            card_parity: None,
             tag_hydration: Some(Ok(ProductStorefrontTagHydration { items: Vec::new() })),
             comparison: Some(ProductStorefrontIndexShadowComparison {
                 identities_match: true,

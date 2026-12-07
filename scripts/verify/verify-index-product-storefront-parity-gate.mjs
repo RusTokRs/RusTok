@@ -110,7 +110,8 @@ const budgeted = requireMarkers(budgetedPath, [
   '.hydrate_projected_tags(tag_context, fallback_locale, projected)',
   'params.fallback_locale,',
   'ProductStorefrontIndexBudgetedTagHydrationError::TimedOut',
-  'compare_owner_and_projected(&authoritative, projected)',
+  'compare_owner_and_index(&authoritative, projected)',
+  'compare_storefront_card_payload(',
 ]);
 if (budgeted.includes('list_filtered_published_products(')) {
   fail(`${budgetedPath} must be post-owner and must not repeat the authoritative Product read`);

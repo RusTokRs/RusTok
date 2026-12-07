@@ -322,7 +322,9 @@ cost and deployment readiness require separate evidence.
 - [ ] Record the owner consistency contract. The typed Product list now shares one
       PostgreSQL read snapshot for count, fetch and native card details. The retained
       PostgreSQL packet covers concurrent publish, category move and channel revocation.
-      Product/Index comparison coherence still needs a shared fence or explicit proof.
+      The [embedded comparison witness](m7-product-storefront-parity-gate.md#cross-read-consistency-evidence-on-embedded-postgresql)
+      classifies a concurrent Product/Index read as inconclusive. It does not give the
+      mounted or distributed paths a shared snapshot or deployment proof.
 - [ ] Keep title search direct until the [localized comparison](m7-product-storefront-localized-query-architecture.md)
       covers the current owner predicate. Test case folding, literal percent, underscore,
       exclamation mark, backslash, multibyte text and maximum escaped length across locales.
@@ -821,16 +823,25 @@ capability presence does not establish persisted schema readiness. Incremental e
 delivery and relation convergence still need end-to-end evidence before consumer
 cutover. Local PostgreSQL 16.13 coverage now includes the retained relation
 convergence, delete/recreate, linked target availability and checkpoint retry,
-locale absence and key4 promotion packets. These are not broker acknowledgement
-or release-load evidence. The unserved Storefront comparison opts into the first admitted lexical locale
+locale absence and key4 promotion packets. These replay packets are not broker
+acknowledgement or release-load evidence. The separate
+[Product transport evidence](m5-product-refresh-postgres-iggy-redelivery-evidence.md)
+covers local Product/ProductVariant broker redelivery and the Product journal/legacy
+Outbox paths. A separate host run verifies Events selecting Iggy or Outbox and
+returning to Outbox after drain. The default-off
+[SalesChannel Events path](m7-sales-channel-source.md#incremental-delivery-through-events)
+reuses that selection and the exact owner revision source. No local result authorizes
+consumer or Storefront cutover.
+The unserved Storefront comparison opts into the first admitted lexical locale
 after the requested and fallback pair, while the generic default stays null.
 Embedded non-serving card comparison includes primary media, localized alt text and
 Pricing-owned channel/currency handling. The retained facet comparison exercises exact
 Index counts against a bounded Product fixture; live aggregate facets remain owner-native.
 Product facet totals, buckets and labels share one PostgreSQL read snapshot, as do the
 count, page and Product SQL card details of the typed catalog list. The non-serving adapter has
-separate Index, tag and card-details timeouts. Cross-read Product/Index consistency and
-deployment latency/cancellation admission remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
+separate Index, tag and card-details timeouts. Strict card parity now exposes delayed locale
+delivery even when identity/order/count still match. Complete locale coverage,
+cross-read Product/Index consistency and deployment latency/cancellation admission remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
 [`m7-product-tombstone-source.md`](./m7-product-tombstone-source.md), and
 [`m7-sales-channel-source.md`](./m7-sales-channel-source.md).
 

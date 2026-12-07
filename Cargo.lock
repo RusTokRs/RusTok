@@ -15254,6 +15254,7 @@ dependencies = [
  "rustok-api",
  "rustok-channel-ports",
  "rustok-core",
+ "rustok-events",
  "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",

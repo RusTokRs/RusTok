@@ -77,7 +77,8 @@ const execution = requireMarkers(executionPath, [
   'Duration::from_millis(card_details_budget_ms)',
   '.hydrate_projected_card_details(details_context, request, page)',
   'ProductStorefrontIndexBudgetedCardDetailsError::TimedOut',
-  'compare_owner_and_projected(&authoritative, projected)',
+  'compare_owner_and_index(&authoritative, projected)',
+  'compare_storefront_card_payload(',
 ]);
 
 for (const forbidden of [

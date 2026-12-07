@@ -11,6 +11,15 @@ The previously stale baseline was regenerated and admitted through PR #3390. `Pr
 merged through PR #3401 with the typed Product locale/ProductVariant refresh family, while the Product-family
 canonical digest remained follow-up work.
 
+## SalesChannel Index refresh
+
+`SalesChannelIndexRefreshEvent` seals `channel.index.sales_channel_refresh_requested` v1
+with an exact Channel UUID and minimum committed Channel revision. Tenant scope stays in
+the envelope. The writer uses the owner transaction; Events requires the matching
+SalesChannel Index listener to acknowledge. The canonical Rust generator updated the
+registry and typed payload/envelope digests without changing either root digest. This
+artifact update does not enable publication or admit any deployment.
+
 ## Localized record Index refresh admission
 
 `LocalizedIndexRefreshEvent` adds the sealed

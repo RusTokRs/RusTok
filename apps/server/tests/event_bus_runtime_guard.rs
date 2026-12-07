@@ -450,7 +450,7 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
 #[ignore = "requires one fresh PostgreSQL database and a dedicated Iggy stream"]
 async fn configured_iggy_profile_starts_and_delivers_without_outbox()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    check_configured_iggy_profile(false).await
+    check_configured_iggy_profile(false, false).await
 }
 
 #[cfg(feature = "mod-notifications")]
@@ -458,12 +458,21 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
 #[ignore = "requires one fresh PostgreSQL database and a dedicated Iggy stream"]
 async fn drained_iggy_profile_returns_to_outbox()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    check_configured_iggy_profile(true).await
+    check_configured_iggy_profile(true, false).await
+}
+
+#[cfg(feature = "mod-notifications")]
+#[tokio::test]
+#[ignore = "requires one fresh PostgreSQL database and a dedicated Iggy stream"]
+async fn configured_iggy_delivers_sales_channel_to_index_without_outbox()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    check_configured_iggy_profile(false, true).await
 }
 
 #[cfg(feature = "mod-notifications")]
 async fn check_configured_iggy_profile(
     reverse: bool,
+    check_sales_channel: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use rustok_iggy::{
         IggyTransport,
@@ -617,6 +626,11 @@ async fn check_configured_iggy_profile(
             }
         },
     ));
+    let sales_channel_tenant = if check_sales_channel {
+        Some(install_sales_channel_index_listener(&db, &mut dispatcher).await?)
+    } else {
+        None
+    };
     let dispatcher = dispatcher.start_with_contract_delivery()?;
     let result = async {
         connect_runtime_workers_with_runtime(ctx.clone()).await?;
@@ -719,6 +733,52 @@ async fn check_configured_iggy_profile(
             }
         })
         .await??;
+        if let Some(tenant_id) = sales_channel_tenant {
+            let service = rustok_channel::ChannelService::for_mutation(
+                db.clone(),
+                Some(rustok_channel::SalesChannelIndexEventWriter(publisher.clone())),
+            );
+            let channel = service.create_channel(rustok_channel::CreateChannelInput {
+                tenant_id,
+                slug: "iggy-sales-channel".into(),
+                name: "Iggy SalesChannel".into(),
+                settings: None,
+            }).await?;
+            let refresh_topic = event_topic(rustok_events::SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE);
+            let receipt = Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT completion.consumer_group, completion.partition, completion.first_offset
+                 FROM iggy_module_completions completion
+                 JOIN iggy_event_publications publication ON publication.event_id = completion.event_id
+                 WHERE completion.topic = $1 AND completion.event_id <> $2",
+                [refresh_topic.to_owned().into(), iggy_event_id.into()],
+            );
+            let indexed = Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM index_entities WHERE tenant_id = $1 AND entity_id = $2
+                 AND module_name = 'rustok-channel' AND entity_name = 'sales_channel'
+                 AND schema_version = 1 AND locale_key = '' AND source_version = 1 AND NOT is_deleted",
+                [tenant_id.into(), channel.id.into()],
+            );
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Some(row) = db.query_one_raw(receipt.clone()).await? {
+                        assert!(db.query_one_raw(indexed.clone()).await?.is_some(),
+                            "module delivery completed before the SalesChannel Index mutation");
+                        let group: String = row.try_get("", "consumer_group")?;
+                        let partition = u32::try_from(row.try_get::<i64>("", "partition")?)?;
+                        let offset = u64::try_from(row.try_get::<i64>("", "first_offset")?)?;
+                        if broker.committed_group_offsets(&group, refresh_topic).await?
+                            .get(&partition)
+                            .is_some_and(|committed| *committed >= offset)
+                        {
+                            break Ok::<(), Box<dyn std::error::Error + Send + Sync>>(());
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await??;
+        }
         if measure_delivery_enabled() {
             let (ids, started) =
                 measure_delivery(&db, runtime.transport.as_ref(), &mut received).await?;
@@ -894,6 +954,69 @@ async fn check_configured_iggy_profile(
         shutdown_runtime_workers(&restarted).await?;
     }
     Ok(())
+}
+
+#[cfg(feature = "mod-notifications")]
+async fn install_sales_channel_index_listener(
+    db: &sea_orm::DatabaseConnection,
+    dispatcher: &mut EventDispatcher,
+) -> Result<Uuid, Box<dyn std::error::Error + Send + Sync>> {
+    use rustok_core::{
+        MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRegistry,
+        RusToKModule,
+    };
+    use rustok_index::{
+        IndexModule, PostgresSchemaRegistrationStore, SharedIndexSchemaRegistry,
+        materialize_index_source_registry, materialize_postgres_index_sources,
+    };
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let manager = SchemaManager::new(db);
+    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE oauth_apps (id UUID PRIMARY KEY);").await?;
+    for migration in rustok_channel::ChannelModule
+        .migrations()
+        .into_iter()
+        .chain(IndexModule.migrations())
+    {
+        migration.up(&manager).await?;
+    }
+    let tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO tenants (id) VALUES ($1)",
+        [tenant.into()],
+    ))
+    .await?;
+    let mut extensions = rustok_distribution::build_runtime_extensions(
+        &ModuleRegistry::new()
+            .register(IndexModule)
+            .register(rustok_channel::ChannelModule),
+    )?;
+    for registered in extensions
+        .get::<SharedIndexSchemaRegistry>()
+        .ok_or("Index schema registry missing")?
+        .registry()
+        .iter()
+    {
+        PostgresSchemaRegistrationStore::new(db.clone())
+            .register(tenant, &registered.schema)
+            .await?;
+    }
+    materialize_postgres_index_sources(&mut extensions, db.clone())?;
+    extensions.insert(
+        materialize_index_source_registry(&extensions)?.ok_or("Index source registry missing")?,
+    );
+    let mut listeners = ModuleEventListenerRegistry::new();
+    IndexModule.register_event_listeners(
+        &mut listeners,
+        &ModuleEventListenerContext {
+            db: db.clone(),
+            extensions: &extensions,
+        },
+    );
+    for handler in listeners.into_handlers() {
+        dispatcher.register_boxed(handler);
+    }
+    Ok(tenant)
 }
 
 #[tokio::test]

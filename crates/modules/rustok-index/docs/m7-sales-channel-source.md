@@ -91,9 +91,46 @@ The host later constructs all selected PostgreSQL source factories atomically be
 `SharedIndexSourceRegistry` and publishing the replay runtime. No scheduler or background task is
 started by this slice.
 
+## Incremental delivery through Events
+
+`ChannelService` is the producer. The committed fact is an exact SalesChannel identity and
+its minimum owner revision, with tenant scope in the envelope. Channel create, update,
+activation, deletion and default changes write that fact in the owner transaction via the
+host-selected `TransactionalEventBus`. A promotion or demotion also invalidates the other
+changed identity, and identical commands do not publish. The event carries no settings,
+snapshot payload, or transport choice. A transactional publication failure aborts the
+command. Bulk SQL changes and tenant cascades remain covered by replay/reconciliation,
+not by command publication.
+
+The named consumer is the Distribution SalesChannel Index listener, registered through
+the existing PostgreSQL Index source factory. It uses the exact current live row or retained
+tombstone. A missing or behind source does not acknowledge; successful delivery is returned
+only after the generic Index mutation path commits. Redelivery and out-of-order events use
+the canonical source mutation ID, so an older notice can converge to a newer revision without
+creating a duplicate mutation. This reuses Events retry/retention and the Index inbox.
+Tombstone removal must remain gated on relevant consumers and replay checkpoints.
+
+The host setting `events.sales_channel_index_refresh_enabled` defaults to false. The same
+admitted writer is supplied to REST and native Leptos commands; Events still controls
+Outbox or Iggy. Enable only after the selected PostgreSQL profile, schema/replay coverage and
+both transport paths are admitted. Withdrawing the setting stops new publication, not
+delivery of already committed events. Reconcile the owner on re-enable to cover changes
+made while off. No route, broker group, or storefront serving switch is added here.
+
+The retained `sales_channel_index_events_postgres` packet uses a disposable PostgreSQL
+database provided explicitly by `RUSTOK_SALES_CHANNEL_EVENTS_TEST_DATABASE_URL`. It passed
+on isolated PostgreSQL 16.13 on 2026-12-07, exercising the Outbox relay, the canonical
+acknowledged module dispatcher, duplicate and behind-source delivery, and owner rollback
+when the transactional publisher refuses the write. A separate
+`configured_iggy_delivers_sales_channel_to_index_without_outbox` packet starts the selected
+Iggy runtime and requires Index state before observing the broker acknowledgement. It
+passed on isolated PostgreSQL 16.13 and Iggy 0.10.0 on 2026-12-07, without an Outbox
+table. The scoped server and Leptos SSR build checks also passed. These runs verify the
+local paths, not deployment admission.
+
 ## Explicitly open
 
-- incremental Channel event ingestion and broker acknowledgement;
+- deployment-specific SalesChannel delivery admission and production enablement;
 - tombstone retention and purge admission after every relevant consumer checkpoint is newer;
 - persisted per-tenant schema application;
 - owner snapshot/high-watermark semantics beyond bounded multi-pass reconciliation;

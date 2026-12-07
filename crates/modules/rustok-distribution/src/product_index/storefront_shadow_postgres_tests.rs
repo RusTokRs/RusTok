@@ -750,6 +750,279 @@ UPDATE products SET status = 'active', published_at = '{FIXED_TIME}'::timestampt
     Ok(())
 }
 
+#[tokio::test]
+async fn storefront_embedded_comparison_rejects_a_concurrent_owner_commit() -> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let result = run_embedded_comparison_consistency(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_embedded_comparison_consistency(database: &TestDatabase) -> TestResult<()> {
+    use super::storefront_embedded_consistency::{
+        EmbeddedReadConsistency, EmbeddedStorefrontConsistencyEvidence,
+    };
+    use super::storefront_projection::ProductStorefrontIndexCardDifference;
+    use sea_orm::TransactionTrait;
+
+    let runtime = index_runtime(database).await?;
+    materialize_products(&runtime).await?;
+    let mut extensions = crate::build_runtime_extensions(
+        &ModuleRegistry::new()
+            .register(IndexModule)
+            .register(rustok_channel::ChannelModule)
+            .register(rustok_product::ProductModule),
+    )?;
+    let evidence =
+        EmbeddedStorefrontConsistencyEvidence::new(&mut extensions, database.owner.clone())?;
+    let query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 12)?;
+    let evaluate = || {
+        evidence.observe(
+            port_context(),
+            "en".to_owned(),
+            "online".to_owned(),
+            CHANNEL_ID,
+            query.clone(),
+        )
+    };
+    let baseline = evaluate().await?;
+    assert_eq!(
+        baseline.consistency,
+        EmbeddedReadConsistency::StableVisibility
+    );
+    assert_eq!(baseline.comparable_card_parity(), Some(Ok(())));
+    assert_eq!(baseline.execution.authoritative.total, 3);
+
+    // The Product count statement acquires its read snapshot before it reaches
+    // this gate. Commit a real owner change while it waits. The later Index
+    // query takes a different snapshot and must exclude the revoked Product.
+    database
+        .source
+        .execute_unprepared(
+            r#"
+ALTER FUNCTION rustok_product_channel_visibility_valid(jsonb) RENAME TO fixture_visibility_original;
+CREATE FUNCTION rustok_product_channel_visibility_valid(document jsonb)
+RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    IF current_query() ~* '^SELECT[[:space:]]+COUNT' THEN
+        PERFORM pg_advisory_xact_lock(6301, 729);
+    END IF;
+    RETURN fixture_visibility_original(document);
+END;
+$$;
+"#,
+        )
+        .await?;
+    let writer = database.source.begin().await?;
+    writer
+        .execute_unprepared("SELECT pg_advisory_xact_lock(6301, 729)")
+        .await?;
+    let commit_after_owner_count_starts = async {
+        loop {
+            let row = database.query.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 6301 AND objid = 729 AND objsubid = 2 AND NOT granted) AS waiting",
+            )).await?.ok_or("missing lock observer row")?;
+            if row.try_get::<bool>("", "waiting")? {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let changed = writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"UPDATE products SET metadata = '{"channel_visibility":{"allowed_channel_slugs":["elsewhere"]}}'::jsonb WHERE tenant_id = $1 AND id = $2"#,
+            [TENANT_ID.into(), PRODUCT_A.into()],
+        )).await?;
+        assert_eq!(changed.rows_affected(), 1);
+        writer.commit().await?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    };
+    let (mixed, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::try_join!(
+            async { Ok::<_, Box<dyn Error + Send + Sync>>(evaluate().await?) },
+            commit_after_owner_count_starts
+        )
+    })
+    .await??;
+    assert_eq!(
+        mixed.execution.authoritative.total, 3,
+        "the owner result is retained"
+    );
+    assert_eq!(
+        mixed
+            .execution
+            .projected
+            .as_ref()
+            .map_err(|err| err.to_string())?
+            .exact_count,
+        Some(2)
+    );
+    assert_eq!(
+        mixed.execution.card_parity,
+        Some(Err(ProductStorefrontIndexCardDifference::PageShape))
+    );
+    assert_eq!(mixed.consistency, EmbeddedReadConsistency::ConcurrentChange);
+    assert_eq!(mixed.comparable_card_parity(), None);
+
+    let stable_again = evaluate().await?;
+    assert_eq!(stable_again.execution.authoritative.total, 2);
+    assert_eq!(
+        stable_again.consistency,
+        EmbeddedReadConsistency::StableVisibility
+    );
+    assert_eq!(stable_again.comparable_card_parity(), Some(Ok(())));
+
+    // A mismatch already present when the observation starts must not be
+    // discarded as a concurrent change. No Index delivery has arrived for B.
+    database.source.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE product_translations SET title = 'New B' WHERE tenant_id = $1 AND product_id = $2 AND locale = 'en'",
+        [TENANT_ID.into(), PRODUCT_B.into()],
+    )).await?;
+    let stable_mismatch = evaluate().await?;
+    assert_eq!(
+        stable_mismatch.consistency,
+        EmbeddedReadConsistency::StableVisibility
+    );
+    assert_eq!(
+        stable_mismatch.comparable_card_parity(),
+        Some(Err(ProductStorefrontIndexCardDifference::PageShape))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn storefront_card_parity_detects_delayed_locale_and_recovers_after_refresh() -> TestResult<()>
+{
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let outcome = run_storefront_delayed_locale_evidence(&database).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn run_storefront_delayed_locale_evidence(database: &TestDatabase) -> TestResult<()> {
+    use super::storefront_projection::ProductStorefrontIndexCardDifference;
+
+    let runtime = index_runtime(database).await?;
+    materialize_products(&runtime).await?;
+    let executor = shadow_executor(database, runtime.query.clone());
+    let query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 12)?;
+    let evaluate = || {
+        executor.execute(
+            port_context(),
+            "en".to_owned(),
+            Some("online".to_owned()),
+            Some(CHANNEL_ID),
+            query.clone(),
+        )
+    };
+    let baseline = evaluate().await?;
+    assert_eq!(baseline.card_parity, Some(Ok(())));
+    assert_eq!(
+        owner_item(&baseline.authoritative, PRODUCT_A)?.title,
+        "Requested A"
+    );
+
+    // The owner has a new revision immediately, but the Index rows still contain
+    // the previous Product revision. Admission must not count or show those rows.
+    let changed = database.owner.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE product_translations SET title = $3, handle = $4 WHERE tenant_id = $1 AND product_id = $2 AND locale = 'fi'",
+        vec![TENANT_ID.into(), PRODUCT_A.into(), "Updated A".to_owned().into(), "updated-a".to_owned().into()],
+    )).await?;
+    assert_eq!(changed.rows_affected(), 1);
+    let before_delivery = evaluate().await?;
+    assert_eq!(
+        owner_item(&before_delivery.authoritative, PRODUCT_A)?.title,
+        "Updated A"
+    );
+    let raw = before_delivery
+        .projected
+        .as_ref()
+        .map_err(|e| e.to_string())?;
+    assert_eq!(raw.exact_count, Some(2));
+    assert!(raw.items.iter().all(|index| index.entity_id != PRODUCT_A));
+    assert_eq!(
+        before_delivery.card_parity,
+        Some(Err(ProductStorefrontIndexCardDifference::PageShape))
+    );
+
+    // Out-of-order delivery: only the configured fallback arrives. It is live,
+    // but cannot count as equivalent to the owner's current requested translation.
+    embedded_relation_resolver(database.owner.clone())
+        .reconcile_product(TENANT_ID, PRODUCT_A)
+        .await?;
+    materialize_product_keys(&runtime, vec![product_key(PRODUCT_A, "en")?]).await?;
+    let partial = evaluate().await?;
+    assert!(
+        partial.comparison.is_some_and(|raw| raw.is_match()),
+        "shape alone misses this mismatch"
+    );
+    assert_eq!(
+        projected_string(
+            index_item(public_for_execution(&partial)?, PRODUCT_A)?,
+            "title"
+        )?,
+        Some("Fallback A")
+    );
+    assert_eq!(
+        partial.card_parity,
+        Some(Err(ProductStorefrontIndexCardDifference::ProjectedField {
+            entity_id: PRODUCT_A,
+            field: "title",
+        }))
+    );
+
+    materialize_product_keys(&runtime, vec![product_key(PRODUCT_A, "fi")?]).await?;
+    let recovered = evaluate().await?;
+    assert_eq!(recovered.card_parity, Some(Ok(())));
+    assert_eq!(
+        projected_string(
+            index_item(public_for_execution(&recovered)?, PRODUCT_A)?,
+            "handle"
+        )?,
+        Some("updated-a")
+    );
+
+    // Revoking channel visibility without delivering that refresh hides the
+    // already-stored Product revision before ordering, counting or hydration.
+    let changed = database
+        .owner
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE products SET metadata = $3 WHERE tenant_id = $1 AND id = $2",
+            vec![
+                TENANT_ID.into(),
+                PRODUCT_A.into(),
+                serde_json::json!({
+                    "channel_visibility": {"allowed_channel_slugs": ["elsewhere"]}
+                })
+                .into(),
+            ],
+        ))
+        .await?;
+    assert_eq!(changed.rows_affected(), 1);
+    let revoked = evaluate().await?;
+    assert_eq!(revoked.card_parity, Some(Ok(())));
+    assert!(
+        revoked
+            .authoritative
+            .items
+            .iter()
+            .all(|item| item.id != PRODUCT_A)
+    );
+    let public = public_for_execution(&revoked)?;
+    assert_eq!(public.exact_count, Some(2));
+    assert!(public.items.iter().all(|item| item.entity_id != PRODUCT_A));
+    Ok(())
+}
+
 async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResult<()> {
     let image_id = Uuid::from_u128(0x5903);
     let media_id = Uuid::from_u128(0x5904);
@@ -815,6 +1088,7 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
         .ok_or_else(|| std::io::Error::other("successful shadow projection must compare"))?;
     assert!(comparison.is_match());
     assert_eq!(execution.authoritative.total, 3);
+    assert_eq!(execution.card_parity, Some(Ok(())));
     assert_eq!(projected.exact_count, Some(3));
     assert_eq!(
         execution

@@ -10,8 +10,9 @@ use crate::{
     EventValidationError, FormSubmissionEvent, ForumMentionEvent, ForumSearchProjectionEvent,
     InventoryReservationEvent, InventorySourceEvent, LocalizedIndexRefreshEvent,
     MarketplaceListingEvent, MarketplaceSellerEvent, ProductIndexRefreshEvent,
-    RbacArtifactPermissionEvent, RbacRoleMutationEvent, ReactionsEvent, SocialGraphRelationEvent,
-    TranslationWorkflowEvent, ValidateEvent,
+    RbacArtifactPermissionEvent, RbacRoleMutationEvent, ReactionsEvent,
+    SalesChannelIndexRefreshEvent, SocialGraphRelationEvent, TranslationWorkflowEvent,
+    ValidateEvent,
 };
 
 pub(crate) mod sealed {
@@ -71,6 +72,8 @@ pub enum ContractEventPayload {
     InventorySource(InventorySourceEvent),
     #[serde(rename = "localized_index_refresh")]
     LocalizedIndexRefresh(LocalizedIndexRefreshEvent),
+    #[serde(rename = "sales_channel_index_refresh")]
+    SalesChannelIndexRefresh(SalesChannelIndexRefreshEvent),
 }
 
 impl ContractEventPayload {
@@ -82,6 +85,7 @@ impl ContractEventPayload {
             Self::InventoryReservation(_)
                 | Self::InventorySource(_)
                 | Self::LocalizedIndexRefresh(_)
+                | Self::SalesChannelIndexRefresh(_)
         )
     }
 
@@ -104,6 +108,7 @@ impl ContractEventPayload {
             Self::InventoryReservation(event) => event.event_type(),
             Self::InventorySource(event) => event.event_type(),
             Self::LocalizedIndexRefresh(event) => event.event_type(),
+            Self::SalesChannelIndexRefresh(event) => event.event_type(),
         }
     }
 
@@ -126,6 +131,7 @@ impl ContractEventPayload {
             Self::InventoryReservation(event) => event.schema_version(),
             Self::InventorySource(event) => event.schema_version(),
             Self::LocalizedIndexRefresh(event) => event.schema_version(),
+            Self::SalesChannelIndexRefresh(event) => event.schema_version(),
         }
     }
 }
@@ -150,6 +156,7 @@ impl ValidateEvent for ContractEventPayload {
             Self::InventoryReservation(event) => event.validate(),
             Self::InventorySource(event) => event.validate(),
             Self::LocalizedIndexRefresh(event) => event.validate(),
+            Self::SalesChannelIndexRefresh(event) => event.validate(),
         }
     }
 }

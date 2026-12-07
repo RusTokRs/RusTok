@@ -185,6 +185,16 @@ fn raw_page(product_id: Uuid) -> IndexQueryPage {
             fields: vec![
                 field("title", IndexValue::String("Covered product".to_owned())),
                 field("handle", IndexValue::String("covered-product".to_owned())),
+                field("id", IndexValue::Uuid(product_id)),
+                field("status", IndexValue::String("active".to_owned())),
+                field("seller_id", IndexValue::Null),
+                field("vendor", IndexValue::Null),
+                field("product_type", IndexValue::Null),
+                field(
+                    "created_at",
+                    IndexValue::Timestamp(chrono::DateTime::UNIX_EPOCH),
+                ),
+                field("published_at", IndexValue::Null),
                 field("tag_ids", IndexValue::List(Vec::new())),
             ],
             nested_relations: Vec::new(),
@@ -209,7 +219,7 @@ fn authoritative_page(product_id: Uuid) -> StorefrontProductList {
             tags: vec!["Legacy".to_owned()],
             primary_image: None,
             price_from: None,
-            created_at: chrono::Utc::now(),
+            created_at: chrono::DateTime::UNIX_EPOCH,
             published_at: None,
         }],
         total: 1,
@@ -479,6 +489,12 @@ async fn card_details_timeout_cancels_the_phase_and_preserves_the_owner_page() {
         ))
     ));
     assert_eq!(*state.details_deadlines.lock().unwrap(), vec![Some(1)]);
+    assert_eq!(
+        execution.card_parity,
+        Some(Err(
+            super::storefront_projection::ProductStorefrontIndexCardDifference::DetailsUnavailable
+        ))
+    );
     assert_eq!(state.details_cancelled.load(Ordering::SeqCst), 1);
 }
 
@@ -514,6 +530,7 @@ async fn eligible_fast_path_preserves_identity_count_and_owner_tag_projection() 
     assert_eq!(execution.tag_hydration_budget_ms, 30);
     assert_eq!(execution.safety_margin_ms, 1);
     assert_eq!(execution.card_details_budget_ms, 25);
+    assert_eq!(execution.card_parity, Some(Ok(())));
     assert_eq!(
         execution.card_details.as_ref().unwrap().as_ref().unwrap()[0].product_id,
         product_id

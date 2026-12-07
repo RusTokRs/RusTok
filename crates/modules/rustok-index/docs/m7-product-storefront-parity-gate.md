@@ -103,6 +103,45 @@ page and its total keep the earlier state; the next request observes the committ
 state. This guarantee is per request, not across pages or between Product and the
 Index comparison. The legacy list/read transports are not covered by this change.
 
+## Delayed locale delivery and card parity
+
+The owner-first and budgeted comparison paths retain identity/order/count/next-page
+evidence separately from strict card parity. The strict result covers Index-owned
+public scalar fields, Product tag hydration and Product media/price enrichment.
+An unavailable, incomplete or mismatching phase cannot produce successful card
+parity; the authoritative Product page remains the result.
+
+The PostgreSQL fixture changes the requested text, materializes only the configured
+fallback, then applies the requested translation. Old-version rows cannot appear
+before any delivery. With only the new fallback materialized, IDs and totals can
+match but the localized title does not, and strict card parity rejects the
+candidate. Requested locale delivery restores parity. A channel revocation also
+hides physically stored rows before the refresh arrives. This is not a generic
+proof of complete locale materialization or a shared Product/Index snapshot.
+
+## Cross-read consistency evidence on embedded PostgreSQL
+
+The test-only observer builds both Product and Index readers from the same primary
+PostgreSQL connection pool, with no remote collaborators. It samples MVCC visibility
+before the Product result and after the Index page and card enrichment. If the samples
+differ, the observer keeps the owner response and raw diagnostics but excludes the run
+from comparable parity evidence. Missing, failed or timed-out samples never qualify.
+The observation is deliberately conservative: an unrelated write can invalidate it.
+
+The retained regression holds the real Product count statement on an advisory lock
+while a separate transaction commits a channel revocation. Product finishes its
+original snapshot with three cards; Index reads the newer state and excludes the
+revoked card. This is an inconclusive cross-read sample, not a comparable discrepancy.
+Once writes stop, parity can be compared again. A mismatch already present before the
+observation starts remains visible as a discrepancy; the witness does not certify
+that the Index is fully materialized.
+The retained regression and the scoped Storefront suite passed on isolated PostgreSQL
+16.13 on 2026-12-07: 40 tests, no skips (including the separate EAV packet).
+
+This is not an imported or shared snapshot. It does not qualify remote or replica
+reads, external Pricing or Taxonomy, facets, or deployment budgets. It is not used by
+the mounted Storefront or the budgeted adapter.
+
 ## Serving-budget policy and timeout enforcement — source complete
 
 `PortContext.deadline_ms` is the original duration budget, not remaining time. The eligibility classifier
@@ -182,7 +221,7 @@ bind-free `Never`. Current Product Index remains one 15-field schema on routing 
 
 1. Verify latency/cancellation against the selected runtime profile.
 2. Review the local key4 evidence before approving any tenant promotion.
-3. Verify concurrency across the owner/Index comparison and qualify the enforced phase budgets on the selected runtime profile. Keep facet serving owner-native.
+3. Review the embedded concurrent-read evidence, then qualify cross-read consistency and enforced phase budgets on the selected runtime profile. Keep facet serving owner-native.
 4. Verify literal matching, case folding and collation on each deployment. Exclude mismatched shapes.
 5. Stale locale/readiness/admission/restart evidence outside the focused promotion packet remains maintainer-run.
 6. Any serving router must preserve channel-less/deep-page owner-native branches and traffic switch remains last.

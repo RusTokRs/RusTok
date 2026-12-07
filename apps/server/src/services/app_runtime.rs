@@ -233,6 +233,23 @@ pub(super) async fn bootstrap_app_runtime_inner(
     )?;
     runtime_ctx.shared_insert(runtime_extensions.clone());
     runtime_ctx.shared_insert(registry.clone());
+    if settings.events.sales_channel_index_refresh_enabled && !settings.runtime.is_registry_only() {
+        use sea_orm::ConnectionTrait as _;
+        if runtime_ctx.db().get_database_backend() != sea_orm::DbBackend::Postgres
+            || !registry.contains("channel")
+            || !registry.contains("index")
+        {
+            return Err(Error::Message(
+                "SalesChannel Index refresh requires PostgreSQL and selected Channel and Index modules".into(),
+            ));
+        }
+        let writer = runtime_ctx
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
+            .ok_or_else(|| {
+                Error::Message("SalesChannel Index refresh requires the Events writer".into())
+            })?;
+        runtime_ctx.shared_insert(rustok_channel::SalesChannelIndexEventWriter(writer));
+    }
     runtime_ctx.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(
         crate::services::marketplace_catalog_adapter::ServerMarketplaceCatalog::new(
             runtime_ctx.clone(),

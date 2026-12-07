@@ -29,6 +29,22 @@ The replacement received the same offset and exact bytes. The failed-ACK case ke
 one applied Inbox row and then processed the next variant event. In the behind-source
 case, the Inbox remained empty until the owner caught up and the redelivery applied.
 
+On 2026-12-07, the current `mod-product` harness passed three tests with no skips
+on disposable PostgreSQL 16.13 and Apache Iggy 0.10.0: apply-before-ACK redelivery
+(including the behind-source fence and the next ProductVariant delivery), Product
+publication through the Iggy journal without Outbox, and draining a legacy Product
+Outbox row with its causal identity intact. Only the first test exercises the
+broker redelivery and Index mutation path. The journal and drain tests exercise
+explicit transport paths; they do not establish Events host profile selection or
+admit production delivery.
+
+In a separate current-source run on the same service versions,
+`apps/server/tests/event_bus_runtime_guard.rs` passed local Outbox delivery,
+configured Iggy delivery without Outbox, and return to Outbox after the Iggy
+profile was drained. This exercises the Events host profile selection, not the
+Product Index consumer. The forward and reverse fixtures used separate disposable
+PostgreSQL clusters to isolate the cluster-wide journal replication slot.
+
 ## Required services
 
 Provide explicit, evidence-scoped settings:

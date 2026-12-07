@@ -56,6 +56,8 @@ pub(crate) use storefront_shadow_executor::{
     ProductStorefrontIndexShadowProjectionError, ProductStorefrontIndexTagHydrationError,
 };
 #[cfg(test)]
+mod storefront_embedded_consistency;
+#[cfg(test)]
 mod storefront_shadow_eav_postgres_tests;
 #[cfg(test)]
 mod storefront_shadow_postgres_tests;

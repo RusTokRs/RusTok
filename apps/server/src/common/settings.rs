@@ -249,6 +249,9 @@ impl Default for ReadinessSettings {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EventSettings {
+    /// Default-off admission for SalesChannel Index refresh publication, not Storefront serving.
+    #[serde(default)]
+    pub sales_channel_index_refresh_enabled: bool,
     #[serde(default)]
     pub delivery_profile: EventDeliveryProfile,
     #[serde(default = "default_relay_interval_ms")]
@@ -816,6 +819,7 @@ impl Default for SearchSettings {
 impl Default for EventSettings {
     fn default() -> Self {
         Self {
+            sales_channel_index_refresh_enabled: false,
             delivery_profile: EventDeliveryProfile::default(),
             relay_interval_ms: default_relay_interval_ms(),
             relay_batch_size: default_relay_batch_size(),

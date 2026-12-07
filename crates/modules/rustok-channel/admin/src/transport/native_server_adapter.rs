@@ -628,7 +628,7 @@ pub(super) async fn channel_create_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
         let channel = service
             .create_channel(CreateChannelInput {
                 tenant_id: tenant.id,
@@ -672,11 +672,11 @@ pub(super) async fn channel_set_default_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let updated = service
-            .set_default_channel(channel_uuid)
+            .set_default_channel_for_tenant(tenant.id, channel_uuid)
             .await
             .map_err(ServerFnError::new)?;
 
@@ -715,7 +715,7 @@ pub(super) async fn channel_update_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let updated = service
             .update_channel(
@@ -764,7 +764,7 @@ pub(super) async fn channel_set_active_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let updated = service
             .set_channel_active(tenant.id, channel_uuid, is_active)
@@ -805,7 +805,7 @@ pub(super) async fn channel_delete_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let deleted = service
             .delete_channel(tenant.id, channel_uuid)

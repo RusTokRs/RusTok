@@ -2,6 +2,11 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use rustok_index::{IndexQueryItem, IndexQueryPage, IndexValue};
+use rustok_product::{
+    ProductStorefrontTagHydration, StorefrontProductCardDetails, StorefrontProductList,
+};
+
+use super::storefront_shadow_executor::ProductStorefrontIndexShadowComparison;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(crate) enum ProductStorefrontIndexPublicProjectionError {
@@ -48,6 +53,28 @@ fn require_localized_string(
     item: &IndexQueryItem,
     field: &'static str,
 ) -> Result<(), ProductStorefrontIndexPublicProjectionError> {
+    let value = unique_root_field(item, field)?;
+    match value {
+        IndexValue::String(_) => Ok(()),
+        IndexValue::Null => Err(
+            ProductStorefrontIndexPublicProjectionError::TranslationNotCovered {
+                entity_id: item.entity_id,
+                field,
+            },
+        ),
+        _ => Err(
+            ProductStorefrontIndexPublicProjectionError::InvalidFieldValue {
+                entity_id: item.entity_id,
+                field,
+            },
+        ),
+    }
+}
+
+fn unique_root_field<'a>(
+    item: &'a IndexQueryItem,
+    field: &'static str,
+) -> Result<&'a IndexValue, ProductStorefrontIndexPublicProjectionError> {
     let mut root_fields = item.fields.iter().filter(|projected| {
         projected.path.links().is_empty() && projected.path.field().as_str() == field
     });
@@ -66,21 +93,100 @@ fn require_localized_string(
             },
         );
     }
-    match value {
-        IndexValue::String(_) => Ok(()),
-        IndexValue::Null => Err(
-            ProductStorefrontIndexPublicProjectionError::TranslationNotCovered {
-                entity_id: item.entity_id,
-                field,
-            },
-        ),
-        _ => Err(
-            ProductStorefrontIndexPublicProjectionError::InvalidFieldValue {
-                entity_id: item.entity_id,
-                field,
-            },
-        ),
+    Ok(value)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProductStorefrontIndexCardDifference {
+    PageShape,
+    PublicProjectionUnavailable,
+    ProjectedField {
+        entity_id: Uuid,
+        field: &'static str,
+    },
+    TagsUnavailable,
+    Tags,
+    DetailsUnavailable,
+    Details,
+}
+
+/// Comparison evidence, not a serving decision or proof of a common snapshot.
+pub(crate) fn compare_storefront_card_payload(
+    authoritative: &StorefrontProductList,
+    comparison: ProductStorefrontIndexShadowComparison,
+    public: Option<&IndexQueryPage>,
+    tag_hydration: Option<&ProductStorefrontTagHydration>,
+    card_details: Option<&[StorefrontProductCardDetails]>,
+) -> Result<(), ProductStorefrontIndexCardDifference> {
+    use ProductStorefrontIndexCardDifference as Difference;
+
+    if !comparison.is_match() {
+        return Err(Difference::PageShape);
     }
+    let public = public.ok_or(Difference::PublicProjectionUnavailable)?;
+    if !public
+        .items
+        .iter()
+        .map(|item| item.entity_id)
+        .eq(authoritative.items.iter().map(|item| item.id))
+    {
+        return Err(Difference::PageShape);
+    }
+    for (owner, item) in authoritative.items.iter().zip(&public.items) {
+        for (field, expected) in [
+            ("id", IndexValue::Uuid(owner.id)),
+            ("status", IndexValue::String(owner.status.to_string())),
+            ("title", IndexValue::String(owner.title.clone())),
+            ("handle", IndexValue::String(owner.handle.clone())),
+            ("seller_id", optional_string(owner.seller_id.as_deref())),
+            ("vendor", optional_string(owner.vendor.as_deref())),
+            (
+                "product_type",
+                optional_string(owner.product_type.as_deref()),
+            ),
+            ("created_at", IndexValue::Timestamp(owner.created_at)),
+            (
+                "published_at",
+                owner
+                    .published_at
+                    .map_or(IndexValue::Null, IndexValue::Timestamp),
+            ),
+        ] {
+            if unique_root_field(item, field).ok() != Some(&expected) {
+                return Err(Difference::ProjectedField {
+                    entity_id: owner.id,
+                    field,
+                });
+            }
+        }
+    }
+    let tags = tag_hydration.ok_or(Difference::TagsUnavailable)?;
+    if !tags
+        .items
+        .iter()
+        .map(|item| (item.product_id, &item.tags))
+        .eq(authoritative.items.iter().map(|item| (item.id, &item.tags)))
+    {
+        return Err(Difference::Tags);
+    }
+    let details = card_details.ok_or(Difference::DetailsUnavailable)?;
+    if !details
+        .iter()
+        .map(|item| (item.product_id, &item.primary_image, &item.price_from))
+        .eq(authoritative
+            .items
+            .iter()
+            .map(|item| (item.id, &item.primary_image, &item.price_from)))
+    {
+        return Err(Difference::Details);
+    }
+    Ok(())
+}
+
+fn optional_string(value: Option<&str>) -> IndexValue {
+    value.map_or(IndexValue::Null, |value| {
+        IndexValue::String(value.to_owned())
+    })
 }
 
 #[cfg(test)]

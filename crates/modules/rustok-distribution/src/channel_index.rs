@@ -2,13 +2,22 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use rustok_channel::index_projection::{SALES_CHANNEL_ROW_SELECT, SALES_CHANNEL_ROWS_CTE};
-use rustok_core::ModuleRuntimeExtensions;
+use rustok_core::events::{
+    ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, EventHandler,
+    HandlerResult,
+};
+use rustok_core::{
+    ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions,
+};
+use rustok_events::SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE;
 use rustok_index::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexSource, IndexSourceCursor, IndexSourceFailure,
-    IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage, IndexSourceRegistrationError,
-    IndexSourceScanRequest, IndexValue, IndexValueType, LocaleMode, ModuleName,
-    PostgresIndexSourceFactory, SchemaRef, SchemaVersion, derive_index_source_event_id,
+    IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage, IndexSourceRefreshEventDelivery,
+    IndexSourceRegistrationError, IndexSourceScanRequest, IndexValue, IndexValueType, LocaleMode,
+    ModuleName, PostgresIndexSourceFactory, PostgresMutationStore, SchemaRef, SchemaVersion,
+    SharedIndexMutationEventRegistry, SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
+    derive_index_source_event_id, persist_index_source_refresh, register_index_mutation_event,
     register_index_schema_source, register_index_source, register_postgres_index_source_factory,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
@@ -55,7 +64,16 @@ pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
         rustok_core::Error::Validation(format!(
             "selected SalesChannel Index source factory registration failed: {error}"
         ))
-    })
+    })?;
+    register_index_mutation_event(
+        extensions,
+        "channel",
+        SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE,
+        SALES_CHANNEL_INDEX_SOURCE,
+        sales_channel_schema_ref()
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?,
+    )
+    .map_err(|error| rustok_core::Error::Validation(error.to_string()))
 }
 
 fn sales_channel_schema() -> Result<IndexSchema, SalesChannelIndexBridgeError> {
@@ -122,6 +140,94 @@ impl PostgresIndexSourceFactory for SalesChannelPostgresIndexSourceFactory {
         )?;
         Ok(())
     }
+
+    fn register_event_listeners(
+        &self,
+        registry: &mut ModuleEventListenerRegistry,
+        context: &ModuleEventListenerContext<'_>,
+    ) {
+        registry.register(SalesChannelIndexListener {
+            store: PostgresMutationStore::new(context.db.clone()),
+            schemas: context
+                .extensions
+                .get::<SharedIndexSchemaRegistry>()
+                .cloned(),
+            sources: context
+                .extensions
+                .get::<SharedIndexSourceRegistry>()
+                .cloned(),
+            events: context
+                .extensions
+                .get::<SharedIndexMutationEventRegistry>()
+                .cloned(),
+        });
+    }
+}
+
+struct SalesChannelIndexListener {
+    store: PostgresMutationStore,
+    schemas: Option<SharedIndexSchemaRegistry>,
+    sources: Option<SharedIndexSourceRegistry>,
+    events: Option<SharedIndexMutationEventRegistry>,
+}
+
+#[async_trait]
+impl EventHandler for SalesChannelIndexListener {
+    fn name(&self) -> &'static str {
+        "sales_channel_index"
+    }
+
+    fn handles(&self, _: &DomainEvent) -> bool {
+        false
+    }
+
+    async fn handle(&self, _: &EventEnvelope) -> HandlerResult {
+        Err(refusal("sales_channel.index_sealed_delivery_required"))
+    }
+
+    fn handles_contract(&self, payload: &ContractEventPayload) -> bool {
+        matches!(payload, ContractEventPayload::SalesChannelIndexRefresh(_))
+    }
+
+    async fn handle_contract(&self, envelope: &ContractEventEnvelope) -> HandlerResult {
+        let invalid = || refusal("sales_channel.index_contract_invalid");
+        envelope
+            .validate_registered_schema()
+            .map_err(|_| invalid())?;
+        let ContractEventPayload::SalesChannelIndexRefresh(fact) =
+            envelope.payload().map_err(|_| invalid())?
+        else {
+            return Err(invalid());
+        };
+        let (Some(schemas), Some(sources), Some(events)) =
+            (&self.schemas, &self.sources, &self.events)
+        else {
+            return Err(refusal("sales_channel.index_capability_unavailable"));
+        };
+        let delivery = IndexSourceRefreshEventDelivery::new(
+            SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE,
+            envelope.id(),
+            EntityKey {
+                tenant_id: envelope.tenant_id(),
+                schema: sales_channel_schema_ref().map_err(|_| invalid())?,
+                entity_id: fact.channel_id,
+                locale: None,
+            },
+            fact.source_version,
+            (),
+        )
+        .map_err(|_| invalid())?;
+        let schemas = schemas.shared();
+        persist_index_source_refresh(&self.store, schemas.as_ref(), sources, events, &delivery)
+            .await
+            .map_err(|_| refusal("sales_channel.index_refresh_unavailable"))?;
+        // Events may acknowledge its delivery only after the source mutation commits.
+        Ok(())
+    }
+}
+
+fn refusal(code: &'static str) -> rustok_core::Error {
+    rustok_core::Error::External(code.into())
 }
 
 #[derive(Clone, Debug)]

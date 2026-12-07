@@ -11,6 +11,9 @@ use thiserror::Error;
 use tokio::time::timeout;
 use uuid::Uuid;
 
+use super::storefront_projection::{
+    ProductStorefrontIndexCardDifference, compare_storefront_card_payload,
+};
 use super::{
     ProductStorefrontIndexPublicProjectionError, ProductStorefrontIndexServingBudgetDecision,
     ProductStorefrontIndexShadowComparison, ProductStorefrontIndexShadowExecutor,
@@ -18,7 +21,9 @@ use super::{
     project_product_storefront_index_page,
 };
 
-use super::storefront_shadow_executor::product_storefront_card_details_request;
+use super::storefront_shadow_executor::{
+    compare_owner_and_index, product_storefront_card_details_request,
+};
 
 #[derive(Debug)]
 pub(crate) struct ProductStorefrontIndexBudgetedExecution {
@@ -33,6 +38,7 @@ pub(crate) struct ProductStorefrontIndexBudgetedExecution {
     pub(crate) card_details: Option<
         Result<Vec<StorefrontProductCardDetails>, ProductStorefrontIndexBudgetedCardDetailsError>,
     >,
+    pub(crate) card_parity: Option<Result<(), ProductStorefrontIndexCardDifference>>,
     pub(crate) comparison: Option<ProductStorefrontIndexShadowComparison>,
     pub(crate) index_execution_budget_ms: u64,
     pub(crate) tag_hydration_budget_ms: u64,
@@ -299,7 +305,22 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
         let comparison = projected
             .as_ref()
             .ok()
-            .map(|projected| compare_owner_and_projected(&authoritative, projected));
+            .map(|projected| compare_owner_and_index(&authoritative, projected));
+
+        let card_parity = comparison.map(|raw| {
+            compare_storefront_card_payload(
+                &authoritative,
+                raw,
+                public_projected
+                    .as_ref()
+                    .and_then(|page| page.as_ref().ok()),
+                tag_hydration.as_ref().and_then(|tags| tags.as_ref().ok()),
+                card_details
+                    .as_ref()
+                    .and_then(|details| details.as_ref().ok())
+                    .map(Vec::as_slice),
+            )
+        });
 
         Ok(ProductStorefrontIndexBudgetedExecution {
             authoritative,
@@ -307,33 +328,13 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
             public_projected,
             tag_hydration,
             card_details,
+            card_parity,
             comparison,
             index_execution_budget_ms,
             tag_hydration_budget_ms,
             card_details_budget_ms,
             safety_margin_ms,
         })
-    }
-}
-
-fn compare_owner_and_projected(
-    authoritative: &StorefrontProductList,
-    projected: &IndexQueryPage,
-) -> ProductStorefrontIndexShadowComparison {
-    let authoritative_ids = authoritative
-        .items
-        .iter()
-        .map(|item| item.id)
-        .collect::<Vec<_>>();
-    let projected_ids = projected
-        .items
-        .iter()
-        .map(|item| item.entity_id)
-        .collect::<Vec<_>>();
-    ProductStorefrontIndexShadowComparison {
-        identities_match: authoritative_ids == projected_ids,
-        exact_count_matches: projected.exact_count == Some(authoritative.total),
-        has_more_matches: projected.has_more == authoritative.has_next,
     }
 }
 
@@ -398,6 +399,6 @@ mod tests {
             has_more: false,
             next_cursor: None,
         };
-        assert!(compare_owner_and_projected(&authoritative, &projected).is_match());
+        assert!(compare_owner_and_index(&authoritative, &projected).is_match());
     }
 }
