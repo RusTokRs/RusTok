@@ -1,6 +1,4 @@
-use sea_orm::{
-    Condition, DatabaseConnection, DbBackend, FromQueryResult, Statement, sea_query::Expr,
-};
+use sea_orm::{Condition, ConnectionTrait, DbBackend, FromQueryResult, Statement, sea_query::Expr};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -29,7 +27,7 @@ struct CatalogAttributeFilterDefinitionRow {
 /// That mirrors the panel vocabulary (`color=red;size=m` selects any red product with size m) and the
 /// term grammar used by the index shadow.
 pub(super) async fn load_catalog_attribute_filter_conditions(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     tenant_id: Uuid,
     locale: &str,
     fallback_locale: &str,

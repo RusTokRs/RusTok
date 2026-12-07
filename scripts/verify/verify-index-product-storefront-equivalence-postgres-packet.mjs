@@ -49,6 +49,8 @@ const packet = requireMarkers(packetPath, [
   'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
   'product_storefront_localized_postgres_retains_owner_shadow_identity_and_projection_evidence',
   'product_storefront_localized_postgres_retains_literal_search_and_equal_timestamp_paging_evidence',
+  'product_storefront_list_keeps_count_page_and_translations_in_one_owner_snapshot',
+  'the page must not show new membership with the old count',
   'product_storefront_card_details_match_pricing_owner_for_channel_and_currency',
   'rustok_pricing::in_process_product_pricing_port',
   'assert_eq!(card.primary_image, owner.primary_image);',
@@ -78,8 +80,7 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_
 ]);
 requireMarkers('crates/modules/rustok-product/src/ports/catalog_read.rs', [
   'MAX_PUBLISHED_PRODUCTS_PER_PAGE',
-  'Some(IsolationLevel::RepeatableRead)',
-  'Some(AccessMode::ReadOnly)',
+  'begin_catalog_read_snapshot(',
   '.visible_published_product_ids_on(&tx,',
   /\.load_storefront_product_list_media\(\s*&tx,/,
   /\.load_storefront_product_list_prices\(\s*&tx,/,
@@ -90,4 +91,8 @@ requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-parity-ga
   'routing key `4`',
 ]);
 
+requireMarkers('crates/modules/rustok-product/src/services/catalog/helpers.rs', [
+  'Some(IsolationLevel::RepeatableRead)',
+  'Some(AccessMode::ReadOnly)',
+]);
 console.log('[verify-index-product-storefront-equivalence-postgres-packet] current-key Product owner-vs-shadow core PostgreSQL packet is source-locked; execution and EAV evidence remain maintainer gates');

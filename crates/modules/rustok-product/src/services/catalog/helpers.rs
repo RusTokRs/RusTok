@@ -93,12 +93,28 @@ pub fn is_metadata_visible_for_public_channel(
     }
 }
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, Statement, Value as SqlValue, sea_query::Expr,
+    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    DbBackend, DbErr, EntityTrait, FromQueryResult, IsolationLevel, QueryFilter, QueryOrder,
+    Statement, TransactionTrait, Value as SqlValue, sea_query::Expr,
 };
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
+
+/// One owner SQL snapshot for a catalog response composed from multiple statements.
+pub(crate) async fn begin_catalog_read_snapshot(
+    db: &DatabaseConnection,
+) -> Result<DatabaseTransaction, DbErr> {
+    if db.get_database_backend() == DbBackend::Postgres {
+        db.begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await
+    } else {
+        db.begin().await
+    }
+}
 
 pub mod product_field_definitions_storage {
     rustok_core::define_field_definitions_entity!("product_field_definitions");

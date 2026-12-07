@@ -27,7 +27,7 @@ const owner = requireMarkers(ownerPath, [
   '.and_then(|page| page.checked_mul(per_page))',
   '.filter(|offset| i64::try_from(*offset).is_ok())',
   '"page and per_page are too large"',
-  'query.offset(offset).limit(per_page).all(&self.db).await?',
+  'query.offset(offset).limit(per_page).all(&tx).await?',
 ]);
 const modernList = owner.slice(
   owner.indexOf('pub async fn list_published_products_with_query('),

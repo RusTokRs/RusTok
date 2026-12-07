@@ -1,8 +1,6 @@
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use sea_orm::{
-    AccessMode, ColumnTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use crate::dto::ProductResponse;
 use crate::entities::product_variant;
@@ -186,17 +184,9 @@ impl ProductCatalogReadPort for crate::CatalogService {
         }
         // Verify visibility and read details from one owner snapshot. This is not a
         // shared snapshot with the earlier Index candidate page.
-        let db = self.database();
-        let tx = if db.get_database_backend() == DbBackend::Postgres {
-            db.begin_with_config(
-                Some(IsolationLevel::RepeatableRead),
-                Some(AccessMode::ReadOnly),
-            )
+        let tx = crate::services::catalog::helpers::begin_catalog_read_snapshot(self.database())
             .await
-        } else {
-            db.begin().await
-        }
-        .map_err(|error| product_storage_error(&context, OPERATION, error))?;
+            .map_err(|error| product_storage_error(&context, OPERATION, error))?;
         let channel = Some(normalized_channel.as_str());
         let scoped = self
             .visible_published_product_ids_on(&tx, tenant_id, &request.product_ids, channel)

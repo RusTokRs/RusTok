@@ -319,10 +319,10 @@ cost and deployment readiness require separate evidence.
       complete owner path. Never truncate IDs. Compare the entire
       [StorefrontProductList](../../rustok-product/ports/src/types.rs) including locale
       fallback, handles, tags, media, currency and price. Verify the separate facet result.
-- [ ] Record the owner consistency contract. Product currently counts and fetches in
-      separate statements. Test concurrent publish, category move and channel revocation.
-      Where a single snapshot is required, fix the owner read or prove a revision fence
-      before treating it as the comparison baseline.
+- [ ] Record the owner consistency contract. The typed Product list now shares one
+      PostgreSQL read snapshot for count, fetch and native card details. The retained
+      PostgreSQL packet covers concurrent publish, category move and channel revocation.
+      Product/Index comparison coherence still needs a shared fence or explicit proof.
 - [ ] Keep title search direct until the [localized comparison](m7-product-storefront-localized-query-architecture.md)
       covers the current owner predicate. Test case folding, literal percent, underscore,
       exclamation mark, backslash, multibyte text and maximum escaped length across locales.
@@ -825,8 +825,11 @@ locale absence and key4 promotion packets. These are not broker acknowledgement
 or release-load evidence. The unserved Storefront comparison opts into the first admitted lexical locale
 after the requested and fallback pair, while the generic default stays null.
 Embedded non-serving card comparison includes primary media, localized alt text and
-Pricing-owned channel/currency handling. Facets, serving-budget integration and
-concurrent owner/Index reads remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
+Pricing-owned channel/currency handling. The retained facet comparison exercises exact
+Index counts against a bounded Product fixture; live aggregate facets remain owner-native.
+Product facet totals, buckets and labels share one PostgreSQL read snapshot, as do the
+count, page and Product SQL card details of the typed catalog list. Cross-read
+Product/Index consistency and serving-budget integration remain open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
 [`m7-product-tombstone-source.md`](./m7-product-tombstone-source.md), and
 [`m7-sales-channel-source.md`](./m7-sales-channel-source.md).
 

@@ -35,18 +35,39 @@ impl CatalogService {
             .iter()
             .map(|product| product.id)
             .collect::<Vec<_>>();
-        if product_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
+        let relations = self
+            .load_product_tag_attachments(&self.db, tenant_id, &product_ids)
+            .await?;
+        self.resolve_product_tag_attachments(tenant_id, relations, locale, fallback_locale, context)
+            .await
+    }
 
-        let relations = product_tag::Entity::find()
+    pub(super) async fn load_product_tag_attachments(
+        &self,
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        product_ids: &[Uuid],
+    ) -> CommerceResult<Vec<product_tag::Model>> {
+        if product_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(product_tag::Entity::find()
             .filter(product_tag::Column::TenantId.eq(tenant_id))
-            .filter(product_tag::Column::ProductId.is_in(product_ids.clone()))
+            .filter(product_tag::Column::ProductId.is_in(product_ids.iter().copied()))
             .order_by_asc(product_tag::Column::ProductId)
             .order_by_asc(product_tag::Column::CreatedAt)
-            .all(&self.db)
-            .await?;
+            .all(conn)
+            .await?)
+    }
 
+    pub(super) async fn resolve_product_tag_attachments(
+        &self,
+        tenant_id: Uuid,
+        relations: Vec<product_tag::Model>,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        context: Option<&PortContext>,
+    ) -> CommerceResult<HashMap<Uuid, Vec<String>>> {
         let mut relations_by_product: HashMap<Uuid, Vec<product_tag::Model>> = HashMap::new();
         let mut ordered_term_ids = Vec::new();
         let mut seen_term_ids = HashSet::new();
@@ -70,18 +91,16 @@ impl CatalogService {
             )
             .await?;
 
-        let mut tags_by_product = HashMap::new();
-        for product in products {
-            if let Some(relations) = relations_by_product.get(&product.id) {
+        Ok(relations_by_product
+            .into_iter()
+            .map(|(product_id, relations)| {
                 let tags = relations
                     .iter()
                     .filter_map(|relation| names.get(&relation.term_id).cloned())
-                    .collect::<Vec<_>>();
-                tags_by_product.insert(product.id, tags);
-            }
-        }
-
-        Ok(tags_by_product)
+                    .collect();
+                (product_id, tags)
+            })
+            .collect())
     }
 
     pub(crate) async fn load_product_tags_in<C: ConnectionTrait + AsTaxonomyConnection>(

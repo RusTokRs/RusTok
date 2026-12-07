@@ -14,7 +14,10 @@
 //! enumerate an unbounded domain, and every facet still reports how many products carry a value.
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
-use sea_orm::{Condition, DatabaseConnection, DbBackend, FromQueryResult, Statement, sea_query};
+use sea_orm::{
+    Condition, ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Statement,
+    sea_query,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
@@ -22,7 +25,7 @@ use rustok_api::PLATFORM_FALLBACK_LOCALE;
 
 use crate::entities::product::ProductStatus;
 use crate::error::{CommerceError, CommerceResult};
-use crate::ports::ProductTaxonomyPort;
+use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
 use crate::services::catalog_schema::AttributeValueType;
 
 use super::ProductAttributeFilter;
@@ -229,7 +232,35 @@ pub(super) async fn load_catalog_facets(
         return Ok(Vec::new());
     }
 
-    let definitions = load_facet_definitions(db, tenant_id, &codes).await?;
+    // SQL parts of one facet result must describe the same committed state:
+    // a dictionary or channel change between queries cannot mix old and new counts.
+    let tx = super::helpers::begin_catalog_read_snapshot(db).await?;
+    let facets = load_catalog_facets_in_snapshot(
+        &tx,
+        taxonomy_port,
+        tenant_id,
+        locale,
+        fallback_locale,
+        scope,
+        filters,
+        &codes,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(facets)
+}
+
+async fn load_catalog_facets_in_snapshot(
+    db: &(impl ConnectionTrait + AsTaxonomyConnection),
+    taxonomy_port: &dyn ProductTaxonomyPort,
+    tenant_id: Uuid,
+    locale: &str,
+    fallback_locale: &str,
+    scope: CatalogFacetScope<'_>,
+    filters: CatalogFacetFilters<'_>,
+    codes: &[String],
+) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
+    let definitions = load_facet_definitions(db, tenant_id, codes).await?;
     let labels = load_facet_attribute_labels(db, &definitions, locale, fallback_locale).await?;
 
     // Resolve the category filter's subtree once: every facet query aggregates by
@@ -381,7 +412,7 @@ fn normalize_facet_codes(facet_codes: &[String]) -> CommerceResult<Vec<String>> 
 }
 
 async fn load_facet_definitions(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     tenant_id: Uuid,
     codes: &[String],
 ) -> CommerceResult<Vec<FacetDefinitionRow>> {
@@ -439,7 +470,7 @@ async fn load_facet_definitions(
 /// Loads the facet label of every requested attribute, preferring `facet_label` over `label`,
 /// then the requested locale over the fallback locale, then the attribute code.
 async fn load_facet_attribute_labels(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     definitions: &[FacetDefinitionRow],
     locale: &str,
     fallback_locale: &str,
@@ -511,7 +542,7 @@ async fn load_facet_attribute_labels(
 }
 
 async fn load_facet_option_labels(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     option_ids: &[Uuid],
     locale: &str,
     fallback_locale: &str,
@@ -741,7 +772,7 @@ impl EnumerableFacet for AttributeValueType {
 }
 
 async fn count_facet_total(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     attribute_id: &Uuid,
     products_condition: &Condition,
 ) -> CommerceResult<u64> {
@@ -760,7 +791,7 @@ async fn count_facet_total(
 }
 
 async fn aggregate_facet_buckets(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     definition: &FacetDefinitionRow,
     products_condition: &Condition,
 ) -> CommerceResult<Vec<(String, u64)>> {

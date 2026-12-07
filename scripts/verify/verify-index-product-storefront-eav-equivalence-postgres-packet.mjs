@@ -13,7 +13,8 @@ const fail = (message) => {
 const requireMarkers = (relative, markers) => {
   const source = read(relative);
   for (const marker of markers) {
-    if (!source.includes(marker)) fail(`${relative} is missing ${marker}`);
+    const present = marker instanceof RegExp ? marker.test(source) : source.includes(marker);
+    if (!present) fail(`${relative} is missing ${marker}`);
   }
   return source;
 };
@@ -43,6 +44,11 @@ const packet = requireMarkers(packetPath, [
   "'en', 'Red'",
   "'{FEATURE_WIFI}'",
   'product_storefront_eav_postgres_retains_scalar_and_localized_term_equivalence',
+  'product_storefront_facets_match_exact_index_counts_for_fixed_owner_vocabulary',
+  'load_storefront_catalog_facets(',
+  'facet_probe_exact_count',
+  'facet.total_products, count',
+  /expected_buckets\s*\.sort_by/,
   'product_storefront_eav_postgres_retains_option_code_uuid_and_never_equivalence',
 ]);
 
@@ -69,4 +75,19 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_
   'let field = root_field("published_at")?;',
 ]);
 
+requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow_postgres_tests.rs', [
+  'product_storefront_facets_use_one_owner_snapshot_during_channel_revocation',
+  'category_facet_request',
+  'the first response must not mix the old label with the new visibility',
+]);
+requireMarkers('crates/modules/rustok-product/src/services/catalog/facets.rs', [
+  'begin_catalog_read_snapshot(',
+  'load_catalog_facets_in_snapshot',
+  'tx.commit().await?',
+]);
+
+requireMarkers('crates/modules/rustok-product/src/services/catalog/helpers.rs', [
+  'Some(IsolationLevel::RepeatableRead)',
+  'Some(AccessMode::ReadOnly)',
+]);
 console.log('[verify-index-product-storefront-eav-equivalence-postgres-packet] current-key Product owner-vs-shadow EAV packet is source-locked for scalar/localized/option/Never semantics; execution remains a maintainer gate');

@@ -317,6 +317,13 @@ async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestRe
     Ok(())
 }
 
+const CATEGORY_FACET: Uuid = Uuid::from_u128(0x5506);
+
+struct FacetSnapshotWriter {
+    db: DatabaseConnection,
+    fired: std::sync::atomic::AtomicBool,
+}
+
 const CATEGORY_ROOT: Uuid = Uuid::from_u128(0x5501);
 const CATEGORY_CHILD: Uuid = Uuid::from_u128(0x5502);
 const CATEGORY_SIBLING: Uuid = Uuid::from_u128(0x5503);
@@ -325,6 +332,7 @@ const CATEGORY_UNKNOWN: Uuid = Uuid::from_u128(0x5505);
 
 struct CategoryTaxonomyFixture {
     reparented: bool,
+    facet_writer: Option<FacetSnapshotWriter>,
 }
 
 #[async_trait::async_trait]
@@ -389,6 +397,20 @@ impl ProductTaxonomyPort for CategoryTaxonomyFixture {
         Vec<rustok_product::ports::ProductTaxonomyCategorySnapshot>,
         rustok_product::CommerceError,
     > {
+        // The Product facet reader already fetched definitions/labels before
+        // requesting the subtree. Commit a different facet state right here.
+        if let Some(writer) = &self.facet_writer
+            && !writer.fired.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            use sea_orm::TransactionTrait;
+            let tx = writer.db.begin().await?;
+            tx.execute_unprepared(&format!(r#"
+UPDATE product_attribute_translations SET label = 'After' WHERE attribute_id = '{CATEGORY_FACET}';
+UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["elsewhere"]}}}}'::jsonb
+WHERE id = '{PRODUCT_A}';
+"#)).await?;
+            tx.commit().await?;
+        }
         assert_eq!(tenant_id, TENANT_ID);
         Ok(category_ids
             .expect("Product requests bounded category identities")
@@ -430,7 +452,7 @@ async fn product_storefront_category_subtree_matches_owner_before_and_after_repa
     cleanup
 }
 
-async fn query_storefront_category_subtree(database: &TestDatabase) -> TestResult<()> {
+async fn seed_category_fixture(database: &TestDatabase) -> TestResult<()> {
     database
         .source
         .execute_unprepared(&format!(
@@ -448,9 +470,22 @@ INSERT INTO catalog_categories (id, tenant_id, code, path, deleted_at) VALUES
 UPDATE products SET primary_category_id = '{CATEGORY_CHILD}' WHERE id = '{PRODUCT_A}';
 UPDATE products SET primary_category_id = '{CATEGORY_SIBLING}' WHERE id = '{PRODUCT_B}';
 UPDATE products SET primary_category_id = '{CATEGORY_DELETED}' WHERE id = '{PRODUCT_C}';
+INSERT INTO product_attributes (id, tenant_id, code, value_type, scope, is_localized, is_filterable)
+VALUES ('{CATEGORY_FACET}', '{TENANT_ID}', 'category_featured', 'boolean', 'product', FALSE, TRUE);
+INSERT INTO product_attribute_translations (id, attribute_id, locale, label)
+VALUES ('00000000-0000-0000-0000-000000005507', '{CATEGORY_FACET}', 'en', 'Before');
+INSERT INTO product_attribute_values (id, tenant_id, product_id, attribute_id, value_boolean) VALUES
+    ('00000000-0000-0000-0000-000000005508', '{TENANT_ID}', '{PRODUCT_A}', '{CATEGORY_FACET}', TRUE),
+    ('00000000-0000-0000-0000-000000005509', '{TENANT_ID}', '{PRODUCT_B}', '{CATEGORY_FACET}', TRUE),
+    ('00000000-0000-0000-0000-000000005510', '{TENANT_ID}', '{PRODUCT_C}', '{CATEGORY_FACET}', FALSE);
 "#,
         ))
         .await?;
+    Ok(())
+}
+
+async fn query_storefront_category_subtree(database: &TestDatabase) -> TestResult<()> {
+    seed_category_fixture(database).await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
     for (reparented, category, expected) in [
@@ -467,11 +502,46 @@ UPDATE products SET primary_category_id = '{CATEGORY_DELETED}' WHERE id = '{PROD
             event_bus,
             None,
             None,
-            Some(Arc::new(CategoryTaxonomyFixture { reparented })),
+            Some(Arc::new(CategoryTaxonomyFixture {
+                reparented,
+                facet_writer: None,
+            })),
         );
-        let executor = ProductStorefrontIndexShadowExecutor::new(owner, runtime.query.clone());
+        let executor =
+            ProductStorefrontIndexShadowExecutor::new(owner.clone(), runtime.query.clone());
         let mut query = storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?;
         query.category_id = Some(category);
+        let facets = owner
+            .read_port()
+            .load_storefront_catalog_facets(port_context(), category_facet_request(query.clone()))
+            .await?;
+        assert_eq!(facets.len(), 1);
+        let facet = &facets[0];
+        assert_eq!(facet.total_products, expected.len() as u64);
+        let mut bucket_query = query.clone().with_pagination(1, 1);
+        bucket_query
+            .attribute_filters
+            .push(rustok_product::ProductAttributeFilter {
+                code: "category_featured".to_owned(),
+                value: "true".to_owned(),
+            });
+        let bucket = executor
+            .execute_projected(
+                port_context(),
+                "en".to_owned(),
+                Some("online".to_owned()),
+                Some(CHANNEL_ID),
+                bucket_query,
+            )
+            .await?;
+        assert_eq!(bucket.exact_count, Some(facet.total_products));
+        if expected.is_empty() {
+            assert!(facet.values.is_empty());
+        } else {
+            assert_eq!(facet.values.len(), 1);
+            assert_eq!(facet.values[0].value, "true");
+            assert_eq!(facet.values[0].count, facet.total_products);
+        }
         let execution = executor
             .execute(
                 port_context(),
@@ -497,6 +567,186 @@ UPDATE products SET primary_category_id = '{CATEGORY_DELETED}' WHERE id = '{PROD
                 .is_some_and(|comparison| comparison.is_match())
         );
     }
+    Ok(())
+}
+
+fn category_facet_request(
+    query: StorefrontProductListQuery,
+) -> rustok_product::StorefrontCatalogFacetsRequest {
+    rustok_product::StorefrontCatalogFacetsRequest {
+        locale: Some("fi".to_owned()),
+        fallback_locale: Some("en".to_owned()),
+        public_channel_slug: Some("online".to_owned()),
+        query,
+        facet_codes: vec!["category_featured".to_owned()],
+    }
+}
+
+#[tokio::test]
+async fn product_storefront_facets_use_one_owner_snapshot_during_channel_revocation()
+-> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let outcome = run_facet_snapshot_evidence(&database).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn run_facet_snapshot_evidence(database: &TestDatabase) -> TestResult<()> {
+    seed_category_fixture(database).await?;
+    let product = ProductCatalogReadRuntime::in_process_with_collaborators(
+        database.owner.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone()))),
+        None,
+        None,
+        Some(Arc::new(CategoryTaxonomyFixture {
+            reparented: false,
+            facet_writer: Some(FacetSnapshotWriter {
+                db: database.source.clone(),
+                fired: std::sync::atomic::AtomicBool::new(false),
+            }),
+        })),
+    );
+    let read = product.read_port();
+    let mut query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 12)?;
+    query.category_id = Some(CATEGORY_ROOT);
+    let before = read
+        .load_storefront_catalog_facets(port_context(), category_facet_request(query.clone()))
+        .await?;
+    let after = read
+        .load_storefront_catalog_facets(port_context(), category_facet_request(query))
+        .await?;
+    assert_eq!(before.len(), 1);
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].label, "Before");
+    assert_eq!(
+        before[0].total_products, 1,
+        "the first response must not mix the old label with the new visibility"
+    );
+    assert_eq!(before[0].values[0].count, 1);
+    assert_eq!(after[0].label, "After");
+    assert_eq!(after[0].total_products, 0);
+    assert!(after[0].values.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn product_storefront_list_keeps_count_page_and_translations_in_one_owner_snapshot()
+-> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let outcome = run_catalog_list_snapshot_evidence(&database).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn run_catalog_list_snapshot_evidence(database: &TestDatabase) -> TestResult<()> {
+    use sea_orm::TransactionTrait;
+
+    seed_category_fixture(database).await?;
+    // This gate is installed only in the isolated fixture schema. Delegate every
+    // admission decision to the real Product function; block only the COUNT SQL.
+    database
+        .source
+        .execute_unprepared(&format!(
+            r#"
+UPDATE products SET status = 'draft', published_at = NULL, primary_category_id = '{CATEGORY_CHILD}'
+WHERE id = '{PRODUCT_C}';
+ALTER FUNCTION rustok_product_channel_visibility_valid(jsonb) RENAME TO fixture_visibility_original;
+CREATE FUNCTION rustok_product_channel_visibility_valid(document jsonb)
+RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    IF current_query() ~* '^SELECT[[:space:]]+COUNT' THEN
+        PERFORM pg_advisory_xact_lock(6301, 728);
+    END IF;
+    RETURN fixture_visibility_original(document);
+END;
+$$;
+"#
+        ))
+        .await?;
+
+    let writer = database.source.begin().await?;
+    writer
+        .execute_unprepared("SELECT pg_advisory_xact_lock(6301, 728)")
+        .await?;
+    let product = ProductCatalogReadRuntime::in_process_with_collaborators(
+        database.owner.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone()))),
+        None,
+        None,
+        Some(Arc::new(CategoryTaxonomyFixture {
+            reparented: false,
+            facet_writer: None,
+        })),
+    );
+    let catalog = product.read_port();
+    let mut query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 1)?;
+    query.category_id = Some(CATEGORY_ROOT);
+    let request = rustok_product::FilteredPublishedProductsRequest {
+        brand_id: None,
+        locale: Some("fi".to_owned()),
+        fallback_locale: Some("en".to_owned()),
+        public_channel_slug: Some("online".to_owned()),
+        query,
+    };
+
+    let read = async {
+        Ok::<_, Box<dyn Error + Send + Sync>>(
+            catalog
+                .list_filtered_published_products(port_context(), request.clone())
+                .await?,
+        )
+    };
+    let commit_after_count_starts = async {
+        // Wait until the real catalog read has reached its count statement.
+        // Waiting for a lock, instead of a fixed sleep, makes the race deterministic.
+        loop {
+            let waiting = database.query.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 6301 AND objid = 728 AND objsubid = 2 AND NOT granted) AS waiting",
+            )).await?.ok_or("missing lock observer row")?;
+            if waiting.try_get::<bool>("", "waiting")? {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        writer.execute_unprepared(&format!(r#"
+UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["elsewhere"]}}}}'::jsonb
+WHERE id = '{PRODUCT_A}';
+UPDATE product_translations SET title = 'Changed A' WHERE product_id = '{PRODUCT_A}' AND locale = 'fi';
+UPDATE products SET primary_category_id = '{CATEGORY_CHILD}' WHERE id = '{PRODUCT_B}';
+UPDATE products SET status = 'active', published_at = '{FIXED_TIME}'::timestamptz WHERE id = '{PRODUCT_C}';
+"#)).await?;
+        writer.commit().await?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    };
+    let (before, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::try_join!(read, commit_after_count_starts)
+    })
+    .await??;
+    let after = catalog
+        .list_filtered_published_products(port_context(), request)
+        .await?;
+
+    assert_eq!(before.total, 1);
+    assert_eq!(
+        before.items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![PRODUCT_A],
+        "the page must not show new membership with the old count"
+    );
+    assert_eq!(before.items[0].title, "Requested A");
+    assert!(!before.has_next);
+    assert_eq!(after.total, 2);
+    assert_eq!(
+        after.items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![PRODUCT_B]
+    );
+    assert!(after.has_next);
     Ok(())
 }
 

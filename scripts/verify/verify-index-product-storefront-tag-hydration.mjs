@@ -53,7 +53,9 @@ const ownerTagsPath = 'crates/modules/rustok-product/src/services/catalog/tags.r
 const ownerTags = requireMarkers(ownerTagsPath, [
   'pub(crate) async fn load_product_tag_map(',
   'product_tag::Column::TenantId.eq(tenant_id)',
-  'product_tag::Column::ProductId.is_in(product_ids.clone())',
+  'product_tag::Column::ProductId.is_in(product_ids.iter().copied())',
+  'load_product_tag_attachments(',
+  'resolve_product_tag_attachments(',
   // Only transaction-bound reads use the native connection seam.
   '.read_taxonomy_term_names(',
   'port.read_term_names(',

@@ -13,8 +13,8 @@ whole set in the shadow query. An empty subtree produces no matches. Missing own
 capability or a set beyond the Index query budget leaves the owner result intact; the
 set is never truncated. The retained PostgreSQL category fixture exercises Product
 and Index on descendant, sibling, deleted and unknown categories and reparenting
-through a controlled Taxonomy provider. It passed on isolated PostgreSQL 16.13. Complete
-facet parity, a shared owner/Index snapshot and production serving admission are still open.
+through a controlled Taxonomy provider. It passed on isolated PostgreSQL 16.13. A shared
+owner/Index snapshot and production serving admission are still open.
 Matching identities, count and next-page presence alone cannot establish complete
 card parity. Track the [category regression and full comparison](implementation-plan.md#first-change-under-the-current-decision)
 before admitting a serving shape. Eligibility below refers to comparison.
@@ -69,6 +69,39 @@ This does not establish a shared owner/Index snapshot, facet parity, or latency
 admission for card details. The existing budgeted adapter still measures only Index
 and tags; it does not hydrate media or prices. A live owner translation not yet materialized can
 still prevent equivalence; this is not serving admission.
+
+## Facet evidence and ownership
+
+The mounted facet operation stays on Product. The bounded PostgreSQL test uses a
+fixture-owned set of options/values to compare Product's facet totals and buckets
+with Index exact counts. It excludes a facet's own selected values while retaining
+the other filters. It covers boolean, select, multiselect, localized text, localized
+labels, and category subtree counts before and after reparenting, including deleted
+and unknown categories. A product with several multiselect values counts once in
+the facet's total. Test probes are not an Index facet runtime: they must not be used
+as production per-bucket queries, and do not demonstrate top-N for arbitrary dictionaries.
+
+All Product SQL for one facet response now runs in a single read-only,
+repeatable-read PostgreSQL snapshot, including the embedded Taxonomy read when it
+shares that transaction. A regression revokes a Product's public channel and
+renames a facet after the first SQL reads. The earlier response retains the old
+label and counts; the following response sees the committed new state. This is a
+Product-side guarantee, not cross-owner or Product/Index atomicity.
+
+## Filtered catalog list snapshot
+
+The mounted typed list uses one Product-side read snapshot for category and
+attribute selection, exact count, page order and membership, Product translations,
+media, tag attachment IDs and native Pricing. Resolve names for the already-read
+tag attachment IDs after committing, so an external Taxonomy name lookup does
+not hold the Product connection. Embedded category reads use the Product snapshot;
+external stores do not share it.
+
+An isolated PostgreSQL regression commits a publish, category move, channel
+revocation and translation change after the count statement starts. An in-flight
+page and its total keep the earlier state; the next request observes the committed
+state. This guarantee is per request, not across pages or between Product and the
+Index comparison. The legacy list/read transports are not covered by this change.
 
 ## Serving-budget policy and timeout enforcement — source complete
 
@@ -147,7 +180,7 @@ bind-free `Never`. Current Product Index remains one 15-field schema on routing 
 
 1. Verify latency/cancellation against the selected runtime profile.
 2. Review the local key4 evidence before approving any tenant promotion.
-3. Verify facet parity and concurrency across the full owner/Index comparison, and budget the card-details phase before serving.
+3. Verify concurrency across the owner/Index comparison and budget the card-details phase before serving. Keep facet serving owner-native.
 4. Verify literal matching, case folding and collation on each deployment. Exclude mismatched shapes.
 5. Stale locale/readiness/admission/restart evidence outside the focused promotion packet remains maintainer-run.
 6. Any serving router must preserve channel-less/deep-page owner-native branches and traffic switch remains last.

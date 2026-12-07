@@ -88,6 +88,12 @@ moves them into `rustok-product-ports` with a runtime-independent build.
   at most 48 unique product IDs in one public channel. It preserves input order, rejects the whole batch
   if tenant/publication/channel visibility changed, reuses the owner media and Pricing projections, and
   checks visibility and details in one Product-side read snapshot. No gRPC operation is provided.
+- The typed filtered storefront list counts and fetches in one Product read snapshot, together with
+  Product-owned card data, embedded category reads and native Pricing. Tag names are resolved after
+  commit for the selected attachment IDs. This is not a multi-request or external-store snapshot.
+- Product catalog faceting reads definitions, labels, selected attribute filters, totals and buckets in
+  one PostgreSQL read-only repeatable-read transaction. Embedded Taxonomy shares that transaction;
+  the contract does not promise a shared snapshot with external stores or Index.
 - `ProductCatalogSchemaReadPort` & `ProductCatalogSchemaWritePort`: Custom attribute schemas, faceted search metadata, and dynamic forms.
 - `ProductMediaReferencePort`: Media lifecycle tracking, release workflows, and reference audit.
 - `ProductShippingProfilePort`: Fulfillment requirements and shipping classification.

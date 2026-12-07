@@ -163,24 +163,26 @@ impl CatalogService {
         }
         types::validate_storefront_product_search(list_query.search.as_deref())?;
         let offset = catalog_page_offset(page, per_page)?;
+        if brand_id.is_some_and(|id| id.is_nil()) {
+            return Err(CommerceError::Validation(
+                "brand ID cannot be nil".to_owned(),
+            ));
+        }
+
+        let tx = helpers::begin_catalog_read_snapshot(&self.db).await?;
 
         let mut query = entities::product::Entity::find()
             .filter(entities::product::Column::TenantId.eq(tenant_id))
             .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
             .filter(entities::product::Column::PublishedAt.is_not_null())
             .filter(product_channel_visibility_condition(
-                self.db.get_database_backend(),
+                tx.get_database_backend(),
                 public_channel_slug,
             ));
         if let Some(brand_id) = brand_id {
             use entities::product_brand::{Column, Entity};
             use sea_orm::sea_query::Query;
 
-            if brand_id.is_nil() {
-                return Err(CommerceError::Validation(
-                    "brand ID cannot be nil".to_owned(),
-                ));
-            }
             let members = Query::select()
                 .column(Column::ProductId)
                 .from(Entity)
@@ -193,13 +195,9 @@ impl CatalogService {
             // A storefront category filter selects the category and its live
             // descendant subtree, mirroring the storefront navigation tree.
             let taxonomy_port = self.taxonomy();
-            let subtree = load_category_filter_subtree(
-                &self.db,
-                taxonomy_port.as_ref(),
-                tenant_id,
-                category_id,
-            )
-            .await?;
+            let subtree =
+                load_category_filter_subtree(&tx, taxonomy_port.as_ref(), tenant_id, category_id)
+                    .await?;
             query = if subtree.is_empty() {
                 // Unknown or deleted category: the filter matches no products.
                 query.filter(sea_orm::Condition::all().add(sea_orm::sea_query::Expr::cust("1 = 0")))
@@ -209,13 +207,13 @@ impl CatalogService {
         }
         if let Some(search) = types::effective_product_title_search(list_query.search.as_deref()) {
             query = query.filter(product_title_search_condition(
-                self.db.get_database_backend(),
+                tx.get_database_backend(),
                 tenant_id,
                 search,
             ));
         }
         for condition in attribute_filters::load_catalog_attribute_filter_conditions(
-            &self.db,
+            &tx,
             tenant_id,
             locale,
             fallback_locale,
@@ -225,7 +223,7 @@ impl CatalogService {
         {
             query = query.filter(condition);
         }
-        let total = query.clone().count(&self.db).await?;
+        let total = query.clone().count(&tx).await?;
         let query = match (list_query.sort_by, list_query.sort_direction) {
             (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Asc) => query
                 .order_by_asc(entities::product::Column::PublishedAt)
@@ -244,7 +242,7 @@ impl CatalogService {
                 .order_by_desc(entities::product::Column::PublishedAt)
                 .order_by_desc(entities::product::Column::Id),
         };
-        let products = query.offset(offset).limit(per_page).all(&self.db).await?;
+        let products = query.offset(offset).limit(per_page).all(&tx).await?;
         let product_ids = products
             .iter()
             .map(|product| product.id)
@@ -256,7 +254,7 @@ impl CatalogService {
             entities::product_translation::Entity::find()
                 .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
                 .filter(entities::product_translation::Column::ProductId.is_in(product_ids.clone()))
-                .all(&self.db)
+                .all(&tx)
                 .await?
         };
         let mut translations_by_product: HashMap<Uuid, Vec<entities::product_translation::Model>> =
@@ -267,12 +265,12 @@ impl CatalogService {
                 .or_default()
                 .push(translation);
         }
-        let product_tags = self
-            .load_product_tag_map(tenant_id, &products, locale, Some(fallback_locale), None)
+        let tag_attachments = self
+            .load_product_tag_attachments(&tx, tenant_id, &product_ids)
             .await?;
         let media_summaries = self
             .load_storefront_product_list_media(
-                &self.db,
+                &tx,
                 tenant_id,
                 product_ids.as_slice(),
                 locale,
@@ -281,11 +279,25 @@ impl CatalogService {
             .await?;
         let price_from_by_product = self
             .load_storefront_product_list_prices(
-                &self.db,
+                &tx,
                 tenant_id,
                 &product_ids,
                 list_query.currency_code.as_deref(),
                 public_channel_slug,
+            )
+            .await?;
+
+        tx.commit().await?;
+
+        // Tag names may come from a separate owner transport. Resolve the already-read
+        // attachment identities after commit; never hold the Product connection across it.
+        let product_tags = self
+            .resolve_product_tag_attachments(
+                tenant_id,
+                tag_attachments,
+                locale,
+                Some(fallback_locale),
+                None,
             )
             .await?;
 

@@ -11,7 +11,8 @@ use rustok_index::{
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_product::{
-    ProductCatalogReadRuntime, StorefrontProductListQuery, StorefrontProductListQueryExt,
+    ProductCatalogReadRuntime, StorefrontCatalogFacetValue, StorefrontCatalogFacetsRequest,
+    StorefrontProductListQuery, StorefrontProductListQueryExt,
 };
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
@@ -170,6 +171,223 @@ async fn product_storefront_eav_postgres_retains_option_code_uuid_and_never_equi
     let cleanup = database.cleanup().await;
     outcome?;
     cleanup
+}
+
+#[tokio::test]
+async fn product_storefront_facets_match_exact_index_counts_for_fixed_owner_vocabulary()
+-> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let outcome = run_facet_evidence(&database).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn run_facet_evidence(database: &TestDatabase) -> TestResult<()> {
+    let featured = Uuid::from_u128(0x6405);
+    database
+        .owner
+        .execute_unprepared(&format!(
+            r#"
+INSERT INTO product_attributes (id, tenant_id, code, value_type, scope, is_localized, is_filterable)
+VALUES ('{featured}', '{TENANT_ID}', 'featured', 'boolean', 'product', FALSE, TRUE);
+INSERT INTO product_attribute_values (id, tenant_id, product_id, attribute_id, value_boolean) VALUES
+    ('00000000-0000-0000-0000-000000006409', '{TENANT_ID}', '{PRODUCT_A}', '{featured}', TRUE),
+    ('00000000-0000-0000-0000-000000006410', '{TENANT_ID}', '{PRODUCT_B}', '{featured}', FALSE);
+INSERT INTO product_attribute_translations (id, attribute_id, locale, label, facet_label) VALUES
+    ('00000000-0000-0000-0000-000000006601', '{ATTRIBUTE_COLOR}', 'en', 'Color', NULL),
+    ('00000000-0000-0000-0000-000000006602', '{ATTRIBUTE_COLOR}', 'fi', 'Väri', 'Valitse väri');
+INSERT INTO product_attribute_option_translations (id, option_id, locale, label) VALUES
+    ('00000000-0000-0000-0000-000000006603', '{COLOR_RED}', 'fi', 'Punainen'),
+    ('00000000-0000-0000-0000-000000006604', '{COLOR_BLUE}', 'en', 'Blue');
+"#
+        ))
+        .await?;
+    let resolver = embedded_relation_resolver(database.owner.clone());
+    for product in [PRODUCT_A, PRODUCT_B] {
+        resolver.reconcile_product(TENANT_ID, product).await?;
+    }
+    let runtime = index_runtime(database).await?;
+    materialize_products(&runtime).await?;
+    let product = owner_runtime(database);
+    let shadow = ProductStorefrontIndexShadowExecutor::new(product.clone(), runtime.query);
+
+    let unknown = product
+        .read_port()
+        .load_storefront_catalog_facets(
+            port_context(),
+            StorefrontCatalogFacetsRequest {
+                locale: Some("fi".to_owned()),
+                fallback_locale: Some("en".to_owned()),
+                public_channel_slug: Some("online".to_owned()),
+                query: StorefrontProductListQuery::default(),
+                facet_codes: vec!["unknown".to_owned()],
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code, "product.validation");
+
+    // The fixture supplies the complete vocabulary, not the facet response. An omitted or
+    // extra owner bucket fails just as a wrong count would. Never use this probe in serving.
+    let vocabulary = [
+        (
+            "features",
+            "features",
+            "multiselect",
+            vec![
+                (FEATURE_WIFI.to_string(), "wifi"),
+                (FEATURE_NFC.to_string(), "nfc"),
+            ],
+        ),
+        (
+            "color",
+            "Valitse väri",
+            "select",
+            vec![
+                (COLOR_RED.to_string(), "Punainen"),
+                (COLOR_BLUE.to_string(), "Blue"),
+            ],
+        ),
+        (
+            "featured",
+            "featured",
+            "boolean",
+            vec![("false".to_owned(), "false"), ("true".to_owned(), "true")],
+        ),
+        (
+            "label",
+            "label",
+            "text",
+            vec![("Punainen".to_owned(), ""), ("Red".to_owned(), "")],
+        ),
+    ];
+    for active in [
+        &[][..],
+        &["color=red", "features=nfc"][..],
+        &["features=missing"][..],
+        &["featured=false", "color=red", "color=blue"][..],
+    ] {
+        let selection = StorefrontProductListQuery::try_new_with_attribute_filters(
+            None,
+            None,
+            None,
+            None,
+            active.iter().map(|filter| (*filter).to_owned()).collect(),
+        )?
+        .with_pagination(3, 1);
+        let facets = product
+            .read_port()
+            .load_storefront_catalog_facets(
+                port_context(),
+                StorefrontCatalogFacetsRequest {
+                    locale: Some("fi".to_owned()),
+                    fallback_locale: Some("en".to_owned()),
+                    public_channel_slug: Some("online".to_owned()),
+                    query: selection.clone(),
+                    facet_codes: [" features ", "color", "COLOR", "featured", "label"]
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                },
+            )
+            .await?;
+        assert_eq!(
+            facets
+                .iter()
+                .map(|facet| facet.code.as_str())
+                .collect::<Vec<_>>(),
+            vec!["features", "color", "featured", "label"]
+        );
+
+        for (facet, (code, expected_label, value_type, values)) in facets.iter().zip(&vocabulary) {
+            let baseline = StorefrontProductListQuery {
+                attribute_filters: selection
+                    .attribute_filters
+                    .iter()
+                    .filter(|filter| filter.code != *code)
+                    .cloned()
+                    .collect(),
+                ..selection.clone().with_pagination(1, 1)
+            };
+            let mut presence = baseline.clone();
+            for (value, _) in values {
+                presence
+                    .attribute_filters
+                    .push(rustok_product::ProductAttributeFilter {
+                        code: (*code).to_owned(),
+                        value: value.clone(),
+                    });
+            }
+            let count = facet_probe_exact_count(&shadow, presence).await?;
+            assert_eq!(facet.total_products, count, "{code} under {active:?}");
+            // A product with two selected options contributes one to total, not two.
+            if active.is_empty() && *code == "features" {
+                assert_eq!(count, 2);
+                assert_eq!(
+                    facet.values.iter().map(|bucket| bucket.count).sum::<u64>(),
+                    3
+                );
+            }
+
+            let mut expected_buckets = Vec::new();
+            if *value_type != "text" {
+                for (value, label) in values {
+                    let mut probe = baseline.clone();
+                    probe
+                        .attribute_filters
+                        .push(rustok_product::ProductAttributeFilter {
+                            code: (*code).to_owned(),
+                            value: value.clone(),
+                        });
+                    let count = facet_probe_exact_count(&shadow, probe).await?;
+                    if count > 0 {
+                        expected_buckets.push(StorefrontCatalogFacetValue {
+                            value: value.clone(),
+                            label: (*label).to_owned(),
+                            count,
+                        });
+                    }
+                }
+                expected_buckets
+                    .sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
+            }
+            assert_eq!(
+                *facet,
+                rustok_product::StorefrontCatalogFacet {
+                    code: (*code).to_owned(),
+                    label: (*expected_label).to_owned(),
+                    value_type: (*value_type).to_owned(),
+                    is_localized: *code == "label",
+                    is_enumerable: *value_type != "text",
+                    is_truncated: false,
+                    total_products: count,
+                    values: expected_buckets,
+                },
+                "{code} under {active:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn facet_probe_exact_count(
+    shadow: &ProductStorefrontIndexShadowExecutor,
+    query: StorefrontProductListQuery,
+) -> TestResult<u64> {
+    Ok(shadow
+        .execute_projected(
+            port_context(),
+            "en".to_owned(),
+            Some("online".to_owned()),
+            Some(CHANNEL_ID),
+            query,
+        )
+        .await?
+        .exact_count
+        .ok_or("facet probe did not return exact_count")?)
 }
 
 async fn run_scalar_and_localized_evidence(database: &TestDatabase) -> TestResult<()> {
@@ -350,10 +568,13 @@ fn shadow_executor(
     database: &TestDatabase,
     index: SharedIndexQueryRuntime,
 ) -> ProductStorefrontIndexShadowExecutor {
+    ProductStorefrontIndexShadowExecutor::new(owner_runtime(database), index)
+}
+
+fn owner_runtime(database: &TestDatabase) -> ProductCatalogReadRuntime {
     let transport = Arc::new(OutboxTransport::new(database.owner.clone()));
     let event_bus = TransactionalEventBus::new(transport);
-    let product = ProductCatalogReadRuntime::in_process(database.owner.clone(), event_bus);
-    ProductStorefrontIndexShadowExecutor::new(product, index)
+    ProductCatalogReadRuntime::in_process(database.owner.clone(), event_bus)
 }
 
 fn port_context() -> PortContext {
