@@ -156,7 +156,7 @@ const CASES: &[LikeCase] = &[
 ];
 
 #[tokio::test]
-async fn product_storefront_default_like_matches_index_c_collation_matrix() -> TestResult<()> {
+async fn generic_like_default_vs_index_c_collation_matrix() -> TestResult<()> {
     let Some(database) = TestDatabase::setup().await? else {
         return Ok(());
     };
@@ -169,17 +169,31 @@ async fn product_storefront_default_like_matches_index_c_collation_matrix() -> T
 
 async fn run_collation_matrix(db: &DatabaseConnection) -> TestResult<()> {
     let lc_collate = current_lc_collate(db).await?;
+    // Product folds case and escapes wildcard input; generic Index LIKE does neither.
+    for (search, expected_owner) in [
+        ("Needle", &[PRODUCT_NEEDLE_UPPER, PRODUCT_NEEDLE_LOWER][..]),
+        ("A_B", &[PRODUCT_UNDERSCORE][..]),
+        ("100%", &[PRODUCT_PERCENT][..]),
+    ] {
+        let owner_ids = literal_owner_title_ids(db, search).await?;
+        let generic_ids = title_like_ids(db, search, true).await?;
+        assert_eq!(owner_ids, expected_owner);
+        assert_ne!(
+            owner_ids, generic_ids,
+            "mismatched semantics for {search:?}"
+        );
+    }
     for case in CASES {
-        let owner_ids = title_like_ids(db, case.search, false).await?;
+        let default_like_ids = title_like_ids(db, case.search, false).await?;
         let index_c_ids = title_like_ids(db, case.search, true).await?;
         assert_eq!(
             index_c_ids, case.expected_c_ids,
             "retained C-collation expectation changed for {}",
             case.label
         );
-        if owner_ids != index_c_ids {
+        if default_like_ids != index_c_ids {
             return Err(std::io::Error::other(format!(
-                "Product Storefront title LIKE collation mismatch for {} under lc_collate={lc_collate:?}: owner-default={owner_ids:?}, index-C={index_c_ids:?}",
+                "Generic title LIKE collation mismatch for {} under lc_collate={lc_collate:?}: default={default_like_ids:?}, index-C={index_c_ids:?}",
                 case.label,
             ))
             .into());
@@ -203,8 +217,7 @@ WHERE translation.tenant_id = $1
 ORDER BY translation.product_id ASC
 "#
     } else {
-        // Mirrors Product owner `product_title_search_condition`: no explicit collation and no explicit
-        // ESCAPE clause. PostgreSQL's default LIKE escape remains backslash.
+        // Generic default-collation baseline, not Product Storefront search.
         r#"
 SELECT translation.product_id
 FROM product_translations translation
@@ -217,6 +230,27 @@ ORDER BY translation.product_id ASC
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             sql,
+            vec![TENANT_ID.into(), pattern.into()],
+        ))
+        .await?;
+    rows.into_iter()
+        .map(|row| row.try_get("", "product_id").map_err(Into::into))
+        .collect()
+}
+
+async fn literal_owner_title_ids(db: &DatabaseConnection, search: &str) -> TestResult<Vec<Uuid>> {
+    let pattern =
+        rustok_product::services::catalog::helpers::product_title_substring_like_pattern(search);
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"
+SELECT translation.product_id
+FROM product_translations translation
+WHERE translation.tenant_id = $1
+  AND LOWER(translation.title) LIKE LOWER($2) ESCAPE '!'
+ORDER BY translation.product_id ASC
+"#,
             vec![TENANT_ID.into(), pattern.into()],
         ))
         .await?;

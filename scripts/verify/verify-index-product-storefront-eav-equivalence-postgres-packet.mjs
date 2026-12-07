@@ -22,7 +22,7 @@ const packetPath = 'crates/modules/rustok-distribution/src/product_index/storefr
 const packet = requireMarkers(packetPath, [
   'RUSTOK_PRODUCT_STOREFRONT_EAV_EQUIVALENCE_DATABASE_URL',
   'SchemaVersion::new(PRODUCT_SCHEMA_ROUTING_KEY)',
-  'ProductSalesChannelRelationResolver',
+  'embedded_relation_resolver(migration.clone())',
   'ProductStorefrontIndexShadowExecutor',
   'materialize_postgres_index_sources',
   'materialize_postgres_index_query_runtime',

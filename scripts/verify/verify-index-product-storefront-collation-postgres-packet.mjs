@@ -21,8 +21,8 @@ const requireMarkers = (relative, markers) => {
 const ownerPath = 'crates/modules/rustok-product/src/services/catalog/queries.rs';
 const owner = requireMarkers(ownerPath, [
   'fn product_title_search_condition(',
-  'let pattern = format!("%{search}%");',
-  'pt.title LIKE $1',
+  'let pattern = product_title_substring_like_pattern(search);',
+  "LOWER(pt.title) LIKE LOWER($2) ESCAPE '!'",
 ]);
 const titleSearch = owner.slice(owner.indexOf('fn product_title_search_condition('));
 if (titleSearch.includes('COLLATE')) {
@@ -50,13 +50,17 @@ const packet = requireMarkers(packetPath, [
   'RUSTOK_PRODUCT_STOREFRONT_COLLATION_DATABASE_URL',
   'rustok_product::migrations::migrations()',
   'IndexModule.migrations()',
-  'product_storefront_default_like_matches_index_c_collation_matrix',
+  'generic_like_default_vs_index_c_collation_matrix',
   'translation.title LIKE $2',
   '(translation.title COLLATE "C") LIKE $2',
   "ESCAPE E'\\\\'",
   "current_setting('lc_collate')",
-  'owner_ids != index_c_ids',
-  'Product Storefront title LIKE collation mismatch',
+  'default_like_ids != index_c_ids',
+  'Generic title LIKE collation mismatch',
+  'literal_owner_title_ids(db, search)',
+  "LOWER(translation.title) LIKE LOWER($2) ESCAPE '!'",
+  'assert_ne!(',
+  'owner_ids, generic_ids,',
   'ASCII case-sensitive upper',
   'ASCII case-sensitive lower',
   'Unicode NFC remains byte-distinct',
@@ -94,4 +98,4 @@ requireMarkers('crates/modules/rustok-index/src/application/validation.rs', [
   'const MAX_TEXT_LIKE_PATTERN_BYTES: usize = 1024;',
 ]);
 
-console.log('[verify-index-product-storefront-collation-postgres-packet] retained default-vs-C Product title LIKE matrix is source-locked; PostgreSQL execution/admission remains maintainer-owned');
+console.log('[verify-index-product-storefront-collation-postgres-packet] retained collation packet distinguishes literal Product search from generic Index LIKE; PostgreSQL execution/admission remains maintainer-owned');

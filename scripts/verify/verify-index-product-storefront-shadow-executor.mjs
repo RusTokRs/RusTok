@@ -121,8 +121,7 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
 
 const mountedPath = 'crates/modules/rustok-product/storefront/src/transport/catalog_list_native.rs';
 const mounted = requireMarkers(mountedPath, [
-  'CatalogService::new(runtime_ctx.db_clone(), event_bus)',
-  '.list_published_products_with_query(',
+  'native_server_adapter::product_read_port(&scope).list_filtered_published_products(',
 ]);
 for (const forbidden of [
   'ProductStorefrontIndexShadowExecutor',

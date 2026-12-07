@@ -46,7 +46,7 @@ const owner = requireMarkers(ownerPath, [
   'let pattern = product_title_substring_like_pattern(search);',
   "LOWER(pt.title) LIKE LOWER($2) ESCAPE '!'",
 ]);
-const searchEntryPoint = 'pub async fn list_published_products_with_query(';
+const searchEntryPoint = 'pub(crate) async fn list_published_products_in_brand_scope(';
 const searchEntryOffset = owner.indexOf(searchEntryPoint);
 if (searchEntryOffset < 0) {
   fail(`${ownerPath} must own the Storefront search entry point ${searchEntryPoint.slice(0, -1)}`);
@@ -81,28 +81,12 @@ if (queryOffset <= validationOffset) {
 
 const shadowPath = 'crates/modules/rustok-distribution/src/product_index/storefront_shadow.rs';
 const shadow = requireMarkers(shadowPath, [
-  'services::MAX_STOREFRONT_PRODUCT_SEARCH_BYTES',
-  'if search.len() > MAX_STOREFRONT_PRODUCT_SEARCH_BYTES',
-  'let pattern = format!("%{search}%");',
-  'FilterExpr::TextLike(root_field("title")?, pattern)',
-  'fails_closed_when_public_query_fields_bypass_owner_search_constructor_bound',
+  'reject_owner_title_search(owner.search.as_deref())?;',
+  'ProductStorefrontIndexShadowError::TitleSearchOwnerNative',
+  'keeps_nonempty_title_search_on_the_owner',
 ]);
-if (shadow.includes('const MAX_TEXT_LIKE_PATTERN_BYTES')) {
-  fail(`${shadowPath} must consume the Product-owned search bound instead of owning another limit`);
-}
-
-const indexValidationPath = 'crates/modules/rustok-index/src/application/validation.rs';
-const indexValidation = requireMarkers(indexValidationPath, [
-  'const MAX_TEXT_LIKE_PATTERN_BYTES: usize = 1024;',
-]);
-
-const ownerMatch = types.match(/MAX_STOREFRONT_PRODUCT_SEARCH_BYTES: usize = (\d+);/);
-const indexMatch = indexValidation.match(/MAX_TEXT_LIKE_PATTERN_BYTES: usize = (\d+);/);
-if (!ownerMatch || !indexMatch) fail('could not decode owner/Index search bounds');
-const ownerBytes = Number(ownerMatch[1]);
-const indexBytes = Number(indexMatch[1]);
-if (ownerBytes + 2 !== indexBytes) {
-  fail(`Product search bound ${ownerBytes} plus two LIKE wildcards does not equal Index TextLike bound ${indexBytes}`);
+if (shadow.includes('FilterExpr::TextLike(') || shadow.includes('MAX_TEXT_LIKE_PATTERN_BYTES')) {
+  fail(shadowPath + ' must keep the differently escaped Product title search on its owner');
 }
 
 for (const relative of [
@@ -145,4 +129,4 @@ for (const [relative, source] of searchBearingFiles) {
   }
 }
 
-console.log('[verify-product-storefront-search-bound] Product owns a 1022-byte Storefront search bound exactly representable by the 1024-byte Index TextLike pattern');
+console.log('[verify-product-storefront-search-bound] Product owns the bounded literal title search; Index does not translate it to a generic LIKE pattern');

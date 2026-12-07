@@ -153,19 +153,19 @@ async fn product_storefront_localized_postgres_retains_owner_shadow_identity_and
     let Some(database) = TestDatabase::setup().await? else {
         return Ok(());
     };
-    let outcome = run_localized_projection_and_search_evidence(&database).await;
+    let outcome = run_localized_projection_evidence(&database).await;
     let cleanup = database.cleanup().await;
     outcome?;
     cleanup
 }
 
 #[tokio::test]
-async fn product_storefront_localized_postgres_retains_wildcard_and_equal_timestamp_paging_evidence()
+async fn product_storefront_localized_postgres_retains_literal_search_and_equal_timestamp_paging_evidence()
 -> TestResult<()> {
     let Some(database) = TestDatabase::setup().await? else {
         return Ok(());
     };
-    let outcome = run_wildcard_and_paging_evidence(&database).await;
+    let outcome = run_literal_search_and_paging_evidence(&database).await;
     let cleanup = database.cleanup().await;
     outcome?;
     cleanup
@@ -349,15 +349,12 @@ UPDATE products SET primary_category_id = '{CATEGORY_DELETED}' WHERE id = '{PROD
     Ok(())
 }
 
-async fn run_localized_projection_and_search_evidence(database: &TestDatabase) -> TestResult<()> {
+async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResult<()> {
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
     let executor = shadow_executor(database, runtime.query.clone());
 
-    // `%` is intentionally owner-visible wildcard input. The resulting owner pattern `%Needle%%`
-    // matches a third-locale title on A, fallback-locale title on B, and unrelated third-locale title
-    // on C. Identity folding must still return one row per Product.
-    let query = storefront_query(Some("Needle%"), StorefrontProductSortDirection::Desc, 1, 12)?;
+    let query = storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?;
     let execution = executor
         .execute(
             port_context(),
@@ -387,7 +384,7 @@ async fn run_localized_projection_and_search_evidence(database: &TestDatabase) -
         vec![PRODUCT_C, PRODUCT_B, PRODUCT_A]
     );
 
-    // Search matched A through `fr`, but projection still selects requested `fi`.
+    // A has several physical locales; projection still selects the requested locale.
     let owner_a = owner_item(&execution.authoritative, PRODUCT_A)?;
     let index_a = index_item(projected, PRODUCT_A)?;
     assert_eq!(owner_a.title, "Requested A");
@@ -437,65 +434,52 @@ async fn run_localized_projection_and_search_evidence(database: &TestDatabase) -
     Ok(())
 }
 
-async fn run_wildcard_and_paging_evidence(database: &TestDatabase) -> TestResult<()> {
+async fn run_literal_search_and_paging_evidence(database: &TestDatabase) -> TestResult<()> {
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
     let executor = shadow_executor(database, runtime.query.clone());
 
-    // `_` remains a one-character wildcard on both owner and Index paths.
-    let wildcard = executor
-        .execute(
-            port_context(),
-            "en".to_owned(),
-            Some("online".to_owned()),
-            Some(CHANNEL_ID),
-            storefront_query(
-                Some("Needle_FR"),
-                StorefrontProductSortDirection::Asc,
-                1,
-                12,
-            )?,
-        )
-        .await?;
-    assert!(
-        wildcard
-            .comparison
-            .ok_or_else(|| std::io::Error::other("wildcard comparison missing"))?
-            .is_match()
-    );
-    assert_eq!(
-        wildcard
-            .authoritative
-            .items
-            .iter()
-            .map(|item| item.id)
-            .collect::<Vec<_>>(),
-        vec![PRODUCT_A, PRODUCT_B]
-    );
-
-    // Backslash escapes `_`, leaving only A's exact third-locale `Needle_FR` title.
-    let escaped = executor
-        .execute(
-            port_context(),
-            "en".to_owned(),
-            Some("online".to_owned()),
-            Some(CHANNEL_ID),
-            storefront_query(
-                Some(r"Needle\_FR"),
-                StorefrontProductSortDirection::Asc,
-                1,
-                12,
-            )?,
-        )
-        .await?;
-    assert!(
-        escaped
-            .comparison
-            .ok_or_else(|| std::io::Error::other("escaped comparison missing"))?
-            .is_match()
-    );
-    assert_eq!(escaped.authoritative.total, 1);
-    assert_eq!(escaped.authoritative.items[0].id, PRODUCT_A);
+    let maximum_escaped = "%".repeat(rustok_product::services::MAX_STOREFRONT_PRODUCT_SEARCH_BYTES);
+    for (search, expected) in [
+        (" needle_fr ", vec![PRODUCT_A]),
+        ("needlexfr", vec![PRODUCT_B]),
+        ("%", vec![PRODUCT_A]),
+        ("_", vec![PRODUCT_A]),
+        ("!", vec![PRODUCT_A]),
+        ("\\", vec![PRODUCT_A]),
+        ("Ångström", vec![PRODUCT_A]),
+        (maximum_escaped.as_str(), vec![]),
+    ] {
+        let execution = executor
+            .execute(
+                port_context(),
+                "en".to_owned(),
+                Some("online".to_owned()),
+                Some(CHANNEL_ID),
+                storefront_query(Some(search), StorefrontProductSortDirection::Asc, 1, 12)?,
+            )
+            .await?;
+        assert_eq!(
+            execution
+                .authoritative
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            expected,
+            "literal owner result for {search:?}",
+        );
+        assert_eq!(execution.authoritative.total, expected.len() as u64);
+        assert!(matches!(
+            execution.projected,
+            Err(
+                super::ProductStorefrontIndexShadowProjectionError::QueryBuild(
+                    super::ProductStorefrontIndexShadowError::TitleSearchOwnerNative
+                )
+            ),
+        ));
+        assert!(execution.comparison.is_none());
+    }
 
     // All Products share both owner sort timestamps. DESC therefore proves the Product-ID DESC
     // tie-break and offset/page boundary; ASC proves the opposite identity direction.
@@ -779,7 +763,7 @@ WHERE tenant_id = '{TENANT_ID}';
 INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle) VALUES
     ('00000000-0000-0000-0000-000000005401', '{PRODUCT_A}', '{TENANT_ID}', 'fi', 'Requested A', 'requested-a'),
     ('00000000-0000-0000-0000-000000005402', '{PRODUCT_A}', '{TENANT_ID}', 'en', 'Fallback A', 'fallback-a'),
-    ('00000000-0000-0000-0000-000000005403', '{PRODUCT_A}', '{TENANT_ID}', 'fr', 'Needle_FR', 'needle-a-fr'),
+    ('00000000-0000-0000-0000-000000005403', '{PRODUCT_A}', '{TENANT_ID}', 'fr', 'Needle_FR 50% ! \ Ångström', 'needle-a-fr'),
     ('00000000-0000-0000-0000-000000005404', '{PRODUCT_B}', '{TENANT_ID}', 'en', 'NeedleXFR', 'fallback-b'),
     ('00000000-0000-0000-0000-000000005405', '{PRODUCT_C}', '{TENANT_ID}', 'de', 'NeedleZZ', 'third-c');
 "#

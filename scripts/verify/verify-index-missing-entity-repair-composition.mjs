@@ -50,7 +50,6 @@ requireMarkers('source', [
   'struct MissingEntityOnlyRepairStore',
   'impl IndexDriftRepairStore for MissingEntityOnlyRepairStore',
   'materialize_postgres_index_drift_missing_entity_repair_service(',
-  'RecoveryAwareIndexDriftRepairOwner::new(db.clone(), base_owner)',
   'RecoveryAwareIndexDriftRepairStore::new(db, store)',
   'IndexDriftRepairTargetKind::MissingEntity',
   'IndexDriftRepairTarget::MissingEntity',
@@ -78,6 +77,9 @@ requireMarkers('source', [
 ]);
 
 const production = content.source.split('\n#[cfg(test)]')[0];
+if (!/RecoveryAwareIndexDriftRepairOwner::new\(\s*db\.clone\(\),\s*base_owner,?\s*\)/.test(production)) {
+  throw new Error('missing recovery-aware wrapping of the exact missing-entity owner');
+}
 for (const forbidden of [
   'async_graphql',
   'Router::new',

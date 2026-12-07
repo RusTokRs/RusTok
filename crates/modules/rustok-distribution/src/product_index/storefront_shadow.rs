@@ -9,7 +9,7 @@ use rustok_index::{
 use rustok_product::{
     ProductAttributeTermExpr, ProductResolvedAttributeFilter, StorefrontProductListQuery,
     StorefrontProductSortBy, StorefrontProductSortDirection, entities::product::ProductStatus,
-    group_product_attribute_filters, services::MAX_STOREFRONT_PRODUCT_SEARCH_BYTES,
+    group_product_attribute_filters,
 };
 
 use super::PRODUCT_SCHEMA_ROUTING_KEY;
@@ -34,11 +34,9 @@ pub(crate) enum ProductStorefrontIndexShadowError {
     #[error("Product Storefront Index shadow query offset exceeds the Index bounded offset depth")]
     OffsetTooDeep,
     #[error(
-        "Product Storefront Index shadow query title pattern exceeds the bounded TextLike contract"
+        "Product Storefront title search stays on the owner until literal-search parity is proven"
     )]
-    SearchPatternTooLong,
-    #[error("Product Storefront Index shadow query title pattern contains a NUL byte")]
-    SearchPatternContainsNul,
+    TitleSearchOwnerNative,
     #[error(
         "resolved Product attribute filters do not match the owner Storefront filter identities"
     )]
@@ -96,6 +94,7 @@ pub(crate) fn build_product_storefront_index_shadow_query(
     let limit = u32::try_from(owner.per_page)
         .map_err(|_| ProductStorefrontIndexShadowError::InvalidPagination)?;
 
+    reject_owner_title_search(owner.search.as_deref())?;
     let attribute_filters = resolved_attribute_filters_to_index(owner, resolved_attribute_filters)?;
 
     let mut filters = vec![
@@ -113,23 +112,6 @@ pub(crate) fn build_product_storefront_index_shadow_query(
         filters.push(category_filter);
     }
     filters.extend(attribute_filters);
-
-    let any_locale_filter = owner
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|search| !search.is_empty())
-        .map(|search| {
-            if search.len() > MAX_STOREFRONT_PRODUCT_SEARCH_BYTES {
-                return Err(ProductStorefrontIndexShadowError::SearchPatternTooLong);
-            }
-            let pattern = format!("%{search}%");
-            if pattern.contains('\0') {
-                return Err(ProductStorefrontIndexShadowError::SearchPatternContainsNul);
-            }
-            Ok(FilterExpr::TextLike(root_field("title")?, pattern))
-        })
-        .transpose()?;
 
     let direction = match owner.sort_direction {
         StorefrontProductSortDirection::Asc => OrderDirection::Asc,
@@ -177,10 +159,19 @@ pub(crate) fn build_product_storefront_index_shadow_query(
     };
 
     Ok(
-        LocalizedEntityQuery::new(query, Some(fallback_locale), any_locale_filter)
+        LocalizedEntityQuery::new(query, Some(fallback_locale), None)
             .with_localized_projection_fields([root_field("title")?, root_field("handle")?])
             .with_identity_order_direction(direction),
     )
+}
+
+pub(crate) fn reject_owner_title_search(
+    search: Option<&str>,
+) -> Result<(), ProductStorefrontIndexShadowError> {
+    if search.is_some_and(|search| !search.trim().is_empty()) {
+        return Err(ProductStorefrontIndexShadowError::TitleSearchOwnerNative);
+    }
+    Ok(())
 }
 
 fn resolved_attribute_filters_to_index(
@@ -297,7 +288,7 @@ mod tests {
 
     fn owner_query(direction: StorefrontProductSortDirection) -> StorefrontProductListQuery {
         StorefrontProductListQuery::try_from_transport_with_attribute_filters(
-            Some(" phone ".to_owned()),
+            None,
             Some(Uuid::new_v4().to_string()),
             Some("published_at".to_owned()),
             Some(match direction {
@@ -405,10 +396,7 @@ mod tests {
                 offset: 12
             }
         ));
-        assert!(matches!(
-            query.any_locale_filter,
-            Some(FilterExpr::TextLike(_, _))
-        ));
+        assert_eq!(query.any_locale_filter, None);
         assert_eq!(query.localized_projection_fields.len(), 2);
     }
 
@@ -524,9 +512,17 @@ mod tests {
     }
 
     #[test]
-    fn fails_closed_when_public_query_fields_bypass_owner_search_constructor_bound() {
+    fn keeps_nonempty_title_search_on_the_owner() {
         let mut owner = owner_query(StorefrontProductSortDirection::Asc);
-        owner.search = Some("a".repeat(MAX_STOREFRONT_PRODUCT_SEARCH_BYTES + 1));
+        for search in [" needle ", "%", "_", "!", r"\_", "café"] {
+            assert_eq!(
+                reject_owner_title_search(Some(search)),
+                Err(ProductStorefrontIndexShadowError::TitleSearchOwnerNative),
+            );
+        }
+        assert_eq!(reject_owner_title_search(None), Ok(()));
+        assert_eq!(reject_owner_title_search(Some("  ")), Ok(()));
+        owner.search = Some("needle".to_owned());
         assert_eq!(
             build_product_storefront_index_shadow_query(
                 Uuid::new_v4(),
@@ -537,7 +533,7 @@ mod tests {
                 owner.category_id.map(|category_id| vec![category_id]),
                 vec![attribute_term()],
             ),
-            Err(ProductStorefrontIndexShadowError::SearchPatternTooLong)
+            Err(ProductStorefrontIndexShadowError::TitleSearchOwnerNative)
         );
     }
 }

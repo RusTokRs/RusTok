@@ -83,7 +83,7 @@ const budgeted = requireMarkers(budgetedPath, [
   'self.phases.execute_projected(',
   'tag_context.deadline_ms = Some(tag_hydration_budget_ms);',
   'Duration::from_millis(tag_hydration_budget_ms)',
-  'self.phases.hydrate_projected_tags(',
+  '.hydrate_projected_tags(tag_context, fallback_locale, projected)',
   'params.fallback_locale,',
   'ProductStorefrontIndexBudgetedProjectionError::TimedOut',
   'ProductStorefrontIndexBudgetedTagHydrationError::TimedOut',

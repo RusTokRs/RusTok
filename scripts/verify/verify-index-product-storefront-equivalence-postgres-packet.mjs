@@ -22,7 +22,7 @@ const packetPath = 'crates/modules/rustok-distribution/src/product_index/storefr
 const packet = requireMarkers(packetPath, [
   'RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL',
   'ProductStorefrontIndexShadowExecutor',
-  'ProductSalesChannelRelationResolver',
+  'embedded_relation_resolver',
   'SchemaVersion::new(PRODUCT_SCHEMA_ROUTING_KEY)',
   'materialize_postgres_index_sources',
   'materialize_postgres_index_query_runtime',
@@ -31,13 +31,13 @@ const packet = requireMarkers(packetPath, [
   'ProductCatalogReadRuntime::in_process',
   'Some("online".to_owned())',
   'Some(CHANNEL_ID)',
-  'Some("Needle%")',
-  'Some("Needle_FR")',
-  'Some(r"Needle\\_FR")',
+  '("%", vec![PRODUCT_A])',
+  'TitleSearchOwnerNative',
+  '(" needle_fr ", vec![PRODUCT_A])',
+  '("_", vec![PRODUCT_A])',
   'StorefrontProductSortDirection::Desc',
   'StorefrontProductSortDirection::Asc',
   'vec![PRODUCT_C, PRODUCT_B, PRODUCT_A]',
-  'vec![PRODUCT_A, PRODUCT_B]',
   'assert_eq!(execution.authoritative.total, 3);',
   'assert_eq!(projected.exact_count, Some(3));',
   'assert_eq!(owner_a.title, "Requested A");',
@@ -47,7 +47,7 @@ const packet = requireMarkers(packetPath, [
   'assert_eq!(owner_c.title, "Untitled product");',
   'assert_eq!(projected_string(index_c, "title")?, None);',
   'product_storefront_localized_postgres_retains_owner_shadow_identity_and_projection_evidence',
-  'product_storefront_localized_postgres_retains_wildcard_and_equal_timestamp_paging_evidence',
+  'product_storefront_localized_postgres_retains_literal_search_and_equal_timestamp_paging_evidence',
 ]);
 
 if (packet.includes('SchemaVersion::new(3)')) {

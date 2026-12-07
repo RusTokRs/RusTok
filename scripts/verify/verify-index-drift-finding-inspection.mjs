@@ -125,7 +125,8 @@ requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/mod.rs',
 const operatorPath = 'apps/server/src/services/index_reconciliation_operator.rs';
 const operator = requireMarkers(operatorPath, [
   'PostgresIndexDriftFindingInspector,',
-  'DriftInspection(#[from] rustok_index::infrastructure::postgres::IndexDriftFindingInspectionError)',
+  'DriftInspection(',
+  '#[from] rustok_index::infrastructure::postgres::IndexDriftFindingInspectionError',
   'pub async fn inspect_drift_finding(',
   'Option<rustok_index::infrastructure::postgres::IndexDriftFindingInspection>',
   'self.drift_findings',

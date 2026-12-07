@@ -41,11 +41,12 @@ const shadow = requireMarkers(shadowPath, [
   'root_field("id")?',
   'ProductStorefrontIndexShadowError::PublicChannelRequired',
   'ProductStorefrontIndexShadowError::OffsetTooDeep',
-  'ProductStorefrontIndexShadowError::SearchPatternTooLong',
+  'ProductStorefrontIndexShadowError::TitleSearchOwnerNative',
   'ProductStorefrontIndexShadowError::AttributeFilterResolutionMismatch',
   'ProductStorefrontIndexShadowError::InvalidAttributeTermPredicate',
   'ProductStatus::Active.to_string()',
-  'FilterExpr::TextLike(root_field("title")?, pattern)',
+  'reject_owner_title_search(owner.search.as_deref())?;',
+  'LocalizedEntityQuery::new(query, Some(fallback_locale), None)',
   'StorefrontProductSortBy::PublishedAt => ["published_at", "created_at"]',
   'StorefrontProductSortBy::CreatedAt => ["created_at", "published_at"]',
   'Pagination::Offset { limit, offset }',
@@ -61,6 +62,7 @@ for (const forbidden of [
   'product_attribute_options::Entity',
   'product_attribute_values::Entity',
   'execute_localized_query(',
+  'FilterExpr::TextLike(',
 ]) {
   if (shadow.includes(forbidden)) fail(`${shadowPath} must remain a pure shadow query builder; found ${forbidden}`);
 }

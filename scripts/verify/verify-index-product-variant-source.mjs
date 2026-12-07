@@ -53,7 +53,7 @@ const source = requireMarkers(sourcePath, [
   'scalar_field("id", IndexValueType::Uuid, false, true, true)?',
   'scalar_field("product_id", IndexValueType::Uuid, false, true, true)?',
   'scalar_field("sku", IndexValueType::String, true, true, true)?',
-  '[product_variant_schema_ref().map_err(|error| error.to_string())?]',
+  '[product_variant_schema_ref()?]',
   'ProductVariantIndexSource { port }',
   'impl IndexSource for ProductVariantIndexSource',
   '.scan_variant_replay(',

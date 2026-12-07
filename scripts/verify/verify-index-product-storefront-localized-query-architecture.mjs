@@ -25,8 +25,8 @@ const ownerQuery = requireMarkers(ownerQueryPath, [
   '.order_by_desc(entities::product::Column::Id)',
   'let total = query.clone().count(&self.db).await?',
   'pick_product_translation(items.as_slice(), locale, fallback_locale)',
-  'let pattern = format!("%{search}%");',
-  'pt.title LIKE $1',
+  'let pattern = product_title_substring_like_pattern(search);',
+  "LOWER(pt.title) LIKE LOWER($2) ESCAPE '!'",
 ]);
 const titleSearchStart = ownerQuery.indexOf('fn product_title_search_condition(');
 if (titleSearchStart < 0) fail(`${ownerQueryPath} title-search helper is missing`);

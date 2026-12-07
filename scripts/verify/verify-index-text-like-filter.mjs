@@ -77,10 +77,10 @@ requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres
 
 const ownerPath = 'crates/modules/rustok-product/src/services/catalog/queries.rs';
 const owner = requireMarkers(ownerPath, [
-  'let pattern = format!("%{search}%");',
+  'let pattern = product_title_substring_like_pattern(search);',
   'FROM product_translations pt',
   'pt.product_id = products.id',
-  'pt.title LIKE $1',
+  "LOWER(pt.title) LIKE LOWER($2) ESCAPE '!'",
 ]);
 const searchStart = owner.indexOf('fn product_title_search_condition(');
 if (searchStart < 0) fail(`${ownerPath} title-search helper is missing`);

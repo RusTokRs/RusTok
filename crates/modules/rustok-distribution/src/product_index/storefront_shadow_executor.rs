@@ -255,6 +255,7 @@ impl ProductStorefrontIndexShadowExecutor {
                 );
             }
         }
+        super::storefront_shadow::reject_owner_title_search(query.search.as_deref())?;
         let tenant_id = Uuid::parse_str(context.tenant_id.as_str())
             .map_err(|_| ProductStorefrontIndexShadowProjectionError::InvalidTenant)?;
         let schema_read = self

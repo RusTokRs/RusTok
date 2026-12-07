@@ -86,7 +86,7 @@ requireMarkers('crates/modules/rustok-channel/src/migrations/m20260807_000012_ad
   'AFTER INSERT OR DELETE OR UPDATE OF id, tenant_id, slug ON channels',
 ]);
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/query_admission.rs', [
-  'query.referenced_paths()',
+  '.referenced_paths()',
   'path.links().first()',
   'apply_root_predicate(&mut compiled.sql, &predicate)?',
   'compiled.exact_count.as_mut()',

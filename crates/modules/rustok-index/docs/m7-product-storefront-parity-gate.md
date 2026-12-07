@@ -4,7 +4,7 @@ Status: `budgeted_timeout_evidence_source_complete_execution_pending`.
 
 ## Current boundary
 
-Mounted Storefront still uses the typed Product catalog read port. No Index traffic
+Mounted Storefront remains owner-native through the typed Product catalog read port. No Index traffic
 switch is part of this state.
 
 The Distribution shadow adapter and comparator are compiled under `cfg(test)`.
@@ -104,10 +104,13 @@ implementation agent and does not claim a real tenant promotion.
 ## Search/collation/EAV source state
 
 Product bounds the input at 1022 bytes and applies case folding and literal substring
-escaping. The shadow builds a raw wildcard pattern. Escaping can expand a valid input
-beyond the generic 1024-byte pattern limit. The retained default-versus-`C` collation
-comparison alone cannot prove these semantics. Keep title search on Product pending
-the [updated comparison](implementation-plan.md#first-change-under-the-current-decision).
+escaping. Nonblank title searches are explicitly excluded from Index shadow
+comparison: Product's response is retained without Index or enrichment work.
+The PostgreSQL storefront packet checks literal percent, underscore, exclamation
+mark, backslash, multibyte input, ASCII case folding, and maximum escaped length
+on the owner path. Generic Index pattern matching remains unchanged. The PostgreSQL
+packet has not been executed; title search must stay on Product until both
+semantics and deployment collation are qualified.
 
 Product-owned EAV resolution supplies neutral typed term expressions; missing option identities remain
 bind-free `Never`. Current Product Index remains one 15-field schema on routing key `4`.

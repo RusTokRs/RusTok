@@ -34,7 +34,7 @@ const adapter = requireMarkers(adapterPath, [
   'impl SocialGraphPrivacyReadPort for IndexSocialGraphPrivacyReadPort',
   'context.require_policy(PortCallPolicy::read())',
   'validate_source_actor(&context, request.source_user_id)',
-  'MAX_SOCIAL_GRAPH_FOLLOW_TARGETS',
+  'request.validate()?;',
   'FilterExpr::Or(vec![',
   'SocialRelationKind::Block.as_str()',
   'SocialRelationKind::Mute.as_str()',
@@ -60,6 +60,18 @@ for (const forbidden of [
 ]) {
   if (adapter.includes(forbidden)) fail(`${adapterPath} contains forbidden marker ${forbidden}`);
 }
+
+const followBatch = adapter.slice(adapter.indexOf('async fn source_follows_targets('));
+requireOrder(adapterPath, followBatch, [
+  'context.require_policy(PortCallPolicy::read())?',
+  'request.validate()?;',
+  'validate_source_actor(&context, request.source_user_id)',
+  '.followed_targets(',
+]);
+requireMarkers('crates/modules/rustok-social-graph/src/ports.rs', [
+  'pub const MAX_SOCIAL_GRAPH_FOLLOW_TARGETS: usize = 100;',
+  'self.target_user_ids.len() > MAX_SOCIAL_GRAPH_FOLLOW_TARGETS',
+]);
 
 const metricsPath = 'crates/libs/rustok-telemetry/src/social_graph_index_privacy_shadow_metrics.rs';
 const metrics = requireMarkers(metricsPath, [

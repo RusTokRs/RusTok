@@ -63,7 +63,7 @@ const harness = requireMarkers(harnessPath, [
   'assert_eq!(fenced.items[0].entity_id, CONTROL_PRODUCT_ID)',
   'assert_eq!(fenced.exact_count, Some(1))',
   'assert!(fenced.next_cursor.is_none())',
-  'assert!(current.source_version() > delayed_source_version)',
+  'assert_eq!(current.source_version(), delayed_source_version + 1)',
   'assert_eq!(first.items[0].entity_id, STALE_PRODUCT_ID)',
   'assert_eq!(first.exact_count, Some(2))',
   'let cursor = first',
@@ -79,7 +79,8 @@ const harness = requireMarkers(harnessPath, [
   'UPDATE products SET vendor =',
   'DELETE FROM product_translations',
   'product_sales_channel_index_relation_freshness_snapshots',
-  'channel_index_identity_generations',
+  'for migration in rustok_channel::migrations::migrations()',
+  'channel_identity_generation',
 ]);
 forbidMarkers(harnessPath, harness, [
   'tokio::spawn',
