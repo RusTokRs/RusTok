@@ -64,8 +64,9 @@ requireMarkers('crates/modules/rustok-product/src/services/catalog_attribute_ter
 ]);
 requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow.rs', [
   'ProductAttributeTermExpr::Never',
-  'FilterExpr::Not(Box::new(FilterExpr::IsNull(',
-  'root_field("id")?',
+  'FilterExpr::IsNull(field.clone(), true)',
+  'FilterExpr::IsNull(field, false)',
+  'let field = root_field("published_at")?;',
 ]);
 
 console.log('[verify-index-product-storefront-eav-equivalence-postgres-packet] current-key Product owner-vs-shadow EAV packet is source-locked for scalar/localized/option/Never semantics; execution remains a maintainer gate');

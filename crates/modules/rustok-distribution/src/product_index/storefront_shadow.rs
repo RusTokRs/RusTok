@@ -237,15 +237,18 @@ fn product_term_expr_to_index(
         ProductAttributeTermExpr::Not(child) => Ok(FilterExpr::Not(Box::new(
             product_term_expr_to_index(*child)?,
         ))),
-        ProductAttributeTermExpr::Never => {
-            // Product ids are required/non-null in the current schema. Negating that invariant is a
-            // generic, bind-free false predicate without inventing a Product-specific sentinel term.
-            Ok(FilterExpr::Not(Box::new(FilterExpr::IsNull(
-                root_field("id")?,
-                false,
-            ))))
-        }
+        ProductAttributeTermExpr::Never => never_matches(),
     }
+}
+
+fn never_matches() -> Result<FilterExpr, ProductStorefrontIndexShadowError> {
+    // Index only accepts null checks on nullable fields. Both checks together
+    // are false for every row without binding an artificial identity.
+    let field = root_field("published_at")?;
+    Ok(FilterExpr::And(vec![
+        FilterExpr::IsNull(field.clone(), true),
+        FilterExpr::IsNull(field, false),
+    ]))
 }
 
 fn category_filter(
@@ -254,9 +257,7 @@ fn category_filter(
 ) -> Result<Option<FilterExpr>, ProductStorefrontIndexShadowError> {
     match (requested, resolved) {
         (None, None) => Ok(None),
-        (Some(_), Some(ids)) if ids.is_empty() => Ok(Some(FilterExpr::Not(Box::new(
-            FilterExpr::IsNull(root_field("id")?, false),
-        )))),
+        (Some(_), Some(ids)) if ids.is_empty() => Ok(Some(never_matches()?)),
         (Some(root), Some(ids)) if ids.contains(&root) => Ok(Some(FilterExpr::In(
             root_field("primary_category_id")?,
             ids.into_iter().map(IndexValue::Uuid).collect(),
@@ -323,10 +324,10 @@ mod tests {
                 vec![IndexValue::Uuid(root), IndexValue::Uuid(child)],
             )),
         );
-        assert!(matches!(
+        assert_eq!(
             category_filter(Some(root), Some(Vec::new())).unwrap(),
-            Some(FilterExpr::Not(_)),
-        ));
+            Some(never_matches().unwrap()),
+        );
         assert_eq!(category_filter(None, None).unwrap(), None);
         for missing in [None, Some(vec![sibling])] {
             assert_eq!(
@@ -420,11 +421,7 @@ mod tests {
         let Some(FilterExpr::And(filters)) = query.query.filter else {
             panic!("shadow query root filter must be AND");
         };
-        assert!(
-            filters
-                .iter()
-                .any(|filter| matches!(filter, FilterExpr::Not(_)))
-        );
+        assert!(filters.contains(&never_matches().unwrap()));
     }
 
     #[test]

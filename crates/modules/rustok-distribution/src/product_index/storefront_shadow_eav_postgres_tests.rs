@@ -390,26 +390,19 @@ async fn create_migration_prerequisites(db: &DatabaseConnection) -> TestResult<(
 CREATE TABLE tenants (
     id UUID PRIMARY KEY
 );
-CREATE TABLE taxonomy_terms (
-    id UUID PRIMARY KEY,
-    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    UNIQUE (tenant_id, id)
-);
-CREATE TABLE channels (
-    id UUID PRIMARY KEY,
-    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    slug TEXT NOT NULL,
-    UNIQUE (tenant_id, id),
-    UNIQUE (tenant_id, slug)
-);
-CREATE TABLE channel_index_identity_generations (
-    tenant_id UUID PRIMARY KEY,
-    generation BIGINT NOT NULL CHECK (generation > 0)
+CREATE TABLE oauth_apps (
+    id UUID PRIMARY KEY
 );
 "#,
     )
     .await?;
     let manager = SchemaManager::new(db);
+    for migration in rustok_taxonomy::migrations::migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in rustok_channel::migrations::migrations() {
+        migration.up(&manager).await?;
+    }
     flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
     Ok(())
 }
@@ -418,8 +411,7 @@ async fn seed_products_and_attributes(db: &DatabaseConnection) -> TestResult<()>
     db.execute_unprepared(&format!(
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_ID}');
-INSERT INTO channels (id, tenant_id, slug) VALUES ('{CHANNEL_ID}', '{TENANT_ID}', 'online');
-INSERT INTO channel_index_identity_generations (tenant_id, generation) VALUES ('{TENANT_ID}', 1);
+INSERT INTO channels (id, tenant_id, slug, name) VALUES ('{CHANNEL_ID}', '{TENANT_ID}', 'online', 'Online');
 
 INSERT INTO products (id, tenant_id) VALUES
     ('{PRODUCT_A}', '{TENANT_ID}'),

@@ -54,7 +54,7 @@ const packet = requireMarkers(packetPath, [
   'translation.title LIKE $2',
   '(translation.title COLLATE "C") LIKE $2',
   "ESCAPE E'\\\\'",
-  "current_setting('lc_collate')",
+  "SELECT datcollate AS lc_collate FROM pg_database WHERE datname = current_database()",
   'default_like_ids != index_c_ids',
   'Generic title LIKE collation mismatch',
   'literal_owner_title_ids(db, search)',

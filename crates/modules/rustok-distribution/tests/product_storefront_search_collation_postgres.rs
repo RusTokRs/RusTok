@@ -263,7 +263,7 @@ async fn current_lc_collate(db: &DatabaseConnection) -> TestResult<String> {
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT current_setting('lc_collate') AS lc_collate",
+            "SELECT datcollate AS lc_collate FROM pg_database WHERE datname = current_database()",
             Vec::<Value>::new(),
         ))
         .await?
@@ -277,10 +277,8 @@ async fn create_product_migration_prerequisites(db: &DatabaseConnection) -> Test
 CREATE TABLE tenants (
     id UUID PRIMARY KEY
 );
-CREATE TABLE taxonomy_terms (
-    id UUID PRIMARY KEY,
-    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    UNIQUE (tenant_id, id)
+CREATE TABLE oauth_apps (
+    id UUID PRIMARY KEY
 );
 CREATE TABLE channel_index_identity_generations (
     tenant_id UUID PRIMARY KEY,
@@ -290,6 +288,9 @@ CREATE TABLE channel_index_identity_generations (
     )
     .await?;
     let manager = SchemaManager::new(db);
+    for migration in rustok_taxonomy::migrations::migrations() {
+        migration.up(&manager).await?;
+    }
     flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
     Ok(())
 }

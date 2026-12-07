@@ -13,14 +13,14 @@ whole set in the shadow query. An empty subtree produces no matches. Missing own
 capability or a set beyond the Index query budget leaves the owner result intact; the
 set is never truncated. The retained PostgreSQL category fixture exercises Product
 and Index on descendant, sibling, deleted and unknown categories and reparenting
-through a controlled Taxonomy provider. It has not been run or admitted. Complete
+through a controlled Taxonomy provider. It passed on isolated PostgreSQL 16.13. Complete
 card and facet parity and concurrent-owner consistency are still open.
 Matching identities, count and next-page presence alone cannot establish complete
 card parity. Track the [category regression and full comparison](implementation-plan.md#first-change-under-the-current-decision)
 before admitting a serving shape. Eligibility below refers to comparison.
 
-Current-key Storefront core/EAV/collation PostgreSQL packets and retained Product packets remain source-only;
-maintainer execution/admission is not claimed.
+Current-key Storefront core, EAV, collation and materialized-freshness packets passed on isolated
+PostgreSQL 16.13. This is not production admission or end-to-end delivery evidence.
 
 ## Request-shape policy — source complete
 
@@ -39,6 +39,13 @@ requested->fallback/canonical-key semantics plus legacy `metadata.tags` fallback
 
 These layers remain separate; post-page errors cannot replace the authoritative owner result or mutate the raw
 Index page.
+
+The PostgreSQL packet exposes a full-card mismatch when a product has only a third
+locale: Product selects the lexically first available translation, while the Index
+localized fold projects null and the shadow public adapter supplies placeholders.
+Matching identities, totals and page boundaries do not qualify this result for
+serving. Keep the owner authoritative until the translation fallback is covered
+by a Product-owned projection with verified parity.
 
 ## Serving-budget policy and timeout enforcement — source complete
 
@@ -109,7 +116,7 @@ comparison: Product's response is retained without Index or enrichment work.
 The PostgreSQL storefront packet checks literal percent, underscore, exclamation
 mark, backslash, multibyte input, ASCII case folding, and maximum escaped length
 on the owner path. Generic Index pattern matching remains unchanged. The PostgreSQL
-packet has not been executed; title search must stay on Product until both
+packet passed on isolated PostgreSQL 16.13; title search must stay on Product until both
 semantics and deployment collation are qualified.
 
 Product-owned EAV resolution supplies neutral typed term expressions; missing option identities remain

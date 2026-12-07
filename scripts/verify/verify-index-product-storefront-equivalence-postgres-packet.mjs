@@ -44,7 +44,7 @@ const packet = requireMarkers(packetPath, [
   'assert_eq!(projected_string(index_a, "title")?, Some("Requested A"));',
   'assert_eq!(owner_b.title, "NeedleXFR");',
   'assert_eq!(projected_string(index_b, "title")?, Some("NeedleXFR"));',
-  'assert_eq!(owner_c.title, "Untitled product");',
+  'assert_eq!(owner_c.title, "NeedleZZ");',
   'assert_eq!(projected_string(index_c, "title")?, None);',
   'product_storefront_localized_postgres_retains_owner_shadow_identity_and_projection_evidence',
   'product_storefront_localized_postgres_retains_literal_search_and_equal_timestamp_paging_evidence',

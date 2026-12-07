@@ -28,8 +28,8 @@ requireMarkers(ownerPath, [
 
 const rawPacketPath = 'crates/modules/rustok-distribution/src/product_index/storefront_shadow_postgres_tests.rs';
 requireMarkers(rawPacketPath, [
-  'assert_eq!(owner_c.title, "Untitled product");',
-  'assert_eq!(owner_c.handle, "");',
+  'assert_eq!(owner_c.title, "NeedleZZ");',
+  'assert_eq!(owner_c.handle, "third-c");',
   'assert_eq!(projected_string(index_c, "title")?, None);',
   'assert_eq!(projected_string(index_c, "handle")?, None);',
 ]);

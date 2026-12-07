@@ -264,7 +264,12 @@ async fn verify_existing_projection_repair(
     let previous_epoch = control.source_version();
 
     // Recreate a write that committed against the predecessor's trigger before upgrading.
-    ProductMigrator::down(&database.writer, Some(1)).await?;
+    let migration = rustok_product::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261109_000040_fix_index_graph_update_trigger")
+        .ok_or_else(|| std::io::Error::other("Product graph trigger migration is missing"))?;
+    let manager = SchemaManager::new(&database.writer);
+    migration.down(&manager).await?;
     database
         .writer
         .execute_raw(Statement::from_sql_and_values(
@@ -273,7 +278,7 @@ async fn verify_existing_projection_repair(
             [TENANT_ID.into(), CONTROL_PRODUCT_ID.into()],
         ))
         .await?;
-    ProductMigrator::up(&database.writer, Some(1)).await?;
+    migration.up(&manager).await?;
 
     let mut query = product_identity_query(CONTROL_PRODUCT_ID)?;
     query.fields.push(field_path("vendor")?);

@@ -258,7 +258,7 @@ impl ProductTaxonomyPort for CategoryTaxonomyFixture {
                 rustok_product::ports::ProductTaxonomyCategorySnapshot {
                     id,
                     parent_id,
-                    canonical_key: format!("category-{id}"),
+                    canonical_key: format!("product-category-{id}"),
                     scope_type: "module".to_owned(),
                     scope_value: Some("product".to_owned()),
                     slug: format!("category-{id}"),
@@ -289,6 +289,11 @@ async fn query_storefront_category_subtree(database: &TestDatabase) -> TestResul
         .source
         .execute_unprepared(&format!(
             r#"
+INSERT INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key) VALUES
+    ('{CATEGORY_ROOT}', '{TENANT_ID}', 'category', 'module', 'product', 'product-category-{CATEGORY_ROOT}'),
+    ('{CATEGORY_CHILD}', '{TENANT_ID}', 'category', 'module', 'product', 'product-category-{CATEGORY_CHILD}'),
+    ('{CATEGORY_SIBLING}', '{TENANT_ID}', 'category', 'module', 'product', 'product-category-{CATEGORY_SIBLING}'),
+    ('{CATEGORY_DELETED}', '{TENANT_ID}', 'category', 'module', 'product', 'product-category-{CATEGORY_DELETED}');
 INSERT INTO catalog_categories (id, tenant_id, code, path, deleted_at) VALUES
     ('{CATEGORY_ROOT}', '{TENANT_ID}', 'root', 'root', NULL),
     ('{CATEGORY_CHILD}', '{TENANT_ID}', 'child', 'child', NULL),
@@ -400,13 +405,13 @@ async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResul
     assert_eq!(projected_string(index_b, "title")?, Some("NeedleXFR"));
     assert_eq!(projected_string(index_b, "handle")?, Some("fallback-b"));
 
-    // C has only `de`: owner applies its public placeholder while the generic localized fold exposes
-    // SQL null. This is retained evidence for the final Storefront projection adapter and must not be
-    // misreported as raw field equivalence.
+    // C only has a third-locale translation. Product falls back to that translation,
+    // while the generic Index fold only considers requested and configured fallback locales.
+    // Retain the mismatch as a serving blocker, not as successful full-card parity.
     let owner_c = owner_item(&execution.authoritative, PRODUCT_C)?;
     let index_c = index_item(projected, PRODUCT_C)?;
-    assert_eq!(owner_c.title, "Untitled product");
-    assert_eq!(owner_c.handle, "");
+    assert_eq!(owner_c.title, "NeedleZZ");
+    assert_eq!(owner_c.handle, "third-c");
     assert_eq!(projected_string(index_c, "title")?, None);
     assert_eq!(projected_string(index_c, "handle")?, None);
 
@@ -716,26 +721,19 @@ async fn create_migration_prerequisites(db: &DatabaseConnection) -> TestResult<(
 CREATE TABLE tenants (
     id UUID PRIMARY KEY
 );
-CREATE TABLE taxonomy_terms (
-    id UUID PRIMARY KEY,
-    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    UNIQUE (tenant_id, id)
-);
-CREATE TABLE channels (
-    id UUID PRIMARY KEY,
-    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    slug TEXT NOT NULL,
-    UNIQUE (tenant_id, id),
-    UNIQUE (tenant_id, slug)
-);
-CREATE TABLE channel_index_identity_generations (
-    tenant_id UUID PRIMARY KEY,
-    generation BIGINT NOT NULL CHECK (generation > 0)
+CREATE TABLE oauth_apps (
+    id UUID PRIMARY KEY
 );
 "#,
     )
     .await?;
     let manager = SchemaManager::new(db);
+    for migration in rustok_taxonomy::migrations::migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in rustok_channel::migrations::migrations() {
+        migration.up(&manager).await?;
+    }
     flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
     Ok(())
 }
@@ -744,8 +742,7 @@ async fn seed_products(db: &DatabaseConnection) -> TestResult<()> {
     db.execute_unprepared(&format!(
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_ID}');
-INSERT INTO channels (id, tenant_id, slug) VALUES ('{CHANNEL_ID}', '{TENANT_ID}', 'online');
-INSERT INTO channel_index_identity_generations (tenant_id, generation) VALUES ('{TENANT_ID}', 1);
+INSERT INTO channels (id, tenant_id, slug, name) VALUES ('{CHANNEL_ID}', '{TENANT_ID}', 'online', 'Online');
 
 INSERT INTO products (id, tenant_id) VALUES
     ('{PRODUCT_A}', '{TENANT_ID}'),
