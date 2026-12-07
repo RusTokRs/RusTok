@@ -24,7 +24,7 @@ use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_page_builder::PageBuilderReviewedPublishRuntime;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
-    ReviewedPagePublishRuntimeInput,
+    ReviewedPagePublishRuntimeInput, SavePageDocumentInput,
 };
 use rustok_pages::entities::{
     page, page_body, page_published_landing_artifact, page_static_landing_artifact,
@@ -33,7 +33,8 @@ use rustok_pages::graphql::PagesGraphqlRuntimeData;
 use rustok_pages::services::{PageBuilderArtifactService, PageService};
 use rustok_pages::{
     PAGES_STOREFRONT_CACHE_TTL_SECS, PageCacheError, PageCacheGenerationSnapshot,
-    PagesCacheReadPort, PagesCacheReadRuntime, PagesModule, PagesMutation, PagesQuery,
+    PageTemplateService, PagesCacheReadPort, PagesCacheReadRuntime, PagesModule, PagesMutation,
+    PagesQuery, SaveSiteSymbolInput, SiteSymbolService,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
@@ -326,6 +327,136 @@ async fn a_service_token_never_owns_a_page_by_its_subject_id() -> TestResult<()>
     .await?;
     assert_eq!(managing_service["documentReadable"], json!(true));
     assert_eq!(managing_service["body"]["locale"], json!("en"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -> TestResult<()> {
+    const PREVIEW: &str = "query Review($id: UUID!, $locale: String!) {
+      savedPagePreview(id: $id, locale: $locale) { document page { id body { locale state } } }
+    }";
+
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let owner = Uuid::new_v4();
+    let system = SecurityContext::system();
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let body = service
+        .get(tenant_id, system.clone(), fixture.page_id)
+        .await?
+        .body
+        .expect("working body");
+    let mut project: Value = serde_json::from_str(&body.content)?;
+    project["pages"][0]["component"]["components"][0]["content"] = json!("Unpublished edit");
+    let saved = service
+        .save_document(
+            tenant_id,
+            system.clone(),
+            fixture.page_id,
+            SavePageDocumentInput {
+                expected_revision: body.updated_at,
+                body: PageBodyInput {
+                    locale: "en".into(),
+                    document: project,
+                },
+            },
+        )
+        .await?;
+    let revision = saved.body.expect("saved working body").updated_at;
+
+    SiteSymbolService::new(db.clone())
+        .save(
+            tenant_id,
+            &system,
+            SaveSiteSymbolInput {
+                symbol_id: "review-header".into(),
+                locale: "en".into(),
+                name: None,
+                content: json!({
+                    "components": [{ "id": "header-copy", "type": "text", "content": "Review header" }]
+                }),
+            },
+        )
+        .await?;
+    PageTemplateService::new(db.clone())
+        .save(
+            tenant_id,
+            &system,
+            "review-layout",
+            "en",
+            vec!["review-header".into()],
+            vec![],
+            None,
+        )
+        .await?;
+    // Simulate a layout already assigned by a tenant manager. The reviewer
+    // cannot choose another layout or supply their own document on this query.
+    let mut page: page::ActiveModel = page::Entity::find_by_id(fixture.page_id)
+        .one(&db)
+        .await?
+        .expect("published page")
+        .into();
+    page.template = Set("review-layout".into());
+    page.author_id = Set(Some(owner));
+    page.update(&db).await?;
+
+    let variables = |locale: &str| json!({ "id": fixture.page_id.to_string(), "locale": locale });
+    let grants = vec![Permission::PAGES_READ, Permission::PAGES_UPDATE];
+    let editor = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth_with_grant(tenant_id, owner, "direct", grants.clone())),
+    );
+    let data = execute(&editor, PREVIEW, variables("en")).await?;
+    let preview = &data["savedPagePreview"];
+    assert_eq!(preview["page"]["id"], json!(fixture.page_id.to_string()));
+    assert_eq!(preview["page"]["body"]["locale"], json!("en"));
+    assert_eq!(preview["page"]["body"]["state"], json!("draft"));
+    let document = preview["document"].as_str().expect("composed document");
+    assert!(document.contains("Unpublished edit"));
+    assert!(document.contains("Review header"));
+    for missing in ["en-GB", "fr"] {
+        let data = execute(&editor, PREVIEW, variables(missing)).await?;
+        assert_eq!(data["savedPagePreview"], Value::Null);
+    }
+
+    let arbitrary_preview = editor.execute(
+        r#"query { previewPageTemplateDocument(key: "review-layout", locale: "en", document: "{}") }"#,
+    ).await;
+    assert_eq!(arbitrary_preview.errors[0].message, "Permission denied");
+
+    for forbidden in [
+        None,
+        Some(auth(tenant_id, vec![Permission::PAGES_READ])),
+        Some(auth(tenant_id, grants.clone())),
+        Some(auth_with_grant(
+            tenant_id,
+            owner,
+            "client_credentials",
+            grants.clone(),
+        )),
+        Some(auth_with_grant(Uuid::new_v4(), owner, "direct", grants)),
+    ] {
+        let response = schema(&db, tenant_id, Some("web"), forbidden)
+            .execute(GraphqlRequest::new(PREVIEW).variables(Variables::from_json(variables("en"))))
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+        assert_eq!(response.data.into_json()?["savedPagePreview"], Value::Null);
+    }
+
+    let unchanged = service.get(tenant_id, system, fixture.page_id).await?;
+    assert_eq!(
+        unchanged.body.expect("working copy remains").updated_at,
+        revision
+    );
+    let storefront = page_by_slug(&schema(&db, tenant_id, Some("web"), None)).await?;
+    assert_eq!(
+        storefront["landing"]["artifactHash"],
+        json!(fixture.artifact_hash)
+    );
     Ok(())
 }
 

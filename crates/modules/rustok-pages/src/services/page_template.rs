@@ -154,18 +154,30 @@ impl PageTemplateService {
         document: &str,
     ) -> PagesResult<serde_json::Value> {
         require_all(security, Action::Manage)?;
+        let locale = normalize_locale(locale)?;
+        Self::compose_preview_document(&self.db, tenant_id, key, &locale, document).await
+    }
+
+    // The arbitrary-document API above requires manage. The other caller has
+    // already checked the page source grant and uses only persisted inputs.
+    pub(super) async fn compose_preview_document(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        key: &str,
+        locale: &str,
+        document: &str,
+    ) -> PagesResult<serde_json::Value> {
         if document.len() > 2 * 1024 * 1024 {
             return Err(PagesError::validation(
                 "Template preview document exceeds 2 MiB",
             ));
         }
-        let locale = normalize_locale(locale)?;
         let (header, footer) = if key == "default" {
             (Vec::new(), Vec::new())
         } else {
             let key = normalize_key(key)?;
-            let row = page_template::Entity::find_by_id((tenant_id, locale.clone(), key))
-                .one(&self.db)
+            let row = page_template::Entity::find_by_id((tenant_id, locale.to_owned(), key))
+                .one(conn)
                 .await?
                 .ok_or_else(|| {
                     PagesError::validation("Page template is not defined for this locale")
@@ -174,8 +186,7 @@ impl PageTemplateService {
             (record.header_symbol_ids, record.footer_symbol_ids)
         };
         let symbols =
-            crate::services::page::load_site_symbols_for_locale(&self.db, tenant_id, &locale)
-                .await?;
+            crate::services::page::load_site_symbols_for_locale(conn, tenant_id, locale).await?;
         let composed =
             crate::services::page::compose_layout_document(document, &header, &footer, &symbols)?;
         let project: serde_json::Value = serde_json::from_str(&composed).map_err(|error| {

@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
 
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
+};
 use uuid::Uuid;
 
 use crate::{
     dto::{BrandDto, BrandTranslationInput, CreateBrandInput, UpdateBrandInput},
     entities::{
-        brand::{ActiveModel as BrandActiveModel, Column as BrandColumn, Entity as Brand},
+        brand::{self, ActiveModel as BrandActiveModel, Column as BrandColumn, Entity as Brand},
         brand_category::{
             ActiveModel as BrandCategoryActiveModel, Column as BrandCategoryColumn,
             Entity as BrandCategory,
@@ -121,20 +125,22 @@ impl BrandService {
             ));
         }
 
-        let brand = Brand::find_by_id(id)
-            .filter(BrandColumn::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
-            .ok_or(BrandError::NotFound(id))?;
-
         let slug = input.slug.as_deref().map(normalize_slug).transpose()?;
         validate_website_url(input.website_url.as_ref().and_then(|url| url.as_deref()))?;
         let translations = input.translations.map(normalize_translations).transpose()?;
 
-        self.validate_logo(tenant_id, input.logo_media_id.flatten())
-            .await?;
+        if let Some(media_id) = input.logo_media_id.flatten() {
+            // Scope admission before calling Media, but discard the preflight row.
+            if scoped_brand(tenant_id, id).one(&self.db).await?.is_none() {
+                return Err(BrandError::NotFound(id));
+            }
+            self.validate_logo(tenant_id, Some(media_id)).await?;
+        }
 
         let txn = self.db.begin().await?;
+        let brand = lock_brand_for_write(&txn, tenant_id, id)
+            .await?
+            .ok_or(BrandError::NotFound(id))?;
 
         let mut active: BrandActiveModel = brand.into();
         let now = Utc::now();
@@ -227,30 +233,33 @@ impl BrandService {
             ));
         }
 
-        let brand = Brand::find_by_id(id)
-            .filter(BrandColumn::TenantId.eq(tenant_id))
-            .one(&self.db)
+        let txn = self.db.begin().await?;
+        lock_brand_for_write(&txn, tenant_id, id)
             .await?
             .ok_or(BrandError::NotFound(id))?;
 
-        let txn = self.db.begin().await?;
-
         BrandCategory::delete_many()
             .filter(BrandCategoryColumn::TenantId.eq(tenant_id))
-            .filter(BrandCategoryColumn::BrandId.eq(brand.id))
+            .filter(BrandCategoryColumn::BrandId.eq(id))
             .exec(&txn)
             .await?;
 
         BrandTranslation::delete_many()
-            .filter(BrandTranslationColumn::BrandId.eq(brand.id))
+            .filter(BrandTranslationColumn::BrandId.eq(id))
             .exec(&txn)
             .await?;
 
-        Brand::delete_many()
+        let deleted = Brand::delete_many()
             .filter(BrandColumn::TenantId.eq(tenant_id))
-            .filter(BrandColumn::Id.eq(brand.id))
+            .filter(BrandColumn::Id.eq(id))
             .exec(&txn)
             .await?;
+
+        if deleted.rows_affected != 1 {
+            return Err(BrandError::Database(DbErr::Custom(
+                "Brand deletion did not remove the locked row".into(),
+            )));
+        }
 
         txn.commit().await?;
         Ok(())
@@ -279,20 +288,22 @@ impl BrandService {
             ));
         }
 
-        // Ensure brand exists for tenant
-        let _ = self.get_brand(tenant_id, brand_id, None).await?;
+        let txn = self.db.begin().await?;
+        lock_brand_for_write(&txn, tenant_id, brand_id)
+            .await?
+            .ok_or(BrandError::NotFound(brand_id))?;
 
         let existing = BrandCategory::find()
             .filter(BrandCategoryColumn::TenantId.eq(tenant_id))
             .filter(BrandCategoryColumn::BrandId.eq(brand_id))
             .filter(BrandCategoryColumn::CategoryId.eq(category_id))
-            .one(&self.db)
+            .one(&txn)
             .await?;
 
         if let Some(existing) = existing {
             let mut active: BrandCategoryActiveModel = existing.into();
             active.is_featured = Set(is_featured);
-            active.update(&self.db).await?;
+            active.update(&txn).await?;
         } else {
             BrandCategoryActiveModel {
                 id: Set(Uuid::new_v4()),
@@ -302,10 +313,11 @@ impl BrandService {
                 is_featured: Set(is_featured),
                 created_at: Set(Utc::now().into()),
             }
-            .insert(&self.db)
+            .insert(&txn)
             .await?;
         }
 
+        txn.commit().await?;
         Ok(())
     }
 
@@ -331,18 +343,51 @@ impl BrandService {
             ));
         }
 
-        let link = BrandCategory::find()
-            .filter(BrandCategoryColumn::TenantId.eq(tenant_id))
-            .filter(BrandCategoryColumn::BrandId.eq(brand_id))
-            .filter(BrandCategoryColumn::CategoryId.eq(category_id))
-            .one(&self.db)
-            .await?;
-
-        if let Some(link) = link {
-            BrandCategory::delete_by_id(link.id).exec(&self.db).await?;
+        let txn = self.db.begin().await?;
+        if lock_brand_for_write(&txn, tenant_id, brand_id)
+            .await?
+            .is_some()
+        {
+            BrandCategory::delete_many()
+                .filter(BrandCategoryColumn::TenantId.eq(tenant_id))
+                .filter(BrandCategoryColumn::BrandId.eq(brand_id))
+                .filter(BrandCategoryColumn::CategoryId.eq(category_id))
+                .exec(&txn)
+                .await?;
         }
-
+        txn.commit().await?;
         Ok(())
+    }
+}
+
+fn scoped_brand(tenant_id: Uuid, id: Uuid) -> sea_orm::Select<Brand> {
+    Brand::find_by_id(id).filter(BrandColumn::TenantId.eq(tenant_id))
+}
+
+async fn lock_brand_for_write(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> BrandResult<Option<brand::Model>> {
+    let query = scoped_brand(tenant_id, id);
+    match txn.get_database_backend() {
+        DatabaseBackend::Postgres => Ok(query.lock_exclusive().one(txn).await?),
+        DatabaseBackend::Sqlite => {
+            // Reserve the SQLite writer before opening a read snapshot. SQLite
+            // has no row-level FOR UPDATE; a deferred read-to-write upgrade
+            // could otherwise fail when another writer commits.
+            Brand::update_many()
+                .col_expr(BrandColumn::UpdatedAt, Expr::col(BrandColumn::UpdatedAt))
+                .filter(BrandColumn::TenantId.eq(tenant_id))
+                .filter(BrandColumn::Id.eq(id))
+                .exec(txn)
+                .await?;
+            Ok(query.one(txn).await?)
+        }
+        backend => Err(DbErr::Custom(format!(
+            "Brand write locking does not support database backend {backend:?}"
+        ))
+        .into()),
     }
 }
 

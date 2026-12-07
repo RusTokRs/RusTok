@@ -79,6 +79,32 @@ impl PagesQuery {
         Ok(Some(page.into()))
     }
 
+    /// Compose the saved working copy for this exact locale with its assigned
+    /// layout. Requires source access to the page, not template-catalog access.
+    async fn saved_page_preview(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        locale: String,
+    ) -> Result<Option<GqlSavedPagePreview>> {
+        let auth = ctx
+            .data::<AuthContext>()
+            .map_err(|_| map_pages_error(crate::PagesError::forbidden("Permission denied")))?;
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_public_pages_channel_enabled(ctx).await?;
+        let tenant_id = query_tenant_id(ctx.data::<TenantContext>()?, Some(auth.tenant_id), None)?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        let bus = ctx.data::<TransactionalEventBus>()?;
+        let preview = PageService::new(db.clone(), bus.clone())
+            .saved_page_preview(tenant_id, &request_security_context(ctx), id, &locale)
+            .await
+            .map_err(map_pages_error)?;
+        Ok(preview.map(|(page, document)| GqlSavedPagePreview {
+            page: page.into(),
+            document: document.to_string(),
+        }))
+    }
+
     /// Resolve a lost save acknowledgement without submitting a second write.
     /// A missing receipt means unknown, not "the request definitely failed".
     async fn page_document_save_receipt(

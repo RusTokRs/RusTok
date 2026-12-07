@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, SecondsFormat};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
+    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
     prelude::DateTimeWithTimeZone,
     sea_query::{Expr, Query},
 };
@@ -227,6 +228,59 @@ impl PageService {
             },
         )
         .await
+    }
+
+    /// Read one saved working document and its assigned layout from a single
+    /// snapshot. No caller-supplied body or template may enter this path.
+    pub(crate) async fn saved_page_preview(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        page_id: Uuid,
+        locale: &str,
+    ) -> PagesResult<Option<(PageResponse, serde_json::Value)>> {
+        // As with the ordinary page read, public readers must not be able
+        // to distinguish absent pages from existing unpublished ones.
+        if !can_read_non_public_pages(security) {
+            return Err(PagesError::forbidden("Permission denied"));
+        }
+        let locale = normalize_locale(locale)?;
+        let tx = if self.db.get_database_backend() == DbBackend::Postgres {
+            self.db
+                .begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
+                .await?
+        } else {
+            self.db.begin().await?
+        };
+        let page = self
+            .get_with_locale_fallback_in_tx(&tx, tenant_id, security, page_id, &locale, None)
+            .await?;
+        if !page.document_readable {
+            return Err(PagesError::forbidden("Permission denied"));
+        }
+        let body = page.body.as_ref().filter(|body| {
+            page.effective_locale.as_deref() == Some(locale.as_str())
+                && body.locale == locale
+                && body.format == rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT
+        });
+        let preview = if let Some(body) = body {
+            let document = crate::services::PageTemplateService::compose_preview_document(
+                &tx,
+                tenant_id,
+                &page.template,
+                &locale,
+                &body.content,
+            )
+            .await?;
+            Some((page, document))
+        } else {
+            None
+        };
+        tx.commit().await?;
+        Ok(preview)
     }
 
     /// Resolves the page a storefront route names by its slug.

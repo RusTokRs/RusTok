@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import { GraphqlError } from '../../../src/shared/api/graphql.ts';
 import { parsePriceAmount } from './money.ts';
 import { buildProductAttributeValueBatches } from './attribute-value-state.ts';
 import { variantDraftCore } from './variant-draft-test-support.mjs';
@@ -25,22 +26,9 @@ const actions = readFileSync(
   new URL('./transport/editor-commands.ts', import.meta.url),
   'utf8'
 ).replace(/^  /gm, '');
-const transport = readFileSync(
-  new URL('../../../src/shared/api/graphql.ts', import.meta.url),
-  'utf8'
-);
 const outcomes = readFileSync(
   new URL('./api/write-outcome.ts', import.meta.url),
   'utf8'
-);
-const GraphqlError = vm.runInNewContext(
-  stripTypeScriptTypes(
-    transport.slice(
-      transport.indexOf('export class GraphqlError'),
-      transport.indexOf('/** Read the host-resolved')
-    )
-  ).replace(/^export /gm, '') + '\nGraphqlError;',
-  { Error }
 );
 const productWriteOutcome = vm.runInNewContext(
   stripTypeScriptTypes(

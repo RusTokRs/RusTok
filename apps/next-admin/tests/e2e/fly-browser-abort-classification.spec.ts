@@ -215,9 +215,18 @@ test('expected aborts stay separate from network failures', async ({
       await new Promise((resolve) => globalThis.setTimeout(resolve, 20));
       timeoutAdapter.stop();
       networkAdapter.stop();
+      const externalStatus = roots.external.getAttribute(
+        'data-fly-network-status'
+      );
       externalAdapter.stop();
 
-      return { ...events, externalStatus: roots.external.dataset.flyNetworkStatus };
+      return {
+        ...events,
+        externalStatus,
+        externalStatusAfterStop: roots.external.getAttribute(
+          'data-fly-network-status'
+        )
+      };
     },
     { adapterSource }
   );
@@ -268,4 +277,5 @@ test('expected aborts stay separate from network failures', async ({
   expect(state.external.problems).toEqual([]);
   expect(state.external.errors).toEqual([]);
   expect(state.externalStatus).toBe('error');
+  expect(state.externalStatusAfterStop).toBeNull();
 });
